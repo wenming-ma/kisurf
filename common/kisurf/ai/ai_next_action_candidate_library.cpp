@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <initializer_list>
 #include <limits>
 #include <map>
 #include <nlohmann/json.hpp>
@@ -283,6 +284,105 @@ bool netMatchesRoutingTarget( const wxString& aCandidateNet,
 }
 
 
+bool anchorKindIsOneOf( AI_CONTEXT_ANCHOR_KIND aKind,
+                        std::initializer_list<AI_CONTEXT_ANCHOR_KIND> aAllowedKinds )
+{
+    for( AI_CONTEXT_ANCHOR_KIND allowedKind : aAllowedKinds )
+    {
+        if( aKind == allowedKind )
+            return true;
+    }
+
+    return false;
+}
+
+
+bool anchorIsCursorOrToolStateDerived( const AI_CONTEXT_ANCHOR& aAnchor,
+                                       const nlohmann::json& aDetails )
+{
+    if( aAnchor.m_Id.StartsWith( wxS( "tool." ) )
+        || aAnchor.m_Label.Lower().Contains( wxS( "cursor" ) ) )
+    {
+        return true;
+    }
+
+    if( aDetails.is_object() )
+    {
+        if( aDetails.value( "source", std::string() ) == "tool_state" )
+            return true;
+
+        if( aDetails.contains( "cursor" ) )
+            return true;
+
+        if( aDetails.value( "role", std::string() ).find( "cursor" )
+            != std::string::npos )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+wxString netNameFromAnchorDetails( const nlohmann::json& aDetails )
+{
+    if( !aDetails.is_object() )
+        return wxString();
+
+    if( aDetails.contains( "net_name" ) && aDetails["net_name"].is_string() )
+        return jsonStringToWxString( aDetails["net_name"] );
+
+    if( aDetails.contains( "net" ) && aDetails["net"].is_string() )
+        return jsonStringToWxString( aDetails["net"] );
+
+    return wxString();
+}
+
+
+std::optional<VECTOR2I> firstSemanticAnchorPosition(
+        const std::vector<AI_CONTEXT_ANCHOR>& aAnchors,
+        std::initializer_list<AI_CONTEXT_ANCHOR_KIND> aAllowedKinds,
+        const wxString& aNetName,
+        bool aRequireNetMatch )
+{
+    for( const AI_CONTEXT_ANCHOR& anchor : aAnchors )
+    {
+        if( !anchor.m_HasPosition
+            || !anchorKindIsOneOf( anchor.m_Kind, aAllowedKinds ) )
+        {
+            continue;
+        }
+
+        nlohmann::json details = nlohmann::json::object();
+
+        if( !anchor.m_DetailsJson.IsEmpty() )
+        {
+            details = nlohmann::json::parse(
+                    toUtf8String( anchor.m_DetailsJson ), nullptr, false );
+        }
+
+        if( details.is_discarded() )
+            details = nlohmann::json::object();
+
+        if( anchorIsCursorOrToolStateDerived( anchor, details ) )
+            continue;
+
+        if( aRequireNetMatch )
+        {
+            const wxString anchorNetName = netNameFromAnchorDetails( details );
+
+            if( !netMatchesRoutingTarget( aNetName, anchorNetName ) )
+                continue;
+        }
+
+        return anchor.m_Position;
+    }
+
+    return std::nullopt;
+}
+
+
 void appendRoutingTargetPoint( std::vector<ROUTING_TARGET_POINT>& aTargets,
                                std::set<std::string>& aSeenKeys,
                                const wxString& aLabel,
@@ -497,25 +597,13 @@ std::optional<ROUTING_SEGMENT_CANDIDATE> parseRoutingCandidate(
 
     bool hasEnd = false;
 
-    if( modeContext.contains( "cursor" ) )
-        hasEnd = jsonPointToVector2I( modeContext["cursor"], candidate.m_End );
-
-    if( !hasEnd && aToolState.m_HasCursorBoardPosition )
+    if( std::optional<VECTOR2I> landing =
+                nextLandingFromRoutingTargets(
+                        candidate.m_Start,
+                        collectRoutingTargetPoints( aContext, candidate ) ) )
     {
-        candidate.m_End = aToolState.m_CursorBoardPosition;
+        candidate.m_End = *landing;
         hasEnd = true;
-    }
-
-    if( !hasEnd )
-    {
-        if( std::optional<VECTOR2I> landing =
-                    nextLandingFromRoutingTargets(
-                            candidate.m_Start,
-                            collectRoutingTargetPoints( aContext, candidate ) ) )
-        {
-            candidate.m_End = *landing;
-            hasEnd = true;
-        }
     }
 
     if( !hasEnd || samePoint( candidate.m_Start, candidate.m_End ) )
@@ -538,8 +626,9 @@ std::vector<VECTOR2I> rectangleAroundPoint( const VECTOR2I& aCenter,
 
 
 std::optional<DRAWING_ZONE_CANDIDATE> parseDrawingZoneCandidate(
-        const AI_TOOL_STATE_SNAPSHOT& aToolState )
+        const AI_CONTEXT_SNAPSHOT& aContext )
 {
+    const AI_TOOL_STATE_SNAPSHOT& aToolState = aContext.m_ToolState;
     const nlohmann::json modeContext =
             nlohmann::json::parse( toUtf8String( aToolState.m_ModeContextJson ),
                                    nullptr, false );
@@ -562,21 +651,19 @@ std::optional<DRAWING_ZONE_CANDIDATE> parseDrawingZoneCandidate(
     if( modeContext.contains( "width" ) )
         jsonPositiveIntegerToInt( modeContext["width"], candidate.m_Width );
 
-    bool hasPosition = false;
+    std::optional<VECTOR2I> position = firstSemanticAnchorPosition(
+            aContext.m_Anchors,
+            { AI_CONTEXT_ANCHOR_KIND::ZoneVertex,
+              AI_CONTEXT_ANCHOR_KIND::ShapeCorner,
+              AI_CONTEXT_ANCHOR_KIND::PlacementCandidate,
+              AI_CONTEXT_ANCHOR_KIND::General },
+            candidate.m_NetName,
+            !candidate.m_NetName.IsEmpty() );
 
-    if( modeContext.contains( "cursor" ) )
-        hasPosition = jsonPointToVector2I( modeContext["cursor"],
-                                           candidate.m_Position );
-
-    if( !hasPosition && aToolState.m_HasCursorBoardPosition )
-    {
-        candidate.m_Position = aToolState.m_CursorBoardPosition;
-        hasPosition = true;
-    }
-
-    if( !hasPosition )
+    if( !position )
         return std::nullopt;
 
+    candidate.m_Position = *position;
     candidate.m_Points = rectangleAroundPoint( candidate.m_Position, 500000 );
     return candidate;
 }
@@ -766,7 +853,7 @@ std::optional<PANEL_TABLE_FILL_CANDIDATE> panelTableCandidate(
     }
 
     if( !foundSource || candidate.m_Value.IsEmpty()
-        || candidate.m_TargetRowIds.size() < 2 )
+        || candidate.m_TargetRowIds.empty() )
     {
         return std::nullopt;
     }
@@ -937,8 +1024,9 @@ std::optional<VIA_PATTERN_CANDIDATE> detectViaPattern(
 
 
 std::optional<VIA_PATTERN_CANDIDATE> fallbackViaPlacementCandidate(
-        const AI_TOOL_STATE_SNAPSHOT& aToolState )
+        const AI_CONTEXT_SNAPSHOT& aContext )
 {
+    const AI_TOOL_STATE_SNAPSHOT& aToolState = aContext.m_ToolState;
     const nlohmann::json modeContext =
             nlohmann::json::parse( toUtf8String( aToolState.m_ModeContextJson ),
                                    nullptr, false );
@@ -958,20 +1046,19 @@ std::optional<VIA_PATTERN_CANDIDATE> fallbackViaPlacementCandidate(
         return std::nullopt;
     }
 
-    bool hasPosition = false;
+    std::optional<VECTOR2I> position = firstSemanticAnchorPosition(
+            aContext.m_Anchors,
+            { AI_CONTEXT_ANCHOR_KIND::PatternContinuation,
+              AI_CONTEXT_ANCHOR_KIND::RouteTarget,
+              AI_CONTEXT_ANCHOR_KIND::RouteCandidate,
+              AI_CONTEXT_ANCHOR_KIND::PlacementCandidate },
+            candidate.m_NetName,
+            true );
 
-    if( modeContext.contains( "cursor" ) )
-        hasPosition = jsonPointToVector2I( modeContext["cursor"], candidate.m_Position );
-
-    if( !hasPosition && aToolState.m_HasCursorBoardPosition )
-    {
-        candidate.m_Position = aToolState.m_CursorBoardPosition;
-        hasPosition = true;
-    }
-
-    if( !hasPosition )
+    if( !position )
         return std::nullopt;
 
+    candidate.m_Position = *position;
     candidate.m_LowConfidence = true;
     return candidate;
 }
@@ -1224,7 +1311,7 @@ std::optional<AI_SUGGESTION_RECORD> AiGenerateViaPlacementCandidate(
         return std::nullopt;
 
     std::optional<VIA_PATTERN_CANDIDATE> candidate =
-            fallbackViaPlacementCandidate( aTrigger.m_ContextSnapshot.m_ToolState );
+            fallbackViaPlacementCandidate( aTrigger.m_ContextSnapshot );
 
     if( !candidate )
         return std::nullopt;
@@ -1299,7 +1386,7 @@ std::optional<AI_SUGGESTION_RECORD> AiGenerateDrawingZoneCandidate(
         return std::nullopt;
 
     std::optional<DRAWING_ZONE_CANDIDATE> candidate =
-            parseDrawingZoneCandidate( aTrigger.m_ContextSnapshot.m_ToolState );
+            parseDrawingZoneCandidate( aTrigger.m_ContextSnapshot );
 
     if( !candidate )
         return std::nullopt;

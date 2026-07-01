@@ -21,6 +21,8 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <string>
 #include <vector>
 
 class AI_ACCEPT_APPLY_ADAPTER;
@@ -146,6 +148,17 @@ private:
             const AI_PROVIDER_REQUEST& aRequest,
             const AI_TOOL_CALL_RECORD& aToolCall,
             AI_TOOL_INVOCATION_RESULT aResult );
+    bool chatDirectMutationAlreadyApplied(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_TOOL_CALL_RECORD& aToolCall,
+            AI_SESSION_OPERATION_KIND aKind,
+            const nlohmann::json& aArguments,
+            std::string& aSignature );
+    void rememberChatDirectMutation(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_TOOL_CALL_RECORD& aToolCall,
+            AI_SESSION_OPERATION_KIND aKind,
+            const nlohmann::json& aArguments );
 
     void rememberCheckpointPreviewState( uint64_t aCheckpointId );
     void rememberRenderedPreview( const wxString& aArgumentsJson );
@@ -175,4 +188,6 @@ private:
     wxString                            m_ActivePythonEventCellId;
     std::vector<RECORDED_PYTHON_EVENT>  m_PythonEventTimeline;
     std::vector<RECORDED_PYTHON_EVENT>  m_CurrentPythonEvents;
+    uint64_t                            m_ChatDirectMutationRequestId = 0;
+    std::set<std::string>               m_ChatDirectMutationSignatures;
 };

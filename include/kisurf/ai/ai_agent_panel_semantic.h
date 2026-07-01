@@ -8,7 +8,7 @@
 
 struct KICOMMON_API AI_AGENT_PANEL_SEMANTIC_VIEW
 {
-    bool                 m_BackgroundAgentEnabled = false;
+    bool                 m_NextActionAgentEnabled = false;
     bool                 m_InputHasText = false;
     bool                 m_HasActiveSuggestion = false;
     bool                 m_CanPreviewSuggestion = false;

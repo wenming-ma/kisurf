@@ -30,7 +30,6 @@
 namespace
 {
 constexpr int CHAT_START_DEFER_MS = 50;
-constexpr int BACKGROUND_RETRY_AFTER_EMPTY_MS = 1500;
 
 
 wxString suggestionStatusText( AI_SUGGESTION_STATUS aStatus )
@@ -586,7 +585,8 @@ public:
         m_FormSizer->Add( m_ContextLengthLabel, 0, wxALIGN_CENTER_VERTICAL, 0 );
         m_FormSizer->Add( m_ContextLength, 0, wxEXPAND, 0 );
         m_ApiKey->SetValue( m_Config.m_ApiKey );
-        m_ResearchFolder->SetValue( m_Config.m_ResearchFolder );
+        m_HelpText->SetLabel(
+                _( "Keys are stored locally. Changes apply to the next request." ) );
 
         m_ProviderChoice->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& )
         {
@@ -597,16 +597,6 @@ public:
                 m_ApiKey->SetValue( m_Config.m_ApiKey );
             else
                 m_ApiKey->Clear();
-        } );
-
-        m_ResearchFolderBrowse->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& )
-        {
-            wxDirDialog dialog( this, _( "Select research folder" ),
-                                m_ResearchFolder->GetValue(),
-                                wxDD_DEFAULT_STYLE | wxDD_DIR_MUST_EXIST );
-
-            if( dialog.ShowModal() == wxID_OK )
-                m_ResearchFolder->SetValue( dialog.GetPath() );
         } );
 
         SetMinSize( FromDIP( wxSize( 520, -1 ) ) );
@@ -621,7 +611,6 @@ public:
         config.m_BaseUrl = m_BaseUrl->GetValue();
         config.m_Model = m_Model->GetValue();
         config.m_ApiKey = m_ApiKey->GetValue();
-        config.m_ResearchFolder = m_ResearchFolder->GetValue();
 
         unsigned long long contextLength = 0;
 
@@ -894,11 +883,11 @@ wxString AiAgentComposerStatusText( const AI_AGENT_COMPOSER_STATUS_VIEW& aView )
     if( aView.m_HasActiveSuggestion )
         return wxS( "Preview ready" );
 
-    if( aView.m_BackgroundAgentBusy )
-        return wxS( "Background Agent thinking" );
+    if( aView.m_NextActionAgentBusy )
+        return wxS( "Next Action Agent thinking" );
 
-    if( aView.m_BackgroundAgentEnabled )
-        return wxS( "Background Agent on" );
+    if( aView.m_NextActionAgentEnabled )
+        return wxS( "Next Action Agent on" );
 
     if( aView.m_InputHasText )
         return wxS( "Ready to send" );
@@ -910,7 +899,7 @@ wxString AiAgentComposerStatusText( const AI_AGENT_COMPOSER_STATUS_VIEW& aView )
 AI_AGENT_PREVIEW_SHORTCUT_ACTION AiAgentPreviewShortcutAction(
         const AI_AGENT_PREVIEW_SHORTCUT_VIEW& aView, int aKeyCode )
 {
-    if( !aView.m_BackgroundAgentEnabled || !aView.m_HasActiveSuggestion )
+    if( !aView.m_NextActionAgentEnabled || !aView.m_HasActiveSuggestion )
         return AI_AGENT_PREVIEW_SHORTCUT_ACTION::Ignore;
 
     if( aView.m_FocusInsideAgentPanel || aView.m_HasModifier )
@@ -929,7 +918,7 @@ AI_AGENT_PREVIEW_SHORTCUT_ACTION AiAgentPreviewShortcutAction(
 AI_AGENT_PREVIEW_SHORTCUT_ACTION AiAgentPreviewPointerAction(
         const AI_AGENT_PREVIEW_SHORTCUT_VIEW& aView )
 {
-    if( !aView.m_BackgroundAgentEnabled || !aView.m_HasActiveSuggestion )
+    if( !aView.m_NextActionAgentEnabled || !aView.m_HasActiveSuggestion )
         return AI_AGENT_PREVIEW_SHORTCUT_ACTION::Ignore;
 
     if( aView.m_FocusInsideAgentPanel )
@@ -967,28 +956,28 @@ bool AiAgentSuggestionTargetsAutomaticPreview( const AI_SUGGESTION_RECORD& aSugg
 }
 
 
-bool AiAgentShouldAutoPreviewBackgroundSuggestion(
-        const AI_AGENT_BACKGROUND_PREVIEW_VIEW& aView )
+bool AiAgentShouldAutoPreviewNextActionSuggestion(
+        const AI_AGENT_NEXT_ACTION_PREVIEW_VIEW& aView )
 {
-    return aView.m_BackgroundAgentEnabled && aView.m_HasNewSuggestion
+    return aView.m_NextActionAgentEnabled && aView.m_HasNewSuggestion
            && aView.m_HasPreviewHandler && aView.m_CanPreviewSuggestion;
 }
 
 
-AI_AGENT_BACKGROUND_UPDATE_ACTION AiAgentBackgroundUpdateAction(
-        const AI_AGENT_BACKGROUND_UPDATE_VIEW& aView )
+AI_AGENT_NEXT_ACTION_UPDATE_ACTION AiAgentNextActionUpdateAction(
+        const AI_AGENT_NEXT_ACTION_UPDATE_VIEW& aView )
 {
-    if( !aView.m_BackgroundAgentEnabled || !aView.m_HasContextProvider )
-        return AI_AGENT_BACKGROUND_UPDATE_ACTION::Ignore;
+    if( !aView.m_NextActionAgentEnabled || !aView.m_HasContextProvider )
+        return AI_AGENT_NEXT_ACTION_UPDATE_ACTION::Ignore;
 
     if( aView.m_UpdateInFlight )
-        return AI_AGENT_BACKGROUND_UPDATE_ACTION::DropWhileBusy;
+        return AI_AGENT_NEXT_ACTION_UPDATE_ACTION::DropWhileBusy;
 
-    return AI_AGENT_BACKGROUND_UPDATE_ACTION::QueueAsync;
+    return AI_AGENT_NEXT_ACTION_UPDATE_ACTION::QueueAsync;
 }
 
 
-bool activeToolStateNeedsBackgroundTick( AI_TOOL_STATE_KIND aKind )
+bool activeToolStateNeedsNextActionTick( AI_TOOL_STATE_KIND aKind )
 {
     return aKind == AI_TOOL_STATE_KIND::RoutingTrack
            || aKind == AI_TOOL_STATE_KIND::PlacingVia
@@ -1011,7 +1000,7 @@ bool panelStateIsAgentPanelSelfSurface( const AI_PANEL_STATE_RECORD& aPanel )
 }
 
 
-bool panelStateCanTriggerBackgroundAgent( const AI_PANEL_STATE_RECORD& aPanel )
+bool panelStateCanTriggerNextActionAgent( const AI_PANEL_STATE_RECORD& aPanel )
 {
     return !panelStateIsAgentPanelSelfSurface( aPanel )
            && panelStateHasFocusSignal( aPanel );
@@ -1022,7 +1011,7 @@ bool snapshotHasFocusedPanel( const AI_CONTEXT_SNAPSHOT& aSnapshot )
 {
     for( const AI_PANEL_STATE_RECORD& panel : aSnapshot.m_PanelStates )
     {
-        if( panelStateCanTriggerBackgroundAgent( panel ) )
+        if( panelStateCanTriggerNextActionAgent( panel ) )
             return true;
     }
 
@@ -1036,7 +1025,7 @@ wxString semanticPanelFingerprintJson( const AI_CONTEXT_SNAPSHOT& aSnapshot )
 
     for( const AI_PANEL_STATE_RECORD& panel : aSnapshot.m_PanelStates )
     {
-        if( !panelStateCanTriggerBackgroundAgent( panel ) )
+        if( !panelStateCanTriggerNextActionAgent( panel ) )
             continue;
 
         panels.push_back( {
@@ -1064,22 +1053,28 @@ nlohmann::json stableSemanticModeContext( const AI_TOOL_STATE_SNAPSHOT& aToolSta
 
     modeContext.erase( "viewport" );
 
-    if( aToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
+    if( aToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack
+        || aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingVia
+        || aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint
+        || aToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone )
     {
-        for( const char* volatileKey : { "cursor", "cursor_region", "current_end" } )
+        for( const char* volatileKey : { "cursor", "cursor_region" } )
             modeContext.erase( volatileKey );
     }
+
+    if( aToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
+        modeContext.erase( "current_end" );
 
     return modeContext;
 }
 
 
-bool AiAgentSnapshotNeedsBackgroundTick( const AI_CONTEXT_SNAPSHOT& aSnapshot )
+bool AiAgentSnapshotNeedsNextActionTick( const AI_CONTEXT_SNAPSHOT& aSnapshot )
 {
     if( aSnapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
         return false;
 
-    if( activeToolStateNeedsBackgroundTick( aSnapshot.m_ToolState.m_Kind ) )
+    if( activeToolStateNeedsNextActionTick( aSnapshot.m_ToolState.m_Kind ) )
         return true;
 
     return snapshotHasFocusedPanel( aSnapshot )
@@ -1087,9 +1082,9 @@ bool AiAgentSnapshotNeedsBackgroundTick( const AI_CONTEXT_SNAPSHOT& aSnapshot )
 }
 
 
-wxString AiAgentBackgroundTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot )
+wxString AiAgentNextActionTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot )
 {
-    if( !AiAgentSnapshotNeedsBackgroundTick( aSnapshot ) )
+    if( !AiAgentSnapshotNeedsNextActionTick( aSnapshot ) )
         return wxString();
 
     nlohmann::json fingerprint = {
@@ -1107,16 +1102,16 @@ wxString AiAgentBackgroundTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot 
 }
 
 
-bool AiAgentShouldQueueBackgroundTick(
+bool AiAgentShouldQueueNextActionTick(
         const AI_CONTEXT_SNAPSHOT& aSnapshot,
-        const wxString& aLastBackgroundTickFingerprint )
+        const wxString& aLastNextActionTickFingerprint )
 {
-    const wxString fingerprint = AiAgentBackgroundTickFingerprint( aSnapshot );
+    const wxString fingerprint = AiAgentNextActionTickFingerprint( aSnapshot );
 
     if( fingerprint.IsEmpty() )
         return false;
 
-    if( fingerprint != aLastBackgroundTickFingerprint )
+    if( fingerprint != aLastNextActionTickFingerprint )
         return true;
 
     return false;
@@ -1129,21 +1124,20 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
         m_EditorKind( aEditorKind ),
         m_ContextProvider( std::move( aContextProvider ) ),
         m_Model( std::make_shared<AI_AGENT_PANEL_MODEL>( MakeDefaultAiProvider() ) ),
-        m_BackgroundUpdateState( std::make_shared<BACKGROUND_UPDATE_STATE>() ),
+        m_NextActionUpdateState( std::make_shared<NEXT_ACTION_UPDATE_STATE>() ),
         m_ChatSendState( std::make_shared<CHAT_SEND_STATE>() ),
         m_ChatStartTimer( this ),
-        m_BackgroundPulseTimer( this )
+        m_NextActionPulseTimer( this )
 {
     Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnChatStartTimer, this,
           m_ChatStartTimer.GetId() );
-    Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnBackgroundPulseTimer, this,
-          m_BackgroundPulseTimer.GetId() );
+    Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionPulseTimer, this,
+          m_NextActionPulseTimer.GetId() );
 
-    m_BackgroundAgentToggle->SetValue( m_Model->BackgroundAgentEnabled() );
+    m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 
     AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
     m_Model->SetModelContextLengthChars( config.m_ContextLengthChars );
-    loadConfiguredResearchFolder( config, false );
 
     updateModeControls();
     RefreshTranscript();
@@ -1155,8 +1149,8 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
 
 AI_AGENT_PANEL::~AI_AGENT_PANEL()
 {
-    if( m_BackgroundUpdateState )
-        m_BackgroundUpdateState->m_Alive.store( false );
+    if( m_NextActionUpdateState )
+        m_NextActionUpdateState->m_Alive.store( false );
 
     if( m_ChatSendState )
         m_ChatSendState->m_Alive.store( false );
@@ -1164,13 +1158,13 @@ AI_AGENT_PANEL::~AI_AGENT_PANEL()
     if( m_ChatStartTimer.IsRunning() )
         m_ChatStartTimer.Stop();
 
-    if( m_BackgroundPulseTimer.IsRunning() )
-        m_BackgroundPulseTimer.Stop();
+    if( m_NextActionPulseTimer.IsRunning() )
+        m_NextActionPulseTimer.Stop();
 
     Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnChatStartTimer, this,
             m_ChatStartTimer.GetId() );
-    Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnBackgroundPulseTimer, this,
-            m_BackgroundPulseTimer.GetId() );
+    Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionPulseTimer, this,
+            m_NextActionPulseTimer.GetId() );
 }
 
 
@@ -1188,10 +1182,10 @@ void AI_AGENT_PANEL::OnNewChat( wxCommandEvent& aEvent )
 }
 
 
-void AI_AGENT_PANEL::OnBackgroundAgentToggled( wxCommandEvent& aEvent )
+void AI_AGENT_PANEL::OnNextActionAgentToggled( wxCommandEvent& aEvent )
 {
     aEvent.Skip( false );
-    SetBackgroundAgentEnabled( m_BackgroundAgentToggle->GetValue() );
+    SetNextActionAgentEnabled( m_NextActionAgentToggle->GetValue() );
 }
 
 
@@ -1238,16 +1232,16 @@ void AI_AGENT_PANEL::OnChatStartTimer( wxTimerEvent& aEvent )
 }
 
 
-void AI_AGENT_PANEL::OnBackgroundPulseTimer( wxTimerEvent& aEvent )
+void AI_AGENT_PANEL::OnNextActionPulseTimer( wxTimerEvent& aEvent )
 {
     aEvent.Skip( false );
-    wxString reason = m_DeferredBackgroundReason;
-    m_DeferredBackgroundReason.clear();
+    wxString reason = m_DeferredNextActionReason;
+    m_DeferredNextActionReason.clear();
 
     if( reason.IsEmpty() )
-        reason = wxS( "agent.background.semantic_timer" );
+        reason = wxS( "agent.next_action.semantic_timer" );
 
-    PulseBackgroundAgent( reason );
+    PulseNextActionAgent( reason );
 }
 
 
@@ -1281,7 +1275,9 @@ void AI_AGENT_PANEL::SendCurrentText()
         return;
 
     m_ChatSendInFlight = true;
-    m_PendingUserText = text;
+    const bool userMessageRecorded =
+            m_Model->RecordUserMessageForActiveChat( text );
+    m_PendingUserText = userMessageRecorded ? wxString() : text;
     m_StreamingAssistantText.clear();
 
     const uint64_t generation =
@@ -1539,27 +1535,27 @@ void AI_AGENT_PANEL::ConfigureSuggestionReview(
 }
 
 
-void AI_AGENT_PANEL::SetBackgroundAgentEnabled( bool aEnabled )
+void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )
 {
-    m_Model->SetBackgroundAgentEnabled( aEnabled );
-    m_LastBackgroundTickFingerprint.Clear();
+    m_Model->SetNextActionAgentEnabled( aEnabled );
+    m_LastNextActionTickFingerprint.Clear();
 
-    if( m_BackgroundAgentToggle && m_BackgroundAgentToggle->GetValue() != aEnabled )
-        m_BackgroundAgentToggle->SetValue( aEnabled );
+    if( m_NextActionAgentToggle && m_NextActionAgentToggle->GetValue() != aEnabled )
+        m_NextActionAgentToggle->SetValue( aEnabled );
 
-    if( !aEnabled && m_BackgroundPulseTimer.IsRunning() )
-        m_BackgroundPulseTimer.Stop();
+    if( !aEnabled && m_NextActionPulseTimer.IsRunning() )
+        m_NextActionPulseTimer.Stop();
 
     if( aEnabled )
-        scheduleBackgroundSemanticTick( wxS( "agent.background.enabled" ) );
+        scheduleNextActionSemanticTick( wxS( "agent.next_action.enabled" ) );
 
     updateComposerStatus();
 }
 
 
-bool AI_AGENT_PANEL::BackgroundAgentEnabled() const
+bool AI_AGENT_PANEL::NextActionAgentEnabled() const
 {
-    return m_Model->BackgroundAgentEnabled();
+    return m_Model->NextActionAgentEnabled();
 }
 
 
@@ -1589,8 +1585,6 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
         return false;
     }
 
-    loadConfiguredResearchFolder( savedConfig, true );
-
     m_Model->SetModelContextLengthChars( savedConfig.m_ContextLengthChars );
     m_Model->SetProvider( MakeAiProviderFromModelConfig( savedConfig ) );
     m_Model->SetNextActionProvider( MakeAiProviderFromModelConfig( savedConfig ) );
@@ -1600,41 +1594,10 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
 }
 
 
-void AI_AGENT_PANEL::loadConfiguredResearchFolder( const AI_MODEL_CONFIG& aConfig,
-                                                  bool aReportErrors )
-{
-    m_Model->SetLocalTextResearchDirectory( aConfig.m_ResearchFolder );
-
-    if( aConfig.m_ResearchFolder.IsEmpty() )
-        return;
-
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-
-    if( snapshot.m_ProjectId.IsEmpty() || snapshot.m_DocumentId.IsEmpty() )
-        return;
-
-    wxString loadError;
-
-    if( m_Model->LoadLocalTextResearchDirectory( aConfig.m_ResearchFolder,
-                                                 snapshot.m_ProjectId,
-                                                 snapshot.m_DocumentId,
-                                                 loadError ) )
-    {
-        return;
-    }
-
-    if( aReportErrors && !loadError.IsEmpty() )
-    {
-        wxMessageBox( loadError, _( "Model Settings" ), wxOK | wxICON_WARNING,
-                      this );
-    }
-}
-
-
 AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
-    view.m_BackgroundAgentEnabled = m_Model->BackgroundAgentEnabled();
+    view.m_NextActionAgentEnabled = m_Model->NextActionAgentEnabled();
     view.m_InputHasText = m_Input && m_Model->CanSend( m_Input->GetValue() );
     std::optional<uint64_t> activeSuggestion = m_Model->LatestActiveSuggestionId();
     view.m_HasActiveSuggestion = activeSuggestion.has_value();
@@ -1677,8 +1640,8 @@ AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
     }
 
     AI_AGENT_COMPOSER_STATUS_VIEW status;
-    status.m_BackgroundAgentEnabled = view.m_BackgroundAgentEnabled;
-    status.m_BackgroundAgentBusy = backgroundSuggestionUpdateInFlight();
+    status.m_NextActionAgentEnabled = view.m_NextActionAgentEnabled;
+    status.m_NextActionAgentBusy = nextActionSuggestionUpdateInFlight();
     status.m_InputHasText = view.m_InputHasText;
     status.m_HasActiveSuggestion = view.m_HasActiveSuggestion;
     status.m_LatestRequestId = m_Model->LastRequestId();
@@ -1741,12 +1704,12 @@ AI_SEMANTIC_UI_ACTION_RESULT AI_AGENT_PANEL::InvokeSemanticUiAction(
         return semanticActionOk( wxS( "agent.input" ) );
     }
 
-    if( aRequest.m_NodeId == wxS( "agent.background.toggle" )
+    if( aRequest.m_NodeId == wxS( "agent.next_action.toggle" )
         && aRequest.m_Action == wxS( "toggle" ) )
     {
-        const bool enabled = aRequest.m_Checked.value_or( !BackgroundAgentEnabled() );
-        SetBackgroundAgentEnabled( enabled );
-        return semanticActionOk( wxS( "agent.background.toggle" ) );
+        const bool enabled = aRequest.m_Checked.value_or( !NextActionAgentEnabled() );
+        SetNextActionAgentEnabled( enabled );
+        return semanticActionOk( wxS( "agent.next_action.toggle" ) );
     }
 
     if( aRequest.m_Action != wxS( "invoke" ) )
@@ -1906,8 +1869,8 @@ bool AI_AGENT_PANEL::AcceptLatestSuggestion()
 
     if( acceptActionPreviewSuggestion( *suggestionId ) )
     {
-        m_LastBackgroundTickFingerprint.Clear();
-        scheduleBackgroundSemanticTick( wxS( "agent.background.accepted" ) );
+        m_LastNextActionTickFingerprint.Clear();
+        scheduleNextActionSemanticTick( wxS( "agent.next_action.accepted" ) );
         RefreshSuggestions();
         RefreshLog();
         updateComposerStatus();
@@ -1929,8 +1892,8 @@ bool AI_AGENT_PANEL::AcceptLatestSuggestion()
                                               contextVersion );
     if( handled )
     {
-        m_LastBackgroundTickFingerprint.Clear();
-        scheduleBackgroundSemanticTick( wxS( "agent.background.accepted" ) );
+        m_LastNextActionTickFingerprint.Clear();
+        scheduleNextActionSemanticTick( wxS( "agent.next_action.accepted" ) );
     }
 
     RefreshSuggestions();
@@ -1953,8 +1916,8 @@ bool AI_AGENT_PANEL::RejectLatestSuggestion()
 
     if( handled )
     {
-        m_LastBackgroundTickFingerprint.Clear();
-        scheduleBackgroundSemanticTick( wxS( "agent.background.rejected" ) );
+        m_LastNextActionTickFingerprint.Clear();
+        scheduleNextActionSemanticTick( wxS( "agent.next_action.rejected" ) );
     }
 
     RefreshSuggestions();
@@ -1968,7 +1931,7 @@ bool AI_AGENT_PANEL::HandlePreviewShortcut( int aKeyCode, bool aHasModifier,
                                             bool aFocusInsideAgentPanel )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = BackgroundAgentEnabled();
+    view.m_NextActionAgentEnabled = NextActionAgentEnabled();
     view.m_HasActiveSuggestion = m_Model->LatestActiveSuggestionId().has_value();
     view.m_HasModifier = aHasModifier;
     view.m_FocusInsideAgentPanel = aFocusInsideAgentPanel;
@@ -1992,7 +1955,7 @@ bool AI_AGENT_PANEL::HandlePreviewShortcut( int aKeyCode, bool aHasModifier,
 bool AI_AGENT_PANEL::HandlePreviewPointer( bool aFocusInsideAgentPanel )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = BackgroundAgentEnabled();
+    view.m_NextActionAgentEnabled = NextActionAgentEnabled();
     view.m_HasActiveSuggestion = m_Model->LatestActiveSuggestionId().has_value();
     view.m_FocusInsideAgentPanel = aFocusInsideAgentPanel;
 
@@ -2010,17 +1973,17 @@ bool AI_AGENT_PANEL::HandlePreviewPointer( bool aFocusInsideAgentPanel )
 }
 
 
-bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )
+bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )
 {
-    if( !BackgroundAgentEnabled() || !m_ContextProvider
-        || backgroundSuggestionUpdateInFlight() )
+    if( !NextActionAgentEnabled() || !m_ContextProvider
+        || nextActionSuggestionUpdateInFlight() )
     {
         return false;
     }
 
     AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
 
-    if( !AiAgentSnapshotNeedsBackgroundTick( snapshot ) )
+    if( !AiAgentSnapshotNeedsNextActionTick( snapshot ) )
         return false;
 
     uint64_t latestActivitySequence = 0;
@@ -2036,16 +1999,16 @@ bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )
     if( m_Model->LatestActiveSuggestionId().has_value() )
         return false;
 
-    const wxString fingerprint = AiAgentBackgroundTickFingerprint( snapshot );
+    const wxString fingerprint = AiAgentNextActionTickFingerprint( snapshot );
 
-    if( !AiAgentShouldQueueBackgroundTick( snapshot,
-                                           m_LastBackgroundTickFingerprint ) )
+    if( !AiAgentShouldQueueNextActionTick( snapshot,
+                                           m_LastNextActionTickFingerprint ) )
         return false;
 
-    m_LastBackgroundTickFingerprint = fingerprint;
+    m_LastNextActionTickFingerprint = fingerprint;
 
     nlohmann::json args = {
-        { "schema", { { "name", "kisurf.ai.background_semantic_tick" },
+        { "schema", { { "name", "kisurf.ai.next_action_semantic_tick" },
                       { "version", 1 } } },
         { "reason", toUtf8String( aReason ) },
         { "fingerprint", toUtf8String( fingerprint ) },
@@ -2056,11 +2019,11 @@ bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )
     AI_ACTIVITY_RECORD record;
     record.m_Kind = AI_ACTIVITY_KIND::UserAction;
     record.m_EditorKind = m_EditorKind;
-    record.m_ActionName = wxS( "agent.background.semantic_tick" );
+    record.m_ActionName = wxS( "agent.next_action.semantic_tick" );
     record.m_ArgumentsJson = fromUtf8String( args.dump() );
     record.m_Allowed = true;
     record.m_Executed = true;
-    record.m_Message = wxS( "Background Agent semantic tick." );
+    record.m_Message = wxS( "Next Action Agent semantic tick." );
     AI_ACTIVITY_RECORD activity = m_Model->RecordActivity( std::move( record ) );
     saveWorkspaceContextStateFromContext( snapshot, activity );
 
@@ -2069,7 +2032,7 @@ bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )
                                                     activity.m_Sequence );
     m_Model->ExpireSuggestions( postTickContext );
 
-    queueBackgroundSuggestionUpdate( std::move( snapshot ), std::move( activity ),
+    queueNextActionSuggestionUpdate( std::move( snapshot ), std::move( activity ),
                                      aReason );
     RefreshSuggestions();
     RefreshLog();
@@ -2078,19 +2041,19 @@ bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )
 }
 
 
-bool AI_AGENT_PANEL::ShouldContinueBackgroundIdlePulse() const
+bool AI_AGENT_PANEL::ShouldContinueNextActionIdlePulse() const
 {
-    if( !BackgroundAgentEnabled() || !m_ContextProvider
-        || backgroundSuggestionUpdateInFlight()
+    if( !NextActionAgentEnabled() || !m_ContextProvider
+        || nextActionSuggestionUpdateInFlight()
         || m_Model->LatestActiveSuggestionId().has_value() )
     {
         return false;
     }
 
     AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-    return AiAgentSnapshotNeedsBackgroundTick( snapshot )
-           && AiAgentShouldQueueBackgroundTick( snapshot,
-                                                m_LastBackgroundTickFingerprint );
+    return AiAgentSnapshotNeedsNextActionTick( snapshot )
+           && AiAgentShouldQueueNextActionTick( snapshot,
+                                                m_LastNextActionTickFingerprint );
 }
 
 
@@ -2186,11 +2149,11 @@ void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )
                                                         activity.m_Sequence );
         m_Model->ExpireSuggestions( currentContext );
 
-        if( AiAgentSnapshotNeedsBackgroundTick( snapshot )
-            && AiAgentShouldQueueBackgroundTick(
-                    snapshot, m_LastBackgroundTickFingerprint ) )
+        if( AiAgentSnapshotNeedsNextActionTick( snapshot )
+            && AiAgentShouldQueueNextActionTick(
+                    snapshot, m_LastNextActionTickFingerprint ) )
         {
-            scheduleBackgroundSemanticTick( wxS( "activity" ) );
+            scheduleNextActionSemanticTick( wxS( "activity" ) );
         }
 
         RefreshSuggestions();
@@ -2214,8 +2177,8 @@ void AI_AGENT_PANEL::updateComposerStatus()
         return;
 
     AI_AGENT_COMPOSER_STATUS_VIEW view;
-    view.m_BackgroundAgentEnabled = m_Model->BackgroundAgentEnabled();
-    view.m_BackgroundAgentBusy = backgroundSuggestionUpdateInFlight();
+    view.m_NextActionAgentEnabled = m_Model->NextActionAgentEnabled();
+    view.m_NextActionAgentBusy = nextActionSuggestionUpdateInFlight();
     view.m_ChatAgentBusy = m_ChatSendInFlight;
     view.m_InputHasText = m_Input && m_Model->CanSend( m_Input->GetValue() );
     view.m_HasActiveSuggestion = m_Model->LatestActiveSuggestionId().has_value();
@@ -2226,7 +2189,7 @@ void AI_AGENT_PANEL::updateComposerStatus()
         m_SendButton->Enable( view.m_InputHasText && !view.m_ChatAgentBusy );
 
     if( m_StopButton )
-        m_StopButton->Enable( view.m_ChatAgentBusy || backgroundSuggestionUpdateInFlight() );
+        m_StopButton->Enable( view.m_ChatAgentBusy || nextActionSuggestionUpdateInFlight() );
 
     m_ComposerStatus->SetLabel( AiAgentComposerStatusText( view ) );
     m_ComposerStatus->Wrap( -1 );
@@ -2234,23 +2197,23 @@ void AI_AGENT_PANEL::updateComposerStatus()
 }
 
 
-void AI_AGENT_PANEL::queueBackgroundSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnapshot,
+void AI_AGENT_PANEL::queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnapshot,
                                                       AI_ACTIVITY_RECORD aActivity,
                                                       wxString aReason )
 {
-    if( !m_BackgroundUpdateState )
+    if( !m_NextActionUpdateState )
         return;
 
-    std::shared_ptr<BACKGROUND_UPDATE_STATE> state = m_BackgroundUpdateState;
+    std::shared_ptr<NEXT_ACTION_UPDATE_STATE> state = m_NextActionUpdateState;
     const uint64_t generation = state->m_Generation.fetch_add( 1 ) + 1;
 
-    AI_AGENT_BACKGROUND_UPDATE_VIEW view;
-    view.m_BackgroundAgentEnabled = BackgroundAgentEnabled();
+    AI_AGENT_NEXT_ACTION_UPDATE_VIEW view;
+    view.m_NextActionAgentEnabled = NextActionAgentEnabled();
     view.m_HasContextProvider = static_cast<bool>( m_ContextProvider );
     view.m_UpdateInFlight = state->m_InFlight.load();
 
-    if( AiAgentBackgroundUpdateAction( view )
-        != AI_AGENT_BACKGROUND_UPDATE_ACTION::QueueAsync )
+    if( AiAgentNextActionUpdateAction( view )
+        != AI_AGENT_NEXT_ACTION_UPDATE_ACTION::QueueAsync )
     {
         return;
     }
@@ -2270,7 +2233,7 @@ void AI_AGENT_PANEL::queueBackgroundSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
             {
                 std::optional<AI_SUGGESTION_RECORD> suggestion;
 
-                suggestion = model->UpdateSuggestionsIfBackgroundEnabled(
+                suggestion = model->UpdateNextActionSuggestionsIfEnabled(
                         std::move( snapshot ), std::move( activity ), reason );
 
                 if( !state->m_Alive.load() || !wxTheApp )
@@ -2291,7 +2254,7 @@ void AI_AGENT_PANEL::queueBackgroundSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
                                 return;
                             }
 
-                            panel->finishBackgroundSuggestionUpdate(
+                            panel->finishNextActionSuggestionUpdate(
                                     generation, std::move( suggestion ) );
                         } );
             } )
@@ -2301,10 +2264,10 @@ void AI_AGENT_PANEL::queueBackgroundSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
 }
 
 
-void AI_AGENT_PANEL::scheduleBackgroundSemanticTick( const wxString& aReason )
+void AI_AGENT_PANEL::scheduleNextActionSemanticTick( const wxString& aReason )
 {
-    if( !BackgroundAgentEnabled() || !m_ContextProvider
-        || backgroundSuggestionUpdateInFlight()
+    if( !NextActionAgentEnabled() || !m_ContextProvider
+        || nextActionSuggestionUpdateInFlight()
         || m_Model->LatestActiveSuggestionId().has_value() )
     {
         return;
@@ -2312,51 +2275,20 @@ void AI_AGENT_PANEL::scheduleBackgroundSemanticTick( const wxString& aReason )
 
     AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
 
-    if( !AiAgentSnapshotNeedsBackgroundTick( snapshot )
-        || !AiAgentShouldQueueBackgroundTick(
-                snapshot, m_LastBackgroundTickFingerprint ) )
+    if( !AiAgentSnapshotNeedsNextActionTick( snapshot )
+        || !AiAgentShouldQueueNextActionTick(
+                snapshot, m_LastNextActionTickFingerprint ) )
     {
         return;
     }
 
-    m_DeferredBackgroundReason = aReason;
-    m_BackgroundPulseTimer.StartOnce( 200 );
+    m_DeferredNextActionReason = aReason;
+    m_NextActionPulseTimer.StartOnce( 200 );
     updateComposerStatus();
 }
 
 
-void AI_AGENT_PANEL::scheduleBackgroundRetryAfterEmptyResult(
-        const wxString& aReason )
-{
-    if( !BackgroundAgentEnabled() || !m_ContextProvider
-        || backgroundSuggestionUpdateInFlight()
-        || m_Model->LatestActiveSuggestionId().has_value() )
-    {
-        return;
-    }
-
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-
-    if( !AiAgentSnapshotNeedsBackgroundTick( snapshot ) )
-        return;
-
-    const wxString fingerprint = AiAgentBackgroundTickFingerprint( snapshot );
-
-    if( fingerprint.IsEmpty()
-        || fingerprint == m_LastBackgroundEmptyRetryFingerprint )
-    {
-        return;
-    }
-
-    m_LastBackgroundEmptyRetryFingerprint = fingerprint;
-    m_LastBackgroundTickFingerprint.Clear();
-    m_DeferredBackgroundReason = aReason;
-    m_BackgroundPulseTimer.StartOnce( BACKGROUND_RETRY_AFTER_EMPTY_MS );
-    updateComposerStatus();
-}
-
-
-void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(
+void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(
         uint64_t aGeneration,
         std::optional<AI_SUGGESTION_RECORD> aSuggestion )
 {
@@ -2373,8 +2305,8 @@ void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(
             stored = m_Model->AddSuggestion( std::move( *aSuggestion ) );
     }
 
-    AI_AGENT_BACKGROUND_PREVIEW_VIEW previewView;
-    previewView.m_BackgroundAgentEnabled = BackgroundAgentEnabled();
+    AI_AGENT_NEXT_ACTION_PREVIEW_VIEW previewView;
+    previewView.m_NextActionAgentEnabled = NextActionAgentEnabled();
     previewView.m_HasNewSuggestion = stored.has_value();
     previewView.m_HasPreviewHandler = static_cast<bool>( m_PreviewSuggestionHandler );
 
@@ -2388,23 +2320,20 @@ void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(
                 AiAgentSuggestionTargetsAutomaticPreview( *stored );
     }
 
-    if( AiAgentShouldAutoPreviewBackgroundSuggestion( previewView ) )
+    if( AiAgentShouldAutoPreviewNextActionSuggestion( previewView ) )
         PreviewLatestSuggestion();
     else
         RefreshSuggestions();
-
-    if( !stored )
-        scheduleBackgroundRetryAfterEmptyResult();
 
     RefreshLog();
     updateComposerStatus();
 }
 
 
-bool AI_AGENT_PANEL::backgroundSuggestionUpdateInFlight() const
+bool AI_AGENT_PANEL::nextActionSuggestionUpdateInFlight() const
 {
-    return m_BackgroundUpdateState
-           && m_BackgroundUpdateState->m_InFlight.load();
+    return m_NextActionUpdateState
+           && m_NextActionUpdateState->m_InFlight.load();
 }
 
 

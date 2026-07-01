@@ -60,7 +60,7 @@ The Agent pane panel state uses:
 - `m_SelectedText`: empty
 - `m_Summary`: bounded operational summary:
   - active mode
-  - background Agent on/off
+  - next action Agent on/off
   - message count
   - suggestion count
   - log entry count
@@ -125,7 +125,7 @@ Common tests must cover:
 
 1. The pure helper returns `agent.panel` with a valid summary and state JSON.
 2. The state JSON contains stable nodes such as `agent.send` and
-   `agent.background.toggle`.
+   `agent.next_action.toggle`.
 3. `agent.input` is marked `redacted` and does not contain a `text_value`.
 4. Plain count nodes such as `agent.chat.transcript` include safe text values.
 5. `AI_AGENT_PANEL` exposes `SemanticPanelStateRecord`.

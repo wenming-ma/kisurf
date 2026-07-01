@@ -288,7 +288,7 @@ receiving typed session handles they can pass to follow-up atomic operations.
 The response also includes `selection_revision` with the session-open revision,
 the current request revision, a `changed` flag, a `conflict` flag, and the
 policy string `selection_handles_are_pinned_to_session_open`, making mid-session
-live selection changes explicit to Chat Agent and Background Preview Agent
+live selection changes explicit to Chat Agent and Next Action Agent
 callers. Accept also checks the same policy: if the live selection revision has
 changed while the board base hash still matches, `kisurf_accept_session` refuses
 with `selection_conflict` and leaves the session open for re-observation,
@@ -616,7 +616,7 @@ Implemented in the current C++ common layer:
 Not implemented yet:
 
 - Product-level presentation policy for live Python worker events beyond the
-  activity/context/observability path. Chat Agent and Background Preview Agent
+  activity/context/observability path. Chat Agent and Next Action Agent
   still need rules for when recorded progress/inspection events become
   transcript messages, canvas previews, notifications, or remain hidden
   telemetry;
@@ -764,7 +764,7 @@ Validation is layered:
 Zone refill is a controlled validation phase, not an always-on side effect for
 every tiny step.
 
-## Chat Agent And Background Preview Agent
+## Chat Agent And Next Action Agent
 
 Both agents share the same low-level capabilities but have different workflow
 policies.
@@ -776,7 +776,7 @@ Chat Agent:
 - runs cells/steps;
 - presents previews and requires explicit Accept.
 
-Background Preview Agent:
+Next Action Agent:
 
 - autonomous/read-only by default in the first phase;
 - observes user activity and proposes lightweight previews;
@@ -805,7 +805,7 @@ Background Preview Agent:
     cell-result events, dedicated worker event stream, cancel/hard kill, and
     Python SDK.
 11. Move Chat Agent complex editing to `RunCell` / `BeginStep`.
-12. Keep Background Preview Agent read-only/lightweight until session core is
+12. Keep Next Action Agent read-only/lightweight until session core is
     proven.
 
 ## Test Plan
@@ -820,7 +820,7 @@ Background Preview Agent:
   after accept.
 - Python worker run cell, step context manager, exception rollback, timeout,
   timeout-triggered hard kill, restart after timeout, cancel, hard kill.
-- Background Preview Agent suggestions are preview-only: generated edit objects
+- Next Action Agent suggestions are preview-only: generated edit objects
   are stripped, preview remains available, and Accept stays disabled until a
   later constrained session-backed flow exists.
 - Integration: Python creates annular zone plus via ring, verifies the lowered

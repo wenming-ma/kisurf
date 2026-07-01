@@ -302,14 +302,15 @@ BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersPendingUserBeforeContextSa
             source, "void AI_AGENT_PANEL::SendCurrentText()",
             "void AI_AGENT_PANEL::prepareAndRunPendingChatRequest(" );
 
-    const size_t pendingUser = sendBody.find( "m_PendingUserText = text" );
+    const size_t recordUser =
+            sendBody.find( "RecordUserMessageForActiveChat( text )" );
     const size_t pendingRender = sendBody.find( "renderPendingChatRequest()" );
     const size_t deferredWork = sendBody.find( "m_ChatStartTimer.StartOnce" );
 
-    BOOST_REQUIRE( pendingUser != std::string::npos );
+    BOOST_REQUIRE( recordUser != std::string::npos );
     BOOST_REQUIRE( pendingRender != std::string::npos );
     BOOST_REQUIRE( deferredWork != std::string::npos );
-    BOOST_CHECK_LT( pendingUser, pendingRender );
+    BOOST_CHECK_LT( recordUser, pendingRender );
     BOOST_CHECK_LT( pendingRender, deferredWork );
     BOOST_CHECK_EQUAL( sendBody.find( "contextSnapshotWithPanelState()" ),
                        std::string::npos );
@@ -414,32 +415,32 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesProviderRecoveryCommand )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelExposesBackgroundAgentToggleSurface )
+BOOST_AUTO_TEST_CASE( AgentPanelExposesNextActionAgentToggleSurface )
 {
     BOOST_CHECK( ( std::is_member_function_pointer_v<
-            decltype( &AI_AGENT_PANEL::SetBackgroundAgentEnabled )> ) );
+            decltype( &AI_AGENT_PANEL::SetNextActionAgentEnabled )> ) );
     BOOST_CHECK( ( std::is_member_function_pointer_v<
-            decltype( &AI_AGENT_PANEL::BackgroundAgentEnabled )> ) );
+            decltype( &AI_AGENT_PANEL::NextActionAgentEnabled )> ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTimerIsOneShotSemanticDebounce )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionTimerIsOneShotSemanticDebounce )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string enableBody = sourceFunctionBody(
-            source, "void AI_AGENT_PANEL::SetBackgroundAgentEnabled( bool aEnabled )",
-            "bool AI_AGENT_PANEL::BackgroundAgentEnabled() const" );
+            source, "void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )",
+            "bool AI_AGENT_PANEL::NextActionAgentEnabled() const" );
     const std::string scheduleBody = sourceFunctionBody(
-            source, "void AI_AGENT_PANEL::scheduleBackgroundSemanticTick(",
-            "void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(" );
+            source, "void AI_AGENT_PANEL::scheduleNextActionSemanticTick(",
+            "void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(" );
 
-    BOOST_CHECK_EQUAL( enableBody.find( "m_BackgroundPulseTimer.Start( 1500 )" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start( 1500 )" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( enableBody.find( "m_BackgroundPulseTimer.Start(" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start(" ),
                        std::string::npos );
-    BOOST_CHECK( scheduleBody.find( "m_BackgroundPulseTimer.StartOnce( 200 )" )
+    BOOST_CHECK( scheduleBody.find( "m_NextActionPulseTimer.StartOnce( 200 )" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( scheduleBody.find( "m_BackgroundPulseTimer.Start( 750 )" ),
+    BOOST_CHECK_EQUAL( scheduleBody.find( "m_NextActionPulseTimer.Start( 750 )" ),
                        std::string::npos );
 }
 
@@ -486,19 +487,19 @@ BOOST_AUTO_TEST_CASE( AgentPanelMapsToolStateToWorkspaceContext )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickTargetsActiveSemanticStates )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickTargetsActiveSemanticStates )
 {
     AI_CONTEXT_SNAPSHOT routing;
     routing.m_EditorKind = AI_EDITOR_KIND::Pcb;
     routing.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
     routing.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::RoutingTrack;
-    BOOST_CHECK( AiAgentSnapshotNeedsBackgroundTick( routing ) );
+    BOOST_CHECK( AiAgentSnapshotNeedsNextActionTick( routing ) );
 
     AI_CONTEXT_SNAPSHOT placing;
     placing.m_EditorKind = AI_EDITOR_KIND::Pcb;
     placing.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
     placing.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingVia;
-    BOOST_CHECK( AiAgentSnapshotNeedsBackgroundTick( placing ) );
+    BOOST_CHECK( AiAgentSnapshotNeedsNextActionTick( placing ) );
 
     AI_CONTEXT_SNAPSHOT panel;
     panel.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -510,7 +511,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickTargetsActiveSemanticStates )
     panelState.m_FocusedControlId = wxS( "board_setup.layers.grid.r0.c1" );
     panelState.m_FocusedControlLabel = wxS( "Layer name" );
     panel.m_PanelStates.push_back( panelState );
-    BOOST_CHECK( AiAgentSnapshotNeedsBackgroundTick( panel ) );
+    BOOST_CHECK( AiAgentSnapshotNeedsNextActionTick( panel ) );
 
     AI_CONTEXT_SNAPSHOT agentPanel;
     agentPanel.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -522,19 +523,19 @@ BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickTargetsActiveSemanticStates )
     agentPanelState.m_FocusedControlId = wxS( "agent.input" );
     agentPanelState.m_FocusedControlLabel = wxS( "Input" );
     agentPanel.m_PanelStates.push_back( agentPanelState );
-    BOOST_CHECK( !AiAgentSnapshotNeedsBackgroundTick( agentPanel ) );
-    BOOST_CHECK( AiAgentBackgroundTickFingerprint( agentPanel ).IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueBackgroundTick( agentPanel, wxEmptyString ) );
+    BOOST_CHECK( !AiAgentSnapshotNeedsNextActionTick( agentPanel ) );
+    BOOST_CHECK( AiAgentNextActionTickFingerprint( agentPanel ).IsEmpty() );
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( agentPanel, wxEmptyString ) );
 
     AI_CONTEXT_SNAPSHOT idle;
     idle.m_EditorKind = AI_EDITOR_KIND::Pcb;
     idle.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
     idle.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::Idle;
-    BOOST_CHECK( !AiAgentSnapshotNeedsBackgroundTick( idle ) );
+    BOOST_CHECK( !AiAgentSnapshotNeedsNextActionTick( idle ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickFingerprintTracksSemanticState )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintTracksSemanticState )
 {
     AI_CONTEXT_SNAPSHOT first;
     first.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -554,13 +555,13 @@ BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickFingerprintTracksSemanticState )
                  "\"cursor\":{\"x\":9,\"y\":9},"
                  "\"viewport\":{\"x\":0,\"y\":0,\"width\":100,\"height\":100}}" );
 
-    BOOST_CHECK( !AiAgentBackgroundTickFingerprint( first ).IsEmpty() );
-    BOOST_CHECK( AiAgentBackgroundTickFingerprint( first )
-                 != AiAgentBackgroundTickFingerprint( second ) );
+    BOOST_CHECK( !AiAgentNextActionTickFingerprint( first ).IsEmpty() );
+    BOOST_CHECK( AiAgentNextActionTickFingerprint( first )
+                 != AiAgentNextActionTickFingerprint( second ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickFingerprintIgnoresCursorEndAndViewport )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresCursorEndAndViewport )
 {
     AI_CONTEXT_SNAPSHOT first;
     first.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -580,15 +581,15 @@ BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickFingerprintIgnoresCursorEndAndView
                  "\"cursor\":{\"x\":99,\"y\":99},"
                  "\"viewport\":{\"x\":10,\"y\":20,\"width\":300,\"height\":400}}" );
 
-    BOOST_REQUIRE( !AiAgentBackgroundTickFingerprint( first ).IsEmpty() );
-    BOOST_CHECK_EQUAL( AiAgentBackgroundTickFingerprint( first ),
-                       AiAgentBackgroundTickFingerprint( second ) );
-    BOOST_CHECK( !AiAgentShouldQueueBackgroundTick(
-            second, AiAgentBackgroundTickFingerprint( first ) ) );
+    BOOST_REQUIRE( !AiAgentNextActionTickFingerprint( first ).IsEmpty() );
+    BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( first ),
+                       AiAgentNextActionTickFingerprint( second ) );
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick(
+            second, AiAgentNextActionTickFingerprint( first ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickFingerprintTracksPlacementCursorRegion )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresPlacementCursorRegion )
 {
     AI_CONTEXT_SNAPSHOT first;
     first.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -608,10 +609,30 @@ BOOST_AUTO_TEST_CASE( AgentPanelBackgroundTickFingerprintTracksPlacementCursorRe
                  "\"cursor_region\":{\"x\":200,\"y\":300,\"width\":100,\"height\":100},"
                  "\"viewport\":{\"x\":0,\"y\":0,\"width\":500,\"height\":300}}" );
 
-    const wxString firstFingerprint = AiAgentBackgroundTickFingerprint( first );
+    const wxString firstFingerprint = AiAgentNextActionTickFingerprint( first );
     BOOST_REQUIRE( !firstFingerprint.IsEmpty() );
-    BOOST_CHECK( AiAgentBackgroundTickFingerprint( second ) != firstFingerprint );
-    BOOST_CHECK( AiAgentShouldQueueBackgroundTick( second, firstFingerprint ) );
+    BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( second ),
+                       firstFingerprint );
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( second, firstFingerprint ) );
+
+    AI_CONTEXT_SNAPSHOT zone = first;
+    zone.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::DrawingZone;
+    zone.m_ToolState.m_ActiveActionName = wxS( "pcbnew.InteractiveDrawing.drawZone" );
+    zone.m_ToolState.m_ModeContextJson =
+            wxS( "{\"mode\":\"drawing_zone\",\"layer\":\"F.Cu\","
+                 "\"cursor\":{\"x\":10,\"y\":20},"
+                 "\"cursor_region\":{\"x\":0,\"y\":0,\"width\":100,\"height\":100},"
+                 "\"viewport\":{\"x\":0,\"y\":0,\"width\":500,\"height\":300}}" );
+
+    AI_CONTEXT_SNAPSHOT movedZone = zone;
+    movedZone.m_ToolState.m_ModeContextJson =
+            wxS( "{\"mode\":\"drawing_zone\",\"layer\":\"F.Cu\","
+                 "\"cursor\":{\"x\":200,\"y\":300},"
+                 "\"cursor_region\":{\"x\":200,\"y\":300,\"width\":100,\"height\":100},"
+                 "\"viewport\":{\"x\":0,\"y\":0,\"width\":500,\"height\":300}}" );
+
+    BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( movedZone ),
+                       AiAgentNextActionTickFingerprint( zone ) );
 }
 
 
@@ -626,9 +647,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
             wxS( "{\"mode\":\"routing_track\",\"start\":{\"x\":1,\"y\":2}}" );
 
     const wxString routingFingerprint =
-            AiAgentBackgroundTickFingerprint( routing );
+            AiAgentNextActionTickFingerprint( routing );
     BOOST_REQUIRE( !routingFingerprint.IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueBackgroundTick( routing,
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( routing,
                                                     routingFingerprint ) );
 
     AI_CONTEXT_SNAPSHOT placing = routing;
@@ -637,9 +658,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
             wxS( "{\"mode\":\"placing_via\",\"position\":{\"x\":1,\"y\":2}}" );
 
     const wxString placingFingerprint =
-            AiAgentBackgroundTickFingerprint( placing );
+            AiAgentNextActionTickFingerprint( placing );
     BOOST_REQUIRE( !placingFingerprint.IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueBackgroundTick( placing,
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( placing,
                                                     placingFingerprint ) );
 
     AI_CONTEXT_SNAPSHOT panel;
@@ -654,42 +675,31 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
     panelState.m_FocusedControlLabel = wxS( "Layer name" );
     panel.m_PanelStates.push_back( panelState );
 
-    const wxString panelFingerprint = AiAgentBackgroundTickFingerprint( panel );
+    const wxString panelFingerprint = AiAgentNextActionTickFingerprint( panel );
     BOOST_REQUIRE( !panelFingerprint.IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueBackgroundTick( panel,
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( panel,
                                                     panelFingerprint ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelRetriesActiveBackgroundWhenRuntimeReturnsNoSuggestion )
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotPollAfterEmptyNextActionResult )
 {
     const std::string source = readAiAgentPanelSource();
-    const std::string retryBody = sourceFunctionBody(
-            source,
-            "void AI_AGENT_PANEL::scheduleBackgroundRetryAfterEmptyResult(",
-            "void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(" );
     const std::string finishBody = sourceFunctionBody(
             source,
-            "void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(",
-            "bool AI_AGENT_PANEL::backgroundSuggestionUpdateInFlight() const" );
+            "void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(",
+            "bool AI_AGENT_PANEL::nextActionSuggestionUpdateInFlight() const" );
 
-    BOOST_CHECK( source.find( "BACKGROUND_RETRY_AFTER_EMPTY_MS" )
-                 != std::string::npos );
-    BOOST_CHECK( retryBody.find( "AiAgentSnapshotNeedsBackgroundTick" )
-                 != std::string::npos );
-    BOOST_CHECK( retryBody.find( "m_LastBackgroundTickFingerprint.Clear()" )
-                 != std::string::npos );
-    BOOST_CHECK( retryBody.find( "m_LastBackgroundEmptyRetryFingerprint" )
-                 != std::string::npos );
-    BOOST_CHECK( retryBody.find( "m_LastBackgroundEmptyRetryFingerprint = fingerprint" )
-                 != std::string::npos );
-    BOOST_CHECK( retryBody.find(
-            "m_BackgroundPulseTimer.StartOnce( BACKGROUND_RETRY_AFTER_EMPTY_MS )" )
-                 != std::string::npos );
-    BOOST_CHECK( finishBody.find(
-            "if( !stored )\n        scheduleBackgroundRetryAfterEmptyResult()" )
-                 != std::string::npos );
-    BOOST_CHECK_EQUAL( retryBody.find( "m_BackgroundPulseTimer.Start( 1500" ),
+    BOOST_CHECK_EQUAL( source.find( "NEXT_ACTION_RETRY_AFTER_EMPTY_MS" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "scheduleNextActionRetryAfterEmptyResult" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "m_LastNextActionEmptyRetryFingerprint" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "agent.next_action.empty_retry" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( finishBody.find( "StartOnce" ), std::string::npos );
+    BOOST_CHECK_EQUAL( finishBody.find( "scheduleNextAction" ),
                        std::string::npos );
 }
 
@@ -733,15 +743,15 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsComposerStatusLifecycle )
     view.m_ChatAgentBusy = false;
     view.m_LatestRequestId = 0;
     view.m_InputHasText = false;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ),
-                       wxString( wxS( "Background Agent on" ) ) );
+                       wxString( wxS( "Next Action Agent on" ) ) );
 
-    view.m_BackgroundAgentBusy = true;
+    view.m_NextActionAgentBusy = true;
     BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ),
-                       wxString( wxS( "Background Agent thinking" ) ) );
+                       wxString( wxS( "Next Action Agent thinking" ) ) );
 
-    view.m_BackgroundAgentBusy = false;
+    view.m_NextActionAgentBusy = false;
     view.m_HasActiveSuggestion = true;
     BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ),
                        wxString( wxS( "Preview ready" ) ) );
@@ -756,40 +766,40 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsComposerStatusLifecycle )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelQueuesBackgroundUpdatesAsAsyncWork )
+BOOST_AUTO_TEST_CASE( AgentPanelQueuesNextActionUpdatesAsAsyncWork )
 {
-    AI_AGENT_BACKGROUND_UPDATE_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    AI_AGENT_NEXT_ACTION_UPDATE_VIEW view;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasContextProvider = true;
 
-    BOOST_CHECK( AiAgentBackgroundUpdateAction( view )
-                 == AI_AGENT_BACKGROUND_UPDATE_ACTION::QueueAsync );
+    BOOST_CHECK( AiAgentNextActionUpdateAction( view )
+                 == AI_AGENT_NEXT_ACTION_UPDATE_ACTION::QueueAsync );
 
     view.m_UpdateInFlight = true;
-    BOOST_CHECK( AiAgentBackgroundUpdateAction( view )
-                 == AI_AGENT_BACKGROUND_UPDATE_ACTION::DropWhileBusy );
+    BOOST_CHECK( AiAgentNextActionUpdateAction( view )
+                 == AI_AGENT_NEXT_ACTION_UPDATE_ACTION::DropWhileBusy );
 
     view.m_UpdateInFlight = false;
-    view.m_BackgroundAgentEnabled = false;
-    BOOST_CHECK( AiAgentBackgroundUpdateAction( view )
-                 == AI_AGENT_BACKGROUND_UPDATE_ACTION::Ignore );
+    view.m_NextActionAgentEnabled = false;
+    BOOST_CHECK( AiAgentNextActionUpdateAction( view )
+                 == AI_AGENT_NEXT_ACTION_UPDATE_ACTION::Ignore );
 
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasContextProvider = false;
-    BOOST_CHECK( AiAgentBackgroundUpdateAction( view )
-                 == AI_AGENT_BACKGROUND_UPDATE_ACTION::Ignore );
+    BOOST_CHECK( AiAgentNextActionUpdateAction( view )
+                 == AI_AGENT_NEXT_ACTION_UPDATE_ACTION::Ignore );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundQueueUsesConfiguredModelRuntime )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionQueueUsesConfiguredModelRuntime )
 {
     const std::string source = readAiAgentPanelSource();
 
     BOOST_CHECK_EQUAL( source.find( "AI_AGENT_PANEL_MODEL workerModel" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( source.find( "immediateBackgroundCandidate(" ),
+    BOOST_CHECK_EQUAL( source.find( "immediateNextActionCandidate(" ),
                        std::string::npos );
-    BOOST_CHECK( source.find( "model->UpdateSuggestionsIfBackgroundEnabled" )
+    BOOST_CHECK( source.find( "model->UpdateNextActionSuggestionsIfEnabled" )
                  != std::string::npos );
 }
 
@@ -817,7 +827,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelSemanticStatusReflectsBackgroundWorkInFlight )
+BOOST_AUTO_TEST_CASE( AgentPanelSemanticStatusReflectsNextActionWorkInFlight )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string semanticBody = sourceFunctionBody(
@@ -825,53 +835,54 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticStatusReflectsBackgroundWorkInFlight )
             "AI_PANEL_STATE_RECORD AI_AGENT_PANEL::SemanticPanelStateRecord() const" );
 
     BOOST_CHECK( semanticBody.find(
-            "status.m_BackgroundAgentBusy = backgroundSuggestionUpdateInFlight()" )
+            "status.m_NextActionAgentBusy = nextActionSuggestionUpdateInFlight()" )
                  != std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelRecordActivityUsesSemanticBackgroundTickGate )
+BOOST_AUTO_TEST_CASE( AgentPanelRecordActivityUsesSemanticNextActionTickGate )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string body = sourceFunctionBody(
             source, "void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )",
             "void AI_AGENT_PANEL::updateModeControls()" );
 
-    BOOST_CHECK( body.find( "AiAgentSnapshotNeedsBackgroundTick" )
+    BOOST_CHECK( body.find( "AiAgentSnapshotNeedsNextActionTick" )
                  != std::string::npos );
-    BOOST_CHECK( body.find( "AiAgentShouldQueueBackgroundTick" )
+    BOOST_CHECK( body.find( "AiAgentShouldQueueNextActionTick" )
                  != std::string::npos );
-    BOOST_CHECK( body.find( "m_LastBackgroundTickFingerprint" )
+    BOOST_CHECK( body.find( "m_LastNextActionTickFingerprint" )
                  != std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelBackgroundAgentIsSemanticEventDriven )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionAgentIsSemanticEventDriven )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string enableBody = sourceFunctionBody(
-            source, "void AI_AGENT_PANEL::SetBackgroundAgentEnabled( bool aEnabled )",
-            "bool AI_AGENT_PANEL::BackgroundAgentEnabled() const" );
+            source, "void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )",
+            "bool AI_AGENT_PANEL::NextActionAgentEnabled() const" );
     const std::string recordBody = sourceFunctionBody(
             source, "void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )",
             "void AI_AGENT_PANEL::updateModeControls()" );
 
-    BOOST_CHECK_EQUAL( enableBody.find( "m_BackgroundPulseTimer.Start( 1500" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start( 1500" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( enableBody.find( "m_BackgroundPulseTimer.Start(" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start(" ),
                        std::string::npos );
-    BOOST_CHECK( recordBody.find( "scheduleBackgroundSemanticTick" )
+    BOOST_CHECK( recordBody.find( "scheduleNextActionSemanticTick" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( recordBody.find( "queueBackgroundSuggestionUpdate" ),
+    BOOST_CHECK_EQUAL( recordBody.find( "queueNextActionSuggestionUpdate" ),
                        std::string::npos );
 
     const std::string scheduleBody = sourceFunctionBody(
-            source, "void AI_AGENT_PANEL::scheduleBackgroundSemanticTick(",
-            "void AI_AGENT_PANEL::finishBackgroundSuggestionUpdate(" );
+            source, "void AI_AGENT_PANEL::scheduleNextActionSemanticTick(",
+            "void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(" );
 
     BOOST_CHECK( scheduleBody.find( "StartOnce" ) != std::string::npos );
     BOOST_CHECK_EQUAL( scheduleBody.find( "Start( 1500" ), std::string::npos );
-    BOOST_CHECK( source.find( "ShouldContinueBackgroundIdlePulse" )
+    BOOST_CHECK_EQUAL( scheduleBody.find( "empty_retry" ), std::string::npos );
+    BOOST_CHECK( source.find( "ShouldContinueNextActionIdlePulse" )
                  != std::string::npos );
 }
 
@@ -880,10 +891,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticPulseQueuesRuntimeUpdate )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string pulseBody = sourceFunctionBody(
-            source, "bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )",
+            source, "bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )",
             "void AI_AGENT_PANEL::RefreshTranscript()" );
 
-    BOOST_CHECK( pulseBody.find( "queueBackgroundSuggestionUpdate" )
+    BOOST_CHECK( pulseBody.find( "queueNextActionSuggestionUpdate" )
                  != std::string::npos );
     BOOST_CHECK( pulseBody.find( "m_Model->RecordActivity" )
                  != std::string::npos );
@@ -896,7 +907,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticPulseExpiresStaleSuggestionBeforeActiveG
 {
     const std::string source = readAiAgentPanelSource();
     const std::string pulseBody = sourceFunctionBody(
-            source, "bool AI_AGENT_PANEL::PulseBackgroundAgent( const wxString& aReason )",
+            source, "bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )",
             "void AI_AGENT_PANEL::RefreshTranscript()" );
 
     const size_t expirePos = pulseBody.find( "m_Model->ExpireSuggestions" );
@@ -908,7 +919,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticPulseExpiresStaleSuggestionBeforeActiveG
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelResetsBackgroundTickAfterSuggestionReview )
+BOOST_AUTO_TEST_CASE( AgentPanelResetsNextActionTickAfterSuggestionReview )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string acceptBody = sourceFunctionBody(
@@ -918,13 +929,13 @@ BOOST_AUTO_TEST_CASE( AgentPanelResetsBackgroundTickAfterSuggestionReview )
             source, "bool AI_AGENT_PANEL::RejectLatestSuggestion()",
             "bool AI_AGENT_PANEL::HandlePreviewShortcut" );
 
-    BOOST_CHECK( acceptBody.find( "m_LastBackgroundTickFingerprint.Clear()" )
+    BOOST_CHECK( acceptBody.find( "m_LastNextActionTickFingerprint.Clear()" )
                  != std::string::npos );
-    BOOST_CHECK( rejectBody.find( "m_LastBackgroundTickFingerprint.Clear()" )
+    BOOST_CHECK( rejectBody.find( "m_LastNextActionTickFingerprint.Clear()" )
                  != std::string::npos );
-    BOOST_CHECK( acceptBody.find( "scheduleBackgroundSemanticTick" )
+    BOOST_CHECK( acceptBody.find( "scheduleNextActionSemanticTick" )
                  != std::string::npos );
-    BOOST_CHECK( rejectBody.find( "scheduleBackgroundSemanticTick" )
+    BOOST_CHECK( rejectBody.find( "scheduleNextActionSemanticTick" )
                  != std::string::npos );
 }
 
@@ -978,10 +989,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticViewDoesNotExposeChatSessionReview )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelMapsBackgroundPreviewShortcuts )
+BOOST_AUTO_TEST_CASE( AgentPanelMapsNextActionPreviewShortcuts )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = true;
 
     BOOST_CHECK( AiAgentPreviewShortcutAction( view, WXK_TAB )
@@ -995,10 +1006,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelMapsBackgroundPreviewShortcuts )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsWithoutBackgroundSuggestion )
+BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsWithoutNextActionSuggestion )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = false;
 
     BOOST_CHECK( AiAgentPreviewShortcutAction( view, WXK_TAB )
@@ -1006,7 +1017,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsWithoutBackgroundSuggesti
     BOOST_CHECK( AiAgentPreviewShortcutAction( view, WXK_ESCAPE )
                  == AI_AGENT_PREVIEW_SHORTCUT_ACTION::Ignore );
 
-    view.m_BackgroundAgentEnabled = false;
+    view.m_NextActionAgentEnabled = false;
     view.m_HasActiveSuggestion = true;
 
     BOOST_CHECK( AiAgentPreviewShortcutAction( view, WXK_TAB )
@@ -1019,7 +1030,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsWithoutBackgroundSuggesti
 BOOST_AUTO_TEST_CASE( AgentPanelIgnoresUnrelatedPreviewShortcutKeys )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = true;
 
     BOOST_CHECK( AiAgentPreviewShortcutAction( view, 'A' )
@@ -1032,7 +1043,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelIgnoresUnrelatedPreviewShortcutKeys )
 BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsInsideChatPanel )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = true;
     view.m_FocusInsideAgentPanel = true;
 
@@ -1046,7 +1057,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsInsideChatPanel )
 BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsWithModifiers )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = true;
     view.m_HasModifier = true;
 
@@ -1059,10 +1070,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelIgnoresPreviewShortcutsWithModifiers )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelRejectsWorkspaceClickForBackgroundPreview )
+BOOST_AUTO_TEST_CASE( AgentPanelRejectsWorkspaceClickForNextActionPreview )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = true;
 
     BOOST_CHECK( AiAgentPreviewPointerAction( view )
@@ -1070,22 +1081,22 @@ BOOST_AUTO_TEST_CASE( AgentPanelRejectsWorkspaceClickForBackgroundPreview )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelIgnoresWorkspaceClickWithoutBackgroundPreview )
+BOOST_AUTO_TEST_CASE( AgentPanelIgnoresWorkspaceClickWithoutNextActionPreview )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasActiveSuggestion = false;
 
     BOOST_CHECK( AiAgentPreviewPointerAction( view )
                  == AI_AGENT_PREVIEW_SHORTCUT_ACTION::Ignore );
 
-    view.m_BackgroundAgentEnabled = false;
+    view.m_NextActionAgentEnabled = false;
     view.m_HasActiveSuggestion = true;
 
     BOOST_CHECK( AiAgentPreviewPointerAction( view )
                  == AI_AGENT_PREVIEW_SHORTCUT_ACTION::Ignore );
 
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_FocusInsideAgentPanel = true;
 
     BOOST_CHECK( AiAgentPreviewPointerAction( view )
@@ -1160,38 +1171,38 @@ BOOST_AUTO_TEST_CASE( AgentPanelDetectsWorkspacePreviewSuggestions )
 
 BOOST_AUTO_TEST_CASE( AgentPanelAutoPreviewsOnlyNewPreviewableSuggestions )
 {
-    AI_AGENT_BACKGROUND_PREVIEW_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    AI_AGENT_NEXT_ACTION_PREVIEW_VIEW view;
+    view.m_NextActionAgentEnabled = true;
     view.m_HasNewSuggestion = true;
     view.m_HasPreviewHandler = true;
     view.m_CanPreviewSuggestion = true;
     view.m_TargetsWorkspacePreview = true;
     view.m_TargetsAutomaticPreview = true;
 
-    BOOST_CHECK( AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    BOOST_CHECK( AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 
     view.m_TargetsWorkspacePreview = false;
-    BOOST_CHECK( AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    BOOST_CHECK( AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 
     view.m_TargetsWorkspacePreview = true;
     view.m_TargetsAutomaticPreview = false;
-    BOOST_CHECK( AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    BOOST_CHECK( AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 
     view.m_TargetsAutomaticPreview = true;
     view.m_HasPreviewHandler = false;
-    BOOST_CHECK( !AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    BOOST_CHECK( !AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 
     view.m_HasPreviewHandler = true;
     view.m_CanPreviewSuggestion = false;
-    BOOST_CHECK( !AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    BOOST_CHECK( !AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 
     view.m_CanPreviewSuggestion = true;
     view.m_HasNewSuggestion = false;
-    BOOST_CHECK( !AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    BOOST_CHECK( !AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 
     view.m_HasNewSuggestion = true;
-    view.m_BackgroundAgentEnabled = false;
-    BOOST_CHECK( !AiAgentShouldAutoPreviewBackgroundSuggestion( view ) );
+    view.m_NextActionAgentEnabled = false;
+    BOOST_CHECK( !AiAgentShouldAutoPreviewNextActionSuggestion( view ) );
 }
 
 

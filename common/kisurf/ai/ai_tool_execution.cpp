@@ -26,15 +26,6 @@ wxString resultJson( const AI_TOOL_INVOCATION_RESULT& aResult, bool aDryRun,
                                { "error_code", toUtf8String( aResult.m_ErrorCode ) },
                                { "message", toUtf8String( aResult.m_Message ) } };
 
-    if( !aResult.m_ErrorCode.IsEmpty() || std::string( aStatus ) == "failed" )
-    {
-        payload["retryable"] = true;
-        payload["retry_hint"] =
-                "Review error_code and message, then retry with a valid action "
-                "from the current catalog or use current-board atomic/script tools "
-                "for board mutations.";
-    }
-
     return wxString::FromUTF8( payload.dump().c_str() );
 }
 

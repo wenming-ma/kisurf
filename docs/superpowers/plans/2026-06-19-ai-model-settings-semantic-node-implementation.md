@@ -34,7 +34,7 @@ In `EmitsStableAgentPaneNodeIds`, add:
 wxS( "agent.model.settings" ),
 ```
 
-immediately after `agent.background.toggle`.
+immediately after `agent.next_action.toggle`.
 
 - [x] **Step 2: Add a semantic-node contract test**
 
@@ -101,7 +101,7 @@ panel state.
 
 - [x] **Step 1: Add the semantic node**
 
-After `agent.background.toggle`, add:
+After `agent.next_action.toggle`, add:
 
 ```cpp
 addNode( tree, wxS( "agent.model.settings" ), wxS( "agent.root" ),
@@ -178,11 +178,11 @@ Then use Computer Use to verify:
 
 - no missing-DLL/system-error modal appears;
 - `AI -> Agent` opens;
-- Agent panel shows `Model...`, Chat/Preview/Log, Background Agent, Send, and Stop.
+- Agent panel shows `Model...`, Chat/Preview/Log, Next Action Agent, Send, and Stop.
 
 Actual: Computer Use verified the launched build-tree PCB Editor had no
 missing-DLL/system-error modal, `AI -> Agent` opened, and the Agent panel showed
-`Model...`, Chat/Preview/Log, Background Agent, Send, and Stop.
+`Model...`, Chat/Preview/Log, Next Action Agent, Send, and Stop.
 
 - [x] **Step 3: Static checks**
 

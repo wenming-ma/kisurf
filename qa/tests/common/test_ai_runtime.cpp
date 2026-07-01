@@ -519,6 +519,89 @@ public:
 };
 
 
+class DUPLICATE_MUTATION_RETRY_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Kind = AI_SUGGESTION_KIND::Chat;
+        response.m_Title = wxS( "Duplicate Mutation Retry Provider" );
+
+        if( aRequest.m_DisableDefaultTools )
+        {
+            response.m_Body = wxS( "Final answer from duplicate failure." );
+            return response;
+        }
+
+        response.m_Body = wxS( "Tool call requested." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId =
+                wxString::Format( wxS( "call_duplicate_%d" ), m_CallCount );
+        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ArgumentsJson =
+                wxS( "{\"arguments\":{\"diameter\":0.6,\"drill\":0.3,"
+                     "\"net\":\"GND\",\"position\":[180,90]},"
+                     "\"kind\":\"pcb.create_via\"}" );
+        response.m_ToolCalls.push_back( call );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
+class DUPLICATE_MUTATION_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+
+        if( m_CallCount == 1 )
+        {
+            result.m_Allowed = true;
+            result.m_Executed = true;
+            result.m_Message = wxS( "Applied directly to the current board." );
+            result.m_ResultJson =
+                    wxS( "{\"status\":\"atomic_operation_executed\","
+                         "\"kind\":\"pcb.create_via\","
+                         "\"board_mutated\":true}" );
+            return result;
+        }
+
+        result.m_Allowed = false;
+        result.m_Executed = false;
+        result.m_ErrorCode = wxS( "duplicate_mutation_blocked" );
+        result.m_Message =
+                wxS( "Equivalent pcb.create_via mutation has already been applied." );
+        result.m_ResultJson =
+                wxS( "{\"status\":\"duplicate_mutation_blocked\","
+                     "\"kind\":\"pcb.create_via\","
+                     "\"board_mutated\":false,"
+                     "\"error_code\":\"duplicate_mutation_blocked\","
+                     "\"message\":\"Equivalent mutation has already been applied.\"}" );
+        return result;
+    }
+
+    int m_CallCount = 0;
+};
+
+
 class PYTHON_EVENT_TOOL_CALL_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -2405,6 +2488,28 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesUntilMaxToolRounds )
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 2 );
     BOOST_REQUIRE_EQUAL( runtime.TraceRecords().size(), 1 );
     BOOST_REQUIRE_EQUAL( runtime.TraceRecords().front().m_Response.m_ToolCalls.size(), 2 );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeStopsRepeatedFailedToolRetryWithNewToolCallIds )
+{
+    auto* provider = new DUPLICATE_MUTATION_RETRY_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    DUPLICATE_MUTATION_TOOL_CALL_HANDLER handler;
+    runtime.SetToolCallHandler( &handler );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "create one via only once" );
+    request.m_MaxToolRounds = 12;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_LT( provider->m_CallCount, 6 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ErrorCode,
+                       wxString( wxS( "duplicate_mutation_blocked" ) ) );
 }
 
 

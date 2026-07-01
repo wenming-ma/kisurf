@@ -7,6 +7,32 @@
 BOOST_AUTO_TEST_SUITE( AiModelSettingsDialog )
 
 
+template <typename T, typename = void>
+struct HAS_RESEARCH_FOLDER_CONTROL : std::false_type
+{
+};
+
+
+template <typename T>
+struct HAS_RESEARCH_FOLDER_CONTROL<T, std::void_t<decltype( &T::m_ResearchFolder )>> :
+        std::true_type
+{
+};
+
+
+template <typename T, typename = void>
+struct HAS_RESEARCH_FOLDER_BROWSE_BUTTON : std::false_type
+{
+};
+
+
+template <typename T>
+struct HAS_RESEARCH_FOLDER_BROWSE_BUTTON<
+        T, std::void_t<decltype( &T::m_ResearchFolderBrowse )>> : std::true_type
+{
+};
+
+
 class AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST : public AI_MODEL_SETTINGS_DIALOG_BASE
 {
 public:
@@ -41,14 +67,14 @@ public:
 
     static constexpr bool HasResearchFolder()
     {
-        return std::is_member_object_pointer_v<
-                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ResearchFolder )>;
+        return HAS_RESEARCH_FOLDER_CONTROL<
+                AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST>::value;
     }
 
     static constexpr bool HasResearchFolderBrowseButton()
     {
-        return std::is_member_object_pointer_v<
-                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ResearchFolderBrowse )>;
+        return HAS_RESEARCH_FOLDER_BROWSE_BUTTON<
+                AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST>::value;
     }
 
     static constexpr bool HasHelpText()
@@ -66,9 +92,9 @@ BOOST_AUTO_TEST_CASE( DialogBaseExposesGeneratedSettingsSurface )
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasBaseUrl() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasModel() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasApiKey() );
-    BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolder() );
+    BOOST_CHECK( !AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolder() );
     BOOST_CHECK(
-            AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolderBrowseButton() );
+            !AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolderBrowseButton() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasHelpText() );
 }
 

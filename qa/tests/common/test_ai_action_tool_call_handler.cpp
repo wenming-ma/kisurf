@@ -232,9 +232,8 @@ BOOST_AUTO_TEST_CASE( UnknownToolFailsClosed )
     BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "denied" );
     BOOST_CHECK_EQUAL( resultJson["error_code"].get<std::string>(), "unknown_tool" );
     BOOST_CHECK( !resultJson["ok"].get<bool>() );
-    BOOST_CHECK( resultJson["retryable"].get<bool>() );
-    BOOST_CHECK( resultJson["retry_hint"].get<std::string>().find( "kisurf_run_action" )
-                 != std::string::npos );
+    BOOST_CHECK( !resultJson.contains( "retryable" ) );
+    BOOST_CHECK( !resultJson.contains( "retry_hint" ) );
     BOOST_CHECK( resultJson["valid_tools"].is_array() );
     BOOST_CHECK( runner.m_Calls.empty() );
 }
@@ -260,9 +259,8 @@ BOOST_AUTO_TEST_CASE( MalformedJsonFailsClosed )
     BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "denied" );
     BOOST_CHECK_EQUAL( resultJson["error_code"].get<std::string>(), "malformed_arguments" );
     BOOST_CHECK( !resultJson["ok"].get<bool>() );
-    BOOST_CHECK( resultJson["retryable"].get<bool>() );
-    BOOST_CHECK( resultJson["retry_hint"].get<std::string>().find( "JSON object" )
-                 != std::string::npos );
+    BOOST_CHECK( !resultJson.contains( "retryable" ) );
+    BOOST_CHECK( !resultJson.contains( "retry_hint" ) );
     BOOST_REQUIRE( resultJson["expected_arguments"].is_object() );
     BOOST_CHECK( resultJson["expected_arguments"]["required"].is_array() );
     BOOST_CHECK( runner.m_Calls.empty() );
@@ -290,9 +288,8 @@ BOOST_AUTO_TEST_CASE( UnknownActionFailsClosed )
     BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "denied" );
     BOOST_CHECK_EQUAL( resultJson["error_code"].get<std::string>(), "unknown_action" );
     BOOST_CHECK( !resultJson["ok"].get<bool>() );
-    BOOST_CHECK( resultJson["retryable"].get<bool>() );
-    BOOST_CHECK( resultJson["retry_hint"].get<std::string>().find( "kisurf_get_workspace_view" )
-                 != std::string::npos );
+    BOOST_CHECK( !resultJson.contains( "retryable" ) );
+    BOOST_CHECK( !resultJson.contains( "retry_hint" ) );
     BOOST_CHECK( runner.m_Calls.empty() );
 }
 

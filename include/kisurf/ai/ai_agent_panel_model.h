@@ -56,6 +56,7 @@ public:
     AI_PROVIDER_RESPONSE FinishPreparedChatRequest(
             AI_CHAT_REQUEST_STATE aState, AI_PROVIDER_RESPONSE aResponse );
 
+    bool RecordUserMessageForActiveChat( const wxString& aText );
     bool CancelLastRequest();
     bool CancelRequest( uint64_t aRequestId );
     uint64_t LastRequestId() const { return m_LastRequestId; }
@@ -130,8 +131,8 @@ public:
     const std::vector<AI_AGENT_MESSAGE>& Messages() const { return m_Messages; }
     AI_ACTIVITY_RECORD RecordActivity( AI_ACTIVITY_RECORD aRecord );
     std::vector<AI_ACTIVITY_RECORD> ActivityRecords() const;
-    void SetBackgroundAgentEnabled( bool aEnabled );
-    bool BackgroundAgentEnabled() const { return m_BackgroundAgentEnabled; }
+    void SetNextActionAgentEnabled( bool aEnabled );
+    bool NextActionAgentEnabled() const { return m_NextActionAgentEnabled; }
     std::vector<AI_AGENT_OBSERVABILITY_ENTRY> ObservabilityEntries(
             size_t aLimit = 128 ) const;
 
@@ -146,7 +147,7 @@ public:
             AI_AGENT_WORKSPACE_CONTEXT_KIND aMode ) const;
     std::vector<AI_AGENT_WORKSPACE_CONTEXT_STATE> WorkspaceContextStates() const;
 
-    std::optional<AI_SUGGESTION_RECORD> UpdateSuggestionsIfBackgroundEnabled(
+    std::optional<AI_SUGGESTION_RECORD> UpdateNextActionSuggestionsIfEnabled(
             AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_ACTIVITY_RECORD aActivity,
             const wxString& aReason );
     std::optional<AI_SUGGESTION_RECORD> AddSuggestion( AI_SUGGESTION_RECORD aSuggestion );
@@ -192,7 +193,7 @@ private:
             m_WorkspaceContextStates;
     AI_AGENT_WORKSPACE_CONTEXT_KIND m_ActiveWorkspaceContext =
             AI_AGENT_WORKSPACE_CONTEXT_KIND::General;
-    bool                                    m_BackgroundAgentEnabled = false;
+    bool                                    m_NextActionAgentEnabled = false;
     uint64_t                                m_LastRequestId = 0;
     uint64_t                                m_ActiveChatSessionId = 1;
     uint64_t                                m_ChatActivityBoundarySequence = 0;

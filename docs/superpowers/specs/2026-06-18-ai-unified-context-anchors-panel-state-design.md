@@ -15,7 +15,7 @@ does not yet cover two important pieces from the AI-native target architecture:
 - live panel state for dialogs, inspectors, setup tables, and other UI surfaces
   where the user is editing structured values.
 
-This spec extends the shared context contract so chat, background Agent, and
+This spec extends the shared context contract so chat, next action Agent, and
 future IPC/MCP projections can consume the same native context instead of
 building separate ad-hoc payloads.
 
@@ -53,7 +53,7 @@ Related specs:
 
 ## Requirements
 
-1. Keep one context carrier for chat and background Agent requests.
+1. Keep one context carrier for chat and next action Agent requests.
 2. Add semantic anchors as bounded, stable, model-visible records.
 3. Add panel state as bounded, structured, model-visible records.
 4. Keep raw visual pixels out of text JSON; visual pixels remain in
@@ -102,7 +102,7 @@ Pros:
 Cons:
 
 - The model-facing request path becomes fragmented.
-- Chat and background Agent can disagree about what "current context" means.
+- Chat and next action Agent can disagree about what "current context" means.
 - Every provider must learn several sources and merge policy.
 - It works against the user's requirement for one flexible interface.
 
@@ -345,7 +345,7 @@ Use test-first development for:
 
 ## Acceptance Criteria
 
-- Chat and background Agent provider requests can receive semantic anchors and
+- Chat and next action Agent provider requests can receive semantic anchors and
   panel state through the same `AI_CONTEXT_SNAPSHOT` object.
 - Structured context JSON contains bounded, deterministic anchor and panel-state
   arrays.

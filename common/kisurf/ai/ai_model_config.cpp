@@ -113,8 +113,6 @@ void AI_MODEL_CONFIG::Normalize()
         m_ContextLengthChars = AI_PROVIDER_SETTINGS::DefaultContextLengthChars();
 
     m_ApiKey.Trim( true ).Trim( false );
-
-    m_ResearchFolder.Trim( true ).Trim( false );
 }
 
 
@@ -214,7 +212,6 @@ bool AI_MODEL_CONFIG_STORE::Load( AI_MODEL_CONFIG& aConfig, wxString* aError ) c
 
             jsonString( parsed, "base_url", aConfig.m_BaseUrl );
             jsonString( parsed, "model", aConfig.m_Model );
-            jsonString( parsed, "research_folder", aConfig.m_ResearchFolder );
             jsonSize( parsed, "context_length_chars", aConfig.m_ContextLengthChars );
             loadedFile = true;
         }
@@ -266,7 +263,6 @@ bool AI_MODEL_CONFIG_STORE::Save( const AI_MODEL_CONFIG& aConfig, wxString* aErr
         { "base_url", toUtf8String( config.m_BaseUrl ) },
         { "model", toUtf8String( config.m_Model ) },
         { "context_length_chars", config.m_ContextLengthChars },
-        { "research_folder", toUtf8String( config.m_ResearchFolder ) },
         { "api_key_ref", toUtf8String( SecretKeyForProvider( config.m_ProviderKind ) ) }
     };
 

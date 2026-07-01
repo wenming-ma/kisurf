@@ -2,7 +2,7 @@
 
 ## Executive synthesis
 
-The strongest long-term design for KiSurf is **one unified Next Action Agent loop** with **mode-specific provider stacks**, not three separate systems for placement, routing, and auto-filling. The loop should always follow the same high-level sequence: **observe context → classify work state → generate constrained candidates → run internal trial-and-review on a rollbackable shadow state → publish at most one user-facing preview → accept through the standard typed-op path or silently expire**. This recommendation fits the runtime direction already documented in the KiSurf branch: the branch centers on a Python-first session runtime, typed atomic operations, a semantic shadow board, checkpoints, rollback, validation, preview rendering, and accept replay through one `BOARD_COMMIT`, while the current Background Preview Agent is intentionally preview-only and read-only in the first phase. citeturn8view1turn8view2turn8view3turn9view0turn9view2
+The strongest long-term design for KiSurf is **one unified Next Action Agent loop** with **mode-specific provider stacks**, not three separate systems for placement, routing, and auto-filling. The loop should always follow the same high-level sequence: **observe context → classify work state → generate constrained candidates → run internal trial-and-review on a rollbackable shadow state → publish at most one user-facing preview → accept through the standard typed-op path or silently expire**. This recommendation fits the runtime direction already documented in the KiSurf branch: the branch centers on a Python-first session runtime, typed atomic operations, a semantic shadow board, checkpoints, rollback, validation, preview rendering, and accept replay through one `BOARD_COMMIT`, while the current Next Action Agent is intentionally preview-only and read-only in the first phase. citeturn8view1turn8view2turn8view3turn9view0turn9view2
 
 For KiSurf specifically, the key design move is to treat **everything the agent uses as tools**, including queries, observations, candidate generators, route planners, validators, preview renderers, checkpoint/rollback, and accept replay. That is consistent with the branch spec’s move away from old composite model-facing tools toward a typed session vocabulary with session control, query/observation, and mutation operations. citeturn9view3turn9view4turn8view2
 
@@ -82,7 +82,7 @@ They should differ in policy:
 | Interruptiveness | Explicitly entered | Must default to silence |
 | Acceptance | Explicit accept after proposal | Explicit accept, never autonomous apply |
 
-This is consistent with KiSurf’s branch spec, which currently keeps the Background Preview Agent autonomous but preview-only, and refuses unrestricted mutation sessions for it until the session core is proven. citeturn9view0turn9view2
+This is consistent with KiSurf’s branch spec, which currently keeps the Next Action Agent autonomous but preview-only, and refuses unrestricted mutation sessions for it until the session core is proven. citeturn9view0turn9view2
 
 ## Self-review loop and rollbackable internal attempts
 
@@ -545,7 +545,7 @@ This is the same reason the KiSurf branch explicitly moves composite helpers out
 The most pragmatic path is phased.
 
 **Near term**
-Keep the Background Preview Agent mostly preview-only as the branch currently intends, but build the full suggestion manager and state machine now. Even if early suggestions are conservative, the architecture will be correct. citeturn9view0turn9view2
+Keep the Next Action Agent mostly preview-only as the branch currently intends, but build the full suggestion manager and state machine now. Even if early suggestions are conservative, the architecture will be correct. citeturn9view0turn9view2
 
 **Next phase**
 Allow **constrained preview sessions** for geometric Next Action:

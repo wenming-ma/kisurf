@@ -10,7 +10,7 @@ Attach a small, stable context metadata block to every generated AI suggestion s
 
 `dynamic_context` now exists on the unified context snapshot, but suggestions still lose that strategy signal once they are stored.  A routing preview, via-layout preview, model-generated object suggestion, and semantic tool preview all look similar in the suggestion record unless a reader parses titles, fingerprints, or operation JSON.
 
-That makes the background Agent harder to debug and harder to extend.  Suggestions need to carry their trigger context in a normalized place, while still keeping the detailed operation JSON and preview objects unchanged.
+That makes the next action Agent harder to debug and harder to extend.  Suggestions need to carry their trigger context in a normalized place, while still keeping the detailed operation JSON and preview objects unchanged.
 
 ## Requirements
 

@@ -453,6 +453,7 @@ _OPERATION_KIND_BY_ID = {
     "session.rollback_to": session_pb2.SESSION_ROLLBACK_TO,
     "query.board_summary": session_pb2.QUERY_BOARD_SUMMARY,
     "query.items": session_pb2.QUERY_ITEMS,
+    "query.unplaced_footprints": session_pb2.QUERY_UNPLACED_FOOTPRINTS,
     "query.item": session_pb2.QUERY_ITEM,
     "query.selection": session_pb2.QUERY_SELECTION,
     "query.nets": session_pb2.QUERY_NETS,

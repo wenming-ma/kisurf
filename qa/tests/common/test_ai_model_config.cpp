@@ -91,6 +91,17 @@ BOOST_AUTO_TEST_CASE( DefaultsUseOpenAiCompatibleEndpoint )
 }
 
 
+BOOST_AUTO_TEST_CASE( DefaultContextLengthUsesEightyPercentInputBudget )
+{
+    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::DefaultContextLengthChars(),
+                       static_cast<size_t>( 200000 ) );
+    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength( 0 ),
+                       static_cast<size_t>( 160000 ) );
+    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength( 128000 ),
+                       static_cast<size_t>( 102400 ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
 {
     wxString path = tempConfigPath();
@@ -101,7 +112,6 @@ BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
     config.m_BaseUrl = wxS( "https://unit.example.test/v1/" );
     config.m_Model = wxS( "unit-model" );
     config.m_ApiKey = wxS( "unit-test-key" );
-    config.m_ResearchFolder = wxS( "C:/unit/research" );
     config.m_ContextLengthChars = 128000;
 
     wxString error;
@@ -114,7 +124,7 @@ BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
     BOOST_CHECK( payload.find( "unit-test-key" ) == std::string::npos );
     BOOST_CHECK( payload.find( "openai-compatible" ) != std::string::npos );
     BOOST_CHECK( payload.find( "https://unit.example.test/v1" ) != std::string::npos );
-    BOOST_CHECK( payload.find( "C:/unit/research" ) != std::string::npos );
+    BOOST_CHECK( payload.find( "research_folder" ) == std::string::npos );
     BOOST_CHECK( payload.find( "\"context_length_chars\": 128000" ) != std::string::npos );
 
     AI_MODEL_CONFIG loaded;
@@ -127,8 +137,6 @@ BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
                        wxString( wxS( "https://unit.example.test/v1" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_Model, wxString( wxS( "unit-model" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_ApiKey, wxString( wxS( "unit-test-key" ) ) );
-    BOOST_CHECK_EQUAL( loaded.m_ResearchFolder,
-                       wxString( wxS( "C:/unit/research" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_ContextLengthChars, 128000 );
 }
 

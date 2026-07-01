@@ -473,6 +473,45 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsSurfacePatchFillHelpers )
 }
 
 
+BOOST_AUTO_TEST_CASE( LocalWorkerRunsQueryUnplacedFootprintsHelper )
+{
+    const wxString interpreter = wxS( "python" );
+
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( interpreter, sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 15;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_CELL_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_CellId = wxS( "cell-query-unplaced" );
+    request.m_CellText = wxS( "session.query_unplaced_footprints()\n" );
+
+    AI_PYTHON_CELL_RESULT result = worker.RunCell( session, request );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Ok,
+                           "error_code=" << toStdString( result.m_ErrorCode )
+                                         << " message=" << toStdString( result.m_Message )
+                                         << " stderr=" << toStdString( result.m_Stderr ) );
+    BOOST_REQUIRE_EQUAL( result.m_Operations.size(), 1 );
+    BOOST_CHECK( result.m_Operations.front().m_Kind
+                 == AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints );
+}
+
+
 BOOST_AUTO_TEST_CASE( DecodeCellResultMapsSdkControlRequests )
 {
     kiapi::ai::session::WorkerResponse response = makeCellResponse();

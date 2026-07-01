@@ -1,4 +1,4 @@
-﻿/*
+/*
  * This program source code file is part of KiCad, a free EDA CAD application.
  *
  * Copyright (C) 2018 Jean-Pierre Charras, jp.charras at wanadoo.fr
@@ -765,9 +765,9 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                   m_lastNetnamesViewport = viewport;
               }
 
-              if( m_agentPanel && m_agentPanel->ShouldContinueBackgroundIdlePulse() )
+              if( m_agentPanel && m_agentPanel->ShouldContinueNextActionIdlePulse() )
               {
-                  m_agentPanel->PulseBackgroundAgent( wxS( "pcb.active_tool_idle" ) );
+                  m_agentPanel->PulseNextActionAgent( wxS( "pcb.active_tool_idle" ) );
                   aEvent.RequestMore();
               }
 
@@ -2196,7 +2196,7 @@ void PCB_EDIT_FRAME::NotifyAiPanelSemanticStateChanged( const wxString& aReason 
             [this, reason = aReason]()
             {
                 if( m_agentPanel )
-                    m_agentPanel->PulseBackgroundAgent( reason );
+                    m_agentPanel->PulseNextActionAgent( reason );
             } );
 }
 

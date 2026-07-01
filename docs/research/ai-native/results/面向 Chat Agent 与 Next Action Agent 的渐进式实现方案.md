@@ -1,4 +1,4 @@
-# 面向 Chat Agent 与 Next Agent 的渐进式实现方案
+# 面向 Chat Agent 与 Next Action Agent 的渐进式实现方案
 
 ## 核心判断
 
@@ -175,7 +175,7 @@ Wiring
 
 这样做的收益有三层。第一，压缩策略天然被**限制在单个 action 会话内部**，不会把“板级大讨论”和“某次布线执行细节”混在一起。第二，你可以随时从父会话跳回子会话，或者从子会话提炼结果回写到父会话摘要。第三，后续如果你要支持中断恢复、审批、重跑，状态机会比自然语言约定稳定得多。 citeturn7view1turn7view2
 
-在实现上，我建议把“状态”真正变成运行时参数，而不是藏在 message 文本里。OpenAI 的 agent 实践建议用**单一基础提示模板 + 策略变量**管理复杂度，而不是维护大量独立 prompt；LangGraph 也强调 state 是共享内存，节点应读写结构化状态，而不是反复操作格式化文本。你的 Chat Agent 和 Next Agent 可以共用一套基础 prompt，只通过 `session_type`、`action_state.name`、`action_state.phase`、`allowed_tools`、`policy_flags` 等变量来控制行为差异。 citeturn11view1turn3view4
+在实现上，我建议把“状态”真正变成运行时参数，而不是藏在 message 文本里。OpenAI 的 agent 实践建议用**单一基础提示模板 + 策略变量**管理复杂度，而不是维护大量独立 prompt；LangGraph 也强调 state 是共享内存，节点应读写结构化状态，而不是反复操作格式化文本。你的 Chat Agent 和 Next Action Agent 可以共用一套基础 prompt，只通过 `session_type`、`action_state.name`、`action_state.phase`、`allowed_tools`、`policy_flags` 等变量来控制行为差异。 citeturn11view1turn3view4
 
 还有一个很实用的细节：**不同状态只暴露不同工具子集**。OpenAI 的 function calling 文档支持通过 `allowed_tools` 让模型在某个请求里只看到特定工具集合；对于有副作用的调用，还可以用 `parallel_tool_calls: false` 保证一次最多执行一个工具，避免多个写操作并发导致状态混乱。落到你的系统里，就是：`chat` 状态暴露信息获取类工具；`layout` 状态暴露布局、检测、视图相关工具；`wiring` 状态暴露布线、规则检查、脚本执行工具；真正会写板子、落盘或改工程的动作全部串行执行。 citeturn5view1
 
@@ -191,7 +191,7 @@ Wiring
 
 这三层里，第一阶段真正必须做好的只有原子工具层和脚本执行层。薄合成工具层可以只保留极少数“人类工程师也会习惯性打包起来做”的操作，例如 `inspect_selected_region`、`apply_rule_pack_and_check` 这类，而你提到的“生成候选”之类工具，确实应当先砍掉。因为这类工具往往既不原子，也不稳定，模型还会被其模糊语义误导。Anthropic 甚至建议，当多个低层 API 总是成链调用时，应该考虑合成成一个真正以任务为中心的工具，但前提是这个工具的目标明确、上下文增益高、能减少中间输出。 citeturn6view1
 
-在接口标准上，建议从一开始就把工具定义成**MCP/Function Calling 友好的 JSON Schema**，即便你不立刻接 MCP 服务器，也要保证未来兼容。MCP 规范已经把工具、资源、提示模板这三种能力类型拆开，并用 JSON Schema 为工具输入输出做约束；OpenAI 的 function calling 与 structured outputs 也明确推荐用 schema 严格约束参数和结果结构。这样做的好处是，Chat Agent 与 Next Agent 可以共享同一套工具注册表，而不必各写一套“给模型看的伪描述”。 citeturn13view0turn13view1turn3view6turn3view7
+在接口标准上，建议从一开始就把工具定义成**MCP/Function Calling 友好的 JSON Schema**，即便你不立刻接 MCP 服务器，也要保证未来兼容。MCP 规范已经把工具、资源、提示模板这三种能力类型拆开，并用 JSON Schema 为工具输入输出做约束；OpenAI 的 function calling 与 structured outputs 也明确推荐用 schema 严格约束参数和结果结构。这样做的好处是，Chat Agent 与 Next Action Agent 可以共享同一套工具注册表，而不必各写一套“给模型看的伪描述”。 citeturn13view0turn13view1turn3view6turn3view7
 
 对于视觉信息获取，我建议你就按你的想法，只保留**一个核心视觉工具**，例如：
 
@@ -259,7 +259,7 @@ Wiring
 **Chat Agent**
 保留一个长期主会话 JSON，负责一般对话、项目背景、任务发起、结果回顾。它不直接承载复杂执行，只负责：记录、解释、发起、总结。送模时只喂：系统提示、固定项目摘要、最近若干完整 turn，以及必要的子会话结果摘要。 citeturn3view1turn14view0
 
-**Next Agent**
+**Next Action Agent**
 每次进入 `layout` 或 `wiring` 就创建子会话 JSON。它拿到父会话里投影出来的最小背景，加上当前 `action_state`、当前板子范围、约束/选择集，然后只暴露这一状态所需的工具子集。它的上下文压缩逻辑与 Chat Agent 相同，但压缩范围仅限该子会话内部。 citeturn7view1turn5view1
 
 **Context Assembler**

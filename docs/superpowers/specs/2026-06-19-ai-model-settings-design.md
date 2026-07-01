@@ -2,7 +2,7 @@
 
 ## Purpose
 
-KiSurf needs a first-class model configuration entry so a user can connect the Agent panel and future background Agent without setting shell environment variables. The first implementation supports OpenAI-compatible runtime calls and reserves an explicit Anthropic-compatible provider kind for the UI and persisted configuration.
+KiSurf needs a first-class model configuration entry so a user can connect the Agent panel and future next action Agent without setting shell environment variables. The first implementation supports OpenAI-compatible runtime calls and reserves an explicit Anthropic-compatible provider kind for the UI and persisted configuration.
 
 ## Scope
 

@@ -32,6 +32,14 @@ AI_PROVIDER_REQUEST requestWithContext()
 }
 
 
+AI_PROVIDER_REQUEST requestWithUserText( const wxString& aUserText )
+{
+    AI_PROVIDER_REQUEST request = requestWithContext();
+    request.m_UserText = aUserText;
+    return request;
+}
+
+
 AI_PROVIDER_REQUEST requestWithRichContext()
 {
     AI_PROVIDER_REQUEST request = requestWithContext();
@@ -1289,6 +1297,10 @@ BOOST_AUTO_TEST_CASE( SessionToolCatalogDeclaresLayeredAtomicScriptContract )
     BOOST_CHECK( !catalogText.Contains( wxS( "script_run_operation_bundle" ) ) );
     BOOST_CHECK( !catalogText.Contains( wxS( "pcb_fill_via_matrix" ) ) );
     BOOST_CHECK( !catalogText.Contains( wxS( "\"can_publish\":true" ) ) );
+    BOOST_CHECK( !catalogText.Contains( wxS( "retry_hint" ) ) );
+    BOOST_CHECK( !catalogText.Contains( wxS( "retryable" ) ) );
+    BOOST_CHECK( !catalogText.Lower().Contains( wxS( "try again" ) ) );
+    BOOST_CHECK( !catalogText.Lower().Contains( wxS( "retry" ) ) );
 }
 
 
@@ -1325,6 +1337,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectToolCatalogUsesCurrentBoardSurfaceOnly )
     BOOST_CHECK_EQUAL( catalogText.find( "session handles" ), std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "shadow_board" ), std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "shadow-board" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "retry_hint" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "retryable" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "try again" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "retry" ), std::string::npos );
 
     for( const std::string& removedTool :
          { "kisurf_open_session",
@@ -1390,9 +1406,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionPreviewAndAcceptTools )
                 nlohmann::json::parse( result.m_ResultJson.ToStdString() );
         BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(),
                            "chat_direct" );
-        BOOST_CHECK( payload["retry_hint"].get<std::string>().find(
-                             "Do not open" )
-                     != std::string::npos );
+        BOOST_CHECK( !payload.contains( "retryable" ) );
+        BOOST_CHECK( !payload.contains( "retry_hint" ) );
+        BOOST_CHECK( payload["valid_tools"].is_array() );
         BOOST_CHECK( std::find( payload["valid_tools"].begin(),
                                 payload["valid_tools"].end(),
                                 "kisurf_accept_session" )
@@ -1462,9 +1478,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionBoundaryArguments )
         nlohmann::json payload =
                 nlohmann::json::parse( result.m_ResultJson.ToStdString() );
         BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(), "chat_direct" );
-        BOOST_CHECK( payload["retry_hint"].get<std::string>().find(
-                             "current board is implicit" )
-                     != std::string::npos );
+        BOOST_CHECK( !payload.contains( "retryable" ) );
+        BOOST_CHECK( !payload.contains( "retry_hint" ) );
+        BOOST_CHECK( payload["expected_arguments"].is_object() );
 
         const std::string payloadText = payload.dump();
         BOOST_CHECK_EQUAL( payloadText.find( "session_only" ), std::string::npos );
@@ -1494,7 +1510,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "python_worker_unavailable" );
-    BOOST_CHECK( payload["retry_hint"].get<std::string>().find(
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    BOOST_CHECK( payload["message"].get<std::string>().find(
                          "kisurf_run_atomic_operation" )
                  != std::string::npos );
     BOOST_CHECK( !payload.contains( "session" ) );
@@ -1518,9 +1536,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
             nlohmann::json::parse( unknown.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( unknownPayload["mode"].get<std::string>(),
                        "chat_direct" );
-    BOOST_CHECK( unknownPayload["retry_hint"].get<std::string>().find(
-                         "Chat current-board tools" )
-                 != std::string::npos );
+    BOOST_CHECK( !unknownPayload.contains( "retryable" ) );
+    BOOST_CHECK( !unknownPayload.contains( "retry_hint" ) );
+    BOOST_CHECK( unknownPayload["expected_arguments"].is_object() );
     BOOST_CHECK( std::find( unknownPayload["valid_tools"].begin(),
                             unknownPayload["valid_tools"].end(),
                             "kisurf_open_session" )
@@ -1539,10 +1557,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
             nlohmann::json::parse( malformed.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( malformedPayload["mode"].get<std::string>(),
                        "chat_direct" );
-    BOOST_CHECK( malformedPayload["retryable"].get<bool>() );
-    BOOST_CHECK( malformedPayload["retry_hint"].get<std::string>().find(
-                         "Do not open or accept a review workflow in Chat mode" )
-                 != std::string::npos );
+    BOOST_CHECK( !malformedPayload.contains( "retryable" ) );
+    BOOST_CHECK( !malformedPayload.contains( "retry_hint" ) );
+    BOOST_CHECK( malformedPayload["expected_arguments"].is_object() );
     BOOST_CHECK( std::find( malformedPayload["valid_tools"].begin(),
                             malformedPayload["valid_tools"].end(),
                             "kisurf_accept_session" )
@@ -1559,9 +1576,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
             nlohmann::json::parse( missingCellText.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( missingCellPayload["mode"].get<std::string>(),
                        "chat_direct" );
-    BOOST_CHECK( missingCellPayload["retry_hint"].get<std::string>().find(
-                         "Do not open or accept a review workflow in Chat mode" )
-                 != std::string::npos );
+    BOOST_CHECK( !missingCellPayload.contains( "retryable" ) );
+    BOOST_CHECK( !missingCellPayload.contains( "retry_hint" ) );
+    BOOST_CHECK( missingCellPayload["expected_arguments"].is_object() );
 
     AI_TOOL_INVOCATION_RESULT unsupported = handler.HandleToolCall(
             requestWithContext(),
@@ -1578,9 +1595,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
             nlohmann::json::parse( unsupported.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( unsupportedPayload["mode"].get<std::string>(),
                        "chat_direct" );
-    BOOST_CHECK( unsupportedPayload["retry_hint"].get<std::string>().find(
-                         "Chat current-board" )
-                 != std::string::npos );
+    BOOST_CHECK( !unsupportedPayload.contains( "retryable" ) );
+    BOOST_CHECK( !unsupportedPayload.contains( "retry_hint" ) );
+    BOOST_CHECK( unsupportedPayload["valid_operations"].is_array() );
     BOOST_CHECK( std::find( unsupportedPayload["valid_tools"].begin(),
                             unsupportedPayload["valid_tools"].end(),
                             "kisurf_open_session" )
@@ -1726,9 +1743,8 @@ BOOST_AUTO_TEST_CASE( UnknownToolFallsThroughDispatcherContract )
 
     nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK( !payload["ok"].get<bool>() );
-    BOOST_CHECK( payload["retryable"].get<bool>() );
-    BOOST_CHECK( payload["retry_hint"].get<std::string>().find( "kisurf_open_session" )
-                 != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
     BOOST_CHECK( payload["valid_tools"].is_array() );
 }
 
@@ -1963,8 +1979,10 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsCallerOperationLimitAboveRuntimeCap )
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "malformed_arguments" ) ) );
     nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK( !payload["ok"].get<bool>() );
-    BOOST_CHECK( payload["retryable"].get<bool>() );
-    BOOST_CHECK( payload["retry_hint"].get<std::string>().find( "max_operation_count" )
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    BOOST_REQUIRE( payload["expected_arguments"].is_object() );
+    BOOST_CHECK( payload["expected_arguments"].dump().find( "max_operation_count" )
                  != std::string::npos );
     BOOST_CHECK( !handler.ActiveSession() );
 }
@@ -4377,9 +4395,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationFailsWhenCurrentBoardToolAdapterIsUn
                        "unavailable" );
     BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(),
                        "chat_direct" );
-    BOOST_CHECK( payload["retry_hint"].get<std::string>().find(
-                         "current-board tool adapter" )
-                 != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    BOOST_CHECK( payload["expected_arguments"].is_object() );
 }
 
 
@@ -4411,8 +4429,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationRejectsLegacyAcceptAdapterFallback )
                        "current_board_tool_unavailable" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(), "chat_direct" );
-    BOOST_CHECK( payload["retry_hint"].get<std::string>().find(
-                         "current-board tool adapter" ) != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
     const std::string payloadText = payload.dump();
     BOOST_CHECK_EQUAL( payloadText.find( "session" ), std::string::npos );
     BOOST_CHECK_EQUAL( payloadText.find( "shadow" ), std::string::npos );
@@ -4590,8 +4608,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsCanResolveFilterWithoutQueryRound
     };
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_atomic_operation" ),
-                                            wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
+            requestWithUserText( wxS( "Delete all routing items from the board." ) ),
+            toolCall( wxS( "kisurf_run_atomic_operation" ),
+                      wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -4611,6 +4630,109 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsCanResolveFilterWithoutQueryRound
     const std::string payloadText = payload.dump();
     BOOST_CHECK_EQUAL( payloadText.find( "session" ), std::string::npos );
     BOOST_CHECK_EQUAL( payloadText.find( "shadow" ), std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    nlohmann::json deleteArgs = {
+        { "kind", "pcb.delete_items" },
+        { "arguments", { { "filter", { { "type", "vias" } } } } }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithUserText( wxS( "Create one GND via at 180mm, 90mm." ) ),
+            toolCall( wxS( "kisurf_run_atomic_operation" ),
+                      wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "destructive_intent_required" ) ) );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+
+    nlohmann::json payload =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
+                       "destructive_intent_required" );
+    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
+    BOOST_CHECK_EQUAL( payload["blocked_kind"].get<std::string>(),
+                       "pcb.delete_items" );
+    BOOST_CHECK_EQUAL( payload["required_user_intent"].get<std::string>(),
+                       "delete_remove_clear" );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    BOOST_CHECK( payload["message"].get<std::string>().find(
+                         "did not ask to delete" ) != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectLiveBlocksDuplicateMutationWithinRequest )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_PROVIDER_REQUEST request = requestWithUserText(
+            wxS( "Create one GND via at 180mm, 90mm." ) );
+
+    nlohmann::json createArgs = {
+        { "kind", "pcb.create_via" },
+        { "arguments",
+          { { "alias", "smoke-via-1" },
+            { "net", "GND" },
+            { "diameter", 0.6 },
+            { "drill", 0.3 },
+            { "position", nlohmann::json::array( { 180, 90 } ) } } }
+    };
+
+    AI_TOOL_INVOCATION_RESULT first = handler.HandleToolCall(
+            request,
+            toolCall( wxS( "kisurf_run_atomic_operation" ),
+                      wxString::FromUTF8( createArgs.dump().c_str() ) ) );
+
+    BOOST_REQUIRE_MESSAGE( first.m_Allowed, first.m_ResultJson.ToStdString() );
+    BOOST_CHECK( first.m_Executed );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
+
+    createArgs["arguments"]["alias"] = "smoke-via-1-retry";
+
+    AI_TOOL_INVOCATION_RESULT duplicate = handler.HandleToolCall(
+            request,
+            toolCall( wxS( "kisurf_run_atomic_operation" ),
+                      wxString::FromUTF8( createArgs.dump().c_str() ) ) );
+
+    BOOST_CHECK( !duplicate.m_Allowed );
+    BOOST_CHECK( !duplicate.m_Executed );
+    BOOST_CHECK_EQUAL( duplicate.m_ErrorCode,
+                       wxString( wxS( "duplicate_mutation_blocked" ) ) );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
+
+    nlohmann::json duplicatePayload =
+            nlohmann::json::parse( duplicate.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( duplicatePayload["status"].get<std::string>(),
+                       "duplicate_mutation_blocked" );
+    BOOST_CHECK( !duplicatePayload["board_mutated"].get<bool>() );
+    BOOST_CHECK( !duplicatePayload.contains( "retryable" ) );
+    BOOST_CHECK( !duplicatePayload.contains( "retry_hint" ) );
+    BOOST_CHECK( duplicatePayload["message"].get<std::string>().find(
+                         "already been applied" ) != std::string::npos );
+
+    createArgs["arguments"]["position"] = nlohmann::json::array( { 182, 90 } );
+
+    AI_TOOL_INVOCATION_RESULT differentPosition = handler.HandleToolCall(
+            request,
+            toolCall( wxS( "kisurf_run_atomic_operation" ),
+                      wxString::FromUTF8( createArgs.dump().c_str() ) ) );
+
+    BOOST_REQUIRE_MESSAGE( differentPosition.m_Allowed,
+                           differentPosition.m_ResultJson.ToStdString() );
+    BOOST_CHECK( differentPosition.m_Executed );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 2 );
 }
 
 

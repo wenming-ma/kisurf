@@ -24,8 +24,8 @@ class AI_SESSION_VALIDATION_SERVICE;
 
 struct KICOMMON_API AI_AGENT_COMPOSER_STATUS_VIEW
 {
-    bool                 m_BackgroundAgentEnabled = false;
-    bool                 m_BackgroundAgentBusy = false;
+    bool                 m_NextActionAgentEnabled = false;
+    bool                 m_NextActionAgentBusy = false;
     bool                 m_ChatAgentBusy = false;
     bool                 m_InputHasText = false;
     bool                 m_HasActiveSuggestion = false;
@@ -42,15 +42,15 @@ enum class AI_AGENT_PREVIEW_SHORTCUT_ACTION
 
 struct KICOMMON_API AI_AGENT_PREVIEW_SHORTCUT_VIEW
 {
-    bool m_BackgroundAgentEnabled = false;
+    bool m_NextActionAgentEnabled = false;
     bool m_HasActiveSuggestion = false;
     bool m_FocusInsideAgentPanel = false;
     bool m_HasModifier = false;
 };
 
-struct KICOMMON_API AI_AGENT_BACKGROUND_PREVIEW_VIEW
+struct KICOMMON_API AI_AGENT_NEXT_ACTION_PREVIEW_VIEW
 {
-    bool m_BackgroundAgentEnabled = false;
+    bool m_NextActionAgentEnabled = false;
     bool m_HasNewSuggestion = false;
     bool m_HasPreviewHandler = false;
     bool m_CanPreviewSuggestion = false;
@@ -58,16 +58,16 @@ struct KICOMMON_API AI_AGENT_BACKGROUND_PREVIEW_VIEW
     bool m_TargetsAutomaticPreview = false;
 };
 
-enum class AI_AGENT_BACKGROUND_UPDATE_ACTION
+enum class AI_AGENT_NEXT_ACTION_UPDATE_ACTION
 {
     Ignore,
     QueueAsync,
     DropWhileBusy
 };
 
-struct KICOMMON_API AI_AGENT_BACKGROUND_UPDATE_VIEW
+struct KICOMMON_API AI_AGENT_NEXT_ACTION_UPDATE_VIEW
 {
-    bool m_BackgroundAgentEnabled = false;
+    bool m_NextActionAgentEnabled = false;
     bool m_HasContextProvider = false;
     bool m_UpdateInFlight = false;
 };
@@ -94,8 +94,8 @@ public:
     void RefreshSuggestions();
     void RefreshLog();
     void RecordActivity( AI_ACTIVITY_RECORD aRecord );
-    void SetBackgroundAgentEnabled( bool aEnabled );
-    bool BackgroundAgentEnabled() const;
+    void SetNextActionAgentEnabled( bool aEnabled );
+    bool NextActionAgentEnabled() const;
     bool ShowModelSettingsDialog();
     AI_SEMANTIC_UI_TREE SemanticUiTree() const;
     AI_PANEL_STATE_RECORD SemanticPanelStateRecord() const;
@@ -120,8 +120,8 @@ public:
     bool HandlePreviewShortcut( int aKeyCode, bool aHasModifier = false,
                                 bool aFocusInsideAgentPanel = false );
     bool HandlePreviewPointer( bool aFocusInsideAgentPanel = false );
-    bool PulseBackgroundAgent( const wxString& aReason = wxS( "semantic_tick" ) );
-    bool ShouldContinueBackgroundIdlePulse() const;
+    bool PulseNextActionAgent( const wxString& aReason = wxS( "semantic_tick" ) );
+    bool ShouldContinueNextActionIdlePulse() const;
 
 private:
     struct CHAT_SEND_STATE
@@ -132,33 +132,29 @@ private:
 
     void OnModelSettings( wxCommandEvent& aEvent ) override;
     void OnNewChat( wxCommandEvent& aEvent ) override;
-    void OnBackgroundAgentToggled( wxCommandEvent& aEvent ) override;
+    void OnNextActionAgentToggled( wxCommandEvent& aEvent ) override;
     void OnPromptTextChanged( wxCommandEvent& aEvent ) override;
     void OnPromptEnter( wxCommandEvent& aEvent ) override;
     void OnSend( wxCommandEvent& aEvent ) override;
     void OnStop( wxCommandEvent& aEvent ) override;
     void OnChatStartTimer( wxTimerEvent& aEvent );
-    void OnBackgroundPulseTimer( wxTimerEvent& aEvent );
+    void OnNextActionPulseTimer( wxTimerEvent& aEvent );
 
     bool acceptActionPreviewSuggestion( uint64_t aSuggestionId );
-    void loadConfiguredResearchFolder( const AI_MODEL_CONFIG& aConfig,
-                                       bool aReportErrors );
     AI_CONTEXT_SNAPSHOT contextSnapshotWithPanelState() const;
     void updateModeControls();
     void updateComposerStatus();
     void saveWorkspaceContextStateFromContext( const AI_CONTEXT_SNAPSHOT& aSnapshot,
                                                const AI_ACTIVITY_RECORD& aActivity );
-    void queueBackgroundSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnapshot,
+    void queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnapshot,
                                           AI_ACTIVITY_RECORD aActivity,
                                           wxString aReason );
-    void scheduleBackgroundSemanticTick(
+    void scheduleNextActionSemanticTick(
             const wxString& aReason = wxS( "semantic_event" ) );
-    void scheduleBackgroundRetryAfterEmptyResult(
-            const wxString& aReason = wxS( "agent.background.empty_retry" ) );
-    void finishBackgroundSuggestionUpdate(
+    void finishNextActionSuggestionUpdate(
             uint64_t aGeneration,
             std::optional<AI_SUGGESTION_RECORD> aSuggestion );
-    bool backgroundSuggestionUpdateInFlight() const;
+    bool nextActionSuggestionUpdateInFlight() const;
     void renderPendingChatRequest();
     void handlePreparedChatStreamEvent( const AI_RUNTIME_STREAM_EVENT& aEvent,
                                         uint64_t aGeneration );
@@ -188,20 +184,19 @@ private:
     SUGGESTION_ACCEPT_HANDLER                 m_AcceptSuggestionHandler;
     SUGGESTION_REJECT_HANDLER                 m_RejectSuggestionHandler;
 
-    struct BACKGROUND_UPDATE_STATE
+    struct NEXT_ACTION_UPDATE_STATE
     {
         std::atomic_bool     m_Alive{ true };
         std::atomic_bool     m_InFlight{ false };
         std::atomic<uint64_t> m_Generation{ 0 };
     };
 
-    std::shared_ptr<BACKGROUND_UPDATE_STATE> m_BackgroundUpdateState;
+    std::shared_ptr<NEXT_ACTION_UPDATE_STATE> m_NextActionUpdateState;
     std::shared_ptr<CHAT_SEND_STATE>         m_ChatSendState;
     wxTimer                                  m_ChatStartTimer;
-    wxTimer                                  m_BackgroundPulseTimer;
-    wxString                                 m_LastBackgroundTickFingerprint;
-    wxString                                 m_LastBackgroundEmptyRetryFingerprint;
-    wxString                                 m_DeferredBackgroundReason;
+    wxTimer                                  m_NextActionPulseTimer;
+    wxString                                 m_LastNextActionTickFingerprint;
+    wxString                                 m_DeferredNextActionReason;
     bool                                     m_ChatSendInFlight = false;
     wxString                                 m_PendingUserText;
     wxString                                 m_StreamingAssistantText;
@@ -230,14 +225,14 @@ KICOMMON_API bool AiAgentSuggestionTargetsWorkspacePreview(
         const AI_SUGGESTION_RECORD& aSuggestion );
 KICOMMON_API bool AiAgentSuggestionTargetsAutomaticPreview(
         const AI_SUGGESTION_RECORD& aSuggestion );
-KICOMMON_API bool AiAgentShouldAutoPreviewBackgroundSuggestion(
-        const AI_AGENT_BACKGROUND_PREVIEW_VIEW& aView );
-KICOMMON_API AI_AGENT_BACKGROUND_UPDATE_ACTION AiAgentBackgroundUpdateAction(
-        const AI_AGENT_BACKGROUND_UPDATE_VIEW& aView );
-KICOMMON_API bool AiAgentSnapshotNeedsBackgroundTick(
+KICOMMON_API bool AiAgentShouldAutoPreviewNextActionSuggestion(
+        const AI_AGENT_NEXT_ACTION_PREVIEW_VIEW& aView );
+KICOMMON_API AI_AGENT_NEXT_ACTION_UPDATE_ACTION AiAgentNextActionUpdateAction(
+        const AI_AGENT_NEXT_ACTION_UPDATE_VIEW& aView );
+KICOMMON_API bool AiAgentSnapshotNeedsNextActionTick(
         const AI_CONTEXT_SNAPSHOT& aSnapshot );
-KICOMMON_API wxString AiAgentBackgroundTickFingerprint(
+KICOMMON_API wxString AiAgentNextActionTickFingerprint(
         const AI_CONTEXT_SNAPSHOT& aSnapshot );
-KICOMMON_API bool AiAgentShouldQueueBackgroundTick(
+KICOMMON_API bool AiAgentShouldQueueNextActionTick(
         const AI_CONTEXT_SNAPSHOT& aSnapshot,
-        const wxString& aLastBackgroundTickFingerprint );
+        const wxString& aLastNextActionTickFingerprint );

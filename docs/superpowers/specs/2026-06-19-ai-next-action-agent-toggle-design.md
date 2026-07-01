@@ -1,30 +1,30 @@
-# AI Background Agent Toggle Design
+# AI Next Action Agent Toggle Design
 
 Date: 2026-06-19
 
 ## Goal
 
-Add an explicit background Agent switch so the 7x24 preview-prediction loop runs only when enabled.  The Agent should still record user activity and update context mode while disabled, but it must not generate new automatic suggestions until the switch is on.
+Add an explicit next action Agent switch so the 7x24 preview-prediction loop runs only when enabled.  The Agent should still record user activity and update context mode while disabled, but it must not generate new automatic suggestions until the switch is on.
 
 ## Problem
 
 `AI_AGENT_PANEL::RecordActivity()` currently records activity, collects context, updates panel mode, expires stale suggestions, and calls `AI_AGENT_PANEL_MODEL::UpdateSuggestions()` for every recorded editor activity.
 
-That gives KiSurf a background-agent skeleton, but it lacks the user-visible control required by the product goal:
+That gives KiSurf a next-action-agent skeleton, but it lacks the user-visible control required by the product goal:
 
-- background Agent should be 7x24 only if the switch is enabled
+- next action Agent should be 7x24 only if the switch is enabled
 - activity sensing should continue even when automatic suggestions are off
 - context mode should still update from routing/layout/tool state
 - automatic preview suggestions should be gated
 
 ## Requirements
 
-1. Add background Agent enabled state to `AI_AGENT_PANEL_MODEL`.
+1. Add next action Agent enabled state to `AI_AGENT_PANEL_MODEL`.
 2. The default state must be disabled.
 3. Expose:
-   - `SetBackgroundAgentEnabled(bool)`
-   - `BackgroundAgentEnabled() const`
-4. Add `UpdateSuggestionsIfBackgroundEnabled(...)` to the model:
+   - `SetNextActionAgentEnabled(bool)`
+   - `NextActionAgentEnabled() const`
+4. Add `UpdateNextActionSuggestionsIfEnabled(...)` to the model:
    - returns no suggestion when disabled
    - does not call the suggestion provider when disabled
    - delegates to `UpdateSuggestions(...)` when enabled
@@ -36,7 +36,7 @@ That gives KiSurf a background-agent skeleton, but it lacks the user-visible con
    - always capture current context if a provider exists
    - always update background workspace context from tool state
    - always expire stale suggestions
-   - only create new automatic suggestions when background Agent is enabled
+   - only create new automatic suggestions when next action Agent is enabled
 9. Logs and activity timeline must still reflect recorded user activity when disabled.
 
 ## Non-goals

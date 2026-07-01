@@ -672,6 +672,76 @@ public:
 };
 
 
+class ROUTING_RENDER_VALIDATE_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Title = wxS( "routing render validate" );
+
+        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+        {
+            response.m_Body =
+                    wxS( "{\"decision_kind\":\"attempt\","
+                         "\"opportunity_type\":\"routing\","
+                         "\"selected_candidate_index\":0,"
+                         "\"reason_code\":\"active_route_head\"}" );
+            return response;
+        }
+
+        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
+        {
+            if( aRequest.m_ToolResults.empty() )
+            {
+                response.m_Body = wxS( "Need routing render facts." );
+
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "call_route_render" );
+                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ArgumentsJson = wxS( "{}" );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+
+            if( aRequest.m_ToolResults.size() == 1 )
+            {
+                response.m_Body = wxS( "Need routing validation facts." );
+
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "call_route_validate" );
+                call.m_ToolName = wxS( "validate_hidden_attempt" );
+                call.m_ArgumentsJson =
+                        wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+
+            response.m_Body =
+                    wxS( "{\"decision_kind\":\"publish\","
+                         "\"reason_code\":\"acceptable\","
+                         "\"review_basis\":{\"render_valid\":true,"
+                         "\"validation_passed\":true,"
+                         "\"budget_within_limits\":true,"
+                         "\"self_review_passed\":true}}" );
+            return response;
+        }
+
+        response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
 class REVIEW_TOOL_ERROR_AFTER_EXECUTED_PANEL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -929,6 +999,7 @@ AI_CONTEXT_SNAPSHOT makeRoutingNextActionContext()
                  "\"cursor\":{\"x\":260,\"y\":200}}" );
     snapshot.m_ToolState.m_HasCursorBoardPosition = true;
     snapshot.m_ToolState.m_CursorBoardPosition = VECTOR2I( 240, 220 );
+    snapshot.m_VisibleObjects.push_back( viaRef( 500, 200, wxS( "/GND" ) ) );
     return snapshot;
 }
 
@@ -1167,6 +1238,41 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestAllowsLongEnoughToolLoopForCrud )
 }
 
 
+BOOST_AUTO_TEST_CASE( PreparedChatRequestRequiresToolForConcreteBoardWork )
+{
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_CHAT_REQUEST_STATE deleteState = model.PrepareUserTextRequest(
+            wxS( "删除所有的布线" ), AI_EDITOR_KIND::Pcb, snapshot );
+
+    BOOST_CHECK( deleteState.m_Request.m_RequireToolCall );
+
+    AI_CHAT_REQUEST_STATE countState = model.PrepareUserTextRequest(
+            wxS( "当前板子有多少过孔" ), AI_EDITOR_KIND::Pcb, snapshot );
+
+    BOOST_CHECK( countState.m_Request.m_RequireToolCall );
+}
+
+
+BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotRequireToolForCapabilityChat )
+{
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
+            wxS( "你能干啥呢" ), AI_EDITOR_KIND::Pcb, snapshot );
+
+    BOOST_CHECK( !state.m_Request.m_RequireToolCall );
+}
+
+
 BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotDuplicateCurrentUserInRecentTurns )
 {
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
@@ -1197,6 +1303,45 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotDuplicateCurrentUserInRecentTurn
     }
 
     BOOST_CHECK( sawRecentTurns );
+}
+
+
+BOOST_AUTO_TEST_CASE( PreparedChatRequestReusesImmediatelyRecordedUserMessage )
+{
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    BOOST_CHECK( model.RecordUserMessageForActiveChat(
+            wxS( "delete all selected tracks" ) ) );
+    BOOST_REQUIRE_EQUAL( model.Messages().size(), 1 );
+    BOOST_CHECK_EQUAL( model.Messages().front().m_Role,
+                       wxString( wxS( "user" ) ) );
+
+    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
+            wxS( "delete all selected tracks" ), AI_EDITOR_KIND::Pcb,
+            snapshot );
+
+    BOOST_REQUIRE_EQUAL( model.Messages().size(), 1 );
+    BOOST_CHECK_EQUAL( model.Messages().front().m_Text,
+                       wxString( wxS( "delete all selected tracks" ) ) );
+
+    bool sawRecentTurns = false;
+
+    for( const AI_PROVIDER_INPUT_BLOCK& block :
+         state.m_Request.m_ProviderInputBlocks )
+    {
+        if( block.m_Id != wxS( "chat.recent_turns" ) )
+            continue;
+
+        sawRecentTurns = true;
+        BOOST_CHECK( !block.m_Text.Contains(
+                wxS( "delete all selected tracks" ) ) );
+    }
+
+    BOOST_CHECK( !sawRecentTurns );
 }
 
 
@@ -1333,12 +1478,12 @@ BOOST_AUTO_TEST_CASE( StartNewChatExpiresActiveNextActionPreviewBoundary )
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -2602,14 +2747,14 @@ BOOST_AUTO_TEST_CASE( PanelModelExposesLatestNextActionProviderRecoveryPolicy )
     AI_AGENT_PANEL_MODEL model{ std::make_unique<AI_STUB_PROVIDER>() };
     model.SetArtifactStore( &artifactStore );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( provider ) );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     context.m_ProjectId = wxS( "project-next-action" );
     context.m_DocumentId = wxS( "board-next-action" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context,
+            model.UpdateNextActionSuggestionsIfEnabled( context,
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -2653,14 +2798,14 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsNextActionProviderRecoveryResumePacket )
     AI_AGENT_PANEL_MODEL model{ std::make_unique<AI_STUB_PROVIDER>() };
     model.SetArtifactStore( &artifactStore );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( provider ) );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     context.m_ProjectId = wxS( "project-next-action" );
     context.m_DocumentId = wxS( "board-next-action" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context,
+            model.UpdateNextActionSuggestionsIfEnabled( context,
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -2708,14 +2853,14 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsAutomaticNextActionProviderRecoveryEpisode
     AI_AGENT_PANEL_MODEL model{ std::make_unique<AI_STUB_PROVIDER>() };
     model.SetArtifactStore( &artifactStore );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( provider ) );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     context.m_ProjectId = wxS( "project-next-action" );
     context.m_DocumentId = wxS( "board-next-action" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context,
+            model.UpdateNextActionSuggestionsIfEnabled( context,
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -2806,10 +2951,10 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeWritesPromptTraceThroughPanelModelStore )
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( makeViaNextActionContext(),
+            model.UpdateNextActionSuggestionsIfEnabled( makeViaNextActionContext(),
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -2853,14 +2998,14 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeWritesSessionJsonThroughPanelModelStore )
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     context.m_ProjectId = wxS( "project-panel-next-action-session" );
     context.m_DocumentId = wxS( "board-panel-next-action-session" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context,
+            model.UpdateNextActionSuggestionsIfEnabled( context,
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -2901,13 +3046,13 @@ BOOST_AUTO_TEST_CASE( NextActionActiveToolStateChangeCreatesProviderConversation
 
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT placement = makeViaNextActionContext();
     placement.m_ProjectId = wxS( "project-next-session" );
     placement.m_DocumentId = wxS( "board-next-session" );
 
-    model.UpdateSuggestionsIfBackgroundEnabled( placement,
+    model.UpdateNextActionSuggestionsIfEnabled( placement,
                                                 makeSuggestionActivity( 1 ),
                                                 wxS( "activity" ) );
 
@@ -2917,7 +3062,7 @@ BOOST_AUTO_TEST_CASE( NextActionActiveToolStateChangeCreatesProviderConversation
             wxS( "{\"net\":\"GND\",\"layer\":\"F.Cu\",\"width\":150000,"
                  "\"start\":{\"x\":100,\"y\":100}}" );
 
-    model.UpdateSuggestionsIfBackgroundEnabled( routing,
+    model.UpdateNextActionSuggestionsIfEnabled( routing,
                                                 makeSuggestionActivity( 2 ),
                                                 wxS( "activity" ) );
 
@@ -2980,14 +3125,14 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesDurableMemoryForCurrentDocument 
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     context.m_ProjectId = wxS( "project-a" );
     context.m_DocumentId = wxS( "board-1" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context,
+            model.UpdateNextActionSuggestionsIfEnabled( context,
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -3064,7 +3209,7 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesLocalTextMemoryForCurrentDocumen
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     context.m_ProjectId = wxS( "project-a" );
@@ -3072,7 +3217,7 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesLocalTextMemoryForCurrentDocumen
     context.m_Summary = wxS( "next_action_context_query_bait" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context,
+            model.UpdateNextActionSuggestionsIfEnabled( context,
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -3135,7 +3280,7 @@ BOOST_AUTO_TEST_CASE( AcceptedNextActionWritesDurableMemoryButRejectAndExpireDoN
         static PASSING_SESSION_PREVIEW_SERVICE    previewService;
         static PASSING_SESSION_VALIDATION_SERVICE validationService;
         model->ConfigureNextActionServices( &previewService, &validationService );
-        model->SetBackgroundAgentEnabled( true );
+        model->SetNextActionAgentEnabled( true );
 
         AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
         context.m_ProjectId = aProjectId;
@@ -3143,7 +3288,7 @@ BOOST_AUTO_TEST_CASE( AcceptedNextActionWritesDurableMemoryButRejectAndExpireDoN
 
         AI_ACTIVITY_RECORD activity = makeSuggestionActivity();
         std::optional<AI_SUGGESTION_RECORD> suggestion =
-                model->UpdateSuggestionsIfBackgroundEnabled( context, activity,
+                model->UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                              wxS( "activity" ) );
 
         return { std::move( model ), suggestion };
@@ -3231,46 +3376,46 @@ BOOST_AUTO_TEST_CASE( RecordActivityReturnsSequencedRecord )
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentIsDisabledByDefault )
+BOOST_AUTO_TEST_CASE( NextActionAgentIsDisabledByDefault )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
-    BOOST_CHECK( !model.BackgroundAgentEnabled() );
+    BOOST_CHECK( !model.NextActionAgentEnabled() );
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentDisabledSuppressesAutomaticSuggestions )
+BOOST_AUTO_TEST_CASE( NextActionAgentDisabledSuppressesAutomaticSuggestions )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     makeSuggestionContext(), makeSuggestionActivity(), wxS( "activity" ) );
 
     BOOST_CHECK( !suggestion.has_value() );
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentEnabledWithoutRuntimeDoesNotPublishSuggestion )
+BOOST_AUTO_TEST_CASE( NextActionAgentEnabledWithoutRuntimeDoesNotPublishSuggestion )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     model.SetNextActionProvider( nullptr );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     makeSuggestionContext(), makeSuggestionActivity(), wxS( "activity" ) );
 
     BOOST_CHECK( !suggestion.has_value() );
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeFailureDoesNotCrashOrLeakWriteLease )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeFailureDoesNotCrashOrLeakWriteLease )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     model.SetNextActionProvider(
             std::make_unique<THROWING_NEXT_ACTION_PROVIDER>() );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity( 41 );
@@ -3280,7 +3425,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeFailureDoesNotCrashOrLeakWriteLease 
 
     std::optional<AI_SUGGESTION_RECORD> suggestion;
     BOOST_CHECK_NO_THROW(
-            suggestion = model.UpdateSuggestionsIfBackgroundEnabled(
+            suggestion = model.UpdateNextActionSuggestionsIfEnabled(
                     context, activity, wxS( "provider failure" ) ) );
     BOOST_CHECK( !suggestion.has_value() );
     BOOST_CHECK( !model.ActiveDocumentWriteOwnerNamespace().has_value() );
@@ -3295,7 +3440,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeFailureDoesNotCrashOrLeakWriteLease 
             []( const AI_ACTIVITY_RECORD& aRecord )
             {
                 return aRecord.m_ActionName
-                       == wxS( "agent.background.next_action_failed" );
+                       == wxS( "agent.next_action.next_action_failed" );
             } );
 
     BOOST_REQUIRE( failure != records.end() );
@@ -3308,7 +3453,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeFailureDoesNotCrashOrLeakWriteLease 
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentCannotMutateWhileChatOwnsDocumentWriteLease )
+BOOST_AUTO_TEST_CASE( NextActionAgentCannotMutateWhileChatOwnsDocumentWriteLease )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -3324,7 +3469,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentCannotMutateWhileChatOwnsDocumentWriteLease
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity();
@@ -3338,7 +3483,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentCannotMutateWhileChatOwnsDocumentWriteLease
                        wxString( wxS( "chat" ) ) );
 
     std::optional<AI_SUGGESTION_RECORD> blocked =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_CHECK( !blocked.has_value() );
@@ -3352,7 +3497,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentCannotMutateWhileChatOwnsDocumentWriteLease
     BOOST_CHECK( !model.ActiveDocumentWriteOwnerNamespace().has_value() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -3376,14 +3521,14 @@ BOOST_AUTO_TEST_CASE( UnknownDocumentWriteLeaseBlocksKnownDocumentMutation )
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_NEXT_ACTION_CONTEXT_VERSION unknownContext;
     BOOST_CHECK( model.TryAcquireDocumentWriteOwnership( wxS( "chat" ),
                                                          unknownContext ) );
 
     std::optional<AI_SUGGESTION_RECORD> blocked =
-            model.UpdateSuggestionsIfBackgroundEnabled( makeViaNextActionContext(),
+            model.UpdateNextActionSuggestionsIfEnabled( makeViaNextActionContext(),
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
@@ -3446,7 +3591,7 @@ BOOST_AUTO_TEST_CASE( DocumentWriteOwnershipConflictsOnSameProjectDocumentDespit
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeSuggestionsAreTokenGatedAndAcceptable )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeSuggestionsAreTokenGatedAndAcceptable )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -3462,12 +3607,12 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeSuggestionsAreTokenGatedAndAcceptabl
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD activity = makeSuggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -3491,32 +3636,24 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeSuggestionsAreTokenGatedAndAcceptabl
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimePublishesRoutingPreviewFromActiveToolState )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimePublishesRoutingPreviewFromActiveToolState )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"routing\"}" ),
-              wxS( "{\"decision_kind\":\"publish\","
-                   "\"reason_code\":\"acceptable\","
-                   "\"review_basis\":{\"render_valid\":true,"
-                   "\"validation_passed\":true,"
-                   "\"budget_within_limits\":true,"
-                   "\"self_review_passed\":true}}" ) } );
+    auto* nextActionProvider = new ROUTING_RENDER_VALIDATE_PROVIDER();
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeRoutingNextActionContext();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     context, makeSuggestionActivity( 2 ),
                     wxS( "active routing" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
-    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 4 );
     BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
 
     std::optional<AI_SUGGESTION_OPERATION> operation =
@@ -3532,7 +3669,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimePublishesRoutingPreviewFromActiveToo
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimePublishesStructuredSurfacePreviewFromPanelFocus )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimePublishesStructuredSurfacePreviewFromPanelFocus )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new PANEL_SURFACE_PATCH_THEN_RENDER_PROVIDER();
@@ -3540,11 +3677,11 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimePublishesStructuredSurfacePreviewFro
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makePanelFillTargetScopeContext();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     context, makeSuggestionActivity( 3 ),
                     wxS( "panel fill focus" ) );
 
@@ -3562,7 +3699,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimePublishesStructuredSurfacePreviewFro
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentAcceptIsBlockedWhileChatOwnsDocumentWriteLease )
+BOOST_AUTO_TEST_CASE( NextActionAgentAcceptIsBlockedWhileChatOwnsDocumentWriteLease )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -3578,12 +3715,12 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentAcceptIsBlockedWhileChatOwnsDocumentWriteLe
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -3615,7 +3752,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentAcceptIsBlockedWhileChatOwnsDocumentWriteLe
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPreviewServiceGate )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeUsesConfiguredPreviewServiceGate )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     BLOCKING_SESSION_PREVIEW_SERVICE previewService;
@@ -3631,10 +3768,10 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPreviewServiceGate )
                    "\"budget_within_limits\":true,"
                     "\"self_review_passed\":true}}" ) } );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     makeViaNextActionContext(), makeSuggestionActivity(), wxS( "activity" ) );
 
     BOOST_CHECK( !suggestion.has_value() );
@@ -3644,7 +3781,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPreviewServiceGate )
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPublishTimeContextSampler )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeUsesConfiguredPublishTimeContextSampler )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -3660,7 +3797,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPublishTimeContextSamp
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity();
@@ -3674,7 +3811,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPublishTimeContextSamp
             } );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_CHECK( !suggestion.has_value() );
@@ -3683,7 +3820,7 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeUsesConfiguredPublishTimeContextSamp
 }
 
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeAcceptUsesFullDependencyContext )
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeAcceptUsesFullDependencyContext )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -3699,12 +3836,12 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentRuntimeAcceptUsesFullDependencyContext )
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
     BOOST_REQUIRE( suggestion.has_value() );
 
@@ -4081,10 +4218,10 @@ BOOST_AUTO_TEST_CASE( ObservabilityEntriesExposeNextActionReplayTrace )
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     makeViaNextActionContext(), makeSuggestionActivity(), wxS( "idle" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -4358,12 +4495,12 @@ BOOST_AUTO_TEST_CASE( ExpireSuggestionsUsesFullDependencyContextForRuntimePrevie
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     model.ConfigureNextActionServices( &previewService, &validationService );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = makeViewportBoundViaNextActionContext();
     AI_ACTIVITY_RECORD  activity = makeSuggestionActivity( 88 );
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK( model.CanAcceptSuggestion( suggestion->m_Id ) );

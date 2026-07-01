@@ -26,6 +26,24 @@ BOOST_AUTO_TEST_CASE( CommandEventMapsToUserAction )
 }
 
 
+BOOST_AUTO_TEST_CASE( ToolActivateEventMapsToUserAction )
+{
+    TOOL_EVENT event( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing.via" );
+    event.SetMousePosition( VECTOR2D( 11.0, 22.0 ) );
+
+    std::optional<AI_ACTIVITY_RECORD> record =
+            MakeAiActivityRecordFromToolEvent( event, AI_EDITOR_KIND::Pcb );
+
+    BOOST_REQUIRE( record.has_value() );
+    BOOST_CHECK( record->m_Kind == AI_ACTIVITY_KIND::UserAction );
+    BOOST_CHECK( record->m_EditorKind == AI_EDITOR_KIND::Pcb );
+    BOOST_CHECK_EQUAL( record->m_ActionName,
+                       wxString( wxS( "pcbnew.InteractiveDrawing.via" ) ) );
+    BOOST_CHECK( record->m_ArgumentsJson.Contains( wxS( "\"category\":\"command\"" ) ) );
+    BOOST_CHECK( record->m_ArgumentsJson.Contains( wxS( "\"action\":\"activate\"" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( SelectionEventMapsToSelectionAction )
 {
     std::optional<AI_ACTIVITY_RECORD> record =

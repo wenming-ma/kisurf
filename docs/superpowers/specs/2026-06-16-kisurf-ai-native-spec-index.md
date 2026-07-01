@@ -235,7 +235,7 @@ The first implementation plan should follow this order:
 49. Phase 42 Agent entry discoverability with a top-level AI menu in PCB and schematic editors.
 50. Phase 43 tool-state context, per-mode Agent state, Next Action Preview providers, and typed semantic command execution.
 51. Phase 44 Agent observability log that renders model input, tool calls, tool results, model output, and background suggestion lifecycle from existing trace/activity sources.
-52. Phase 45 unified context anchors and panel state that let chat, background Agent, and future IPC projections read the same semantic targets and live UI state.
+52. Phase 45 unified context anchors and panel state that let chat, next action Agent, and future IPC projections read the same semantic targets and live UI state.
 53. Phase 46 PCB semantic anchor generation that populates the unified anchor channel from real board geometry.
 54. Phase 47 anchor route preview tool that lets the model use current PCB semantic anchor ids to request a native route segment preview.
 55. Phase 48 routing tool-state anchor augmentation that exposes active routing start, current end, orthogonal, and 45-degree preview candidates as semantic anchors.

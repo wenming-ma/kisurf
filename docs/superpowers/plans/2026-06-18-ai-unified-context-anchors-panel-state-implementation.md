@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add semantic anchors and live panel-state records to the shared AI context snapshot so chat, background Agent, and future IPC projections consume one bounded context interface.
+**Goal:** Add semantic anchors and live panel-state records to the shared AI context snapshot so chat, next action Agent, and future IPC projections consume one bounded context interface.
 
 **Architecture:** Extend existing common-layer AI types instead of creating a parallel context API. `AI_CONTEXT_SNAPSHOT` remains the model-facing carrier, while `AI_CONTEXT_INDEX` remains the editor-side incremental source for snapshots. The first implementation is common-layer only; PCB geometry anchor generation, panel walkers, visual overlays, and `go_to_anchor` tools remain follow-up work.
 

@@ -909,7 +909,7 @@ nlohmann::json semanticSummaryForCompressedToolResult(
 
     for( const char* field :
          { "status", "ok", "allowed", "executed", "error_code", "message",
-           "retryable", "retry_hint", "expected_arguments", "valid_tools",
+           "expected_arguments", "valid_tools",
            "valid_operations", "total_count", "returned_count", "truncated",
            "filter", "summary", "board_mutated", "shadow_board_mutated",
            "current_board_apply", "applied_operation_count", "operation_count",
@@ -1284,7 +1284,9 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
                         wxS( "user_text" ), wxS( "chat" ), userBlock, true );
 
     appendProviderContractBlocks( compiled, userContent );
-    appendVisualObservationArtifactBlock( compiled, userContent );
+
+    if( compiled.m_IncludeContextSnapshotInPrompt )
+        appendVisualObservationArtifactBlock( compiled, userContent );
 
     if( compiled.m_ContextSnapshot.HasContext()
         && compiled.m_IncludeContextSnapshotInPrompt )
@@ -1386,13 +1388,19 @@ wxString AiCompileProviderMessagesJson( const AI_PROVIDER_REQUEST& aRequest,
                                           ? aDefaultSystemPrompt
                                           : compiled.m_SystemPromptOverride;
 
+    AI_VISUAL_SNAPSHOT emptyVisual;
+    const AI_VISUAL_SNAPSHOT& visual =
+            compiled.m_IncludeContextSnapshotInPrompt
+                    ? compiled.m_ContextSnapshot.m_Visual
+                    : emptyVisual;
+
     nlohmann::json messages = nlohmann::json::array(
             { { { "role", "system" },
                 { "content", toUtf8String( systemPrompt ) } },
               { { "role", "user" },
                 { "content",
                   providerUserMessageContent( compiled.m_CompiledUserMessageText,
-                                              compiled.m_ContextSnapshot.m_Visual ) } } } );
+                                              visual ) } } } );
 
     appendProviderToolResultMessages( messages, compiled.m_ToolResults,
                                       compiled.m_ContextVersion );

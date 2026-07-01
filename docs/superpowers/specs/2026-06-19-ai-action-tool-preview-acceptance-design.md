@@ -54,7 +54,7 @@ Chat Agent:
 5. The editor action runner executes the action and the suggestion becomes
    accepted.
 
-Background Preview Agent:
+Next Action Agent:
 
 1. Background logic may create the same action-preview suggestion shape when a
    future action provider is added.

@@ -51,7 +51,7 @@ The layout must contain these protected members:
 
 ```cpp
 wxButton*      m_ModelSettingsButton;
-wxCheckBox*    m_BackgroundAgentToggle;
+wxCheckBox*    m_NextActionAgentToggle;
 wxNotebook*    m_Notebook;
 HTML_WINDOW*   m_Transcript;
 wxTextCtrl*    m_Log;
@@ -77,7 +77,7 @@ The generated base class should expose virtual handlers:
 
 ```cpp
 virtual void OnModelSettings( wxCommandEvent& event ) { event.Skip(); }
-virtual void OnBackgroundAgentToggled( wxCommandEvent& event ) { event.Skip(); }
+virtual void OnNextActionAgentToggled( wxCommandEvent& event ) { event.Skip(); }
 virtual void OnPromptEnter( wxCommandEvent& event ) { event.Skip(); }
 virtual void OnSend( wxCommandEvent& event ) { event.Skip(); }
 virtual void OnStop( wxCommandEvent& event ) { event.Skip(); }
@@ -130,7 +130,7 @@ public:
 
     bool HasExpectedControls() const
     {
-        return m_ModelSettingsButton && m_BackgroundAgentToggle
+        return m_ModelSettingsButton && m_NextActionAgentToggle
                && m_Notebook && m_Transcript && m_Log && m_Input
                && m_PreviewButton && m_AcceptButton
                && m_RejectButton && m_SendButton && m_StopButton;
@@ -226,7 +226,7 @@ Add private overrides for the generated virtual handlers:
 
 ```cpp
 void OnModelSettings( wxCommandEvent& aEvent ) override;
-void OnBackgroundAgentToggled( wxCommandEvent& aEvent ) override;
+void OnNextActionAgentToggled( wxCommandEvent& aEvent ) override;
 void OnPromptEnter( wxCommandEvent& aEvent ) override;
 void OnSend( wxCommandEvent& aEvent ) override;
 void OnStop( wxCommandEvent& aEvent ) override;
@@ -242,7 +242,7 @@ instead of `wxPanel( aParent, wxID_ANY )`, remove manual sizer/control creation,
 and keep only:
 
 ```cpp
-m_BackgroundAgentToggle->SetValue( m_Model->BackgroundAgentEnabled() );
+m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 ```
 
 Do not add a mode-order array, a mode choice control, a public panel context
@@ -259,9 +259,9 @@ void AI_AGENT_PANEL::OnModelSettings( wxCommandEvent& )
     ShowModelSettingsDialog();
 }
 
-void AI_AGENT_PANEL::OnBackgroundAgentToggled( wxCommandEvent& )
+void AI_AGENT_PANEL::OnNextActionAgentToggled( wxCommandEvent& )
 {
-    SetBackgroundAgentEnabled( m_BackgroundAgentToggle->GetValue() );
+    SetNextActionAgentEnabled( m_NextActionAgentToggle->GetValue() );
 }
 
 void AI_AGENT_PANEL::OnPromptEnter( wxCommandEvent& )
@@ -394,7 +394,7 @@ Use Computer Use to verify:
 
 - no missing-DLL/system-error modal;
 - `AI -> Agent` opens;
-- Agent panel shows Chat/Preview/Log, Model, Background Agent, Send, and Stop;
+- Agent panel shows Chat/Preview/Log, Model, Next Action Agent, Send, and Stop;
 - composer accepts typed text;
 - after sending a short prompt, the transcript area shows the user message and
   Agent response/diagnostic in the redesigned chat surface.

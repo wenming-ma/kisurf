@@ -317,13 +317,15 @@ AI_TOOL_CALL_RECORD toolCall( const wxString& aToolName, const wxString& aArgume
 }
 
 
-void checkModelRetryFailureContract( const AI_TOOL_INVOCATION_RESULT& aResult )
+void checkToolFailureFactContract( const AI_TOOL_INVOCATION_RESULT& aResult )
 {
     nlohmann::json payload = nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( !payload["ok"].get<bool>() );
-    BOOST_CHECK( payload["retryable"].is_boolean() );
-    BOOST_CHECK( payload["retry_hint"].is_string() );
-    BOOST_CHECK( !payload["retry_hint"].get<std::string>().empty() );
+    BOOST_CHECK( payload["error_code"].is_string() );
+    BOOST_CHECK( payload["message"].is_string() );
+    BOOST_CHECK( payload["valid_tools"].is_array() );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
 }
 
 
@@ -419,7 +421,7 @@ BOOST_AUTO_TEST_CASE( LegacyObservationToolsAreRejected )
 }
 
 
-BOOST_AUTO_TEST_CASE( SemanticToolFailuresIncludeRetryContract )
+BOOST_AUTO_TEST_CASE( SemanticToolFailuresExposeFactContract )
 {
     AI_SEMANTIC_TOOL_CALL_HANDLER handler;
 
@@ -428,7 +430,7 @@ BOOST_AUTO_TEST_CASE( SemanticToolFailuresIncludeRetryContract )
             toolCall( wxS( "kisurf_get_visual_frame" ), wxS( "{}" ) ) );
 
     BOOST_CHECK_EQUAL( unknown.m_ErrorCode, wxString( wxS( "unknown_tool" ) ) );
-    checkModelRetryFailureContract( unknown );
+    checkToolFailureFactContract( unknown );
 
     AI_TOOL_INVOCATION_RESULT malformed = handler.HandleToolCall(
             requestWithActivityTimeline(),
@@ -437,7 +439,7 @@ BOOST_AUTO_TEST_CASE( SemanticToolFailuresIncludeRetryContract )
 
     BOOST_CHECK_EQUAL( malformed.m_ErrorCode,
                        wxString( wxS( "malformed_arguments" ) ) );
-    checkModelRetryFailureContract( malformed );
+    checkToolFailureFactContract( malformed );
 }
 
 

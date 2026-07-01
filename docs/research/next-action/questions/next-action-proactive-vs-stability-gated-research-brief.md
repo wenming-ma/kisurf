@@ -78,7 +78,7 @@ Please compare Strategy A and Strategy B across the following dimensions:
 
 2. **AI-native product fit**
    - Which strategy better fits KiSurf's goal of proactive next-step suggestions?
-   - Is Strategy A too conservative for a background Next Action Agent?
+   - Is Strategy A too conservative for a Next Action Agent?
    - Does Strategy B better distinguish KiSurf from ordinary cursor-assist or inline preview tools?
 
 3. **Technical feasibility**

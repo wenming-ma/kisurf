@@ -1,8 +1,8 @@
-# AI Native EDA 编辑器中表格与属性面板的 Background Preview Agent 设计
+# AI Native EDA 编辑器中表格与属性面板的 Next Action Agent 设计
 
 ## 核心结论
 
-对于 KiSurf 这类深度集成到 KiCad 内核的 AI Native EDA 编辑器，**表格和属性面板的 Background Preview Agent 不应被设计成“聊天式小助手”或“泛化 Python 执行器”**，而应被设计成一种**面向结构化 UI 的 typed suggestion engine**：它读取当前 panel/table 的语义状态，生成**可解释、可局部接受、可失效、可审计**的候选 patch，并以原生 preview 的方式显示在单元格、行、列、属性组或局部 panel 上；只有用户 Accept 后，才把这些 patch 转成 typed atomic operations 或 editor-native parameter updates。这个方向最符合 KiSurf 仓库当前强调的 “Suggest, Accept, Materialize”“preview-first”“semantic panel state”“observability logs”“background suggestions are preview-only” 的总体架构，也最符合 KiCad/Altium/Fusion/Onshape 这类 CAD/EDA 工具对参数、规则、单位、继承、验证和显式 Apply/Save 的长期工程习惯。citeturn17view0turn8view0turn7view1turn13view0turn9view0
+对于 KiSurf 这类深度集成到 KiCad 内核的 AI Native EDA 编辑器，**表格和属性面板的 Next Action Agent 不应被设计成“聊天式小助手”或“泛化 Python 执行器”**，而应被设计成一种**面向结构化 UI 的 typed suggestion engine**：它读取当前 panel/table 的语义状态，生成**可解释、可局部接受、可失效、可审计**的候选 patch，并以原生 preview 的方式显示在单元格、行、列、属性组或局部 panel 上；只有用户 Accept 后，才把这些 patch 转成 typed atomic operations 或 editor-native parameter updates。这个方向最符合 KiSurf 仓库当前强调的 “Suggest, Accept, Materialize”“preview-first”“semantic panel state”“observability logs”“Next Action suggestions are preview-only” 的总体架构，也最符合 KiCad/Altium/Fusion/Onshape 这类 CAD/EDA 工具对参数、规则、单位、继承、验证和显式 Apply/Save 的长期工程习惯。citeturn17view0turn8view0turn7view1turn13view0turn9view0
 
 从工程实践看，**表格/属性面板比 canvas 路由或自由几何更适合 deterministic-first 的建议体系**。KiCad 的 Net Classes 本身就是一个带单位、默认值、最小约束和规则覆盖关系的表；Altium Constraint Manager 是项目级、spreadsheet-like 的约束编辑器，支持 view-only、单位切换、默认值可视化、每格 comment、显式 save 才反映到设计、错误值高亮、undo/redo；Fusion 参数表支持名称、表达式、单位、注释、自动更新或暂停后 Apply；Onshape 的 feature dialog 把参数声明同时作为 UI schema 和 validity check，并支持 editing logic function 设智能默认值。也就是说，这类表面天然就不是“自由文本生成”问题，而是“带 schema 的补全、传播、推断和预览”问题。citeturn8view0turn7view1turn13view0turn13view1turn9view0
 
@@ -13,19 +13,19 @@
 
 KiSurf 仓库当前公开的 README 已经把几个关键架构方向说得很明确：项目目标是 AI-native、preview-first、one-action acceptance；当前分支已经有 Agent pane、semantic panel state、observability logs、Python-first execution session runtime、typed atomic operations、operation journal、checkpoints、rollback、validation、accept replay，而且背景建议在当前阶段是 **preview-only**，真正的 board mutation 要通过 accepted execution session。对于表格和属性面板，这意味着**不需要再造一条单独的“AI 特权写接口”**；更合理的做法是复用现有 suggestion/preview/journal 基础设施，只在上层新增 panel-surface adapter 和 panel-specific candidate providers。citeturn17view0
 
-KiCad 的 Board Setup 已经说明：Net Classes 是一张规则表，每一类 net 有 copper clearance、track width、via sizes、differential pair sizes；更具体的规则可由 Custom Rules 覆盖，但不会突破 Constraints 中设置的最小值；Custom Rules 只有在语法无误时才会生效。这个体系说明在 EDA 里，面板里的值并不是“任意 editable string”，而是**受单位、最小值、默认值、覆盖优先级和语法规则共同约束的 typed field**。Background Preview Agent 若把建议建模成原始文本替换，未来一定会不断撞墙；若把建议建模成 typed patch，就能天然挂接验证器、规则检查器和 preview renderer。citeturn8view0
+KiCad 的 Board Setup 已经说明：Net Classes 是一张规则表，每一类 net 有 copper clearance、track width、via sizes、differential pair sizes；更具体的规则可由 Custom Rules 覆盖，但不会突破 Constraints 中设置的最小值；Custom Rules 只有在语法无误时才会生效。这个体系说明在 EDA 里，面板里的值并不是“任意 editable string”，而是**受单位、最小值、默认值、覆盖优先级和语法规则共同约束的 typed field**。Next Action Agent 若把建议建模成原始文本替换，未来一定会不断撞墙；若把建议建模成 typed patch，就能天然挂接验证器、规则检查器和 preview renderer。citeturn8view0
 
 Altium 的 Constraint Manager 更像你要做的目标参考：它是 document-based、spreadsheet-like 的约束管理界面，可从 schematic 或 PCB editor 进入；支持 View Only 模式；支持单位切换；可显示默认值，默认值以灰色显示，自定义值以白色显示；支持复制粘贴、搜索、每个约束单元的 comment；需要 Save 后才反映到设计；错误的约束定义会在表格里高亮为红色；大多数区域支持 undo/redo。这个产品已经证明，**一个真正可用的 EDA 约束表面必须具备 schema、继承、可视状态、延迟生效和错误高亮**，而不是简单的“算出推荐值然后直接填进去”。citeturn7view1
 
 Fusion 的参数系统给了另一个强烈信号：参数表有 Name、Expression、Unit、Comment；编辑时可以选择 Automatic Update，也可以关掉自动更新以减少 compute time，然后再 Apply；参数更新会传播到引用它的设计；用户还能在其他参数输入框中直接复用已有参数名和表达式。这说明属性面板建议不应只做“值补全”，还应支持**表达式级建议、单位转换建议、引用已有 project symbol 的建议，以及“预览但延迟求值/更新”的模式**。citeturn13view0turn13view1turn13view2
 
-Onshape 的 Feature UI 进一步说明，好的 CAD 参数面板不是纯静态表单：参数声明既是 UI 定义也是 validity check，支持数量和单位、表达式、lookup table、条件显示、参数分组，以及 editing logic function 在用户编辑过程中智能设默认值；但官方文档也明确提醒，editing logic 很容易被“用过头”，造成比帮助更多的打扰。这个警示对 Background Preview Agent 很关键：**建议系统必须低打扰，必须偏向“可见但不夺权”的默认行为。**citeturn9view0
+Onshape 的 Feature UI 进一步说明，好的 CAD 参数面板不是纯静态表单：参数声明既是 UI 定义也是 validity check，支持数量和单位、表达式、lookup table、条件显示、参数分组，以及 editing logic function 在用户编辑过程中智能设默认值；但官方文档也明确提醒，editing logic 很容易被“用过头”，造成比帮助更多的打扰。这个警示对 Next Action Agent 很关键：**建议系统必须低打扰，必须偏向“可见但不夺权”的默认行为。**citeturn9view0
 
 IDE 与电子表格两侧也给出同样的交互参考。GitHub Copilot 的 inline suggestions 以 dimmed ghost text 展示，支持 partial accept；next edit suggestions 会根据当前正在进行的编辑预测下一个位置和修改，并允许通过 `Tab` 导航和接受；VS Code 的 InlineCompletion API 允许多个 provider 并行返回结果并合并，provider 通过 cancellation token 响应上下文变化；Excel Flash Fill 会在识别到列模式后显示整列 preview，用户按 Enter 接受；Google Sheets Smart Fill 会检测模式并给出建议，增强版会用 AI 预测剩余值；Gemini in Sheets 还支持在 side panel 中做 fill range、set number format、insert dimension、filter/sort，并附带 sources、retry 与好/坏建议反馈。对于 KiSurf 来说，这些实践共同指向：**表格建议要先预览，再局部接受；要允许 provider 并行、快速失效、来源可见、反馈可收集。** citeturn14view1turn14view0turn10view0turn10view1turn11view0turn11view3turn7view2turn18view0
 
 ## 推荐的数据模型
 
-如果要让 Background Preview Agent 在表格和属性面板中长期稳定工作，核心不是“让模型看一眼 UI 截图然后补几个格子”，而是先把 panel surface 建模成一个**稳定的、可复用的上下文协议**。建议你把每一次建议生成的输入都规范成 `PanelContext`，其中至少包含：当前 editor 类型、panel id、table id、schema version、focused cell、selected range、visible columns、sort/filter 状态、每个 cell 的 typed value 与 display value、该值是否 inherited/default/read-only、可选枚举、单位、验证状态、错误状态、以及与 project context 的关联键。这个思路和 Onshape 把参数声明同时当作 UI/validation schema、Fusion 把参数表作为表达式/单位编辑器、Altium 把约束矩阵当作正式项目文档、KiSurf 把 semantic panel state 作为 agent 可见状态，是完全一致的。citeturn9view0turn13view0turn7view1turn17view0
+如果要让 Next Action Agent 在表格和属性面板中长期稳定工作，核心不是“让模型看一眼 UI 截图然后补几个格子”，而是先把 panel surface 建模成一个**稳定的、可复用的上下文协议**。建议你把每一次建议生成的输入都规范成 `PanelContext`，其中至少包含：当前 editor 类型、panel id、table id、schema version、focused cell、selected range、visible columns、sort/filter 状态、每个 cell 的 typed value 与 display value、该值是否 inherited/default/read-only、可选枚举、单位、验证状态、错误状态、以及与 project context 的关联键。这个思路和 Onshape 把参数声明同时当作 UI/validation schema、Fusion 把参数表作为表达式/单位编辑器、Altium 把约束矩阵当作正式项目文档、KiSurf 把 semantic panel state 作为 agent 可见状态，是完全一致的。citeturn9view0turn13view0turn7view1turn17view0
 
 一个可落地的 `PanelContext` 可以长成这样：
 
@@ -137,7 +137,7 @@ PanelContext
 建议把 suggestion 的失效分成 **hard stale** 和 **soft stale**。
 Hard stale 的典型触发包括：目标 cell 被用户改过、目标 row/column 被删除、selection 改变且 suggestion 绑定的是 selection、属性面板绑定对象切换、schema/version 改变、单位模式切换导致 preview 语义变化、base board/rules hash 变化且触及 suggestion 依赖对象。Soft stale 则是：panel 外发生了不相关编辑，或 project context 统计变了但 target 仍存在。这时不必立刻丢弃 suggestion，而应做一次快速 revalidate。VS Code inline completion 在 selected completion item 变化时会重新请求 provider，provider 方法也都带 cancellation token；KiSurf 当前 README 也明确 stale accept 会因为 base hash 而被拒绝。把 panel suggestion 也做成 revision-bound object，可以让你自然得到同样的失效保障。citeturn10view1turn10view0turn17view0
 
-建议把每个 suggestion 绑定一个 validity tuple，例如：`{boardRev, rulesRev, panelRev, schemaRev, selectionRev, focusRev, targetCellHash[]}`。当用户继续编辑时，系统只检查与该 tuple 相关的 revision 是否变化，而不是笼统地“任何变化都清空”。这会让 Background Preview Agent 更稳：如果用户只是平移视图、切到别的 tab 再回来、或改了与当前 panel 无关的 board 对象，合理的建议应尽量保留；如果用户在同一张表里改了目标列或切换了 object binding，则应立即撤掉。Copilot 的 next edit suggestion 本来就是依赖 ongoing changes 预测“下一个相关位置”，不是做永恒 suggestion；用于 EDA panel 时，同样应是**强上下文绑定、快速重算、避免陈旧覆盖**。citeturn14view1turn10view2
+建议把每个 suggestion 绑定一个 validity tuple，例如：`{boardRev, rulesRev, panelRev, schemaRev, selectionRev, focusRev, targetCellHash[]}`。当用户继续编辑时，系统只检查与该 tuple 相关的 revision 是否变化，而不是笼统地“任何变化都清空”。这会让 Next Action Agent 更稳：如果用户只是平移视图、切到别的 tab 再回来、或改了与当前 panel 无关的 board 对象，合理的建议应尽量保留；如果用户在同一张表里改了目标列或切换了 object binding，则应立即撤掉。Copilot 的 next edit suggestion 本来就是依赖 ongoing changes 预测“下一个相关位置”，不是做永恒 suggestion；用于 EDA panel 时，同样应是**强上下文绑定、快速重算、避免陈旧覆盖**。citeturn14view1turn10view2
 
 Accept 语义上，表格不该只有 “accept all” 一种模式。最好的层级是：**accept cell、accept contiguous range、accept row、accept selected rows、accept column propagation、accept all visible preview**。这其实对应了三类已经被验证的交互：Copilot 的 partial accept，Excel Flash Fill 的整列接受，以及 CAD 参数面板的单格/单参数编辑后 Apply。对于 KiSurf 来说，最自然的键盘语义通常是：
 当前 cell 上的高置信 ghost preview → `Tab` 接受当前 cell；
@@ -151,7 +151,7 @@ Reject 和 modify preview 也应是一等公民。建议用户可以直接覆盖
 
 ## 推荐的 UI/UX 与 provider pipeline 组合
 
-从产品层面，我会把表格/属性面板的 Background Preview Agent 分成四种 suggestion mode，而不是一刀切。
+从产品层面，我会把表格/属性面板的 Next Action Agent 分成四种 suggestion mode，而不是一刀切。
 
 **Silent assist**：只做 autocomplete、enum/domain 补全、单位规范化、显式默认值提示。这类建议几乎零风险，应尽量接近普通编辑器的 inline assist。Google Sheets 的 autocomplete/Smart Fill、Copilot 的 ghost text 都属于这一类。citeturn11view3turn14view1
 
@@ -208,7 +208,7 @@ gate 决定是否展示、以何种方式展示、是否允许快捷键接受。
 
 **推荐的产品与架构判断很明确：**
 
-表格和属性面板的 Background Preview Agent，应该以**结构化建议系统**而不是**自由脚本代理**来设计。它的核心输出不是自然语言，也不是 Python cell，而是**面向 panel schema 的 typed preview patches**。这些 patches 从 deterministic providers 起步，必要时再经过算法候选生成和模型排序。这样既能对齐 KiSurf 已有的 typed atomic ops / preview-first / journal / observability，又能继承 KiCad、Altium、Fusion、Onshape 这些 CAD/EDA 参数表面的长期稳定范式。citeturn17view0turn8view0turn7view1turn13view0turn9view0
+表格和属性面板的 Next Action Agent，应该以**结构化建议系统**而不是**自由脚本代理**来设计。它的核心输出不是自然语言，也不是 Python cell，而是**面向 panel schema 的 typed preview patches**。这些 patches 从 deterministic providers 起步，必要时再经过算法候选生成和模型排序。这样既能对齐 KiSurf 已有的 typed atomic ops / preview-first / journal / observability，又能继承 KiCad、Altium、Fusion、Onshape 这些 CAD/EDA 参数表面的长期稳定范式。citeturn17view0turn8view0turn7view1turn13view0turn9view0
 
 **推荐的 UI/UX** 是：
 默认原位 ghost preview；
@@ -228,4 +228,4 @@ model 只负责歧义消解、排序、解释和高层意图落地。
 如果只给一句最浓缩的结论，那就是：
 
 **把表格和属性面板当成“带 schema 的可验证编辑面”，而不是“缩小版聊天窗口”。**
-这样设计出来的 Background Preview Agent，才会像真正的 EDA 工程协作者，而不是一个偶尔能补对几个格子的外挂。citeturn17view0turn7view1turn8view0
+这样设计出来的 Next Action Agent，才会像真正的 EDA 工程协作者，而不是一个偶尔能补对几个格子的外挂。citeturn17view0turn7view1turn8view0

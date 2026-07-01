@@ -23,6 +23,7 @@
 #include <json_common.h>
 #include <netinfo.h>
 #include <pcb_track.h>
+#include <footprint.h>
 #include <tool/tool_manager.h>
 
 #include <filesystem>
@@ -159,6 +160,14 @@ AI_PROVIDER_REQUEST liveToolRequest()
     request.m_ContextVersion.m_ViewRevision = 5;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Version = request.m_ContextVersion;
+    return request;
+}
+
+
+AI_PROVIDER_REQUEST liveToolRequestWithText( const wxString& aUserText )
+{
+    AI_PROVIDER_REQUEST request = liveToolRequest();
+    request.m_UserText = aUserText;
     return request;
 }
 
@@ -468,6 +477,87 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
     BOOST_CHECK( !handler.ActiveSession() );
     BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount );
     BOOST_CHECK( !viaAtPosition( *board, movedPosition ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAndMoveHandles )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT queryFootprints = handler.HandleToolCall(
+            liveToolRequest(),
+            liveToolCall( wxS( "kisurf_query_items" ),
+                          { { "filter", { { "type", "footprints" } } } } ) );
+
+    BOOST_REQUIRE_MESSAGE( queryFootprints.m_Allowed,
+                           queryFootprints.m_ResultJson.ToStdString() );
+
+    nlohmann::json payload = resultPayload( queryFootprints );
+    BOOST_REQUIRE( payload.contains( "items" ) );
+    BOOST_REQUIRE( payload["items"].is_array() );
+    BOOST_CHECK_EQUAL( payload["returned_count"].get<size_t>(),
+                       board->Footprints().size() );
+    BOOST_REQUIRE_GT( payload["items"].size(), 0 );
+
+    const nlohmann::json& first = payload["items"].front();
+    BOOST_CHECK_EQUAL( first["type"].get<std::string>(), "footprint" );
+
+    const nlohmann::json& geometry = first["geometry"];
+    BOOST_REQUIRE( geometry.contains( "bbox" ) );
+    BOOST_REQUIRE( geometry.contains( "size" ) );
+    BOOST_REQUIRE( geometry.contains( "area" ) );
+    BOOST_CHECK_GT( geometry["bbox"]["width"].get<int>(), 0 );
+    BOOST_CHECK_GT( geometry["bbox"]["height"].get<int>(), 0 );
+    BOOST_CHECK_EQUAL( geometry["size"]["width"].get<int>(),
+                       geometry["bbox"]["width"].get<int>() );
+    BOOST_CHECK_EQUAL( geometry["size"]["height"].get<int>(),
+                       geometry["bbox"]["height"].get<int>() );
+    BOOST_CHECK_GT( geometry["area"].get<long long>(), 0 );
+
+    FOOTPRINT* footprint = nullptr;
+
+    for( FOOTPRINT* current : board->Footprints() )
+    {
+        footprint = current;
+        break;
+    }
+
+    BOOST_REQUIRE( footprint );
+
+    const VECTOR2I originalPosition = footprint->GetPosition();
+    const VECTOR2I delta( 250000, -125000 );
+
+    AI_TOOL_INVOCATION_RESULT moveFootprint = handler.HandleToolCall(
+            liveToolRequest(),
+            liveToolCall(
+                    wxS( "kisurf_run_atomic_operation" ),
+                    { { "kind", "pcb.move_items" },
+                      { "arguments",
+                        { { "handles",
+                            nlohmann::json::array( { first["handle"] } ) },
+                          { "delta",
+                            { { "x", delta.x }, { "y", delta.y } } } } } } ) );
+
+    BOOST_REQUIRE_MESSAGE( moveFootprint.m_Allowed,
+                           moveFootprint.m_ResultJson.ToStdString() );
+    BOOST_CHECK( moveFootprint.m_Executed );
+    BOOST_CHECK_EQUAL( footprint->GetPosition().x,
+                       originalPosition.x + delta.x );
+    BOOST_CHECK_EQUAL( footprint->GetPosition().y,
+                       originalPosition.y + delta.y );
 }
 
 
@@ -908,6 +998,139 @@ BOOST_AUTO_TEST_CASE( PnsPicProgrammerChatDirectSummaryMatchesLoadedBoardCounts 
                        boardTrackSegmentCount( *board ) );
     BOOST_CHECK_EQUAL( summaryJson["vias"].get<size_t>(),
                        boardVias( *board ).size() );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCreateViaUsesMillimeterShortcutsAndPreservesExistingVias )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+
+    BOOST_REQUIRE( board->FindNet( wxS( "GND" ) ) );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_PROVIDER_REQUEST request = liveToolRequestWithText(
+            wxS( "Create one GND via at 180mm, 90mm with 0.6mm diameter and 0.3mm drill." ) );
+    const size_t initialViaCount = boardVias( *board ).size();
+    BOOST_REQUIRE_EQUAL( initialViaCount, 6 );
+
+    AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
+            request,
+            liveToolCall(
+                    wxS( "kisurf_run_atomic_operation" ),
+                    { { "kind", "pcb.create_via" },
+                      { "arguments",
+                        { { "alias", "smoke-via-1" },
+                          { "net", "GND" },
+                          { "diameter", 0.6 },
+                          { "drill", 0.3 },
+                          { "position", nlohmann::json::array( { 180, 90 } ) } } } } ) );
+
+    BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
+                           createResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK( createResult.m_Executed );
+    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
+
+    nlohmann::json createPayload = resultPayload( createResult );
+    BOOST_REQUIRE( createPayload["created_items"].is_array() );
+    BOOST_REQUIRE_EQUAL( createPayload["created_items"].size(), 1 );
+    const nlohmann::json& geometry = createPayload["created_items"][0]["geometry"];
+    BOOST_CHECK_EQUAL( geometry["position"]["x"].get<int>(), pcbIUScale.mmToIU( 180.0 ) );
+    BOOST_CHECK_EQUAL( geometry["position"]["y"].get<int>(), pcbIUScale.mmToIU( 90.0 ) );
+    BOOST_CHECK_EQUAL( geometry["diameter"].get<int>(), pcbIUScale.mmToIU( 0.6 ) );
+    BOOST_CHECK_EQUAL( geometry["drill"].get<int>(), pcbIUScale.mmToIU( 0.3 ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedToCreateVia )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_PROVIDER_REQUEST request = liveToolRequestWithText(
+            wxS( "Create one GND via at 180mm, 90mm." ) );
+    const size_t initialViaCount = boardVias( *board ).size();
+    BOOST_REQUIRE_EQUAL( initialViaCount, 6 );
+
+    AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
+            request,
+            liveToolCall(
+                    wxS( "kisurf_run_atomic_operation" ),
+                    { { "kind", "pcb.delete_items" },
+                      { "arguments", { { "filter", { { "type", "vias" } } } } } } ) );
+
+    BOOST_CHECK( !deleteResult.m_Allowed );
+    BOOST_CHECK( !deleteResult.m_Executed );
+    BOOST_CHECK_EQUAL( deleteResult.m_ErrorCode,
+                       wxString( wxS( "destructive_intent_required" ) ) );
+    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDuplicateViaCreateInOneRequest )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_PROVIDER_REQUEST request = liveToolRequestWithText(
+            wxS( "Create one GND via at 180mm, 90mm with 0.6mm diameter and 0.3mm drill." ) );
+    const size_t initialViaCount = boardVias( *board ).size();
+    BOOST_REQUIRE_EQUAL( initialViaCount, 6 );
+
+    nlohmann::json createArgs = {
+        { "kind", "pcb.create_via" },
+        { "arguments",
+          { { "alias", "smoke-via-1" },
+            { "net", "GND" },
+            { "diameter", 0.6 },
+            { "drill", 0.3 },
+            { "position", nlohmann::json::array( { 180, 90 } ) } } }
+    };
+
+    AI_TOOL_INVOCATION_RESULT first = handler.HandleToolCall(
+            request,
+            liveToolCall( wxS( "kisurf_run_atomic_operation" ), createArgs ) );
+
+    BOOST_REQUIRE_MESSAGE( first.m_Allowed, first.m_ResultJson.ToStdString() );
+    BOOST_CHECK( first.m_Executed );
+    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
+
+    createArgs["arguments"]["alias"] = "smoke-via-1-retry";
+    AI_TOOL_INVOCATION_RESULT duplicate = handler.HandleToolCall(
+            request,
+            liveToolCall( wxS( "kisurf_run_atomic_operation" ), createArgs ) );
+
+    BOOST_CHECK( !duplicate.m_Allowed );
+    BOOST_CHECK( !duplicate.m_Executed );
+    BOOST_CHECK_EQUAL( duplicate.m_ErrorCode,
+                       wxString( wxS( "duplicate_mutation_blocked" ) ) );
+    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
 }
 
 

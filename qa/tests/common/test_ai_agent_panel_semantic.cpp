@@ -86,7 +86,7 @@ BOOST_AUTO_TEST_CASE( EmitsStableAgentPaneNodeIds )
 
     const wxString ids[] = {
         wxS( "agent.root" ),
-        wxS( "agent.background.toggle" ),
+        wxS( "agent.next_action.toggle" ),
         wxS( "agent.model.settings" ),
         wxS( "agent.tabs.chat" ),
         wxS( "agent.tabs.log" ),
@@ -114,7 +114,7 @@ BOOST_AUTO_TEST_CASE( EmitsStableAgentPaneNodeIds )
 BOOST_AUTO_TEST_CASE( ComposerStatusIsProjectedIntoSemanticTreeAndPanelState )
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
-    view.m_ComposerStatusText = wxS( "Background Agent on" );
+    view.m_ComposerStatusText = wxS( "Next Action Agent on" );
 
     AI_SEMANTIC_UI_TREE tree = AiAgentPanelSemanticTree( view );
     const AI_SEMANTIC_UI_NODE* statusNode =
@@ -124,11 +124,11 @@ BOOST_AUTO_TEST_CASE( ComposerStatusIsProjectedIntoSemanticTreeAndPanelState )
     BOOST_CHECK_EQUAL( statusNode->m_Role, wxString( wxS( "text" ) ) );
     BOOST_CHECK( statusNode->m_TextPolicy == AI_SEMANTIC_UI_TEXT_POLICY::Plain );
     BOOST_CHECK_EQUAL( statusNode->m_TextValue,
-                       wxString( wxS( "Background Agent on" ) ) );
+                       wxString( wxS( "Next Action Agent on" ) ) );
 
     AI_PANEL_STATE_RECORD record = AiAgentPanelSemanticStateRecord( tree );
     BOOST_CHECK( record.m_Summary.Contains(
-            wxS( "composer_status=Background Agent on" ) ) );
+            wxS( "composer_status=Next Action Agent on" ) ) );
 }
 
 
@@ -326,7 +326,7 @@ BOOST_AUTO_TEST_CASE( EmptyLogSummaryFallsBackToEntryCount )
 BOOST_AUTO_TEST_CASE( PanelStateRecordProjectsSemanticTreeSafely )
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
-    view.m_BackgroundAgentEnabled = true;
+    view.m_NextActionAgentEnabled = true;
     view.m_InputHasText = true;
     view.m_HasActiveSuggestion = true;
     view.m_CanPreviewSuggestion = true;
@@ -343,7 +343,7 @@ BOOST_AUTO_TEST_CASE( PanelStateRecordProjectsSemanticTreeSafely )
     BOOST_CHECK_EQUAL( record.m_FocusedControlLabel, wxString( wxS( "Input" ) ) );
     BOOST_CHECK( record.m_SelectedText.IsEmpty() );
     BOOST_CHECK( !record.m_Summary.Contains( wxS( "mode=" ) ) );
-    BOOST_CHECK( record.m_Summary.Contains( wxS( "background=on" ) ) );
+    BOOST_CHECK( record.m_Summary.Contains( wxS( "next_action=on" ) ) );
     BOOST_CHECK( record.m_Summary.Contains( wxS( "messages=2 messages" ) ) );
     BOOST_CHECK( !record.m_Summary.Contains( wxS( "suggestions=" ) ) );
     BOOST_CHECK( record.m_Summary.Contains( wxS( "logs=4 entries" ) ) );

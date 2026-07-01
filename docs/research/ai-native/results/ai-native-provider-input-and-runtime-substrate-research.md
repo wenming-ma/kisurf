@@ -152,7 +152,7 @@ The clean semantic model is:
 | Design-intent/constraint memory | Preserve |
 | Accepted-edit summaries | Preserve |
 | Active execution session journal | Close the old one; start a new empty execution journal |
-| Pending background Next Action episodes | Preserve only if editor state still warrants them; do not import into chat context automatically |
+| Pending Next Action episodes | Preserve only if editor state still warrants them; do not import into chat context automatically |
 | Pending chat-generated previews | Freeze as review items or force explicit resolution; do not silently inherit them into the new chat |
 | Undo/redo stack | Preserve, because it belongs to editor state, not the chat |
 | Tool/result raw blobs from prior chat | Archive, not in working context unless retrieved |
@@ -314,7 +314,7 @@ This progression follows the practical lesson in provider docs and memory resear
 
 ### Risks and edge cases
 
-The main risks are not just operational; they are epistemic. Lossy summaries can drop decisive constraints. Undo/redo can invalidate derived memory if board hashes are not checked. A rejected preview can contaminate future behavior if it is promoted too aggressively. Cross-agent sharing can leak chat-local or low-trust content into the background agent. Visual snapshots can become stale if detached from version metadata. And a system that stores only summaries can make failures impossible to audit. All of those risks are visible in current work on provenance collapse, governed shared memory, and memory poisoning. citeturn14search1turn14search0turn13search8
+The main risks are not just operational; they are epistemic. Lossy summaries can drop decisive constraints. Undo/redo can invalidate derived memory if board hashes are not checked. A rejected preview can contaminate future behavior if it is promoted too aggressively. Cross-agent sharing can leak chat-local or low-trust content into the Next Action Agent. Visual snapshots can become stale if detached from version metadata. And a system that stores only summaries can make failures impossible to audit. All of those risks are visible in current work on provenance collapse, governed shared memory, and memory poisoning. citeturn14search1turn14search0turn13search8
 
 ### Test strategy
 

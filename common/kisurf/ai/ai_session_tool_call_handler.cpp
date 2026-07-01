@@ -623,7 +623,11 @@ nlohmann::json catalogQueryItemsFilterSchema()
                "items into the session first unless session_only is true." },
              { "additionalProperties", false },
              { "properties",
-               { { "type", { { "type", "string" } } },
+               { { "type",
+                   { { "type", "string" },
+                     { "description",
+                       "Item type or common alias. Examples: tracks, vias, "
+                       "routing, footprints, components, pads, zones, shapes." } } },
                  { "net", { { "type", "string" } } },
                    { "layer", { { "type", "string" } } },
                    { "alias", { { "type", "string" } } },
@@ -1343,169 +1347,6 @@ wxString resultJson( const AI_TOOL_INVOCATION_RESULT& aResult,
 }
 
 
-std::string sessionRetryHint( const AI_TOOL_CALL_RECORD& aToolCall,
-                              const wxString& aErrorCode,
-                              const wxString& aMessage )
-{
-    const std::string tool = toUtf8String( aToolCall.m_ToolName );
-    const std::string code = toUtf8String( aErrorCode );
-    const std::string message = toUtf8String( aMessage );
-
-    if( code == "unknown_tool" )
-    {
-        return "Use a supported KiSurf session tool such as kisurf_open_session, "
-               "kisurf_run_cell, kisurf_run_atomic_operation, query tools, "
-               "kisurf_render_preview, or kisurf_run_validation.";
-    }
-
-    if( code == "malformed_arguments" )
-    {
-        if( tool == "kisurf_run_cell" )
-            return "Retry kisurf_run_cell with {\"cell_text\":\"...\"} and "
-                   "optional cell_id and max_operation_count <= 256. Error: "
-                   + message;
-
-        if( tool == "kisurf_run_atomic_operation" )
-            return "Retry kisurf_run_atomic_operation with "
-                   "{\"kind\":\"pcb.create_via\",\"arguments\":{...}} using one "
-                   "of the valid operation kinds. Error: " + message;
-
-        return "Retry with a JSON object that matches the tool schema. Error: "
-               + message;
-    }
-
-    if( code == "unsupported_operation" || code == "unsupported_operation_kind" )
-    {
-        return "Choose one of the valid atomic operation kinds, or express the "
-               "task as Python using kisurf_run_cell. The unsupported operation "
-               "was not applied.";
-    }
-
-    if( code == "no_active_session" || code == "step_not_started" )
-    {
-        return "Open a session and begin a step before this call, or use "
-               "kisurf_run_cell which can open and group work automatically.";
-    }
-
-    if( code == "invalid_handle" )
-    {
-        return "The referenced handle did not resolve. If a previous Chat "
-               "current-board edit succeeded, do not reuse created_handles or "
-               "resolved_handles from that result because its temporary "
-               "operation context was closed after applying. "
-               "Retry by passing a stable alias, or call kisurf_query_items "
-               "against the current board and pass the full items[i].handle object.";
-    }
-
-    if( code == "selection_conflict" || code == "stale_session" )
-    {
-        return "The editor context changed. Query the current workspace, reject "
-               "or rollback the session, then retry from the fresh context.";
-    }
-
-    if( code.find( "validation" ) != std::string::npos )
-    {
-        return "Inspect validation facts, adjust the attempted operations, "
-               "rollback if needed, then render and validate again.";
-    }
-
-    return "Use error_code and message to correct the arguments or session state, "
-           "then retry only if the current board context is still valid.";
-}
-
-
-std::string chatDirectRetryHint( const AI_TOOL_CALL_RECORD& aToolCall,
-                                 const wxString& aErrorCode,
-                                 const wxString& aMessage )
-{
-    const std::string tool = toUtf8String( aToolCall.m_ToolName );
-    const std::string code = toUtf8String( aErrorCode );
-    const std::string message = toUtf8String( aMessage );
-
-    if( code == "tool_not_available_in_chat_direct_mode" )
-    {
-        return "Chat Agent writes directly to the current board. Do not open, "
-               "preview, accept, reject, checkpoint, or rollback a review workflow. "
-               "Use kisurf_run_atomic_operation, kisurf_run_cell, query tools, "
-               "or kisurf_run_validation. Re-query the current board after edits.";
-    }
-
-    if( code == "chat_direct_boundary_argument" )
-    {
-        return "Remove board-boundary selector arguments. In Chat mode the "
-               "current board is implicit: query tools always observe the "
-               "current board, and mutation tools apply to the current board "
-               "directly.";
-    }
-
-    if( code == "unknown_tool" )
-    {
-        return "Use one of the Chat current-board tools: kisurf_run_atomic_operation, "
-               "kisurf_run_cell, query tools, or kisurf_run_validation.";
-    }
-
-    if( code == "malformed_arguments" )
-    {
-        if( tool == "kisurf_run_atomic_operation" )
-        {
-            return "Retry kisurf_run_atomic_operation with a top-level JSON object "
-                   "like {\"kind\":\"pcb.move_items\",\"arguments\":{\"items\":[{\"handle\":"
-                   "<items[0].handle>,\"position\":{\"x\":25.5,\"y\":19.75}}]}}. "
-                   "Do not wrap kind inside arguments. Do not open or accept a review "
-                   "workflow in Chat mode. Error: " + message;
-        }
-
-        return "Retry with a JSON object that matches this Chat current-board tool "
-               "schema. Do not open or accept a review workflow in Chat mode. Error: "
-               + message;
-    }
-
-    if( code == "python_worker_unavailable" )
-    {
-        return "Retry this edit with kisurf_run_atomic_operation when it can be "
-               "expressed as one atomic current-board edit, or retry kisurf_run_cell "
-               "after the Python worker is available. Error: " + message;
-    }
-
-    if( code == "unsupported_operation" || code == "unsupported_operation_kind" )
-    {
-        return "Chat current-board edits must use one of the supported atomic "
-               "operation kinds, or use kisurf_run_cell to compose supported "
-               "current-board operations. The unsupported operation was not "
-               "applied. Error: " + message;
-    }
-
-    if( code == "no_active_session" || code == "step_not_started" )
-    {
-        return "Do not call review lifecycle tools in Chat mode. Use "
-               "kisurf_run_cell for grouped work or kisurf_run_atomic_operation "
-               "for one atomic current-board edit.";
-    }
-
-    if( code == "invalid_handle" )
-    {
-        return "Chat current-board handles are scoped to the current board "
-               "observation. Do not reuse created_handles or resolved_handles "
-               "from a previous current-board edit result. Retry with the item's "
-               "alias, or call kisurf_query_items with a type/alias/metadata "
-               "filter and pass the returned handle in the operation arguments. "
-               "For move, use {\"kind\":\"pcb.move_items\",\"arguments\":{\"items\":"
-               "[{\"handle\":items[0].handle,\"position\":{\"x\":25.5,\"y\":19.75}}]}}. "
-               "Error: "
-               + message;
-    }
-
-    std::string hint = sessionRetryHint( aToolCall, aErrorCode, aMessage );
-
-    if( hint.find( "kisurf_open_session" ) != std::string::npos )
-        return "Correct the arguments and retry with Chat current-board tools. "
-               "Do not open or accept a review workflow in Chat mode. Error: "
-               + message;
-
-    return hint;
-}
-
-
 nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
 {
     if( aToolName == wxS( "kisurf_run_cell" ) )
@@ -1541,12 +1382,6 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
 }
 
 
-bool sessionFailureRetryable( const wxString& aErrorCode )
-{
-    return aErrorCode != wxS( "confirmation_required" );
-}
-
-
 AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
                                         const AI_TOOL_CALL_RECORD& aToolCall,
                                         const wxString& aErrorCode,
@@ -1560,9 +1395,6 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
     result.m_ResultJson =
             resultJson( result,
                         { { "status", "denied" },
-                          { "retryable", sessionFailureRetryable( aErrorCode ) },
-                          { "retry_hint",
-                            sessionRetryHint( aToolCall, aErrorCode, aMessage ) },
                           { "valid_tools", sessionToolNamesJson() },
                           { "expected_arguments",
                             expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
@@ -1585,8 +1417,6 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
     nlohmann::json payload = {
         { "status", toUtf8String( aErrorCode ) },
         { "mode", "chat_direct" },
-        { "retryable", sessionFailureRetryable( aErrorCode ) },
-        { "retry_hint", chatDirectRetryHint( aToolCall, aErrorCode, aMessage ) },
         { "valid_tools", chatDirectToolNamesJson() },
         { "expected_arguments", expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
         { "valid_operations", sessionAtomicOperationSetJson() }
@@ -1615,12 +1445,6 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
 
     aPayload["mode"] = "chat_direct";
 
-    if( !aPayload.contains( "retryable" ) )
-        aPayload["retryable"] = sessionFailureRetryable( aErrorCode );
-
-    if( !aPayload.contains( "retry_hint" ) )
-        aPayload["retry_hint"] = chatDirectRetryHint( aToolCall, aErrorCode, aMessage );
-
     aPayload["valid_tools"] = chatDirectToolNamesJson();
     aPayload["expected_arguments"] =
             expectedSessionArgumentsJson( aToolCall.m_ToolName );
@@ -1647,8 +1471,6 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
     if( !aPayload.contains( "status" ) )
         aPayload["status"] = "denied";
 
-    aPayload["retryable"] = sessionFailureRetryable( aErrorCode );
-    aPayload["retry_hint"] = sessionRetryHint( aToolCall, aErrorCode, aMessage );
     aPayload["valid_tools"] = sessionToolNamesJson();
     aPayload["expected_arguments"] =
             expectedSessionArgumentsJson( aToolCall.m_ToolName );
@@ -2583,6 +2405,161 @@ bool chatDirectBoundaryArgumentRequested( const nlohmann::json& aArguments )
     }
 
     return false;
+}
+
+
+bool textContainsAny( const wxString& aText,
+                      std::initializer_list<const wxChar*> aNeedles )
+{
+    wxString text = aText.Lower();
+
+    for( const wxChar* needle : aNeedles )
+    {
+        if( text.Find( needle ) != wxNOT_FOUND )
+            return true;
+    }
+
+    return false;
+}
+
+
+bool chatDirectUserTextAllowsDestructiveOperation( const wxString& aUserText )
+{
+    if( aUserText.IsEmpty() )
+        return false;
+
+    if( textContainsAny(
+                aUserText,
+                { wxS( "不要删除" ), wxS( "别删除" ), wxS( "不要移除" ),
+                  wxS( "do not delete" ), wxS( "don't delete" ),
+                  wxS( "without deleting" ), wxS( "without removing" ) } ) )
+    {
+        return false;
+    }
+
+    return textContainsAny(
+            aUserText,
+            { wxS( "删除" ), wxS( "删掉" ), wxS( "删去" ), wxS( "移除" ),
+              wxS( "清除" ), wxS( "清空" ), wxS( "擦除" ), wxS( "去掉" ),
+              wxS( "delete" ), wxS( "remove" ), wxS( "clear" ),
+              wxS( "erase" ), wxS( "purge" ), wxS( "drop" ) } );
+}
+
+
+bool chatDirectOperationNeedsDestructiveIntent( AI_SESSION_OPERATION_KIND aKind )
+{
+    return aKind == AI_SESSION_OPERATION_KIND::DeleteItems;
+}
+
+
+std::optional<AI_TOOL_INVOCATION_RESULT> blockedChatDirectDestructiveOperation(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_TOOL_CALL_RECORD& aToolCall,
+        AI_SESSION_OPERATION_KIND aKind,
+        const nlohmann::json& aOperationArguments )
+{
+    if( !chatDirectOperationNeedsDestructiveIntent( aKind ) )
+        return std::nullopt;
+
+    if( aRequest.m_UserText.IsEmpty()
+        || chatDirectUserTextAllowsDestructiveOperation( aRequest.m_UserText ) )
+    {
+        return std::nullopt;
+    }
+
+    const wxString kindName = AiSessionOperationKindId( aKind );
+    const wxString message = wxString::Format(
+            wxS( "Current user request did not ask to delete, remove, or clear "
+                 "items; refused %s before touching the current board." ),
+            kindName );
+
+    return deniedChatDirectResult(
+            aRequest, aToolCall, wxS( "destructive_intent_required" ), message,
+            { { "status", "destructive_intent_required" },
+              { "blocked_kind", toUtf8String( kindName ) },
+              { "attempted_arguments", aOperationArguments },
+              { "required_user_intent", "delete_remove_clear" },
+              { "board_mutated", false },
+              { "current_board_apply",
+                { { "status", "blocked" },
+                  { "error_code", "destructive_intent_required" },
+                  { "message", toUtf8String( message ) } } } } );
+}
+
+
+uint64_t chatDirectMutationRequestKey( const AI_PROVIDER_REQUEST& aRequest,
+                                       const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    if( aRequest.m_RequestId != 0 )
+        return aRequest.m_RequestId;
+
+    return aToolCall.m_RequestId;
+}
+
+
+nlohmann::json chatDirectMutationSignatureArguments(
+        AI_SESSION_OPERATION_KIND aKind, nlohmann::json aArguments )
+{
+    if( !aArguments.is_object() )
+        return aArguments;
+
+    switch( aKind )
+    {
+    case AI_SESSION_OPERATION_KIND::CreateVia:
+    case AI_SESSION_OPERATION_KIND::CreateTrackSegment:
+    case AI_SESSION_OPERATION_KIND::CreateTrackPolyline:
+    case AI_SESSION_OPERATION_KIND::CreateZone:
+    case AI_SESSION_OPERATION_KIND::CreateShape:
+        aArguments.erase( "alias" );
+        aArguments.erase( "metadata" );
+        break;
+
+    default:
+        break;
+    }
+
+    return aArguments;
+}
+
+
+std::string chatDirectMutationSignature( AI_SESSION_OPERATION_KIND aKind,
+                                         const nlohmann::json& aArguments )
+{
+    nlohmann::json signature = {
+        { "kind", toUtf8String( AiSessionOperationKindId( aKind ) ) },
+        { "arguments",
+          chatDirectMutationSignatureArguments( aKind, aArguments ) }
+    };
+
+    return signature.dump();
+}
+
+
+AI_TOOL_INVOCATION_RESULT blockedChatDirectDuplicateMutation(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_TOOL_CALL_RECORD& aToolCall,
+        AI_SESSION_OPERATION_KIND aKind,
+        const nlohmann::json& aOperationArguments,
+        const std::string& aSignature )
+{
+    const wxString kindName = AiSessionOperationKindId( aKind );
+    const wxString message = wxString::Format(
+            wxS( "Equivalent %s mutation has already been applied during this "
+                 "user request; refused duplicate before touching the current "
+                 "board." ),
+            kindName );
+
+    return deniedChatDirectResult(
+            aRequest, aToolCall, wxS( "duplicate_mutation_blocked" ), message,
+            { { "status", "duplicate_mutation_blocked" },
+              { "blocked_kind", toUtf8String( kindName ) },
+              { "attempted_arguments", aOperationArguments },
+              { "mutation_signature", aSignature },
+              { "board_mutated", false },
+              { "current_board_apply",
+                { { "status", "blocked" },
+                  { "error_code", "duplicate_mutation_blocked" },
+                  { "message", toUtf8String( message ) } } } } );
 }
 
 
@@ -4162,6 +4139,52 @@ void AI_SESSION_TOOL_CALL_HANDLER::clearActiveSessionState( bool aStopPythonWork
 }
 
 
+bool AI_SESSION_TOOL_CALL_HANDLER::chatDirectMutationAlreadyApplied(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_TOOL_CALL_RECORD& aToolCall,
+        AI_SESSION_OPERATION_KIND aKind,
+        const nlohmann::json& aArguments,
+        std::string& aSignature )
+{
+    const uint64_t requestKey = chatDirectMutationRequestKey( aRequest, aToolCall );
+
+    if( requestKey == 0 )
+        return false;
+
+    if( m_ChatDirectMutationRequestId != requestKey )
+    {
+        m_ChatDirectMutationRequestId = requestKey;
+        m_ChatDirectMutationSignatures.clear();
+    }
+
+    aSignature = chatDirectMutationSignature( aKind, aArguments );
+    return m_ChatDirectMutationSignatures.find( aSignature )
+           != m_ChatDirectMutationSignatures.end();
+}
+
+
+void AI_SESSION_TOOL_CALL_HANDLER::rememberChatDirectMutation(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_TOOL_CALL_RECORD& aToolCall,
+        AI_SESSION_OPERATION_KIND aKind,
+        const nlohmann::json& aArguments )
+{
+    const uint64_t requestKey = chatDirectMutationRequestKey( aRequest, aToolCall );
+
+    if( requestKey == 0 )
+        return;
+
+    if( m_ChatDirectMutationRequestId != requestKey )
+    {
+        m_ChatDirectMutationRequestId = requestKey;
+        m_ChatDirectMutationSignatures.clear();
+    }
+
+    m_ChatDirectMutationSignatures.insert(
+            chatDirectMutationSignature( aKind, aArguments ) );
+}
+
+
 AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::maybeApplyDirectLiveMutation(
         const AI_PROVIDER_REQUEST& aRequest,
         const AI_TOOL_CALL_RECORD& aToolCall,
@@ -4205,12 +4228,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::maybeApplyDirectLiveMuta
             { "message",
               "No current-board apply adapter is configured for this editor." }
         };
-        payload["retryable"] = false;
-        payload["retry_hint"] =
-                "This Chat Agent is in current-board direct mode, but no "
-                "current-board apply adapter is configured. Do not treat the "
-                "mutation as applied; use read-only query tools or run the edit "
-                "in an editor that exposes a current-board apply adapter.";
         payload["valid_tools"] = chatDirectToolNamesJson();
         payload["expected_arguments"] =
                 expectedSessionArgumentsJson( aToolCall.m_ToolName );
@@ -4247,9 +4264,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::maybeApplyDirectLiveMuta
                 toUtf8String( applyResult.m_ErrorCode );
         payload["current_board_apply"]["message"] =
                 toUtf8String( applyResult.m_Message );
-        payload["retryable"] = true;
-        payload["retry_hint"] = chatDirectRetryHint( aToolCall, aResult.m_ErrorCode,
-                                                     aResult.m_Message );
         sanitizeChatLiveJson( payload );
         aResult.m_ResultJson = resultJson( aResult, std::move( payload ) );
         return aResult;
@@ -4723,12 +4737,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                       { "message",
                         "No current-board tool adapter is configured for this "
                         "editor." } } },
-                  { "retryable", false },
-                  { "retry_hint",
-                    "This Chat Agent can only edit/query the current board through "
-                    "a current-board tool adapter. Do not retry with session, "
-                    "preview, accept, rollback, or shadow-board arguments; use an "
-                    "editor that provides current-board tools." },
                   { "valid_tools", chatDirectToolNamesJson() },
                   { "expected_arguments",
                     expectedSessionArgumentsJson( aToolCall.m_ToolName ) } } );
@@ -4827,9 +4835,38 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 }
             }
 
-            return currentBoardInvocationResult(
+            if( auto blocked = blockedChatDirectDestructiveOperation(
+                        aRequest, aToolCall, operationKind, operationArguments ) )
+            {
+                return *blocked;
+            }
+
+            if( isMutationOperation( operationKind ) )
+            {
+                std::string mutationSignature;
+
+                if( chatDirectMutationAlreadyApplied(
+                            aRequest, aToolCall, operationKind, operationArguments,
+                            mutationSignature ) )
+                {
+                    return blockedChatDirectDuplicateMutation(
+                            aRequest, aToolCall, operationKind, operationArguments,
+                            mutationSignature );
+                }
+            }
+
+            AI_CURRENT_BOARD_TOOL_RESULT currentBoardResult =
                     currentBoardAdapter->RunCurrentBoardAtomicOperation(
-                            operationKind, fromJson( operationArguments ) ) );
+                            operationKind, fromJson( operationArguments ) );
+
+            if( currentBoardResult.m_Ok && currentBoardResult.m_Executed
+                && isMutationOperation( operationKind ) )
+            {
+                rememberChatDirectMutation(
+                        aRequest, aToolCall, operationKind, operationArguments );
+            }
+
+            return currentBoardInvocationResult( currentBoardResult );
         }
     }
 
@@ -5029,6 +5066,40 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     else if( isMutationOperation( operation.m_Kind )
                              || isMaintenanceOperation( operation.m_Kind ) )
                     {
+                        if( auto blocked = blockedChatDirectDestructiveOperation(
+                                    aRequest, aToolCall, operation.m_Kind,
+                                    operationArguments ) )
+                        {
+                            operationErrorCode = blocked->m_ErrorCode;
+                            operationMessage = blocked->m_Message;
+                            operationResults.push_back(
+                                    parseObjectJson( blocked->m_ResultJson ) );
+                            break;
+                        }
+
+                        if( isMutationOperation( operation.m_Kind ) )
+                        {
+                            std::string mutationSignature;
+
+                            if( chatDirectMutationAlreadyApplied(
+                                        aRequest, aToolCall, operation.m_Kind,
+                                        operationArguments, mutationSignature ) )
+                            {
+                                AI_TOOL_INVOCATION_RESULT blocked =
+                                        blockedChatDirectDuplicateMutation(
+                                                aRequest, aToolCall,
+                                                operation.m_Kind,
+                                                operationArguments,
+                                                mutationSignature );
+
+                                operationErrorCode = blocked.m_ErrorCode;
+                                operationMessage = blocked.m_Message;
+                                operationResults.push_back(
+                                        parseObjectJson( blocked.m_ResultJson ) );
+                                break;
+                            }
+                        }
+
                         currentBoardResult =
                                 currentBoardAdapter->RunCurrentBoardAtomicOperation(
                                         operation.m_Kind,
@@ -5070,6 +5141,13 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
                     if( currentBoardResult.m_Executed )
                     {
+                        if( isMutationOperation( operation.m_Kind ) )
+                        {
+                            rememberChatDirectMutation(
+                                    aRequest, aToolCall, operation.m_Kind,
+                                    operationArguments );
+                        }
+
                         ++appliedOperationCount;
                     }
                 }
@@ -5118,9 +5196,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                         errorCode = wxS( "python_cell_failed" );
 
                     payload["error_code"] = toUtf8String( errorCode );
-                    payload["retryable"] = true;
-                    payload["retry_hint"] =
-                            chatDirectRetryHint( aToolCall, errorCode, message );
                     payload["current_board_apply"]["error_code"] =
                             toUtf8String( errorCode );
                     payload["current_board_apply"]["message"] =
@@ -5596,9 +5671,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             return deniedChatDirectResult(
                     aRequest, aToolCall, wxS( "python_worker_unavailable" ),
                     wxS( "Chat current-board script execution requires a connected "
-                         "Python worker. Retry with kisurf_run_atomic_operation "
-                         "for a single atomic edit, or try the script again after "
-                         "the Python worker is available." ) );
+                         "Python worker. Single atomic current-board edits can be "
+                         "expressed through kisurf_run_atomic_operation." ) );
         }
 
         return allowedResult(
@@ -5677,13 +5751,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                           { "error_code", "current_board_tool_unavailable" },
                           { "message",
                             "No current-board tool adapter is configured for this "
-                            "editor." } } },
-                      { "retryable", false },
-                      { "retry_hint",
-                        "This Chat Agent can only edit the current board through "
-                        "a current-board tool adapter. Do not retry by opening a "
-                        "session or using preview/accept tools; use an editor "
-                        "that provides current-board tools." } } );
+                            "editor." } } } } );
         }
 
         if( !m_Session || m_Session->Status() != AI_EXECUTION_SESSION_STATUS::Open )

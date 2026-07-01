@@ -50,7 +50,7 @@ Related specs:
 
 1. Show each Agent turn as an inspectable sequence:
    user request -> model input -> tool call(s) -> tool result(s) -> model output.
-2. Include background Agent suggestions in the same observability surface.
+2. Include next action Agent suggestions in the same observability surface.
 3. Do not create a second mutable log that can disagree with runtime trace and
    activity records.
 4. Keep logs bounded and in memory by default.
@@ -203,9 +203,9 @@ Recommended UI:
 - Each card supports expand/collapse for details JSON.
 - Use bounded text controls or list rows; do not render giant base64 payloads.
 
-## Background Agent Integration
+## Next Action Agent Integration
 
-The same formatter must support background Agent events. Background suggestions
+The same formatter must support next action Agent events. Background suggestions
 should appear as `Suggestion` entries even when no chat message was sent.
 
 For high-frequency activity:

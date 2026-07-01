@@ -732,6 +732,24 @@ AI_PROVIDER_INPUT_BLOCK toolBudgetFinalizationBlock( size_t aToolRounds,
 }
 
 
+AI_PROVIDER_INPUT_BLOCK terminalToolFailureFinalizationBlock(
+        const AI_TOOL_CALL_RECORD& aFailure )
+{
+    AI_PROVIDER_INPUT_BLOCK block;
+    block.m_Id = wxS( "runtime.terminal_tool_failure.final_answer" );
+    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Source = wxS( "ai_runtime" );
+    block.m_Text = wxString::Format(
+            wxS( "A terminal tool failure occurred for tool '%s' with error "
+                 "'%s'. No more tools are available for this request. Produce "
+                 "the final user-facing answer now using the successful prior "
+                 "tool results and this failure result. Do not retry the same "
+                 "tool call." ),
+            aFailure.m_ToolName, aFailure.m_ErrorCode );
+    return block;
+}
+
+
 AI_PROVIDER_REQUEST finalAnswerRequestAfterToolBudget(
         const AI_PROVIDER_REQUEST& aOriginalRequest,
         const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
@@ -747,6 +765,25 @@ AI_PROVIDER_REQUEST finalAnswerRequestAfterToolBudget(
     request.m_ProviderInputBlocks.clear();
     request.m_ProviderInputBlocks.push_back(
             toolBudgetFinalizationBlock( aToolRounds, aHandledToolCalls.size() ) );
+    return request;
+}
+
+
+AI_PROVIDER_REQUEST finalAnswerRequestAfterTerminalToolFailure(
+        const AI_PROVIDER_REQUEST& aOriginalRequest,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
+        const AI_TOOL_CALL_RECORD& aFailure )
+{
+    AI_PROVIDER_REQUEST request = aOriginalRequest;
+    request.m_ToolResults = aHandledToolCalls;
+    request.m_ToolCatalogJson.Clear();
+    request.m_DisableDefaultTools = true;
+    request.m_ContextCompiled = false;
+    request.m_CompiledUserMessageText.Clear();
+    request.m_PromptTraceJson.Clear();
+    request.m_ProviderInputBlocks.clear();
+    request.m_ProviderInputBlocks.push_back(
+            terminalToolFailureFinalizationBlock( aFailure ) );
     return request;
 }
 
@@ -774,6 +811,27 @@ bool repeatsHandledToolCall( const std::vector<AI_TOOL_CALL_RECORD>& aRoundToolC
     }
 
     return false;
+}
+
+
+bool isTerminalRuntimeToolFailure( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    return !aToolCall.m_Allowed
+           && ( aToolCall.m_ErrorCode == wxS( "duplicate_mutation_blocked" )
+                || aToolCall.m_ErrorCode == wxS( "destructive_intent_required" ) );
+}
+
+
+const AI_TOOL_CALL_RECORD* firstTerminalRuntimeToolFailure(
+        const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
+{
+    for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
+    {
+        if( isTerminalRuntimeToolFailure( toolCall ) )
+            return &toolCall;
+    }
+
+    return nullptr;
 }
 
 
@@ -989,10 +1047,10 @@ AI_PROVIDER_INPUT_BLOCK toolGroundingConflictRetryBlock(
                 wxS( "The previous final answer contradicted a KiSurf tool result. "
                      "The already-executed current-board tool result reports %llu routing "
                      "item(s), but the answer claimed no routing/tracks/vias or no action "
-                     "was needed. Produce a corrected final answer grounded strictly in "
-                     "the tool result. Do not repeat the contradicted claim. If the tool "
-                     "result is insufficient for the requested operation, state the exact "
-                     "missing fact and retry_hint instead of inventing board state." ),
+                      "was needed. Produce a corrected final answer grounded strictly in "
+                      "the tool result. Do not repeat the contradicted claim. If the tool "
+                      "result is insufficient for the requested operation, state the exact "
+                      "missing fact and tool error fields instead of inventing board state." ),
                 static_cast<unsigned long long>( aObservedRoutingCount ) );
     }
 
@@ -1020,7 +1078,7 @@ AI_PROVIDER_INPUT_BLOCK routingAbsenceVerificationRetryBlock()
                  "or vias after only inconclusive item-query results. Before making "
                  "that claim, call kisurf_query_board_summary to verify "
                  "track_segments and vias. If the summary reports nonzero routing "
-                 "objects, retry with canonical filters such as {\"type\":\"tracks\"}, "
+                  "objects, use canonical filters such as {\"type\":\"tracks\"}, "
                  "{\"type\":\"vias\"}, or {\"type\":\"routing\"}; do not tell the "
                  "user that no action is needed from a narrow or ambiguous zero-count "
                  "query." );
@@ -1516,9 +1574,9 @@ AI_PROVIDER_RESPONSE toolGroundingConflictResponse(
     {
         response.m_Body = wxString::Format(
                 wxS( "工具查询显示当前板子上有 %llu 个 routing item(s)，但模型最终回答"
-                     "声称不存在或无需操作，所以 KiSurf 已拦截该回答。请以工具结果为准："
-                     "模型必须重新调用正确的 current-board 查询或修改工具；如果工具失败，"
-                     "必须报告精确的 tool result / error_code / retry_hint。" ),
+                      "声称不存在或无需操作，所以 KiSurf 已拦截该回答。请以工具结果为准："
+                      "模型必须重新调用正确的 current-board 查询或修改工具；如果工具失败，"
+                      "必须报告精确的 tool result / error_code / message。" ),
                 static_cast<unsigned long long>( aObservedRoutingCount ) );
     }
 
@@ -2029,6 +2087,7 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
     std::vector<AI_TOOL_CALL_RECORD> handledToolCalls;
     size_t                           toolRounds = 0;
+    std::optional<AI_TOOL_CALL_RECORD> terminalToolFailure;
 
     while( !response.m_ToolCalls.empty() && toolRounds < aRequest.m_MaxToolRounds )
     {
@@ -2087,6 +2146,13 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
                                  std::make_move_iterator( roundToolCalls.begin() ),
                                  std::make_move_iterator( roundToolCalls.end() ) );
         ++toolRounds;
+
+        if( const AI_TOOL_CALL_RECORD* failure =
+                    firstTerminalRuntimeToolFailure( handledToolCalls ) )
+        {
+            terminalToolFailure = *failure;
+            break;
+        }
 
         AI_PROVIDER_REQUEST continuationRequest = aRequest;
         continuationRequest.m_ToolResults = handledToolCalls;
@@ -2170,6 +2236,44 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
         continuationResponse.m_RequestId = aRequest.m_RequestId;
         response = std::move( continuationResponse );
+    }
+
+    if( terminalToolFailure )
+    {
+        AI_PROVIDER_REQUEST finalRequest =
+                finalAnswerRequestAfterTerminalToolFailure(
+                        aRequest, handledToolCalls, *terminalToolFailure );
+
+        providerRequest = AiCompileProviderInputWithBudget( finalRequest );
+
+        AI_PROVIDER_RESPONSE finalResponse = m_Provider->Generate(
+                providerRequest,
+                providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
+                                              providerRequest ) );
+        promoteStrictTextualToolCall( finalResponse );
+        normalizeToolCallArguments( finalResponse.m_ToolCalls );
+        emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
+        markPostSideEffectProviderFailure( finalResponse, providerRequest,
+                                           handledToolCalls );
+        archiveProviderRecoveryArtifact( artifactStore, providerRequest,
+                                         finalResponse );
+        appendPromptTrace( traceStore, providerRequest, finalResponse );
+        finalResponse.m_RequestId = aRequest.m_RequestId;
+
+        if( !finalResponse.m_ToolCalls.empty() )
+        {
+            finalResponse.m_ToolCalls.clear();
+
+            if( finalResponse.m_Body.IsEmpty()
+                || finalResponse.m_Body == wxS( "Tool call requested." ) )
+            {
+                finalResponse.m_Body =
+                        wxS( "A terminal tool failure occurred after running the "
+                             "available tools. Review the tool results in the log." );
+            }
+        }
+
+        response = std::move( finalResponse );
     }
 
     if( !handledToolCalls.empty() && !response.m_ToolCalls.empty()

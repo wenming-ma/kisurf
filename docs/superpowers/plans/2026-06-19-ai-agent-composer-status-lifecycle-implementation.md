@@ -43,8 +43,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsComposerStatusLifecycle )
     BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ), "Ready to send" );
 
     view.m_InputHasText = false;
-    view.m_BackgroundAgentEnabled = true;
-    BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ), "Background Agent on" );
+    view.m_NextActionAgentEnabled = true;
+    BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ), "Next Action Agent on" );
 
     view.m_HasActiveSuggestion = true;
     BOOST_CHECK_EQUAL( AiAgentComposerStatusText( view ), "Preview ready" );
@@ -77,17 +77,17 @@ Update the stable node-id list to include `agent.composer.status`, and add:
 BOOST_AUTO_TEST_CASE( ComposerStatusIsProjectedIntoSemanticTreeAndPanelState )
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
-    view.m_ComposerStatusText = "Background Agent on";
+    view.m_ComposerStatusText = "Next Action Agent on";
 
     AI_SEMANTIC_UI_TREE tree = AiAgentPanelSemanticTree( view );
     const AI_SEMANTIC_UI_NODE* statusNode = findNode( tree, "agent.composer.status" );
 
     BOOST_REQUIRE( statusNode );
     BOOST_CHECK_EQUAL( statusNode->m_Role, "text" );
-    BOOST_CHECK_EQUAL( statusNode->m_Text, "Background Agent on" );
+    BOOST_CHECK_EQUAL( statusNode->m_Text, "Next Action Agent on" );
 
     AI_PANEL_STATE_RECORD record = AiAgentPanelSemanticStateRecord( tree );
-    BOOST_CHECK( record.m_Summary.Contains( "composer_status=Background Agent on" ) );
+    BOOST_CHECK( record.m_Summary.Contains( "composer_status=Next Action Agent on" ) );
 }
 ```
 

@@ -129,6 +129,30 @@ int modelFacingCoordinateToInternal( const nlohmann::json& aValue )
 }
 
 
+int modelFacingLengthToInternal( const nlohmann::json& aValue )
+{
+    const double value = aValue.get<double>();
+
+    if( std::abs( value ) < 100000.0 )
+        return pcbIUScale.mmToIU( value );
+
+    return static_cast<int>( value );
+}
+
+
+void normalizeModelFacingLengthShortcutsInPlace( nlohmann::json& aValue )
+{
+    if( !aValue.is_object() )
+        return;
+
+    for( const char* key : { "diameter", "drill", "width", "clearance" } )
+    {
+        if( aValue.contains( key ) && aValue[key].is_number() )
+            aValue[key] = modelFacingLengthToInternal( aValue[key] );
+    }
+}
+
+
 bool modelFacingUnitsAreMillimeters( const nlohmann::json& aPoint )
 {
     if( !aPoint.is_object() || !aPoint.contains( "units" )
@@ -1215,6 +1239,15 @@ nlohmann::json directPointJson( const VECTOR2I& aPoint )
 }
 
 
+nlohmann::json directBoxJson( const BOX2I& aBox )
+{
+    return { { "x", aBox.GetX() },
+             { "y", aBox.GetY() },
+             { "width", aBox.GetWidth() },
+             { "height", aBox.GetHeight() } };
+}
+
+
 wxString directItemType( const BOARD_ITEM& aItem )
 {
     if( dynamic_cast<const PCB_VIA*>( &aItem ) )
@@ -1294,16 +1327,24 @@ nlohmann::json directGeometryJson( const BOARD_ITEM& aItem )
     if( const ZONE* zone = dynamic_cast<const ZONE*>( &aItem ) )
     {
         const BOX2I bbox = zone->GetBoundingBox();
-        return { { "bbox",
-                   { { "x", bbox.GetX() },
-                     { "y", bbox.GetY() },
-                     { "width", bbox.GetWidth() },
-                     { "height", bbox.GetHeight() } } } };
+        return { { "bbox", directBoxJson( bbox ) } };
     }
 
     if( const FOOTPRINT* footprint = dynamic_cast<const FOOTPRINT*>( &aItem ) )
     {
+        const BOX2I bbox = footprint->GetBoundingBox( false );
+        const int width = bbox.GetWidth();
+        const int height = bbox.GetHeight();
+        const long long area =
+                static_cast<long long>( width ) * static_cast<long long>( height );
+
         return { { "position", directPointJson( footprint->GetPosition() ) },
+                 { "bbox", directBoxJson( bbox ) },
+                 { "center",
+                   directPointJson( VECTOR2I( bbox.GetX() + width / 2,
+                                              bbox.GetY() + height / 2 ) ) },
+                 { "size", { { "width", width }, { "height", height } } },
+                 { "area", area },
                  { "reference", toUtf8String( footprint->GetReference() ) },
                  { "value", toUtf8String( footprint->GetValue() ) },
                  { "fp_id", toUtf8String( footprint->GetFPIDAsString() ) },
@@ -1509,6 +1550,15 @@ std::vector<wxString> directTypeAliases( wxString aType )
         || aType == wxS( "pcb_vias" ) )
     {
         add( wxS( "via" ) );
+        return types;
+    }
+
+    if( aType == wxS( "footprints" ) || aType == wxS( "component" )
+        || aType == wxS( "components" ) || aType == wxS( "module" )
+        || aType == wxS( "modules" ) || aType == wxS( "part" )
+        || aType == wxS( "parts" ) )
+    {
+        add( wxS( "footprint" ) );
         return types;
     }
 
@@ -3001,6 +3051,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
                                   wxS( "Arguments must be a JSON object." ) );
 
     normalizeModelFacingPointTreeInPlace( args );
+    normalizeModelFacingLengthShortcutsInPlace( args );
 
     wxString error;
 

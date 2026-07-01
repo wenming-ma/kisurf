@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <exception>
+#include <initializer_list>
 #include <utility>
 
 namespace
@@ -58,6 +59,49 @@ bool documentWriteKeysConflict( const wxString& aActiveKey,
 {
     return aActiveKey == aRequestedKey || aActiveKey == wxS( "unknown" )
            || aRequestedKey == wxS( "unknown" );
+}
+
+
+bool textContainsAny( wxString aText, std::initializer_list<const wxString> aNeedles )
+{
+    aText.MakeLower();
+
+    for( const wxString& needle : aNeedles )
+    {
+        wxString normalizedNeedle = needle;
+        normalizedNeedle.MakeLower();
+
+        if( !normalizedNeedle.IsEmpty() && aText.Contains( normalizedNeedle ) )
+            return true;
+    }
+
+    return false;
+}
+
+
+bool chatRequestShouldStartWithToolCall( const wxString& aText,
+                                         AI_EDITOR_KIND aEditorKind )
+{
+    if( aEditorKind == AI_EDITOR_KIND::Unknown )
+        return false;
+
+    return textContainsAny(
+            aText,
+            { wxS( "删除" ), wxS( "清除" ), wxS( "移除" ), wxS( "创建" ),
+              wxS( "新建" ), wxS( "添加" ), wxS( "放置" ), wxS( "移动" ),
+              wxS( "修改" ), wxS( "更改" ), wxS( "改成" ), wxS( "生成" ),
+              wxS( "绘制" ), wxS( "布线" ), wxS( "走线" ), wxS( "过孔" ),
+              wxS( "铺铜" ), wxS( "检查" ), wxS( "查询" ), wxS( "多少" ),
+              wxS( "几个" ), wxS( "数量" ), wxS( "板子" ), wxS( "当前板" ),
+              wxS( "delete" ), wxS( "remove" ), wxS( "clear" ),
+              wxS( "create" ), wxS( "add" ), wxS( "place" ),
+              wxS( "move" ), wxS( "modify" ), wxS( "change" ),
+              wxS( "set " ), wxS( "draw" ), wxS( "route" ),
+              wxS( "routing" ), wxS( "track" ), wxS( "tracks" ),
+              wxS( "via" ), wxS( "vias" ), wxS( "zone" ), wxS( "fill" ),
+              wxS( "drc" ), wxS( "check" ), wxS( "inspect" ),
+              wxS( "count" ), wxS( "how many" ), wxS( "query" ),
+              wxS( "list" ), wxS( "current board" ), wxS( "pcb" ) } );
 }
 
 
@@ -285,7 +329,7 @@ AI_ACTIVITY_RECORD nextActionRuntimeFailureRecord(
     record.m_RequestId = aActivity.m_RequestId;
     record.m_Kind = AI_ACTIVITY_KIND::PolicyDecision;
     record.m_EditorKind = aContextSnapshot.m_EditorKind;
-    record.m_ActionName = wxS( "agent.background.next_action_failed" );
+    record.m_ActionName = wxS( "agent.next_action.next_action_failed" );
     record.m_ArgumentsJson = fromUtf8String( args.dump() );
     record.m_ResultJson = fromUtf8String( result.dump() );
     record.m_ErrorCode = aErrorCode;
@@ -410,7 +454,20 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
         AI_CONTEXT_SNAPSHOT aContextSnapshot )
 {
     AI_CHAT_REQUEST_STATE state;
-    const std::vector<AI_AGENT_MESSAGE> priorMessages = m_Messages;
+    bool currentUserMessageAlreadyRecorded = false;
+
+    if( !m_Messages.empty() )
+    {
+        const AI_AGENT_MESSAGE& lastMessage = m_Messages.back();
+        currentUserMessageAlreadyRecorded =
+                lastMessage.m_Role == wxS( "user" )
+                && lastMessage.m_Text == aText;
+    }
+
+    std::vector<AI_AGENT_MESSAGE> priorMessages = m_Messages;
+
+    if( currentUserMessageAlreadyRecorded )
+        priorMessages.pop_back();
 
     AI_PROVIDER_REQUEST request;
     request.m_ConversationId = m_ActiveChatSessionId;
@@ -423,8 +480,8 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
 
     m_LastChatProjectId = request.m_ContextSnapshot.m_ProjectId;
     m_LastChatDocumentId = request.m_ContextSnapshot.m_DocumentId;
-    m_Messages.push_back( { wxS( "user" ), aText } );
-    persistActiveChatSession();
+    if( !currentUserMessageAlreadyRecorded )
+        RecordUserMessageForActiveChat( aText );
 
     refreshLocalTextResearchDirectory( request.m_ContextSnapshot );
 
@@ -439,6 +496,8 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     request.m_ContextVersion = request.m_ContextSnapshot.m_Version;
     request.m_UserText = aText;
     request.m_MaxToolRounds = 12;
+    request.m_RequireToolCall =
+            chatRequestShouldStartWithToolCall( aText, aEditorKind );
 
     AI_PROVIDER_INPUT_BLOCK recentTurns =
             recentChatTurnsBlock( priorMessages,
@@ -516,6 +575,28 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
 
     state.m_Request = std::move( request );
     return state;
+}
+
+
+bool AI_AGENT_PANEL_MODEL::RecordUserMessageForActiveChat( const wxString& aText )
+{
+    if( !CanSend( aText ) )
+        return false;
+
+    if( !m_Messages.empty() )
+    {
+        const AI_AGENT_MESSAGE& lastMessage = m_Messages.back();
+
+        if( lastMessage.m_Role == wxS( "user" )
+            && lastMessage.m_Text == aText )
+        {
+            return false;
+        }
+    }
+
+    m_Messages.push_back( { wxS( "user" ), aText } );
+    persistActiveChatSession();
+    return true;
 }
 
 
@@ -1193,9 +1274,9 @@ AI_ACTIVITY_RECORD AI_AGENT_PANEL_MODEL::RecordActivity( AI_ACTIVITY_RECORD aRec
 }
 
 
-void AI_AGENT_PANEL_MODEL::SetBackgroundAgentEnabled( bool aEnabled )
+void AI_AGENT_PANEL_MODEL::SetNextActionAgentEnabled( bool aEnabled )
 {
-    m_BackgroundAgentEnabled = aEnabled;
+    m_NextActionAgentEnabled = aEnabled;
 }
 
 
@@ -1300,11 +1381,11 @@ std::vector<AI_AGENT_WORKSPACE_CONTEXT_STATE> AI_AGENT_PANEL_MODEL::WorkspaceCon
 
 
 std::optional<AI_SUGGESTION_RECORD>
-AI_AGENT_PANEL_MODEL::UpdateSuggestionsIfBackgroundEnabled(
+AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
         AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_ACTIVITY_RECORD aActivity,
         const wxString& aReason )
 {
-    if( !m_BackgroundAgentEnabled )
+    if( !m_NextActionAgentEnabled )
         return std::nullopt;
 
     if( !m_NextActionRuntime )

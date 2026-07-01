@@ -179,7 +179,7 @@ wxString providerRetryReason( int aStatusCode, const wxString& aBody )
     if( aStatusCode == 502 || aStatusCode == 503 || aStatusCode == 504 )
         return wxS( "transient_gateway" );
 
-    return wxS( "not_retryable" );
+    return wxS( "permanent_http_failure" );
 }
 
 
@@ -1819,21 +1819,27 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
                                       "{\"type\":\"tracks\"}; do not enumerate hundreds "
                                       "of handles or fall back to UI instructions when "
                                       "a filtered atomic operation can express the task. "
+                                      "For batch footprint placement or sorting tasks, "
+                                      "call kisurf_query_items with a footprint filter, "
+                                      "use returned geometry.bbox, geometry.size, or "
+                                      "geometry.area facts to compute the order and target "
+                                      "positions, then use pcb.move_items or kisurf_run_cell "
+                                      "to move the footprints on the current board. "
                                       "If a broad query for tracks, vias, or routing "
                                       "returns zero items, call kisurf_query_board_summary "
                                       "before telling the user none exist; if the summary "
-                                      "reports nonzero track_segments or vias, retry with "
+                                      "reports nonzero track_segments or vias, use "
                                       "canonical filters such as {\"type\":\"tracks\"}, "
                                       "{\"type\":\"vias\"}, or {\"type\":\"route\"}. "
                                       "For concrete edit requests, do not fall back to "
                                       "manual KiCad UI instructions while a lower-level "
                                       "script or atomic operation tool path remains "
-                                      "available; retry with the available tool path or "
+                                      "available; use the available tool path or "
                                       "report the exact tool error. "
-                                      "When a tool fails, inspect error_code, retry_hint, "
+                                      "When a tool fails, inspect error_code, message, "
                                       "expected_arguments, valid_tools, and valid_operations "
-                                      "in the tool result; correct the tool name or arguments "
-                                      "and retry when retryable is true. "
+                                      "in the tool result; then decide the next valid tool "
+                                      "call from those facts. "
                                       "Do not describe a board mutation as done "
                                       "unless the relevant tool result reports success. "
                                       "When a tool result includes validation facts, "

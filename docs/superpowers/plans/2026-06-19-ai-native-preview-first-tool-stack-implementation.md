@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Establish the shared preview-first tool stack used by both the Chat Agent and the G2R Preview Agent.
+**Goal:** Establish the shared preview-first tool stack used by both the Chat Agent and the Next Action Agent.
 
 **Architecture:** Introduce a typed operation-bundle layer beneath suggestions. Agents and scripts create operation bundles; editor integrations preview, accept, reject, log, and commit bundles.
 
@@ -200,9 +200,9 @@ Run script bundle tests.
 Tab accepts the active background preview. Esc or workspace click rejects/cancels
 the active background preview.
 
-- [ ] **Step 2: Implement behind feature flag or existing background-agent toggle**
+- [ ] **Step 2: Implement behind feature flag or existing next-action-agent toggle**
 
-Only active when background agent is enabled and an editor-owned preview is
+Only active when Next Action Agent is enabled and an editor-owned preview is
 active.
 
 - [ ] **Step 3: Verify with Computer Use**

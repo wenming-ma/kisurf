@@ -278,7 +278,7 @@ BOOST_AUTO_TEST_CASE( EmitsStableAgentPaneNodeIds )
 
     const wxString ids[] = {
         wxS( "agent.root" ),
-        wxS( "agent.background.toggle" ),
+        wxS( "agent.next_action.toggle" ),
         wxS( "agent.tabs.chat" ),
         wxS( "agent.tabs.log" ),
         wxS( "agent.chat.transcript" ),
@@ -360,7 +360,7 @@ Create `include/kisurf/ai/ai_agent_panel_semantic.h`:
 
 struct KICOMMON_API AI_AGENT_PANEL_SEMANTIC_VIEW
 {
-    bool                 m_BackgroundAgentEnabled = false;
+    bool                 m_NextActionAgentEnabled = false;
     bool                 m_InputHasText = false;
     bool                 m_HasActiveSuggestion = false;
     bool                 m_CanPreviewSuggestion = false;
@@ -415,10 +415,10 @@ AI_SEMANTIC_UI_TREE AiAgentPanelSemanticTree(
 
     addNode( tree, wxS( "agent.root" ), wxEmptyString, wxS( "panel" ),
              wxS( "Agent" ) );
-    addNode( tree, wxS( "agent.background.toggle" ), wxS( "agent.root" ),
+    addNode( tree, wxS( "agent.next_action.toggle" ), wxS( "agent.root" ),
              wxS( "checkbox" ),
-             aView.m_BackgroundAgentEnabled ? wxS( "Background Agent on" )
-                                            : wxS( "Background Agent off" ),
+             aView.m_NextActionAgentEnabled ? wxS( "Next Action Agent on" )
+                                            : wxS( "Next Action Agent off" ),
              true, wxS( "toggle" ) );
 
     addNode( tree, wxS( "agent.tabs.chat" ), wxS( "agent.root" ), wxS( "tab" ),
@@ -484,7 +484,7 @@ Actual: `qa_common.exe --run_test=AiAgentPanelSemantic` exited 0 with
 - [x] **Step 1: Add failing panel API surface test**
 
 Add to `qa/tests/common/test_ai_agent_panel.cpp` after
-`AgentPanelExposesBackgroundAgentToggleSurface`:
+`AgentPanelExposesNextActionAgentToggleSurface`:
 
 ```cpp
 BOOST_AUTO_TEST_CASE( AgentPanelExposesSemanticSelfTestSurface )
@@ -511,7 +511,7 @@ In `include/kisurf/ai/ai_agent_panel.h`, add:
 #include <kisurf/ai/ai_semantic_ui.h>
 ```
 
-Add public methods after `BackgroundAgentEnabled()`:
+Add public methods after `NextActionAgentEnabled()`:
 
 ```cpp
 AI_SEMANTIC_UI_TREE SemanticUiTree() const;
@@ -527,13 +527,13 @@ In `common/kisurf/ai/ai_agent_panel.cpp`, add:
 #include <kisurf/ai/ai_agent_panel_semantic.h>
 ```
 
-Add this method after `BackgroundAgentEnabled()`:
+Add this method after `NextActionAgentEnabled()`:
 
 ```cpp
 AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
-    view.m_BackgroundAgentEnabled = m_Model->BackgroundAgentEnabled();
+    view.m_NextActionAgentEnabled = m_Model->NextActionAgentEnabled();
     view.m_InputHasText = m_Input && m_Model->CanSend( m_Input->GetValue() );
     view.m_HasActiveSuggestion = m_Model->LatestActiveSuggestionId().has_value();
     view.m_CanPreviewSuggestion = static_cast<bool>( m_PreviewSuggestionHandler );
@@ -598,12 +598,12 @@ AI_SEMANTIC_UI_ACTION_RESULT AI_AGENT_PANEL::InvokeSemanticUiAction(
         return semanticActionOk( wxS( "agent.input" ) );
     }
 
-    if( aRequest.m_NodeId == wxS( "agent.background.toggle" )
+    if( aRequest.m_NodeId == wxS( "agent.next_action.toggle" )
         && aRequest.m_Action == wxS( "toggle" ) )
     {
-        const bool enabled = aRequest.m_Checked.value_or( !BackgroundAgentEnabled() );
-        SetBackgroundAgentEnabled( enabled );
-        return semanticActionOk( wxS( "agent.background.toggle" ) );
+        const bool enabled = aRequest.m_Checked.value_or( !NextActionAgentEnabled() );
+        SetNextActionAgentEnabled( enabled );
+        return semanticActionOk( wxS( "agent.next_action.toggle" ) );
     }
 
     if( aRequest.m_Action != wxS( "invoke" ) )

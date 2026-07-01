@@ -10,7 +10,7 @@ The Agent pane can now produce a semantic `AI_PANEL_STATE_RECORD`, and
 to insert this record automatically.
 
 This spec defines a narrow runtime wiring step: before the Agent sends a user
-message to the provider, or before the background Agent reacts to editor
+message to the provider, or before the next action Agent reacts to editor
 activity, the panel merges its current semantic state into the context
 snapshot.
 
@@ -21,7 +21,7 @@ snapshot.
   to `AI_AGENT_PANEL_MODEL::SendUserText()`.
 - `AI_AGENT_PANEL::RecordActivity()` obtains a context snapshot from
   `m_ContextProvider`, uses it to save workspace context state, expires suggestions, and
-  calls `UpdateSuggestionsIfBackgroundEnabled()`.
+  calls `UpdateNextActionSuggestionsIfEnabled()`.
 - `AI_AGENT_PANEL::SemanticPanelStateRecord()` now returns the live Agent pane
   semantic state as an `AI_PANEL_STATE_RECORD`.
 - `AI_CONTEXT_SNAPSHOT::m_PanelStates` is a vector, so repeated injection

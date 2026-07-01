@@ -79,6 +79,7 @@ AI_SESSION_OPERATION_KIND operationKindFromProto(
     case OperationKind::QUERY_ACTIVITY_TIMELINE:     return AI_SESSION_OPERATION_KIND::QueryActivityTimeline;
     case OperationKind::RENDER_PREVIEW:              return AI_SESSION_OPERATION_KIND::RenderPreview;
     case OperationKind::OBSERVE_STEP:                return AI_SESSION_OPERATION_KIND::ObserveStep;
+    case OperationKind::QUERY_UNPLACED_FOOTPRINTS:   return AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints;
     case OperationKind::PCB_CREATE_VIA:              return AI_SESSION_OPERATION_KIND::CreateVia;
     case OperationKind::PCB_CREATE_TRACK_SEGMENT:    return AI_SESSION_OPERATION_KIND::CreateTrackSegment;
     case OperationKind::PCB_CREATE_TRACK_POLYLINE:   return AI_SESSION_OPERATION_KIND::CreateTrackPolyline;

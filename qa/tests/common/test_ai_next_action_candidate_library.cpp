@@ -25,6 +25,23 @@ AI_OBJECT_REF viaRef( int aX, int aY, const wxString& aNetName = wxS( "GND" ),
 }
 
 
+AI_CONTEXT_ANCHOR makeAnchor( AI_CONTEXT_ANCHOR_KIND aKind, int aX, int aY,
+                              const wxString& aDetailsJson = wxS( "{}" ) )
+{
+    AI_CONTEXT_ANCHOR anchor;
+    anchor.m_Id = wxString::Format( wxS( "test.anchor.%d.%d" ), aX, aY );
+    anchor.m_Kind = aKind;
+    anchor.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    anchor.m_Label = anchor.m_Id;
+    anchor.m_Summary = wxS( "test semantic anchor" );
+    anchor.m_Position = VECTOR2I( aX, aY );
+    anchor.m_HasPosition = true;
+    anchor.m_DetailsJson = aDetailsJson;
+    anchor.m_Confidence = 0.95;
+    return anchor;
+}
+
+
 AI_SUGGESTION_TRIGGER makeViaTrigger(
         std::initializer_list<AI_OBJECT_REF> aVisibleObjects,
         AI_TOOL_STATE_KIND aToolStateKind = AI_TOOL_STATE_KIND::PlacingVia )
@@ -278,11 +295,27 @@ BOOST_AUTO_TEST_CASE( TwoAlignedViasSuggestLowConfidenceCandidate )
 }
 
 
-BOOST_AUTO_TEST_CASE( ActiveViaPlacementFallsBackToCurrentToolPosition )
+BOOST_AUTO_TEST_CASE( ActiveViaPlacementDoesNotUseCursorAsPredictionWithoutBoardEvidence )
 {
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger( {} );
     trigger.m_ContextSnapshot.m_ToolState.m_ModeContextJson =
             viaPlacementModeContext( wxS( "GND" ), 700000, 330000 );
+
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            AiGenerateViaPlacementCandidate( trigger );
+
+    BOOST_CHECK( !suggestion.has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ActiveViaPlacementUsesPatternContinuationAnchorInsteadOfCursor )
+{
+    AI_SUGGESTION_TRIGGER trigger = makeViaTrigger( {} );
+    trigger.m_ContextSnapshot.m_ToolState.m_ModeContextJson =
+            viaPlacementModeContext( wxS( "GND" ), 700000, 330000 );
+    trigger.m_ContextSnapshot.m_Anchors.push_back(
+            makeAnchor( AI_CONTEXT_ANCHOR_KIND::PatternContinuation, 1600, 820,
+                        wxS( "{\"net_name\":\"GND\",\"source\":\"board_context\"}" ) ) );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             AiGenerateViaPlacementCandidate( trigger );
@@ -299,13 +332,13 @@ BOOST_AUTO_TEST_CASE( ActiveViaPlacementFallsBackToCurrentToolPosition )
     BOOST_CHECK_EQUAL( operation->m_NetName, wxString( wxS( "GND" ) ) );
     BOOST_CHECK_EQUAL( operation->m_Diameter, 700000 );
     BOOST_CHECK_EQUAL( operation->m_Drill, 330000 );
-    BOOST_CHECK_EQUAL( operation->m_Position.x, 710 );
+    BOOST_CHECK_EQUAL( operation->m_Position.x, 1600 );
     BOOST_CHECK_EQUAL( operation->m_Position.y, 820 );
     BOOST_REQUIRE_EQUAL( suggestion->m_PreviewObjects.size(), 1 );
 }
 
 
-BOOST_AUTO_TEST_CASE( ActiveViaPlacementAllowsNoNetPreview )
+BOOST_AUTO_TEST_CASE( ActiveViaPlacementRejectsNoNetCursorOnlyPreview )
 {
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger( {} );
     trigger.m_ContextSnapshot.m_ToolState.m_ModeContextJson =
@@ -314,16 +347,7 @@ BOOST_AUTO_TEST_CASE( ActiveViaPlacementAllowsNoNetPreview )
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             AiGenerateViaPlacementCandidate( trigger );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    std::optional<AI_SUGGESTION_OPERATION> operation =
-            ParseAiSuggestionOperation( suggestion->m_ArgumentsJson );
-
-    BOOST_REQUIRE( operation.has_value() );
-    BOOST_CHECK( operation->IsPlaceViaPreview() );
-    BOOST_CHECK( operation->m_NetName.IsEmpty() );
-    BOOST_CHECK_EQUAL( operation->m_Position.x, 710 );
-    BOOST_CHECK_EQUAL( operation->m_Position.y, 820 );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -363,8 +387,12 @@ BOOST_AUTO_TEST_CASE( StaleOrInactiveContextDoesNotSuggestCandidate )
 
 BOOST_AUTO_TEST_CASE( RoutingToolStateSuggestsSegmentPreview )
 {
+    AI_SUGGESTION_TRIGGER trigger = makeRoutingTrigger();
+    trigger.m_ContextSnapshot.m_VisibleObjects.push_back(
+            viaRef( 500, 200, wxS( "/GND" ) ) );
+
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            AiGenerateRoutingSegmentCandidate( makeRoutingTrigger() );
+            AiGenerateRoutingSegmentCandidate( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK_EQUAL( static_cast<int>( suggestion->m_EditorKind ),
@@ -388,28 +416,19 @@ BOOST_AUTO_TEST_CASE( RoutingToolStateSuggestsSegmentPreview )
     BOOST_CHECK_EQUAL( operation->m_Width, 150000 );
     BOOST_CHECK_EQUAL( operation->m_Start.x, 100 );
     BOOST_CHECK_EQUAL( operation->m_Start.y, 200 );
-    BOOST_CHECK_EQUAL( operation->m_End.x, 260 );
+    BOOST_CHECK_EQUAL( operation->m_End.x, 500 );
     BOOST_CHECK_EQUAL( operation->m_End.y, 200 );
 }
 
 
-BOOST_AUTO_TEST_CASE( RoutingProviderUsesToolStateCursorWhenModeContextOmitsCursor )
+BOOST_AUTO_TEST_CASE( RoutingProviderDoesNotUseCursorAsLandingWithoutTarget )
 {
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             AiGenerateRoutingSegmentCandidate( makeRoutingTrigger(
                     routingModeContext( wxS( "GND" ), wxS( "B.Cu" ), 120000,
                                         false ) ) );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    std::optional<AI_SUGGESTION_OPERATION> operation =
-            ParseAiSuggestionOperation( suggestion->m_ArgumentsJson );
-
-    BOOST_REQUIRE( operation.has_value() );
-    BOOST_CHECK( operation->IsRouteSegmentPreview() );
-    BOOST_CHECK_EQUAL( operation->m_LayerName, wxString( wxS( "B.Cu" ) ) );
-    BOOST_CHECK_EQUAL( operation->m_End.x, 240 );
-    BOOST_CHECK_EQUAL( operation->m_End.y, 220 );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -439,13 +458,15 @@ BOOST_AUTO_TEST_CASE( RoutingProviderPlansNextLandingFromVisibleSameNetTargetWit
 }
 
 
-BOOST_AUTO_TEST_CASE( RoutingToolStateCanSuggestSegmentBeforeNetIsResolved )
+BOOST_AUTO_TEST_CASE( RoutingProviderPlansLandingFromTargetsBeforeCursor )
 {
+    AI_SUGGESTION_TRIGGER trigger = makeRoutingTrigger(
+            routingModeContext( wxS( "GND" ), wxS( "F.Cu" ), 150000, true ) );
+    trigger.m_ContextSnapshot.m_VisibleObjects.push_back(
+            viaRef( 500, 200, wxS( "/GND" ) ) );
+
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            AiGenerateRoutingSegmentCandidate( makeRoutingTrigger(
-                    wxS( "{\"layer\":\"F.Cu\",\"width\":150000,"
-                         "\"start\":{\"x\":100,\"y\":200},"
-                         "\"cursor\":{\"x\":260,\"y\":200}}" ) ) );
+            AiGenerateRoutingSegmentCandidate( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
 
@@ -454,10 +475,22 @@ BOOST_AUTO_TEST_CASE( RoutingToolStateCanSuggestSegmentBeforeNetIsResolved )
 
     BOOST_REQUIRE( operation.has_value() );
     BOOST_CHECK( operation->IsRouteSegmentPreview() );
-    BOOST_CHECK( operation->m_NetName.IsEmpty() );
-    BOOST_CHECK_EQUAL( operation->m_LayerName, wxString( wxS( "F.Cu" ) ) );
     BOOST_CHECK_EQUAL( operation->m_Start.x, 100 );
     BOOST_CHECK_EQUAL( operation->m_Start.y, 200 );
+    BOOST_CHECK_EQUAL( operation->m_End.x, 500 );
+    BOOST_CHECK_EQUAL( operation->m_End.y, 200 );
+}
+
+
+BOOST_AUTO_TEST_CASE( RoutingToolStateRequiresResolvableLandingTarget )
+{
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            AiGenerateRoutingSegmentCandidate( makeRoutingTrigger(
+                    wxS( "{\"layer\":\"F.Cu\",\"width\":150000,"
+                         "\"start\":{\"x\":100,\"y\":200},"
+                         "\"cursor\":{\"x\":260,\"y\":200}}" ) ) );
+
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -483,8 +516,13 @@ BOOST_AUTO_TEST_CASE( RoutingProviderRejectsInactiveOrIncompleteContext )
 
 BOOST_AUTO_TEST_CASE( DrawingZoneToolStateSuggestsCopperZonePreview )
 {
+    AI_SUGGESTION_TRIGGER trigger = makeDrawingZoneTrigger();
+    trigger.m_ContextSnapshot.m_Anchors.push_back(
+            makeAnchor( AI_CONTEXT_ANCHOR_KIND::ZoneVertex, 1000, 2000,
+                        wxS( "{\"source\":\"board_context\",\"net_name\":\"GND\"}" ) ) );
+
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            AiGenerateDrawingZoneCandidate( makeDrawingZoneTrigger() );
+            AiGenerateDrawingZoneCandidate( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK_EQUAL( static_cast<int>( suggestion->m_EditorKind ),
@@ -510,8 +548,13 @@ BOOST_AUTO_TEST_CASE( DrawingZoneToolStateSuggestsCopperZonePreview )
 
 BOOST_AUTO_TEST_CASE( DrawingZoneToolStateWithoutNetSuggestsShapePreview )
 {
+    AI_SUGGESTION_TRIGGER trigger = makeDrawingShapeTrigger();
+    trigger.m_ContextSnapshot.m_Anchors.push_back(
+            makeAnchor( AI_CONTEXT_ANCHOR_KIND::ShapeCorner, 1000, 2000,
+                        wxS( "{\"source\":\"board_context\"}" ) ) );
+
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            AiGenerateDrawingZoneCandidate( makeDrawingShapeTrigger() );
+            AiGenerateDrawingZoneCandidate( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK( suggestion->m_Title.Contains( wxS( "shape" ) ) );
@@ -528,6 +571,15 @@ BOOST_AUTO_TEST_CASE( DrawingZoneToolStateWithoutNetSuggestsShapePreview )
     BOOST_CHECK_EQUAL( operation->m_Start.y, -498000 );
     BOOST_CHECK_EQUAL( operation->m_End.x, 501000 );
     BOOST_CHECK_EQUAL( operation->m_End.y, 502000 );
+}
+
+
+BOOST_AUTO_TEST_CASE( DrawingZoneToolStateDoesNotUseCursorAsPredictionWithoutAnchor )
+{
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            AiGenerateDrawingZoneCandidate( makeDrawingZoneTrigger() );
+
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -588,9 +640,18 @@ BOOST_AUTO_TEST_CASE( PanelTableProviderRejectsMalformedOrLowConfidenceState )
     BOOST_CHECK( !AiGeneratePanelTableFillCandidate( makePanelTableTrigger(
                           panelTableStateJson( wxEmptyString, 2 ) ) )
                           .has_value() );
-    BOOST_CHECK( !AiGeneratePanelTableFillCandidate( makePanelTableTrigger(
-                          panelTableStateJson( wxS( "0.20 mm" ), 1 ) ) )
-                          .has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( PanelTableStateSuggestsSingleCellFillPreview )
+{
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            AiGeneratePanelTableFillCandidate( makePanelTableTrigger(
+                    panelTableStateJson( wxS( "0.20 mm" ), 1 ) ) );
+
+    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_CHECK( suggestion->m_Body.Contains( wxS( "1 empty cells" ) ) );
+    BOOST_CHECK( suggestion->m_ArgumentsJson.Contains( wxS( "row.empty0" ) ) );
 }
 
 

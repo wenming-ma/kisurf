@@ -53,7 +53,7 @@ Both editors expose:
 The direct command opens the same dialog as the Agent panel `Model...` button:
 provider kind, base URL, model, and password-style API key. Saving immediately
 reloads the Agent panel model providers when the panel exists, so the next chat
-send or background Agent suggestion uses the saved settings without restarting.
+send or next action Agent suggestion uses the saved settings without restarting.
 
 If the Agent panel is hidden, the menu command still works because the panel
 object already exists in both editor frames. The command does not force the pane

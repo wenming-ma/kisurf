@@ -25,8 +25,6 @@ wxString deniedResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
                                { "status", "denied" },
                                { "error_code", toUtf8String( aResult.m_ErrorCode ) },
                                { "message", toUtf8String( aResult.m_Message ) },
-                               { "retryable", true },
-                               { "retry_hint", "" },
                                { "valid_tools",
                                  nlohmann::json::array(
                                          { "kisurf_run_action",
@@ -50,35 +48,6 @@ wxString deniedResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
                                              "Ignored by kisurf_run_action; use "
                                              "kisurf_check_action when you only need "
                                              "availability/policy facts." } } } } } } } };
-
-    const std::string code = toUtf8String( aResult.m_ErrorCode );
-
-    if( code == "unknown_tool" )
-    {
-        payload["retry_hint"] =
-                "Use kisurf_run_action or kisurf_check_action with a JSON object "
-                "containing an action string.";
-    }
-    else if( code == "malformed_arguments" )
-    {
-        payload["retry_hint"] =
-                "Retry with a valid JSON object such as "
-                "{\"action\":\"pcbnew.SomeAction\",\"arguments\":{}}.";
-    }
-    else if( code == "unknown_action" )
-    {
-        payload["retry_hint"] =
-                "The requested action is not in the current action catalog. "
-                "Call kisurf_get_workspace_view to inspect the current workspace "
-                "and choose an available action or use current-board atomic/script "
-                "tools for board edits.";
-    }
-    else
-    {
-        payload["retry_hint"] =
-                "Fix the requested action or arguments according to error_code "
-                "and retry only if the task still requires this action.";
-    }
 
     return wxString::FromUTF8( payload.dump().c_str() );
 }

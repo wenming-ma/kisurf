@@ -4,11 +4,11 @@ Date: 2026-06-19
 
 ## Goal
 
-Expose a stable `dynamic_context` summary in the unified AI context so the chat Agent and background Agent can quickly select the right behavior family: routing, layout, panel, general object work, idle, or unknown.
+Expose a stable `dynamic_context` summary in the unified AI context so the chat Agent and next action Agent can quickly select the right behavior family: routing, layout, panel, general object work, idle, or unknown.
 
 ## Problem
 
-KiSurf already exposes raw tool state (`tool_state.kind`), selected objects, panel state records, anchors, visual metadata, and activity.  That is rich, but it forces the model to repeatedly infer a higher-level mode from low-level fields.  The background Agent needs a consistent, cheap context switch signal because it must react to live editor changes and decide whether to propose route anchors, placement previews, panel-cell completions, or general object actions.
+KiSurf already exposes raw tool state (`tool_state.kind`), selected objects, panel state records, anchors, visual metadata, and activity.  That is rich, but it forces the model to repeatedly infer a higher-level mode from low-level fields.  The next action Agent needs a consistent, cheap context switch signal because it must react to live editor changes and decide whether to propose route anchors, placement previews, panel-cell completions, or general object actions.
 
 `dynamic_context` should not replace the detailed state.  It should be a projection that explains which source caused the current mode and points back to the raw state.
 

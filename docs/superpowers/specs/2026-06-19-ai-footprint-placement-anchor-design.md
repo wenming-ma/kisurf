@@ -4,7 +4,7 @@
 
 When the PCB editor is in active footprint placement, KiSurf should expose
 deterministic semantic placement anchors in the shared AI context. The chat Agent
-and the background Agent can then reason about named candidate points instead of
+and the next action Agent can then reason about named candidate points instead of
 guessing board pixels or inventing coordinates.
 
 This is a lower-layer context feature, not a placement optimizer. It gives the

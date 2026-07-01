@@ -23,14 +23,14 @@ desktop automation.
 - `docs/superpowers/plans/2026-06-16-agent-pane-computer-use-smoke-test.md`
   is now corrected to mark GUI smoke as unverified.
 - `common/kisurf/ai/ai_agent_panel.cpp` owns the Agent pane controls:
-  mode choice, background Agent checkbox, Chat/Preview/Log tabs, transcript,
+  mode choice, next action Agent checkbox, Chat/Preview/Log tabs, transcript,
   suggestions, log, input, Send, Stop, Preview, Accept, and Reject.
 - `AI_AGENT_PANEL_MODEL` already exposes the state needed for semantic nodes:
-  active mode, background Agent enabled state, messages, suggestions,
+  active mode, next action Agent enabled state, messages, suggestions,
   observability entries, and pending suggestion status.
 - `AI_AGENT_PANEL::SendCurrentText`, `PreviewLatestSuggestion`,
   `AcceptLatestSuggestion`, `RejectLatestSuggestion`, and
-  `SetBackgroundAgentEnabled` are already safe high-level actions.
+  `SetNextActionAgentEnabled` are already safe high-level actions.
 
 ## Goals
 
@@ -40,7 +40,7 @@ desktop automation.
 2. Add an Agent-pane semantic tree builder with deterministic node IDs for the
    AI controls that matter for smoke testing.
 3. Add an Agent-pane semantic action surface for safe actions:
-   set input text, invoke Send, invoke Stop, toggle background Agent, invoke
+   set input text, invoke Send, invoke Stop, toggle next action Agent, invoke
    Preview, invoke Accept, and invoke Reject.
 4. Keep the first slice debug/test-oriented and native. It must not expose
    password fields, secret values, or arbitrary clicking.
@@ -112,7 +112,7 @@ The first Agent pane tree uses these stable IDs:
 
 - `agent.root`
 - `agent.mode.choice`
-- `agent.background.toggle`
+- `agent.next_action.toggle`
 - `agent.tabs.chat`
 - `agent.tabs.preview`
 - `agent.tabs.log`
@@ -131,7 +131,7 @@ The tree must expose enabled state accurately enough for tests:
 - `agent.send` is enabled only when input text is non-empty.
 - `agent.preview.invoke`, `agent.accept`, and `agent.reject` are enabled only
   when an active suggestion exists and the corresponding handler is available.
-- `agent.background.toggle` reflects `AI_AGENT_PANEL_MODEL::BackgroundAgentEnabled`.
+- `agent.next_action.toggle` reflects `AI_AGENT_PANEL_MODEL::NextActionAgentEnabled`.
 
 ## Agent Pane Actions
 
@@ -148,8 +148,8 @@ Supported actions:
 - `set_text` on `agent.input`: set the input control text and focus it.
 - `invoke` on `agent.send`: call `SendCurrentText()`.
 - `invoke` on `agent.stop`: cancel the latest request and refresh the log.
-- `toggle` on `agent.background.toggle`: call
-  `SetBackgroundAgentEnabled(aRequest.m_Checked.value_or(!current))`.
+- `toggle` on `agent.next_action.toggle`: call
+  `SetNextActionAgentEnabled(aRequest.m_Checked.value_or(!current))`.
 - `invoke` on `agent.preview.invoke`: call `PreviewLatestSuggestion()`.
 - `invoke` on `agent.accept`: call `AcceptLatestSuggestion()`.
 - `invoke` on `agent.reject`: call `RejectLatestSuggestion()`.

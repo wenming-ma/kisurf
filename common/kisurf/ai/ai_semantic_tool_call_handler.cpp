@@ -53,8 +53,6 @@ wxString deniedResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
                                { "status", "denied" },
                                { "error_code", toUtf8String( aResult.m_ErrorCode ) },
                                { "message", toUtf8String( aResult.m_Message ) },
-                               { "retryable", true },
-                               { "retry_hint", "" },
                                { "valid_tools",
                                  nlohmann::json::array(
                                          { "kisurf_get_workspace_view",
@@ -62,48 +60,6 @@ wxString deniedResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
 
     const std::string tool = toUtf8String( aResult.m_ActionName );
     const std::string code = toUtf8String( aResult.m_ErrorCode );
-
-    if( code == "unknown_tool" )
-    {
-        payload["retry_hint"] =
-                "Use kisurf_get_workspace_view for workspace, visual, activity, "
-                "and panel observations. Legacy separate observation tools are "
-                "not available.";
-    }
-    else if( code == "malformed_arguments" )
-    {
-        payload["retry_hint"] =
-                "Retry with a JSON object matching the selected tool schema. "
-                "For kisurf_get_workspace_view, use views plus nested context, "
-                "visual, activity, or panels options.";
-    }
-    else if( code == "handler_not_configured" )
-    {
-        payload["retryable"] = false;
-        payload["retry_hint"] =
-                "Semantic UI invocation is unavailable in this editor context; "
-                "use non-UI session or observation tools instead.";
-    }
-    else if( code == "unknown_node" || code == "disabled_node"
-             || code == "unsupported_action" )
-    {
-        payload["retry_hint"] =
-                "Refresh the workspace or panel state, then retry with a current "
-                "enabled node_id and matching action.";
-    }
-    else if( code == "confirmation_required" )
-    {
-        payload["retryable"] = false;
-        payload["retry_hint"] =
-                "This UI node requires direct user confirmation and cannot be "
-                "invoked by the model.";
-    }
-    else
-    {
-        payload["retry_hint"] =
-                "Use error_code and message to correct the tool arguments, then "
-                "retry if the UI state has not changed.";
-    }
 
     if( tool == "kisurf_get_workspace_view" || code == "unknown_tool" )
     {

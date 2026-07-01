@@ -2,7 +2,7 @@
 
 ## Context
 
-The wxFormBuilder composer footer now exposes `m_ComposerStatus`, but the label is still static. The agent pane already has enough model state to explain what is happening: active mode, background-agent toggle, latest request id, cancellation state, and pending preview suggestions. This slice turns that footer into a model-readable and human-readable lifecycle signal.
+The wxFormBuilder composer footer now exposes `m_ComposerStatus`, but the label is still static. The agent pane already has enough model state to explain what is happening: active mode, next-action-agent toggle, latest request id, cancellation state, and pending preview suggestions. This slice turns that footer into a model-readable and human-readable lifecycle signal.
 
 ## Goals
 
@@ -26,7 +26,7 @@ Status precedence is deterministic:
 1. Cancelled latest request: `Stopped request #<id>`
 2. Latest completed request: `Last response #<id>`
 3. Active preview suggestion: `Preview ready`
-4. Background Agent enabled: `Background Agent on - <mode title>`
+4. Next Action Agent enabled: `Next Action Agent on - <mode title>`
 5. User typed input: `Ready to send`
 6. Idle: `Ask about the current board`
 

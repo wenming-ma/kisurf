@@ -13,7 +13,7 @@ There are two upper-level workflows:
 
 1. Chat Agent: the user instructs the system through the chat panel. The agent
    plans and calls tools to produce a reviewable preview.
-2. G2R Preview Agent: a 7x24 background agent, when enabled, observes the user's
+2. Next Action Agent: a 7x24 ambient workflow, when enabled, observes the user's
    current work state and autonomously proposes the next action as a live
    preview on the editor canvas.
 
@@ -166,7 +166,7 @@ The system should model at least these dynamic contexts:
 - Panel/table editing: focused panel, focused cell, table rows/columns, repeated
   values, empty cells, and column-fill candidates.
 
-Dynamic contexts are input to the background agent and are also available to the
+Dynamic contexts are input to the Next Action Agent and are also available to the
 chat agent when the user asks for an operation.
 
 ## Anchors
@@ -255,7 +255,7 @@ Start from the bottom:
    zone, move selected.
 5. Add composite tools on top: route to anchor, via matrix candidate, panel fill.
 6. Add script execution for bounded operation bundles.
-7. Route both Chat Agent and G2R Preview Agent through the same preview-first
+7. Route both Chat Agent and Next Action Agent through the same preview-first
    suggestion pipeline.
 8. Add Tab/Esc editor handling for background previews.
 9. Expand single workspace view options for visual layers, anchors, panels, and
@@ -278,5 +278,5 @@ Start from the bottom:
 - Marker scan: no incomplete marker text remains.
 - Scope check: this spec defines foundation and phases; it does not prescribe UI
   beautification work.
-- Ambiguity check: chat and background agents are separate workflows with shared
+- Ambiguity check: chat and Next Action Agent workflows are separate workflows with shared
   lower-level preview-first tooling.

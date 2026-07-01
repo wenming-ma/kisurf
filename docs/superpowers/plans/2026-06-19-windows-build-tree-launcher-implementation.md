@@ -304,7 +304,7 @@ Then use Computer Use to verify:
 - PCB Editor main window opens.
 - No missing-DLL/system-error modal is visible.
 - AI menu opens and contains `Agent` and `Model Settings...`.
-- Agent panel opens and exposes Chat/Preview/Log, Model, Background Agent,
+- Agent panel opens and exposes Chat/Preview/Log, Model, Next Action Agent,
   Send, and Stop controls.
 
 - [ ] **Step 3: Run automated checks**

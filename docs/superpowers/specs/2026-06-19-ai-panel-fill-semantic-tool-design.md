@@ -4,7 +4,7 @@ Date: 2026-06-19
 
 ## Goal
 
-Add a chat-accessible semantic tool that creates a reviewable panel column-fill preview suggestion.  This complements the background Agent's deterministic panel table suggestion path by letting the model explicitly request the same class of panel preview from the chat flow.
+Add a chat-accessible semantic tool that creates a reviewable panel column-fill preview suggestion.  This complements the next action Agent's deterministic panel table suggestion path by letting the model explicitly request the same class of panel preview from the chat flow.
 
 ## Problem
 
@@ -61,7 +61,7 @@ This slice does not add:
 
 ## Self-review
 
-- The design keeps chat and background Agent suggestion contracts aligned.
+- The design keeps chat and next action Agent suggestion contracts aligned.
 - The tool is preview-only, so it does not bypass user approval.
 - Context validation is strong enough to catch hallucinated panel/table/row IDs.
 - The implementation is small enough to TDD through parser, handler, and provider-schema tests.

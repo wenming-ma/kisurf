@@ -673,16 +673,28 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                         wxS( "Editor context is available on demand through tools" ) ) );
 
                 nlohmann::json body = nlohmann::json::parse( aRequest.m_Body.ToStdString() );
+                const std::string toolCatalogText =
+                        body.contains( "tools" ) ? body["tools"].dump() : std::string();
+                BOOST_CHECK_EQUAL( toolCatalogText.find( "retry_hint" ),
+                                   std::string::npos );
+                BOOST_CHECK_EQUAL( toolCatalogText.find( "retryable" ),
+                                   std::string::npos );
+                BOOST_CHECK_EQUAL( toolCatalogText.find( "try again" ),
+                                   std::string::npos );
+                BOOST_CHECK_EQUAL( toolCatalogText.find( "retry" ),
+                                   std::string::npos );
                 const std::string systemContent =
                         body["messages"].at( 0 )["content"].get<std::string>();
                 BOOST_CHECK( systemContent.find( "manual KiCad UI instructions" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "atomic operation tool path" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "retry_hint" )
-                             != std::string::npos );
                 BOOST_CHECK( systemContent.find( "expected_arguments" )
                              != std::string::npos );
+                BOOST_CHECK( systemContent.find( "valid_operations" )
+                             != std::string::npos );
+                BOOST_CHECK( systemContent.find( "retry_hint" )
+                             == std::string::npos );
                 BOOST_CHECK( systemContent.find( "do not reuse created_handles" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "use aliases or re-query" )
@@ -696,6 +708,12 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                 BOOST_CHECK( systemContent.find( "kisurf_query_board_summary" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "{\"type\":\"route\"}" )
+                             != std::string::npos );
+                BOOST_CHECK( systemContent.find( "batch footprint placement or sorting" )
+                             != std::string::npos );
+                BOOST_CHECK( systemContent.find( "geometry.area" )
+                             != std::string::npos );
+                BOOST_CHECK( systemContent.find( "pcb.move_items" )
                              != std::string::npos );
                 const std::string content =
                         body["messages"].at( 1 )["content"].get<std::string>();
@@ -1086,6 +1104,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesContextLimitWithShrunkContext )
     request.m_UserText = wxS( "summarize after long tool result" );
     request.m_MaxProviderInputChars = 24000;
     request.m_MaxToolResultChars = 4096;
+    request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
     request.m_ContextSnapshot.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
@@ -1324,7 +1343,56 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotAsImageUrlContent )
+BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotSendDefaultVisualSnapshotAsImageUrlContent )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    const wxString dataUri = wxS( "data:image/png;base64,dW5pdA==" );
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            [&]( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse, wxString& aError )
+            {
+                wxUnusedVar( aError );
+
+                nlohmann::json body = nlohmann::json::parse( aRequest.m_Body.ToStdString() );
+                const nlohmann::json& content = body["messages"].at( 1 )["content"];
+
+                BOOST_REQUIRE( content.is_string() );
+                BOOST_CHECK( content.get<std::string>().find(
+                                     "Editor context is available on demand through tools" )
+                              != std::string::npos );
+                BOOST_CHECK( content.get<std::string>().find( dataUri.ToStdString() )
+                             == std::string::npos );
+
+                aResponse.m_StatusCode = 200;
+                aResponse.m_Body = wxS( "{\"choices\":[{\"message\":{\"content\":\"text only\"}}]}" );
+                return true;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 31;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "inspect visible routing" );
+    request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_ContextSnapshot.m_Visual.m_Source = wxS( "test.image" );
+    request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
+    request.m_ContextSnapshot.m_Visual.m_DataUri = dataUri;
+    request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
+    request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
+    request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
+
+    AI_PROVIDER_RESPONSE response = provider.Generate( request );
+
+    BOOST_CHECK_EQUAL( response.m_RequestId, 31 );
+    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "text only" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotWhenContextInlineIsExplicit )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -1345,9 +1413,6 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotAsImageUrlContent )
                 BOOST_REQUIRE( content.is_array() );
                 BOOST_REQUIRE_EQUAL( content.size(), 2 );
                 BOOST_CHECK_EQUAL( content.at( 0 )["type"].get<std::string>(), "text" );
-                BOOST_CHECK( content.at( 0 )["text"].get<std::string>().find(
-                                     "Editor context is available on demand through tools" )
-                             != std::string::npos );
                 BOOST_CHECK_EQUAL( content.at( 1 )["type"].get<std::string>(), "image_url" );
                 BOOST_CHECK_EQUAL( content.at( 1 )["image_url"]["url"].get<std::string>(),
                                    dataUri.ToStdString() );
@@ -1358,9 +1423,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotAsImageUrlContent )
             } );
 
     AI_PROVIDER_REQUEST request;
-    request.m_RequestId = 31;
+    request.m_RequestId = 33;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "inspect visible routing" );
+    request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "test.image" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
@@ -1371,7 +1437,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotAsImageUrlContent )
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
-    BOOST_CHECK_EQUAL( response.m_RequestId, 31 );
+    BOOST_CHECK_EQUAL( response.m_RequestId, 33 );
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "saw image" ) ) );
 }
 
@@ -2017,12 +2083,44 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesRetrievedLocalMemoryWithTrace
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesVisualObservationSidecar )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerOmitsVisualObservationSidecarByDefault )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 84;
     request.m_UserText = wxS( "inspect placement preview" );
     request.m_MaxProviderInputChars = 4000;
+    request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.annotated_roi" );
+    request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
+    request.m_ContextSnapshot.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+    request.m_ContextSnapshot.m_Visual.m_FrameId = wxS( "frame-1" );
+    request.m_ContextSnapshot.m_Visual.m_FrameKind = wxS( "annotated_roi" );
+    request.m_ContextSnapshot.m_Visual.m_WidthPx = 64;
+    request.m_ContextSnapshot.m_Visual.m_HeightPx = 64;
+    request.m_ContextSnapshot.m_Visual.m_ByteSize = 128;
+    request.m_ContextSnapshot.m_Visual.m_SidecarJson =
+            wxS( "{\"frame_id\":\"frame-1\",\"frame_kind\":\"annotated_roi\","
+                 "\"anchors\":[{\"anchor_id\":\"A1\",\"handle\":\"handle-U3\"}]}" );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_CHECK( compiled.m_ContextCompiled );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "Visual observation artifact" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "handle-U3" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
+            wxS( "visual_observation_artifact" ) ) );
+    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+            wxS( "Editor context is available on demand through tools" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesVisualObservationSidecarWhenContextInline )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 84;
+    request.m_UserText = wxS( "inspect placement preview" );
+    request.m_MaxProviderInputChars = 4000;
+    request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.annotated_roi" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
     request.m_ContextSnapshot.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
@@ -2054,6 +2152,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerBuildsStandardMessageFlow )
     request.m_RequestId = 85;
     request.m_SystemPromptOverride = wxS( "System override." );
     request.m_UserText = wxS( "review this attempt" );
+    request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.preview_after" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
     request.m_ContextSnapshot.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );

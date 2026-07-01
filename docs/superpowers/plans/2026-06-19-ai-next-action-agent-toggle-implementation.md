@@ -1,8 +1,8 @@
-# AI Background Agent Toggle Implementation Plan
+# AI Next Action Agent Toggle Implementation Plan
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan one task at a time. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add an explicit background Agent switch that gates automatic activity-driven suggestions while preserving activity recording and context-mode updates.
+**Goal:** Add an explicit next action Agent switch that gates automatic activity-driven suggestions while preserving activity recording and context-mode updates.
 
 **Architecture:** Put the authoritative enabled state and suggestion gate in `AI_AGENT_PANEL_MODEL` so the behavior is unit-testable. Expose matching methods and a checkbox in `AI_AGENT_PANEL`, then have `RecordActivity()` call the gated model method instead of unconditional `UpdateSuggestions()`.
 
@@ -13,18 +13,18 @@
 ## File Structure
 
 - Modify `include/kisurf/ai/ai_agent_panel_model.h`
-  - Add background Agent enabled accessors.
-  - Add gated `UpdateSuggestionsIfBackgroundEnabled(...)`.
+  - Add next action Agent enabled accessors.
+  - Add gated `UpdateNextActionSuggestionsIfEnabled(...)`.
 - Modify `common/kisurf/ai/ai_agent_panel_model.cpp`
-  - Store `m_BackgroundAgentEnabled`, default false.
+  - Store `m_NextActionAgentEnabled`, default false.
   - Implement the gated suggestion method.
 - Modify `include/kisurf/ai/ai_agent_panel.h`
   - Add panel-level accessors.
-  - Add `wxCheckBox* m_BackgroundAgentToggle`.
+  - Add `wxCheckBox* m_NextActionAgentToggle`.
 - Modify `common/kisurf/ai/ai_agent_panel.cpp`
   - Add checkbox to UI.
   - Bind it to the model state.
-  - Use `UpdateSuggestionsIfBackgroundEnabled()` in `RecordActivity()`.
+  - Use `UpdateNextActionSuggestionsIfEnabled()` in `RecordActivity()`.
 - Modify `qa/tests/common/test_ai_agent_panel_model.cpp`
   - Add model tests for default disabled state, disabled provider suppression, and enabled delegation.
 - Modify `qa/tests/common/test_ai_agent_panel.cpp`
@@ -42,14 +42,14 @@
 Add tests:
 
 ```cpp
-BOOST_AUTO_TEST_CASE( BackgroundAgentIsDisabledByDefault )
+BOOST_AUTO_TEST_CASE( NextActionAgentIsDisabledByDefault )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>(), nullptr );
 
-    BOOST_CHECK( !model.BackgroundAgentEnabled() );
+    BOOST_CHECK( !model.NextActionAgentEnabled() );
 }
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentDisabledSuppressesAutomaticSuggestions )
+BOOST_AUTO_TEST_CASE( NextActionAgentDisabledSuppressesAutomaticSuggestions )
 {
     auto* suggestionProvider = new FAKE_SUGGESTION_PROVIDER();
     suggestionProvider->m_NextSuggestion = makeModelSuggestion();
@@ -59,14 +59,14 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentDisabledSuppressesAutomaticSuggestions )
             std::unique_ptr<AI_SUGGESTION_PROVIDER>( suggestionProvider ) );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     makeSuggestionContext(), makeSuggestionActivity(), wxS( "activity" ) );
 
     BOOST_CHECK( !suggestion.has_value() );
     BOOST_CHECK_EQUAL( suggestionProvider->m_CallCount, 0 );
 }
 
-BOOST_AUTO_TEST_CASE( BackgroundAgentEnabledDelegatesToSuggestionProvider )
+BOOST_AUTO_TEST_CASE( NextActionAgentEnabledDelegatesToSuggestionProvider )
 {
     auto* suggestionProvider = new FAKE_SUGGESTION_PROVIDER();
     suggestionProvider->m_NextSuggestion = makeModelSuggestion();
@@ -74,10 +74,10 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentEnabledDelegatesToSuggestionProvider )
     AI_AGENT_PANEL_MODEL model(
             std::make_unique<AI_STUB_PROVIDER>(),
             std::unique_ptr<AI_SUGGESTION_PROVIDER>( suggestionProvider ) );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled(
+            model.UpdateNextActionSuggestionsIfEnabled(
                     makeSuggestionContext(), makeSuggestionActivity(), wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -90,12 +90,12 @@ BOOST_AUTO_TEST_CASE( BackgroundAgentEnabledDelegatesToSuggestionProvider )
 Add to `test_ai_agent_panel.cpp`:
 
 ```cpp
-BOOST_AUTO_TEST_CASE( AgentPanelExposesBackgroundAgentToggleSurface )
+BOOST_AUTO_TEST_CASE( AgentPanelExposesNextActionAgentToggleSurface )
 {
     BOOST_CHECK( ( std::is_member_function_pointer_v<
-            decltype( &AI_AGENT_PANEL::SetBackgroundAgentEnabled )> ) );
+            decltype( &AI_AGENT_PANEL::SetNextActionAgentEnabled )> ) );
     BOOST_CHECK( ( std::is_member_function_pointer_v<
-            decltype( &AI_AGENT_PANEL::BackgroundAgentEnabled )> ) );
+            decltype( &AI_AGENT_PANEL::NextActionAgentEnabled )> ) );
 }
 ```
 
@@ -110,9 +110,9 @@ cmd.exe /S /C '"C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\
 Expected: compilation fails because the new methods do not exist.
 
 Actual: red build failed as expected because `AI_AGENT_PANEL_MODEL` did not yet expose
-`BackgroundAgentEnabled`, `UpdateSuggestionsIfBackgroundEnabled`, or
-`SetBackgroundAgentEnabled`, and `AI_AGENT_PANEL` did not yet expose
-`SetBackgroundAgentEnabled` or `BackgroundAgentEnabled`.
+`NextActionAgentEnabled`, `UpdateNextActionSuggestionsIfEnabled`, or
+`SetNextActionAgentEnabled`, and `AI_AGENT_PANEL` did not yet expose
+`SetNextActionAgentEnabled` or `NextActionAgentEnabled`.
 
 ## Task 2: Implement Model Gate
 
@@ -125,9 +125,9 @@ Actual: red build failed as expected because `AI_AGENT_PANEL_MODEL` did not yet 
 Add public methods:
 
 ```cpp
-void SetBackgroundAgentEnabled( bool aEnabled );
-bool BackgroundAgentEnabled() const { return m_BackgroundAgentEnabled; }
-std::optional<AI_SUGGESTION_RECORD> UpdateSuggestionsIfBackgroundEnabled(
+void SetNextActionAgentEnabled( bool aEnabled );
+bool NextActionAgentEnabled() const { return m_NextActionAgentEnabled; }
+std::optional<AI_SUGGESTION_RECORD> UpdateNextActionSuggestionsIfEnabled(
         AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_ACTIVITY_RECORD aActivity,
         const wxString& aReason );
 ```
@@ -135,23 +135,23 @@ std::optional<AI_SUGGESTION_RECORD> UpdateSuggestionsIfBackgroundEnabled(
 Add private member:
 
 ```cpp
-bool m_BackgroundAgentEnabled = false;
+bool m_NextActionAgentEnabled = false;
 ```
 
 - [x] **Step 2: Implement methods**
 
 ```cpp
-void AI_AGENT_PANEL_MODEL::SetBackgroundAgentEnabled( bool aEnabled )
+void AI_AGENT_PANEL_MODEL::SetNextActionAgentEnabled( bool aEnabled )
 {
-    m_BackgroundAgentEnabled = aEnabled;
+    m_NextActionAgentEnabled = aEnabled;
 }
 
 std::optional<AI_SUGGESTION_RECORD>
-AI_AGENT_PANEL_MODEL::UpdateSuggestionsIfBackgroundEnabled(
+AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
         AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_ACTIVITY_RECORD aActivity,
         const wxString& aReason )
 {
-    if( !m_BackgroundAgentEnabled )
+    if( !m_NextActionAgentEnabled )
         return std::nullopt;
 
     return UpdateSuggestions( std::move( aContextSnapshot ), std::move( aActivity ),
@@ -170,8 +170,8 @@ AI_AGENT_PANEL_MODEL::UpdateSuggestionsIfBackgroundEnabled(
 Add `wxCheckBox` include/forward declaration, member pointer, and public methods:
 
 ```cpp
-void SetBackgroundAgentEnabled( bool aEnabled );
-bool BackgroundAgentEnabled() const;
+void SetNextActionAgentEnabled( bool aEnabled );
+bool NextActionAgentEnabled() const;
 ```
 
 - [x] **Step 2: Add UI checkbox**
@@ -179,8 +179,8 @@ bool BackgroundAgentEnabled() const;
 Create:
 
 ```cpp
-m_BackgroundAgentToggle = new wxCheckBox( this, wxID_ANY, _( "Background Agent" ) );
-m_BackgroundAgentToggle->SetValue( m_Model->BackgroundAgentEnabled() );
+m_NextActionAgentToggle = new wxCheckBox( this, wxID_ANY, _( "Next Action Agent" ) );
+m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 ```
 
 Add it to the control row near mode controls.
@@ -188,9 +188,9 @@ Add it to the control row near mode controls.
 Bind:
 
 ```cpp
-m_BackgroundAgentToggle->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& )
+m_NextActionAgentToggle->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& )
 {
-    SetBackgroundAgentEnabled( m_BackgroundAgentToggle->GetValue() );
+    SetNextActionAgentEnabled( m_NextActionAgentToggle->GetValue() );
 } );
 ```
 
@@ -199,7 +199,7 @@ m_BackgroundAgentToggle->Bind( wxEVT_CHECKBOX, [this]( wxCommandEvent& )
 Change `RecordActivity()` to call:
 
 ```cpp
-m_Model->UpdateSuggestionsIfBackgroundEnabled( std::move( snapshot ),
+m_Model->UpdateNextActionSuggestionsIfEnabled( std::move( snapshot ),
                                                std::move( activity ),
                                                wxS( "activity" ) );
 ```
@@ -209,7 +209,7 @@ Keep mode update, stale suggestion expiry, and log refresh outside the gate.
 ## Task 4: Verify And Commit
 
 **Files:**
-- Modify: `docs/superpowers/plans/2026-06-19-ai-background-agent-toggle-implementation.md`
+- Modify: `docs/superpowers/plans/2026-06-19-ai-next-action-agent-toggle-implementation.md`
 
 - [x] **Step 1: Build and targeted tests**
 
@@ -239,7 +239,7 @@ Run:
 
 ```powershell
 git diff --check
-rg -n "s[k]-|OPENAI_API_KEY[[:space:]]*=" include\kisurf\ai\ai_agent_panel.h include\kisurf\ai\ai_agent_panel_model.h common\kisurf\ai\ai_agent_panel.cpp common\kisurf\ai\ai_agent_panel_model.cpp qa\tests\common\test_ai_agent_panel.cpp qa\tests\common\test_ai_agent_panel_model.cpp docs\superpowers\specs\2026-06-19-ai-background-agent-toggle-design.md docs\superpowers\plans\2026-06-19-ai-background-agent-toggle-implementation.md
+rg -n "s[k]-|OPENAI_API_KEY[[:space:]]*=" include\kisurf\ai\ai_agent_panel.h include\kisurf\ai\ai_agent_panel_model.h common\kisurf\ai\ai_agent_panel.cpp common\kisurf\ai\ai_agent_panel_model.cpp qa\tests\common\test_ai_agent_panel.cpp qa\tests\common\test_ai_agent_panel_model.cpp docs\superpowers\specs\2026-06-19-ai-next-action-agent-toggle-design.md docs\superpowers\plans\2026-06-19-ai-next-action-agent-toggle-implementation.md
 ```
 
 Expected: `git diff --check` exits 0; secret scan has no matches.
@@ -253,7 +253,7 @@ Actual:
 Commit only touched files:
 
 ```powershell
-git add include/kisurf/ai/ai_agent_panel.h include/kisurf/ai/ai_agent_panel_model.h common/kisurf/ai/ai_agent_panel.cpp common/kisurf/ai/ai_agent_panel_model.cpp qa/tests/common/test_ai_agent_panel.cpp qa/tests/common/test_ai_agent_panel_model.cpp docs/superpowers/plans/2026-06-19-ai-background-agent-toggle-implementation.md
+git add include/kisurf/ai/ai_agent_panel.h include/kisurf/ai/ai_agent_panel_model.h common/kisurf/ai/ai_agent_panel.cpp common/kisurf/ai/ai_agent_panel_model.cpp qa/tests/common/test_ai_agent_panel.cpp qa/tests/common/test_ai_agent_panel_model.cpp docs/superpowers/plans/2026-06-19-ai-next-action-agent-toggle-implementation.md
 git commit -m "feat: gate background ai suggestions"
 ```
 
@@ -263,4 +263,4 @@ Do not stage unrelated `qa/tests/pcbnew/test_module.cpp`.
 
 - Spec coverage: every requirement maps to model API, panel API, UI checkbox, RecordActivity gate, or tests.
 - Placeholder scan: no TBD/TODO/implement-later placeholders remain.
-- Type consistency: method names are consistently `SetBackgroundAgentEnabled`, `BackgroundAgentEnabled`, and `UpdateSuggestionsIfBackgroundEnabled`.
+- Type consistency: method names are consistently `SetNextActionAgentEnabled`, `NextActionAgentEnabled`, and `UpdateNextActionSuggestionsIfEnabled`.

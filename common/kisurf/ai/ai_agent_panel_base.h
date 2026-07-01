@@ -44,7 +44,7 @@ class KICOMMON_API AI_AGENT_PANEL_BASE : public wxPanel
 		wxBoxSizer* m_HeaderSizer;
 		wxButton* m_ModelSettingsButton;
 		wxButton* m_NewChatButton;
-		wxCheckBox* m_BackgroundAgentToggle;
+		wxCheckBox* m_NextActionAgentToggle;
 		wxNotebook* m_Notebook;
 		wxPanel* m_ChatPage;
 		wxBoxSizer* m_ChatSizer;
@@ -64,7 +64,7 @@ class KICOMMON_API AI_AGENT_PANEL_BASE : public wxPanel
 		// Virtual event handlers, override them in your derived class
 		virtual void OnModelSettings( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnNewChat( wxCommandEvent& event ) { event.Skip(); }
-		virtual void OnBackgroundAgentToggled( wxCommandEvent& event ) { event.Skip(); }
+		virtual void OnNextActionAgentToggled( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnPromptTextChanged( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnPromptEnter( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnSend( wxCommandEvent& event ) { event.Skip(); }
@@ -78,3 +78,4 @@ class KICOMMON_API AI_AGENT_PANEL_BASE : public wxPanel
 		~AI_AGENT_PANEL_BASE();
 
 };
+

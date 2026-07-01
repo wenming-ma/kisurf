@@ -4326,7 +4326,8 @@ AI_CONTEXT_ANCHOR contextAnchor( const wxString& aId,
                                  AI_CONTEXT_ANCHOR_KIND aKind,
                                  const wxString& aLabel,
                                  int aX,
-                                 int aY )
+                                 int aY,
+                                 const wxString& aDetailsJson = wxString() )
 {
     AI_CONTEXT_ANCHOR anchor;
     anchor.m_Id = aId;
@@ -4335,6 +4336,7 @@ AI_CONTEXT_ANCHOR contextAnchor( const wxString& aId,
     anchor.m_Label = aLabel;
     anchor.m_Position = VECTOR2I( aX, aY );
     anchor.m_HasPosition = true;
+    anchor.m_DetailsJson = aDetailsJson;
     anchor.m_Confidence = 0.75;
     return anchor;
 }
@@ -4367,9 +4369,14 @@ AI_SUGGESTION_TRIGGER makeActiveViaPlacementTrigger()
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
     trigger.m_ContextSnapshot.m_VisibleObjects.clear();
     trigger.m_ContextSnapshot.m_ToolState.m_ModeContextJson =
-            wxS( "{\"mode\":\"placing_via\",\"net\":\"\","
+            wxS( "{\"mode\":\"placing_via\",\"net\":\"GND\","
                  "\"diameter\":700000,\"drill\":330000,"
                  "\"cursor\":{\"x\":710,\"y\":820}}" );
+    trigger.m_ContextSnapshot.m_Anchors.push_back(
+            contextAnchor( wxS( "board.pattern.next_via" ),
+                           AI_CONTEXT_ANCHOR_KIND::PatternContinuation,
+                           wxS( "pattern:next_via" ), 1600, 820,
+                           wxS( "{\"source\":\"board_context\",\"net_name\":\"GND\"}" ) ) );
     return trigger;
 }
 
@@ -4405,6 +4412,8 @@ AI_SUGGESTION_TRIGGER makeRoutingTrigger()
     trigger.m_ContextSnapshot.m_ToolState.m_ModeContextJson = routingModeContext();
     trigger.m_ContextSnapshot.m_ToolState.m_HasCursorBoardPosition = true;
     trigger.m_ContextSnapshot.m_ToolState.m_CursorBoardPosition = VECTOR2I( 240, 220 );
+    trigger.m_ContextSnapshot.m_VisibleObjects.push_back(
+            viaRef( 500, 200, wxS( "/GND" ) ) );
     trigger.m_Activity.m_Sequence = 52;
     trigger.m_Activity.m_ActionName = wxS( "pcbnew.InteractiveRouter.route" );
     trigger.m_Reason = wxS( "routing active" );
@@ -4430,6 +4439,11 @@ AI_SUGGESTION_TRIGGER makeDrawingZoneTrigger()
     trigger.m_ContextSnapshot.m_ToolState.m_HasCursorBoardPosition = true;
     trigger.m_ContextSnapshot.m_ToolState.m_CursorBoardPosition =
             VECTOR2I( 1000, 2000 );
+    trigger.m_ContextSnapshot.m_Anchors.push_back(
+            contextAnchor( wxS( "board.shape.corner" ),
+                           AI_CONTEXT_ANCHOR_KIND::ShapeCorner,
+                           wxS( "shape:corner" ), 1000, 2000,
+                           wxS( "{\"source\":\"board_context\"}" ) ) );
     trigger.m_Activity.m_Sequence = 53;
     trigger.m_Activity.m_ActionName = wxS( "pcbnew.InteractiveDrawing.zone" );
     trigger.m_Reason = wxS( "drawing zone active" );
@@ -4445,6 +4459,11 @@ AI_SUGGESTION_TRIGGER makeCopperZoneDrawingTrigger()
             wxS( "{\"mode\":\"drawing_zone\",\"layer\":\"F.Cu\","
                  "\"net\":\"GND\","
                  "\"cursor\":{\"x\":1000,\"y\":2000}}" );
+    trigger.m_ContextSnapshot.m_Anchors.push_back(
+            contextAnchor( wxS( "board.zone.vertex" ),
+                           AI_CONTEXT_ANCHOR_KIND::ZoneVertex,
+                           wxS( "zone:vertex" ), 1000, 2000,
+                           wxS( "{\"source\":\"board_context\",\"net_name\":\"GND\"}" ) ) );
     return trigger;
 }
 
@@ -4814,6 +4833,10 @@ BOOST_AUTO_TEST_CASE( ToolCatalogDeclaresLayeredMutationToolsAndNoDirectPublish 
     BOOST_CHECK( sawPublicationPolicy );
 
     BOOST_CHECK( !catalog.Contains( wxS( "\"can_publish\":true" ) ) );
+    BOOST_CHECK( !catalog.Contains( wxS( "retry_hint" ) ) );
+    BOOST_CHECK( !catalog.Contains( wxS( "retryable" ) ) );
+    BOOST_CHECK( !catalog.Lower().Contains( wxS( "try again" ) ) );
+    BOOST_CHECK( !catalog.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !catalog.Contains( wxS( "\"name\":\"candidate.generate\"" ) ) );
     BOOST_CHECK( !catalog.Contains(
             wxS( "AI_VIA_PATTERN_NEXT_ACTION_PROVIDER" ) ) );
@@ -4829,9 +4852,14 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
     AI_NEXT_ACTION_TOOL_REGISTRY tools;
     nlohmann::json callable =
             nlohmann::json::parse( tools.CallableToolCatalogJson().ToStdString() );
+    const wxString callableCatalog = tools.CallableToolCatalogJson();
 
     BOOST_REQUIRE( callable.is_array() );
     BOOST_CHECK( !callable.empty() );
+    BOOST_CHECK( !callableCatalog.Contains( wxS( "retry_hint" ) ) );
+    BOOST_CHECK( !callableCatalog.Contains( wxS( "retryable" ) ) );
+    BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "try again" ) ) );
+    BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "retry" ) ) );
 
     bool sawScriptTool = false;
     bool sawVisualReferenceTool = false;
@@ -7407,11 +7435,20 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
             routingPacket["routing_corridor_facts"].at( 0 )["net"].get<std::string>(),
             "GND" );
     BOOST_REQUIRE( routingPacket.contains( "visible_object_summaries" ) );
-    BOOST_REQUIRE_EQUAL( routingPacket["visible_object_summaries"].size(), 4 );
-    BOOST_CHECK_EQUAL(
-            routingPacket["visible_object_summaries"].at( 0 )["details"]["net_name"]
-                    .get<std::string>(),
-            "GND" );
+    BOOST_REQUIRE_EQUAL( routingPacket["visible_object_summaries"].size(), 5 );
+
+    bool sawGndVisibleObject = false;
+
+    for( const nlohmann::json& object : routingPacket["visible_object_summaries"] )
+    {
+        if( object.contains( "details" ) && object["details"].contains( "net_name" )
+            && object["details"]["net_name"].get<std::string>() == "GND" )
+        {
+            sawGndVisibleObject = true;
+        }
+    }
+
+    BOOST_CHECK( sawGndVisibleObject );
     BOOST_REQUIRE( routingPacket.contains( "local_obstacle_facts" ) );
 
     std::set<std::string> routingLocalObstacleLabels;
@@ -12038,7 +12075,7 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesWorkStateCandidateWhenDecisionStructurallyAband
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithoutNet )
+BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"attempt\","
@@ -12058,15 +12095,15 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithoutNet )
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(
             wxS( "\"selected_tool\":\"placement.generate_via_pattern_candidates\"" ) ) );
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"net\":\"\"" ) ) );
+            wxS( "\"net\":\"GND\"" ) ) );
 
     std::optional<AI_SUGGESTION_OPERATION> operation =
             ParseAiSuggestionOperation( suggestion->m_ArgumentsJson );
 
     BOOST_REQUIRE( operation.has_value() );
     BOOST_CHECK( operation->IsPlaceViaPreview() );
-    BOOST_CHECK( operation->m_NetName.IsEmpty() );
-    BOOST_CHECK_EQUAL( operation->m_Position.x, 710 );
+    BOOST_CHECK_EQUAL( operation->m_NetName, wxString( wxS( "GND" ) ) );
+    BOOST_CHECK_EQUAL( operation->m_Position.x, 1600 );
     BOOST_CHECK_EQUAL( operation->m_Position.y, 820 );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK( runtime.Attempts().front().m_JournalJson.Contains(

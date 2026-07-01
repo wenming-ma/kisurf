@@ -667,12 +667,12 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeViaPreviewAddsBoardVia )
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = viaNextActionContext();
     AI_ACTIVITY_RECORD activity = suggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -709,12 +709,12 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeUsesPublishedAttemptJournalReplay )
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = viaNextActionContext();
     AI_ACTIVITY_RECORD activity = suggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -803,12 +803,12 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidatio
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = viaNextActionContext();
     AI_ACTIVITY_RECORD activity = suggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
@@ -856,12 +856,12 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidatio
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
-    model.SetBackgroundAgentEnabled( true );
+    model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = viaNextActionContext();
     AI_ACTIVITY_RECORD activity = suggestionActivity();
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.UpdateSuggestionsIfBackgroundEnabled( context, activity,
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );

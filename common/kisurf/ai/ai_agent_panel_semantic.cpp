@@ -113,13 +113,13 @@ wxString nodeTextValue( const AI_SEMANTIC_UI_TREE& aTree, const wxString& aNodeI
 
 wxString agentPanelSummary( const AI_SEMANTIC_UI_TREE& aTree )
 {
-    const AI_SEMANTIC_UI_NODE* background =
-            aTree.FindNode( wxS( "agent.background.toggle" ) );
+    const AI_SEMANTIC_UI_NODE* nextAction =
+            aTree.FindNode( wxS( "agent.next_action.toggle" ) );
     const AI_SEMANTIC_UI_NODE* send = aTree.FindNode( wxS( "agent.send" ) );
 
     wxString summary;
-    summary << wxS( "background=" )
-            << ( background && background->m_Label.Contains( wxS( " on" ) )
+    summary << wxS( "next_action=" )
+            << ( nextAction && nextAction->m_Label.Contains( wxS( " on" ) )
                          ? wxS( "on" )
                          : wxS( "off" ) )
             << wxS( "; messages=" )
@@ -149,10 +149,10 @@ AI_SEMANTIC_UI_TREE AiAgentPanelSemanticTree(
 
     addNode( tree, wxS( "agent.root" ), wxEmptyString, wxS( "panel" ),
              wxS( "Agent" ) );
-    addNode( tree, wxS( "agent.background.toggle" ), wxS( "agent.root" ),
+    addNode( tree, wxS( "agent.next_action.toggle" ), wxS( "agent.root" ),
              wxS( "checkbox" ),
-             aView.m_BackgroundAgentEnabled ? wxS( "Background Agent on" )
-                                            : wxS( "Background Agent off" ),
+             aView.m_NextActionAgentEnabled ? wxS( "Next Action Agent on" )
+                                            : wxS( "Next Action Agent off" ),
              true, wxS( "toggle" ) );
     addNode( tree, wxS( "agent.model.settings" ), wxS( "agent.root" ),
              wxS( "button" ), wxS( "Model Settings" ), true, wxS( "invoke" ) );
