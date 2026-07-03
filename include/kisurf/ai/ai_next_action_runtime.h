@@ -529,7 +529,8 @@ public:
             wxString aParametersSchemaJson,
             AI_TOOL_EFFECT_CLASS aEffectClass,
             const AI_NEXT_ACTION_TOOL_REGISTRY& aTools,
-            bool aAcceptsRawArguments = true );
+            bool aAcceptsRawArguments = true,
+            bool aVisibleToModel = true );
 
     wxString Name() const override;
     wxString Description() const override;
@@ -537,6 +538,7 @@ public:
     wxString ResultSchemaJson() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
+    bool VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const override;
     bool AcceptsRawArguments() const override;
 
     AI_TOOL_EXECUTION_OUTPUT Execute(
@@ -550,6 +552,7 @@ private:
     AI_TOOL_EFFECT_CLASS                m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
     const AI_NEXT_ACTION_TOOL_REGISTRY& m_Tools;
     bool                                m_AcceptsRawArguments = false;
+    bool                                m_VisibleToModel = true;
 };
 
 KICOMMON_API void RegisterNextActionRuntimeTools(

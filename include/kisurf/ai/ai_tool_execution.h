@@ -121,6 +121,7 @@ public:
     virtual wxString PolicyRequirementsJson() const;
     virtual wxString ObservabilityMetadataJson() const;
     virtual bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const;
+    virtual bool VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const;
     virtual bool AcceptsRawArguments() const;
 
     virtual AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,

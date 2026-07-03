@@ -6537,7 +6537,6 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawAtomicRunTool );
     BOOST_CHECK( sawAtomicRunCreateViaKind );
     BOOST_CHECK( sawAtomicRunOperationContracts );
-    BOOST_CHECK( sawEditTool );
     BOOST_CHECK( sawPlacementCreateViaTool );
     BOOST_CHECK( sawPlacementMoveItemsTool );
     BOOST_CHECK( sawPlacementSetOrientationTool );
@@ -6552,13 +6551,9 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawScriptTypedPropsContract );
     BOOST_CHECK( sawScriptAffectedAreaContract );
     BOOST_CHECK( sawScriptSurfacePatchFillOpsContract );
-    BOOST_CHECK( sawEditSurfacePatchKind );
-    BOOST_CHECK( sawEditAffectedAreaContract );
-    BOOST_CHECK( sawEditSurfacePatchFillOpsContract );
     BOOST_CHECK( sawAtomicRunAffectedAreaContract );
     BOOST_CHECK( sawAtomicRunSurfacePatchFillOpsContract );
     BOOST_CHECK( sawScriptMaintenanceScopeContract );
-    BOOST_CHECK( sawEditMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunRelativePointExpressionContract );
     BOOST_CHECK( sawPlacementCreateRequiredPosition );
@@ -6610,10 +6605,18 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedOperationContracts )
 
         const nlohmann::json& function = tool["function"];
 
-        if( function.value( "name", std::string() ) == "script_run_bounded_plan" )
+        const std::string functionName = function.value( "name", std::string() );
+
+        if( functionName == "script_run_bounded_plan" )
             BOOST_FAIL( "Next Action must not expose legacy script_run_bounded_plan." );
 
-        if( function.value( "name", std::string() ) != "kisurf_run_script" )
+        if( functionName == "ops_apply_bounded_plan"
+            || functionName == "ops.apply_bounded_plan" )
+        {
+            BOOST_FAIL( "Next Action must not expose legacy bounded-plan tool names." );
+        }
+
+        if( functionName != "kisurf_run_script" )
             continue;
 
         sawScriptTool = true;
@@ -6730,7 +6733,6 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
         "routing_create_polyline",
         "routing_create_bus_segments",
         "surface_apply_patch",
-        "ops_apply_bounded_plan",
         "kisurf_run_script"
     };
 

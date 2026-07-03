@@ -538,6 +538,12 @@ bool AI_TOOL_BASE::SupportsProfile( AI_AGENT_PROFILE_KIND ) const
 }
 
 
+bool AI_TOOL_BASE::VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return SupportsProfile( aProfile );
+}
+
+
 bool AI_TOOL_BASE::AcceptsRawArguments() const
 {
     return false;
@@ -1175,8 +1181,11 @@ std::vector<AI_MODEL_TOOL_PROJECTION> AI_TOOL_REGISTRY::ProjectTools(
 
     for( const std::unique_ptr<AI_TOOL_BASE>& tool : m_Tools )
     {
-        if( !tool || !tool->SupportsProfile( aProfile ) )
+        if( !tool || !tool->SupportsProfile( aProfile )
+            || !tool->VisibleToModel( aProfile ) )
+        {
             continue;
+        }
 
         AI_MODEL_TOOL_PROJECTION projection;
         projection.m_Name = tool->Name();

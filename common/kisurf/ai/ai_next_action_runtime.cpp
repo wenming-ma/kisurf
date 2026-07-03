@@ -1272,15 +1272,15 @@ bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments,
 }
 
 
-bool isBoundedPlanMutationTool( const std::string& aToolName )
-{
-    return aToolName == "ops.apply_bounded_plan";
-}
-
-
 bool isAtomicRunOperationTool( const std::string& aToolName )
 {
     return aToolName == "atomic.run_operation";
+}
+
+
+bool isBoundedPlanMutationTool( const std::string& aToolName )
+{
+    return aToolName == "ops.apply_bounded_plan";
 }
 
 
@@ -11940,13 +11940,15 @@ AI_NEXT_ACTION_RUNTIME_TOOL::AI_NEXT_ACTION_RUNTIME_TOOL(
         wxString aParametersSchemaJson,
         AI_TOOL_EFFECT_CLASS aEffectClass,
         const AI_NEXT_ACTION_TOOL_REGISTRY& aTools,
-        bool aAcceptsRawArguments ) :
+        bool aAcceptsRawArguments,
+        bool aVisibleToModel ) :
         m_Name( std::move( aName ) ),
         m_Description( std::move( aDescription ) ),
         m_ParametersSchemaJson( std::move( aParametersSchemaJson ) ),
         m_EffectClass( aEffectClass ),
         m_Tools( aTools ),
-        m_AcceptsRawArguments( aAcceptsRawArguments )
+        m_AcceptsRawArguments( aAcceptsRawArguments ),
+        m_VisibleToModel( aVisibleToModel )
 {
 }
 
@@ -11992,6 +11994,12 @@ AI_TOOL_EFFECT_CLASS AI_NEXT_ACTION_RUNTIME_TOOL::EffectClass() const
 bool AI_NEXT_ACTION_RUNTIME_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
 {
     return aProfile == AI_AGENT_PROFILE_KIND::NextAction;
+}
+
+
+bool AI_NEXT_ACTION_RUNTIME_TOOL::VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return SupportsProfile( aProfile ) && m_VisibleToModel;
 }
 
 
@@ -12153,6 +12161,7 @@ void RegisterNextActionRuntimeTools(
             };
 
     std::map<std::string, AI_TOOL_EFFECT_CLASS> effectBySafeName;
+    std::map<std::string, bool>                 visibleBySafeName;
     nlohmann::json fullCatalog =
             nlohmann::json::parse(
                     toUtf8String( nextActionRuntimeToolCatalogJson() ),
@@ -12172,6 +12181,7 @@ void RegisterNextActionRuntimeTools(
                     safeFunctionName( entry["name"].get<std::string>() );
             effectBySafeName[safeName] = effectFromSideEffect(
                     entry.value( "side_effect", std::string() ) );
+            visibleBySafeName[safeName] = entry.value( "model_visible", true );
         }
     }
 
@@ -12212,9 +12222,16 @@ void RegisterNextActionRuntimeTools(
         if( effectIt != effectBySafeName.end() )
             effect = effectIt->second;
 
+        bool visibleToModel = true;
+        const auto visibleIt = visibleBySafeName.find( name );
+
+        if( visibleIt != visibleBySafeName.end() )
+            visibleToModel = visibleIt->second;
+
         aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
                 fromUtf8String( name ), fromUtf8String( description ),
-                fromUtf8String( parameters.dump() ), effect, aTools ) );
+                fromUtf8String( parameters.dump() ), effect, aTools, true,
+                visibleToModel ) );
     }
 }
 
@@ -12365,7 +12382,8 @@ wxString nextActionRuntimeToolCatalogJson()
                 { "requires_journal", true },
                 { "requires_lowering_to",
                   nlohmann::json::array( { "atomic", "wrapper" } ) },
-                { "max_steps", 32 } },
+                { "max_steps", 32 },
+                { "model_visible", false } },
               { { "name", "kisurf_run_script" },
                 { "layer", "script" },
                 { "role", "bounded_batch_composition" },
