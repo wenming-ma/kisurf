@@ -143,7 +143,6 @@ public:
                                            : wxString( wxS( "registered tool failed" ) );
         output.m_ErrorCode = m_ShouldSucceed ? wxString() : wxString( wxS( "invalid_arguments" ) );
         output.m_PayloadJson = m_ResultPayloadJson;
-        output.m_ModelVisibleResultJson = m_ModelVisibleResultJson;
         output.m_StateChanged = m_StateChanged;
         return output;
     }
@@ -152,7 +151,6 @@ public:
     wxString             m_Description;
     AI_TOOL_EFFECT_CLASS m_EffectClass;
     wxString             m_ResultPayloadJson;
-    wxString             m_ModelVisibleResultJson;
     wxString             m_ResultSchemaJson;
     wxString             m_UseConstraints;
     wxString             m_CapabilityFlagsJson;
@@ -587,16 +585,14 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorReturnsModelVisibleEnvelope )
 }
 
 
-BOOST_AUTO_TEST_CASE( RegistryExecutorNormalizesLegacyModelVisibleToolResultJson )
+BOOST_AUTO_TEST_CASE( RegistryExecutorUsesStructuredToolPayloadOnly )
 {
     AI_ACTIVITY_LOG log( 16 );
     AI_TOOL_REGISTRY registry;
     FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
-            wxS( "test.legacy_raw_result" ), wxS( "Return a raw legacy result." ),
+            wxS( "test.structured_payload" ), wxS( "Return a structured payload." ),
             AI_TOOL_EFFECT_CLASS::ReadOnly,
             wxS( "{\"ignored_payload\":\"yes\"}" ) );
-    tool->m_ModelVisibleResultJson =
-            wxS( "{\"status\":\"private_completed\",\"private_fact\":42}" );
     registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
 
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
@@ -607,8 +603,8 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorNormalizesLegacyModelVisibleToolResultJson
 
     AI_TOOL_CALL_RECORD call;
     call.m_RequestId = request.m_RequestId;
-    call.m_ToolCallId = wxS( "call_legacy_raw_result" );
-    call.m_ToolName = wxS( "test.legacy_raw_result" );
+    call.m_ToolCallId = wxS( "call_structured_payload" );
+    call.m_ToolName = wxS( "test.structured_payload" );
     call.m_ArgumentsJson = wxS( "{}" );
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
@@ -617,14 +613,12 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorNormalizesLegacyModelVisibleToolResultJson
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( envelope["ok"].get<bool>() );
-    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.legacy_raw_result" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.structured_payload" );
     BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
     BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
     BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
-    BOOST_REQUIRE( envelope["payload"].contains( "status" ) );
-    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
-                       "private_completed" );
-    BOOST_CHECK_EQUAL( envelope["payload"]["private_fact"].get<int>(), 42 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["ignored_payload"].get<std::string>(),
+                       "yes" );
 }
 
 
