@@ -69,11 +69,11 @@ The atomic capability vocabulary is reviewed by capability family, not by an
 open-ended list of named combinations: query / observation, mutation,
 validation, and rendering must all be covered through stable handles, explicit
 scopes, typed patches, and script composition.
-The current implementation notes also require any remaining legacy handler
-catalog, including Chat direct-live catalog helpers, to be sanitized as a
-model projection rather than exposed as runtime internals: journal, accept-gate,
-publish-gate, shadow/session-only, handler, and target-binding fields stay out
-of the model-facing surface.
+The current implementation notes also require handler-local catalog helpers,
+including Chat direct-live catalog helpers, to remain internal definition
+sources rather than model-facing protocols: journal, accept-gate, publish-gate,
+shadow/session-only, handler, and target-binding fields stay out of the
+model-facing surface.
 This sanitization is field/contract aware: it must not rewrite Python SDK
 identifiers such as `session`, `session.create_via(...)`, or
 `session.query_items(...)` in provider-facing schemas or tool failure payloads.
