@@ -8822,8 +8822,10 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_CHECK_EQUAL( rawEnvelope["diagnostics"].front()["code"].get<std::string>(),
                        "unknown_tool" );
     BOOST_CHECK( !rawToolResult.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( rawToolResult["error_code"].get<std::string>(),
-                       "unknown_tool" );
+    BOOST_REQUIRE( rawToolResult["requested_tool"].is_string() );
+    BOOST_CHECK( rawToolResult["requested_tool"].get<std::string>().find(
+                         "unknown_tool_" ) == 0 );
+    BOOST_REQUIRE( rawToolResult["valid_tools"].is_array() );
 
     wxString error;
     std::vector<AI_ARTIFACT_RECORD> artifacts = artifactStore.LoadAll( error );
