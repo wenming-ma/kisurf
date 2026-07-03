@@ -1998,6 +1998,47 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
 }
 
 
+BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+
+    auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
+    SCRIPTED_PYTHON_WORKER* worker = workerOwner.get();
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( workerOwner ), &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    nlohmann::json args = {
+        { "cell_text", "items = session.query_items(filter={'type':'footprint'})" },
+        { "cell_id", "cell-unknown-query-prefetch-filter" },
+        { "queries",
+          nlohmann::json::array(
+                  { { { "kind", "query.items" },
+                      { "filter",
+                        { { "type", "footprint" },
+                          { "legacy_type", "module" } } } } } ) }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 0 );
+    BOOST_CHECK_EQUAL( worker->m_RunCount, 0 );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    nlohmann::json payload = resultPayload( result );
+    const std::string payloadText = payload.dump();
+    BOOST_CHECK( payloadText.find( "legacy_type" ) != std::string::npos );
+    BOOST_CHECK( payloadText.find( "filter" ) != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
 {
     AI_PYTHON_CELL_RESULT workerResult;

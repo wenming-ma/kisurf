@@ -2201,6 +2201,32 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
             return false;
         }
 
+        if( kind == "query.items" || kind == "query.item" )
+        {
+            nlohmann::json queryItemsArguments = nlohmann::json::object();
+
+            if( query.contains( "filter" ) )
+                queryItemsArguments["filter"] = query["filter"];
+
+            wxString filterError;
+
+            if( !queryItemsArgumentsAreCanonical( queryItemsArguments, filterError ) )
+            {
+                aError = wxString::Format(
+                        wxS( "kisurf_run_cell %s %s" ),
+                        queryPath, filterError );
+                return false;
+            }
+        }
+        else if( query.contains( "filter" ) && !query["filter"].empty() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_cell %s.filter is only valid for "
+                         "query.items and query.item." ),
+                    queryPath );
+            return false;
+        }
+
         for( const auto& [key, value] : query.items() )
         {
             wxUnusedVar( value );
