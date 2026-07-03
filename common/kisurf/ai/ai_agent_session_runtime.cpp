@@ -337,7 +337,7 @@ AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
                 message.m_Role.length() + message.m_Text.length();
 
         if( projectedChars + entryChars > textBudget )
-            continue;
+            break;
 
         includedMessageIndexes.push_back( index );
         projectedChars += entryChars;
@@ -387,15 +387,14 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
                 1 + message.m_Role.length() + 2 + message.m_Text.length();
 
         if( projectedChars + entryChars > textBudget )
-        {
-            ++omittedMessageCount;
-            continue;
-        }
+            break;
 
         includedMessageIndexes.push_back( index );
         projectedChars += entryChars;
         sentMessageChars += message.m_Text.length();
     }
+
+    omittedMessageCount = aMessages.size() - includedMessageIndexes.size();
 
     wxString text;
     text << header;

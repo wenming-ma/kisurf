@@ -176,6 +176,43 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionHonorsSmallBudget 
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionKeepsContiguousRecentSuffix )
+{
+    AI_AGENT_SESSION_RUNTIME runtime;
+
+    runtime.RecordUserMessage( wxS( "old context that should not reappear" ) );
+    runtime.RecordAssistantMessage( wxS( "old answer that should not reappear" ) );
+    runtime.RecordUserMessage( wxString( 'x', 1000 ) );
+    runtime.RecordAssistantMessage( wxS( "recent answer" ) );
+
+    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages =
+            runtime.BuildProviderConversationMessages( 80 );
+
+    BOOST_REQUIRE_EQUAL( messages.size(), 1 );
+    BOOST_CHECK_EQUAL( messages.front().m_Content,
+                       wxString( wxS( "recent answer" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeRecentTurnsBlockKeepsContiguousRecentSuffix )
+{
+    AI_AGENT_SESSION_RUNTIME runtime;
+
+    runtime.RecordUserMessage( wxS( "old context that should not reappear" ) );
+    runtime.RecordAssistantMessage( wxS( "old answer that should not reappear" ) );
+    runtime.RecordUserMessage( wxString( 'x', 17000 ) );
+    runtime.RecordAssistantMessage( wxS( "recent answer" ) );
+
+    AI_PROVIDER_INPUT_BLOCK block = runtime.BuildRecentTurnsBlock( 24000 );
+
+    BOOST_CHECK( block.m_Text.Contains( wxS( "assistant: recent answer" ) ) );
+    BOOST_CHECK( !block.m_Text.Contains( wxS( "old context that should not reappear" ) ) );
+    BOOST_CHECK( !block.m_Text.Contains( wxS( "old answer that should not reappear" ) ) );
+    BOOST_CHECK( block.m_MetadataJson.Contains(
+            wxS( "\"omitted_message_count\":3" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeBuildsTranscriptSummaryFromFirstUserMessage )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
