@@ -8,11 +8,8 @@
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
-#include <cctype>
-#include <cstdlib>
 #include <iterator>
 #include <optional>
-#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -90,587 +87,6 @@ void recordToolResult( AI_ACTIVITY_LOG& aActivityLog,
 wxString fromUtf8String( const std::string& aText )
 {
     return wxString::FromUTF8( aText.c_str() );
-}
-
-
-std::string trimAscii( std::string aText )
-{
-    auto first = std::find_if_not( aText.begin(), aText.end(),
-                                  []( unsigned char ch )
-                                  {
-                                      return std::isspace( ch ) != 0;
-                                  } );
-    auto last = std::find_if_not( aText.rbegin(), aText.rend(),
-                                 []( unsigned char ch )
-                                 {
-                                     return std::isspace( ch ) != 0;
-                                 } ).base();
-
-    if( first >= last )
-        return {};
-
-    return std::string( first, last );
-}
-
-
-std::set<std::string> requestToolCatalogNames( const AI_PROVIDER_REQUEST& aRequest )
-{
-    std::set<std::string> names;
-
-    if( aRequest.m_ToolCatalogJson.IsEmpty() )
-        return names;
-
-    nlohmann::json catalog =
-            nlohmann::json::parse( toUtf8String( aRequest.m_ToolCatalogJson ),
-                                   nullptr, false );
-
-    if( catalog.is_discarded() || !catalog.is_array() )
-        return names;
-
-    for( const nlohmann::json& tool : catalog )
-    {
-        if( !tool.is_object() || !tool.contains( "function" )
-            || !tool["function"].is_object()
-            || !tool["function"].contains( "name" )
-            || !tool["function"]["name"].is_string() )
-        {
-            continue;
-        }
-
-        names.insert( tool["function"]["name"].get<std::string>() );
-    }
-
-    return names;
-}
-
-
-bool isRequestTextToolName( const std::set<std::string>& aNames,
-                            const std::string& aName )
-{
-    return aNames.count( aName ) != 0;
-}
-
-
-bool isToolNameChar( unsigned char aChar )
-{
-    return std::isalnum( aChar ) != 0 || aChar == '_';
-}
-
-
-class LENIENT_TOOL_ARGUMENT_PARSER
-{
-public:
-    explicit LENIENT_TOOL_ARGUMENT_PARSER( const std::string& aText ) :
-            m_Text( aText )
-    {
-    }
-
-    bool ParseObject( nlohmann::json& aObject )
-    {
-        SkipWhitespace();
-
-        if( !ParseObjectValue( aObject ) )
-            return false;
-
-        SkipWhitespace();
-        return m_Pos == m_Text.size();
-    }
-
-private:
-    void SkipWhitespace()
-    {
-        while( m_Pos < m_Text.size()
-               && std::isspace( static_cast<unsigned char>( m_Text[m_Pos] ) ) != 0 )
-        {
-            ++m_Pos;
-        }
-    }
-
-    bool Consume( char aChar )
-    {
-        SkipWhitespace();
-
-        if( m_Pos >= m_Text.size() || m_Text[m_Pos] != aChar )
-            return false;
-
-        ++m_Pos;
-        return true;
-    }
-
-    bool ParseQuotedString( std::string& aValue )
-    {
-        SkipWhitespace();
-
-        if( m_Pos >= m_Text.size() || m_Text[m_Pos] != '"' )
-            return false;
-
-        ++m_Pos;
-        aValue.clear();
-
-        while( m_Pos < m_Text.size() )
-        {
-            const char ch = m_Text[m_Pos++];
-
-            if( ch == '"' )
-                return true;
-
-            if( ch == '\\' && m_Pos < m_Text.size() )
-            {
-                aValue.push_back( m_Text[m_Pos++] );
-                continue;
-            }
-
-            aValue.push_back( ch );
-        }
-
-        return false;
-    }
-
-    bool ParseBareToken( std::string& aToken )
-    {
-        SkipWhitespace();
-        const size_t start = m_Pos;
-
-        while( m_Pos < m_Text.size() )
-        {
-            const char ch = m_Text[m_Pos];
-
-            if( ch == ':' || ch == ',' || ch == '{' || ch == '}'
-                || ch == '[' || ch == ']'
-                || std::isspace( static_cast<unsigned char>( ch ) ) != 0 )
-            {
-                break;
-            }
-
-            ++m_Pos;
-        }
-
-        if( m_Pos == start )
-            return false;
-
-        aToken = m_Text.substr( start, m_Pos - start );
-        return true;
-    }
-
-    bool ParseKey( std::string& aKey )
-    {
-        if( m_Pos < m_Text.size() && m_Text[m_Pos] == '"' )
-            return ParseQuotedString( aKey );
-
-        return ParseBareToken( aKey );
-    }
-
-    static bool TokenIsInteger( const std::string& aToken )
-    {
-        size_t pos = 0;
-
-        if( pos < aToken.size() && ( aToken[pos] == '-' || aToken[pos] == '+' ) )
-            ++pos;
-
-        if( pos == aToken.size() )
-            return false;
-
-        for( ; pos < aToken.size(); ++pos )
-        {
-            if( std::isdigit( static_cast<unsigned char>( aToken[pos] ) ) == 0 )
-                return false;
-        }
-
-        return true;
-    }
-
-    static bool TokenIsNumber( const std::string& aToken )
-    {
-        bool hasDigit = false;
-        bool hasDecimalOrExponent = false;
-
-        for( size_t i = 0; i < aToken.size(); ++i )
-        {
-            const unsigned char ch = static_cast<unsigned char>( aToken[i] );
-
-            if( std::isdigit( ch ) != 0 )
-            {
-                hasDigit = true;
-                continue;
-            }
-
-            if( ch == '.' || ch == 'e' || ch == 'E' )
-            {
-                hasDecimalOrExponent = true;
-                continue;
-            }
-
-            if( ( ch == '-' || ch == '+' ) && ( i == 0 || aToken[i - 1] == 'e'
-                                                 || aToken[i - 1] == 'E' ) )
-            {
-                continue;
-            }
-
-            return false;
-        }
-
-        return hasDigit && hasDecimalOrExponent;
-    }
-
-    static nlohmann::json BareTokenValue( const std::string& aToken )
-    {
-        if( aToken == "true" )
-            return true;
-
-        if( aToken == "false" )
-            return false;
-
-        if( aToken == "null" )
-            return nullptr;
-
-        if( TokenIsInteger( aToken ) )
-            return std::strtoll( aToken.c_str(), nullptr, 10 );
-
-        if( TokenIsNumber( aToken ) )
-            return std::strtod( aToken.c_str(), nullptr );
-
-        return aToken;
-    }
-
-    bool ParseArrayValue( nlohmann::json& aValue )
-    {
-        if( !Consume( '[' ) )
-            return false;
-
-        aValue = nlohmann::json::array();
-        SkipWhitespace();
-
-        if( Consume( ']' ) )
-            return true;
-
-        while( true )
-        {
-            nlohmann::json item;
-
-            if( !ParseValue( item ) )
-                return false;
-
-            aValue.push_back( std::move( item ) );
-
-            if( Consume( ']' ) )
-                return true;
-
-            if( !Consume( ',' ) )
-                return false;
-        }
-    }
-
-    bool ParseObjectValue( nlohmann::json& aValue )
-    {
-        if( !Consume( '{' ) )
-            return false;
-
-        aValue = nlohmann::json::object();
-        SkipWhitespace();
-
-        if( Consume( '}' ) )
-            return true;
-
-        while( true )
-        {
-            std::string key;
-
-            if( !ParseKey( key ) || !Consume( ':' ) )
-                return false;
-
-            nlohmann::json item;
-
-            if( !ParseValue( item ) )
-                return false;
-
-            aValue[key] = std::move( item );
-
-            if( Consume( '}' ) )
-                return true;
-
-            if( !Consume( ',' ) )
-                return false;
-        }
-    }
-
-    bool ParseValue( nlohmann::json& aValue )
-    {
-        SkipWhitespace();
-
-        if( m_Pos >= m_Text.size() )
-            return false;
-
-        if( m_Text[m_Pos] == '{' )
-            return ParseObjectValue( aValue );
-
-        if( m_Text[m_Pos] == '[' )
-            return ParseArrayValue( aValue );
-
-        if( m_Text[m_Pos] == '"' )
-        {
-            std::string value;
-
-            if( !ParseQuotedString( value ) )
-                return false;
-
-            aValue = value;
-            return true;
-        }
-
-        std::string token;
-
-        if( !ParseBareToken( token ) )
-            return false;
-
-        aValue = BareTokenValue( token );
-        return true;
-    }
-
-private:
-    const std::string& m_Text;
-    size_t             m_Pos = 0;
-};
-
-
-void mergeAdditionalOperationFields( nlohmann::json& aTarget,
-                                     const nlohmann::json& aSource )
-{
-    if( !aTarget.is_object() || !aSource.is_object() )
-        return;
-
-    for( const auto& [key, value] : aSource.items() )
-    {
-        if( key == "kind" || key == "arguments" || aTarget.contains( key ) )
-            continue;
-
-        aTarget[key] = value;
-    }
-}
-
-
-nlohmann::json unwrapNestedOperationArguments( nlohmann::json aArguments )
-{
-    while( aArguments.is_object() && aArguments.contains( "arguments" )
-           && aArguments["arguments"].is_object()
-           && ( aArguments.size() == 1
-                || ( aArguments.size() == 2 && aArguments.contains( "kind" ) ) ) )
-    {
-        aArguments = aArguments["arguments"];
-    }
-
-    if( aArguments.is_object() && aArguments.contains( "kind" ) )
-        aArguments.erase( "kind" );
-
-    return aArguments;
-}
-
-
-nlohmann::json normalizedAtomicOperationToolArguments( const nlohmann::json& aArguments )
-{
-    if( !aArguments.is_object() )
-        return aArguments;
-
-    std::string  kind;
-    nlohmann::json operationArguments = nlohmann::json::object();
-
-    if( aArguments.contains( "kind" ) && aArguments["kind"].is_string() )
-    {
-        kind = aArguments["kind"].get<std::string>();
-
-        if( aArguments.contains( "arguments" ) && aArguments["arguments"].is_object() )
-            operationArguments = unwrapNestedOperationArguments( aArguments["arguments"] );
-        else
-            operationArguments = aArguments;
-
-        mergeAdditionalOperationFields( operationArguments, aArguments );
-    }
-    else if( aArguments.contains( "arguments" ) && aArguments["arguments"].is_object() )
-    {
-        const nlohmann::json& wrapped = aArguments["arguments"];
-
-        if( wrapped.contains( "kind" ) && wrapped["kind"].is_string() )
-        {
-            kind = wrapped["kind"].get<std::string>();
-
-            if( wrapped.contains( "arguments" ) && wrapped["arguments"].is_object() )
-                operationArguments = unwrapNestedOperationArguments( wrapped["arguments"] );
-            else
-                operationArguments = wrapped;
-
-            mergeAdditionalOperationFields( operationArguments, wrapped );
-            mergeAdditionalOperationFields( operationArguments, aArguments );
-        }
-    }
-
-    if( kind.empty() || !operationArguments.is_object() )
-        return aArguments;
-
-    if( operationArguments.contains( "kind" ) )
-        operationArguments.erase( "kind" );
-
-    return { { "kind", kind }, { "arguments", std::move( operationArguments ) } };
-}
-
-
-void normalizeToolCallArguments( AI_TOOL_CALL_RECORD& aToolCall )
-{
-    if( aToolCall.m_ToolName != wxS( "kisurf_run_atomic_operation" )
-        || aToolCall.m_ArgumentsJson.IsEmpty() )
-    {
-        return;
-    }
-
-    nlohmann::json arguments =
-            nlohmann::json::parse( toUtf8String( aToolCall.m_ArgumentsJson ),
-                                   nullptr, false );
-
-    if( arguments.is_discarded() || !arguments.is_object() )
-        return;
-
-    const nlohmann::json normalized =
-            normalizedAtomicOperationToolArguments( arguments );
-
-    if( normalized != arguments )
-        aToolCall.m_ArgumentsJson = fromUtf8String( normalized.dump() );
-}
-
-
-void normalizeToolCallArguments( std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
-{
-    for( AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
-        normalizeToolCallArguments( toolCall );
-}
-
-
-std::optional<AI_TOOL_CALL_RECORD> strictTextualToolCall(
-        const AI_PROVIDER_RESPONSE& aResponse,
-        const std::set<std::string>& aAllowedToolNames )
-{
-    if( !aResponse.m_ToolCalls.empty() || aResponse.m_Body.IsEmpty() )
-        return std::nullopt;
-
-    const std::string text = trimAscii( toUtf8String( aResponse.m_Body ) );
-    const std::string prefix = "call ";
-
-    if( text.rfind( prefix, 0 ) != 0 )
-        return std::nullopt;
-
-    const size_t nameStart = prefix.size();
-    size_t       nameEnd = nameStart;
-
-    while( nameEnd < text.size() )
-    {
-        const unsigned char ch = static_cast<unsigned char>( text[nameEnd] );
-
-        if( !isToolNameChar( ch ) )
-            break;
-
-        ++nameEnd;
-    }
-
-    if( nameEnd == nameStart )
-        return std::nullopt;
-
-    const std::string toolName = text.substr( nameStart, nameEnd - nameStart );
-
-    if( !isRequestTextToolName( aAllowedToolNames, toolName ) )
-        return std::nullopt;
-
-    const std::string marker = "(arguments)=";
-
-    if( text.compare( nameEnd, marker.size(), marker ) != 0 )
-        return std::nullopt;
-
-    const std::string argumentsText =
-            trimAscii( text.substr( nameEnd + marker.size() ) );
-
-    nlohmann::json arguments =
-            nlohmann::json::parse( argumentsText, nullptr, false );
-
-    if( arguments.is_discarded() || !arguments.is_object() )
-        return std::nullopt;
-
-    AI_TOOL_CALL_RECORD call;
-    call.m_RequestId = aResponse.m_RequestId;
-    call.m_ToolCallId = wxS( "textual_tool_call_1" );
-    call.m_ToolName = fromUtf8String( toolName );
-    call.m_ArgumentsJson = fromUtf8String( arguments.dump() );
-    normalizeToolCallArguments( call );
-    return call;
-}
-
-
-std::optional<AI_TOOL_CALL_RECORD> colonTextualToolCall(
-        const AI_PROVIDER_RESPONSE& aResponse,
-        const std::set<std::string>& aAllowedToolNames )
-{
-    if( !aResponse.m_ToolCalls.empty() || aResponse.m_Body.IsEmpty() )
-        return std::nullopt;
-
-    const std::string text = trimAscii( toUtf8String( aResponse.m_Body ) );
-    const std::string prefix = "call:";
-
-    if( text.rfind( prefix, 0 ) != 0 )
-        return std::nullopt;
-
-    const size_t nameStart = prefix.size();
-    size_t       nameEnd = nameStart;
-
-    while( nameEnd < text.size() )
-    {
-        const unsigned char ch = static_cast<unsigned char>( text[nameEnd] );
-
-        if( !isToolNameChar( ch ) )
-            break;
-
-        ++nameEnd;
-    }
-
-    if( nameEnd == nameStart || nameEnd >= text.size()
-        || text[nameEnd] != '{' )
-    {
-        return std::nullopt;
-    }
-
-    const std::string toolName = text.substr( nameStart, nameEnd - nameStart );
-
-    if( !isRequestTextToolName( aAllowedToolNames, toolName ) )
-        return std::nullopt;
-
-    nlohmann::json arguments;
-    LENIENT_TOOL_ARGUMENT_PARSER parser( text.substr( nameEnd ) );
-
-    if( !parser.ParseObject( arguments ) || !arguments.is_object() )
-        return std::nullopt;
-
-    AI_TOOL_CALL_RECORD call;
-    call.m_RequestId = aResponse.m_RequestId;
-    call.m_ToolCallId = wxS( "textual_tool_call_1" );
-    call.m_ToolName = fromUtf8String( toolName );
-    call.m_ArgumentsJson = fromUtf8String( arguments.dump() );
-    normalizeToolCallArguments( call );
-    return call;
-}
-
-
-void promoteStrictTextualToolCall( const AI_PROVIDER_REQUEST& aRequest,
-                                   AI_PROVIDER_RESPONSE& aResponse )
-{
-    const std::set<std::string> allowedToolNames =
-            requestToolCatalogNames( aRequest );
-
-    std::optional<AI_TOOL_CALL_RECORD> call =
-            strictTextualToolCall( aResponse, allowedToolNames );
-
-    if( !call )
-        call = colonTextualToolCall( aResponse, allowedToolNames );
-
-    if( !call )
-        return;
-
-    aResponse.m_ToolCalls.push_back( std::move( *call ) );
-    aResponse.m_Body =
-            wxS( "Executing model-requested tool call from strict text form." );
 }
 
 
@@ -2577,8 +1993,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             initialProviderRequest,
             providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                           initialProviderRequest ) );
-    promoteStrictTextualToolCall( providerRequest, response );
-    normalizeToolCallArguments( response.m_ToolCalls );
     emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
 
     appendPromptTrace( traceStore, providerRequest, response );
@@ -2606,8 +2020,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 retryProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                               retryProviderRequest ) );
-        promoteStrictTextualToolCall( providerRequest, response );
-        normalizeToolCallArguments( response.m_ToolCalls );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
         appendPromptTrace( traceStore, providerRequest, response );
 
@@ -2730,8 +2142,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 continuationProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                               continuationProviderRequest ) );
-        promoteStrictTextualToolCall( providerRequest, continuationResponse );
-        normalizeToolCallArguments( continuationResponse.m_ToolCalls );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, continuationResponse );
         markPostSideEffectProviderFailure( continuationResponse, providerRequest,
                                            handledToolCalls );
@@ -2766,8 +2176,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     summaryProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   summaryProviderRequest ) );
-            promoteStrictTextualToolCall( providerRequest, continuationResponse );
-            normalizeToolCallArguments( continuationResponse.m_ToolCalls );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
             markPostSideEffectProviderFailure( continuationResponse, providerRequest,
@@ -2795,8 +2203,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     verifyProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   verifyProviderRequest ) );
-            promoteStrictTextualToolCall( providerRequest, continuationResponse );
-            normalizeToolCallArguments( continuationResponse.m_ToolCalls );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
             markPostSideEffectProviderFailure( continuationResponse, providerRequest,
@@ -2828,8 +2234,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 terminalFailureProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                               terminalFailureProviderRequest ) );
-        promoteStrictTextualToolCall( providerRequest, finalResponse );
-        normalizeToolCallArguments( finalResponse.m_ToolCalls );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
         markPostSideEffectProviderFailure( finalResponse, providerRequest,
                                            handledToolCalls );
@@ -2888,8 +2292,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     budgetProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   budgetProviderRequest ) );
-            promoteStrictTextualToolCall( providerRequest, finalResponse );
-            normalizeToolCallArguments( finalResponse.m_ToolCalls );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
             markPostSideEffectProviderFailure( finalResponse, providerRequest,
                                                handledToolCalls );
@@ -2931,8 +2333,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     groundingProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   groundingProviderRequest ) );
-            promoteStrictTextualToolCall( providerRequest, groundingRetryResponse );
-            normalizeToolCallArguments( groundingRetryResponse.m_ToolCalls );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        groundingRetryResponse );
             markPostSideEffectProviderFailure( groundingRetryResponse, providerRequest,

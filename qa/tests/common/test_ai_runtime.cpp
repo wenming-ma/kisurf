@@ -1807,6 +1807,27 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreOnlyDependsOnToolExecutor )
 }
 
 
+BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotImplementToolSpecificFallbacks )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+
+    BOOST_CHECK_EQUAL( source.find( "strictTextualToolCall" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "colonTextualToolCall" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "promoteStrictTextualToolCall" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "normalizeToolCallArguments" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "kisurf_run_atomic_operation" ),
+                       std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( SharedAgentCorePassesWorkflowProfileContextToExecutor )
 {
     const std::string source = readAiRuntimeSource();
@@ -2992,7 +3013,7 @@ BOOST_AUTO_TEST_CASE( RuntimeCancelPredicateStopsAfterCompletedToolRound )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeExecutesStrictTextualToolCallFallback )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallEvenWhenCatalogContainsName )
 {
     auto provider = std::make_unique<TEXTUAL_TOOL_CALL_PROVIDER>();
     TEXTUAL_TOOL_CALL_PROVIDER* providerPtr = provider.get();
@@ -3002,7 +3023,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesStrictTextualToolCallFallback )
     tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
-    request.m_UserText = wxS( "create a via preview" );
+    request.m_UserText = wxS( "hello" );
     request.m_MaxToolRounds = 2;
     request.m_DisableDefaultTools = true;
     request.m_ToolCatalogJson =
@@ -3010,17 +3031,11 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesStrictTextualToolCallFallback )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
-    BOOST_CHECK_EQUAL( handler.m_LastToolCallId,
-                       wxString( wxS( "textual_tool_call_1" ) ) );
-    BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 2 );
-    BOOST_CHECK_EQUAL( providerPtr->m_LastRequest.m_ToolResults.size(), 1 );
-    BOOST_CHECK_EQUAL( providerPtr->m_LastRequest.m_ToolResults.front().m_ToolName,
-                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
-    BOOST_CHECK( providerPtr->m_LastRequest.m_ToolResults.front()
-                         .m_ArgumentsJson.Contains( wxS( "pcb.create_via" ) ) );
-    BOOST_CHECK_EQUAL( response.m_Body,
-                       wxString( wxS( "Tool result received after textual call." ) ) );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
+    BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 1 );
+    BOOST_CHECK( providerPtr->m_LastRequest.m_ToolResults.empty() );
+    BOOST_CHECK( response.m_ToolCalls.empty() );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "call kisurf_run_atomic_operation" ) ) );
 }
 
 
@@ -3034,7 +3049,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallWithoutCatalog )
     tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
-    request.m_UserText = wxS( "create a via preview" );
+    request.m_UserText = wxS( "hello" );
     request.m_MaxToolRounds = 2;
     request.m_DisableDefaultTools = true;
 
@@ -3047,7 +3062,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallWithoutCatalog )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeExecutesColonTextualToolCallFallbackWithoutNestedArguments )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteColonTextualToolCallFallback )
 {
     auto provider = std::make_unique<COLON_TEXTUAL_TOOL_CALL_PROVIDER>();
     COLON_TEXTUAL_TOOL_CALL_PROVIDER* providerPtr = provider.get();
@@ -3057,7 +3072,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesColonTextualToolCallFallbackWithoutNestedAr
     tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
-    request.m_UserText = wxS( "create a via preview" );
+    request.m_UserText = wxS( "hello" );
     request.m_MaxToolRounds = 2;
     request.m_DisableDefaultTools = true;
     request.m_ToolCatalogJson =
@@ -3065,27 +3080,15 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesColonTextualToolCallFallbackWithoutNestedAr
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
-    BOOST_CHECK_EQUAL( handler.m_LastToolName,
-                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
-
-    const nlohmann::json arguments =
-            nlohmann::json::parse( handler.m_LastArgumentsJson.ToStdString() );
-
-    BOOST_CHECK_EQUAL( arguments["kind"].get<std::string>(), "pcb.create_via" );
-    BOOST_REQUIRE( arguments.contains( "arguments" ) );
-    BOOST_REQUIRE( arguments["arguments"].is_object() );
-    BOOST_CHECK( arguments["arguments"].contains( "position" ) );
-    BOOST_CHECK( !arguments["arguments"].contains( "arguments" ) );
-    BOOST_CHECK_EQUAL( arguments["arguments"]["position"]["x"].get<int>(), 10000000 );
-    BOOST_CHECK_EQUAL( arguments["arguments"]["diameter"].get<int>(), 600000 );
-    BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 2 );
-    BOOST_CHECK_EQUAL( response.m_Body,
-                       wxString( wxS( "Tool result received after colon textual call." ) ) );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
+    BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 1 );
+    BOOST_CHECK( providerPtr->m_LastRequest.m_ToolResults.empty() );
+    BOOST_CHECK( response.m_ToolCalls.empty() );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "call:kisurf_run_atomic_operation" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeNormalizesNestedAtomicToolCallArguments )
+BOOST_AUTO_TEST_CASE( RuntimeLeavesToolCallArgumentsToExecutorAndToolContract )
 {
     auto provider = std::make_unique<NESTED_ATOMIC_TOOL_CALL_PROVIDER>();
     NESTED_ATOMIC_TOOL_CALL_PROVIDER* providerPtr = provider.get();
@@ -3107,9 +3110,11 @@ BOOST_AUTO_TEST_CASE( RuntimeNormalizesNestedAtomicToolCallArguments )
 
     BOOST_CHECK_EQUAL( arguments["kind"].get<std::string>(), "pcb.create_via" );
     BOOST_REQUIRE( arguments["arguments"].is_object() );
-    BOOST_CHECK( arguments["arguments"].contains( "position" ) );
-    BOOST_CHECK( !arguments["arguments"].contains( "arguments" ) );
-    BOOST_CHECK_EQUAL( arguments["arguments"]["position"]["x"].get<int>(), 10000000 );
+    BOOST_CHECK( arguments["arguments"].contains( "arguments" ) );
+    BOOST_CHECK( arguments["arguments"]["arguments"].contains( "position" ) );
+    BOOST_CHECK_EQUAL(
+            arguments["arguments"]["arguments"]["position"]["x"].get<int>(),
+            10000000 );
     BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 2 );
     BOOST_CHECK_EQUAL( response.m_Body,
                        wxString( wxS( "Tool result received after nested atomic call." ) ) );
