@@ -26,10 +26,46 @@
 #include <memory>
 #include <set>
 #include <thread>
+#include <type_traits>
 
 namespace
 {
 wxString publishReview();
+
+
+template <typename T, typename = void>
+struct HAS_PUBLIC_NEXT_ACTION_TOOL_CATALOG_JSON : std::false_type
+{
+};
+
+
+template <typename T>
+struct HAS_PUBLIC_NEXT_ACTION_TOOL_CATALOG_JSON<
+        T, std::void_t<decltype( &T::ToolCatalogJson )>> : std::true_type
+{
+};
+
+
+template <typename T, typename = void>
+struct HAS_PUBLIC_NEXT_ACTION_CALLABLE_TOOL_CATALOG_JSON : std::false_type
+{
+};
+
+
+template <typename T>
+struct HAS_PUBLIC_NEXT_ACTION_CALLABLE_TOOL_CATALOG_JSON<
+        T, std::void_t<decltype( &T::CallableToolCatalogJson )>> : std::true_type
+{
+};
+
+
+wxString projectedNextActionToolCatalogJson()
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY             registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    return registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
+}
 
 
 std::string readNextActionRuntimeSource()
@@ -4805,133 +4841,21 @@ BOOST_AUTO_TEST_CASE( SchedulerDebouncesSameSemanticSlot )
 }
 
 
-BOOST_AUTO_TEST_CASE( ToolCatalogDeclaresCapabilityKindsAndNoDirectPublish )
+BOOST_AUTO_TEST_CASE( NextActionToolRegistryDoesNotExposeModelFacingCatalogs )
 {
-    AI_NEXT_ACTION_TOOL_REGISTRY tools;
-    const wxString catalog = tools.ToolCatalogJson();
-    const nlohmann::json catalogJson =
-            nlohmann::json::parse( catalog.ToStdString() );
-
-    auto catalogTool =
-            [&]( const std::string& aName ) -> const nlohmann::json*
-            {
-                for( const nlohmann::json& tool : catalogJson )
-                {
-                    if( tool.is_object()
-                        && tool.value( "name", std::string() ) == aName )
-                    {
-                        return &tool;
-                    }
-                }
-
-                return nullptr;
-            };
-
-    BOOST_CHECK( !catalog.Contains( wxS( ".generate_" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "_candidates" ) ) );
-    BOOST_REQUIRE( catalogTool( "render.hidden_attempt" ) );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "render.hidden_attempt" )->value( "namespace", std::string() ),
-            "runtime" );
-    BOOST_REQUIRE( catalogTool( "atomic.run_operation" ) );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "atomic.run_operation" )->value( "namespace", std::string() ),
-            "atomic" );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "atomic.run_operation" )->value( "capability_kind", std::string() ),
-            "atomic" );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "atomic.run_operation" )->value( "role", std::string() ),
-            "hidden_mutation" );
-    BOOST_CHECK( !catalogTool( "atomic.run_operation" )->value( "can_publish", true ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "\"layer\":\"integrated\"" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "\"layer\":\"script\"" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "\"layer\":\"atomic\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"capability_kind\":\"wrapper\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"side_effect\":\"read_only\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"capability_kind\":\"atomic\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"side_effect\":\"shadow_mutation\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"script.run_bounded_plan\"" ) ) );
-    BOOST_REQUIRE( catalogTool( "script.run_bounded_plan" ) );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "script.run_bounded_plan" )->value( "namespace", std::string() ),
-            "script" );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "script.run_bounded_plan" )
-                    ->value( "capability_kind", std::string() ),
-            "wrapper" );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "script.run_bounded_plan" )
-                    ->value( "wrapper_subtype", std::string() ),
-            "script" );
-    BOOST_REQUIRE( catalogTool( "ops.apply_bounded_plan" ) );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "ops.apply_bounded_plan" )
-                    ->value( "capability_kind", std::string() ),
-            "wrapper" );
-    BOOST_CHECK_EQUAL(
-            catalogTool( "ops.apply_bounded_plan" )
-                    ->value( "wrapper_subtype", std::string() ),
-            "edit" );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"bounded_batch_composition\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"ops.apply_bounded_plan\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"bounded_edit\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"placement.create_via\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "empty string for NoNet" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"placement.move_items\"" ) ) );
-    BOOST_CHECK( catalog.Contains(
-            wxS( "\"name\":\"placement.set_footprint_orientation\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"placement_edit\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.create_segment\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.create_polyline\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.create_bus_segments\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"routing_edit\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"surface.apply_patch\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"surface_edit\"" ) ) );
-    BOOST_CHECK( !catalog.Lower().Contains( wxS( "repair" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"raw_board_access\":false" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"publication_policy\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"runtime_gate_owned\":true" ) ) );
-    BOOST_CHECK( catalog.Contains(
-            wxS( "\"required_review_decision\":\"publish\"" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "\"name\":\"publish.preview\"" ) ) );
-
-    bool sawPublicationPolicy = false;
-    for( const nlohmann::json& entry : catalogJson )
-    {
-        if( entry.is_object() && entry.contains( "publication_policy" ) )
-        {
-            sawPublicationPolicy = true;
-            BOOST_CHECK( !entry.contains( "name" ) );
-            BOOST_CHECK( !entry.contains( "namespace" ) );
-            BOOST_CHECK( !entry.contains( "layer" ) );
-            BOOST_CHECK( !entry.contains( "capability_kind" ) );
-        }
-    }
-    BOOST_CHECK( sawPublicationPolicy );
-
-    BOOST_CHECK( !catalog.Contains( wxS( "\"can_publish\":true" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "retry_hint" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "retryable" ) ) );
-    BOOST_CHECK( !catalog.Lower().Contains( wxS( "try again" ) ) );
-    BOOST_CHECK( !catalog.Lower().Contains( wxS( "retry" ) ) );
-    BOOST_CHECK( !catalog.Contains( wxS( "\"name\":\"candidate.generate\"" ) ) );
-    BOOST_CHECK( !catalog.Contains(
-            wxS( "AI_VIA_PATTERN_NEXT_ACTION_PROVIDER" ) ) );
-    BOOST_CHECK( !catalog.Contains(
-            wxS( "AI_ROUTING_SEGMENT_NEXT_ACTION_PROVIDER" ) ) );
-    BOOST_CHECK( !catalog.Contains(
-            wxS( "AI_PANEL_TABLE_NEXT_ACTION_PROVIDER" ) ) );
+    BOOST_CHECK( !HAS_PUBLIC_NEXT_ACTION_TOOL_CATALOG_JSON<
+            AI_NEXT_ACTION_TOOL_REGISTRY>::value );
+    BOOST_CHECK( !HAS_PUBLIC_NEXT_ACTION_CALLABLE_TOOL_CATALOG_JSON<
+            AI_NEXT_ACTION_TOOL_REGISTRY>::value );
 }
 
 
-BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
+BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
 {
-    AI_NEXT_ACTION_TOOL_REGISTRY tools;
     nlohmann::json callable =
-            nlohmann::json::parse( tools.CallableToolCatalogJson().ToStdString() );
-    const wxString callableCatalog = tools.CallableToolCatalogJson();
+            nlohmann::json::parse(
+                    projectedNextActionToolCatalogJson().ToStdString() );
+    const wxString callableCatalog = projectedNextActionToolCatalogJson();
 
     BOOST_REQUIRE( callable.is_array() );
     BOOST_CHECK( !callable.empty() );
@@ -6090,22 +6014,22 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawSurfaceApplyExpectedMetadata );
     BOOST_CHECK( sawSurfaceApplyWritePolicy );
     BOOST_CHECK( sawSurfaceApplyPatchFillOpsContract );
-    BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
+    BOOST_CHECK( !projectedNextActionToolCatalogJson().Contains(
             wxS( "publish_preview" ) ) );
-    BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
+    BOOST_CHECK( !projectedNextActionToolCatalogJson().Contains(
             wxS( "publish.preview" ) ) );
-    BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
+    BOOST_CHECK( !projectedNextActionToolCatalogJson().Contains(
             wxS( "generate_" ) ) );
-    BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
+    BOOST_CHECK( !projectedNextActionToolCatalogJson().Contains(
             wxS( "_candidates" ) ) );
 }
 
 
 BOOST_AUTO_TEST_CASE( ScriptRunBoundedPlanUsesSharedOperationContracts )
 {
-    AI_NEXT_ACTION_TOOL_REGISTRY tools;
     nlohmann::json callable =
-            nlohmann::json::parse( tools.CallableToolCatalogJson().ToStdString() );
+            nlohmann::json::parse(
+                    projectedNextActionToolCatalogJson().ToStdString() );
 
     bool sawScriptTool = false;
 
@@ -6154,9 +6078,9 @@ BOOST_AUTO_TEST_CASE( ScriptRunBoundedPlanUsesSharedOperationContracts )
 
 BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
 {
-    AI_NEXT_ACTION_TOOL_REGISTRY tools;
     const nlohmann::json callable =
-            nlohmann::json::parse( tools.CallableToolCatalogJson().ToStdString() );
+            nlohmann::json::parse(
+                    projectedNextActionToolCatalogJson().ToStdString() );
 
     std::set<std::string> callableNames;
 

@@ -2704,12 +2704,16 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
                 return true;
             } );
 
-    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY             registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 26;
     request.m_UserText = wxS( "next action decision" );
     request.m_DisableDefaultTools = true;
-    request.m_ToolCatalogJson = tools.CallableToolCatalogJson();
+    request.m_ToolCatalogJson =
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 

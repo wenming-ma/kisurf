@@ -486,8 +486,6 @@ public:
     void SetServices( AI_SESSION_VALIDATION_SERVICE* aValidationService,
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
 
-    wxString ToolCatalogJson() const;
-    wxString CallableToolCatalogJson() const;
     bool HasHiddenAttemptServices() const;
     std::vector<AI_SUGGESTION_RECORD> GenerateCandidates(
             const AI_OBSERVATION_PACKET& aObservation ) const;

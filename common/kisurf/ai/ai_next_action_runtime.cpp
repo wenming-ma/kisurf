@@ -13058,6 +13058,13 @@ AI_TOOL_EXECUTION_OUTPUT AI_NEXT_ACTION_RUNTIME_TOOL::Execute(
 }
 
 
+namespace
+{
+wxString nextActionRuntimeToolCatalogJson();
+wxString nextActionRuntimeCallableToolCatalogJson();
+}
+
+
 void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
         const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
@@ -13083,7 +13090,8 @@ void RegisterNextActionRuntimeTools(
 
     std::map<std::string, AI_TOOL_EFFECT_CLASS> effectBySafeName;
     nlohmann::json fullCatalog =
-            nlohmann::json::parse( toUtf8String( aTools.ToolCatalogJson() ),
+            nlohmann::json::parse(
+                    toUtf8String( nextActionRuntimeToolCatalogJson() ),
                                    nullptr, false );
 
     if( fullCatalog.is_array() )
@@ -13104,7 +13112,8 @@ void RegisterNextActionRuntimeTools(
     }
 
     nlohmann::json callableCatalog =
-            nlohmann::json::parse( toUtf8String( aTools.CallableToolCatalogJson() ),
+            nlohmann::json::parse(
+                    toUtf8String( nextActionRuntimeCallableToolCatalogJson() ),
                                    nullptr, false );
 
     if( !callableCatalog.is_array() )
@@ -13146,7 +13155,9 @@ void RegisterNextActionRuntimeTools(
 }
 
 
-wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
+namespace
+{
+wxString nextActionRuntimeToolCatalogJson()
 {
     nlohmann::json tools = nlohmann::json::array(
             { { { "name", "observation.read" },
@@ -13370,10 +13381,11 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
 }
 
 
-wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
+wxString nextActionRuntimeCallableToolCatalogJson()
 {
     nlohmann::json fullCatalog =
-            nlohmann::json::parse( toUtf8String( ToolCatalogJson() ), nullptr,
+            nlohmann::json::parse(
+                    toUtf8String( nextActionRuntimeToolCatalogJson() ), nullptr,
                                    false );
 
     if( !fullCatalog.is_array() )
@@ -14470,6 +14482,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
 
     return fromUtf8String( callable.dump() );
 }
+
+
+} // namespace
 
 
 wxString AI_NEXT_ACTION_TOOL_REGISTRY::BuildHiddenMutationResult(
