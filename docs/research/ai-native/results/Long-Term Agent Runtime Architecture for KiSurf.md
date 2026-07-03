@@ -66,6 +66,8 @@ Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或
 
 当前实现状态补充：Next Action 的 provider/tool-call loop 已迁移到共享 `AI_AGENT_CORE`。`AI_NEXT_ACTION_RUNTIME::generateWithToolLoop()` 不再自己调用 `m_Provider->Generate()` 维护本地工具循环，而是构建 `AI_TOOL_REGISTRY + AI_TOOL_EXECUTOR + AI_AGENT_CORE_CONTEXT` 后调用 `AI_AGENT_CORE::Run()`。Next Action 的差异通过 Core context 注入：`m_AgentKind=next_action` 保证 visual / recovery artifact provenance 正确；`m_ProviderReceivesCompiledInput=false` 暂时保持旧 Next Action provider request 语义，prompt trace 仍使用 compiled request；`m_AfterToolResult` 负责 validation crop/report、大工具结果归档和 attempt validation facts 写回；`m_AfterToolRound` 负责 attempt budget/provenance 同步；`m_OnToolRoundBudgetExceeded` 把预算耗尽的未执行 tool call 写成结构化失败事实，供 review/publish gate 使用。Core 本身仍不知道 hidden attempt、preview、validation 或 KiCad 对象细节。
 
+当前实现状态补充：共享 Core 只接受 provider 返回的结构化 tool call，不再把 assistant 普通文本中的 `call tool(...)` 或 `call:tool{...}` 解析成工具调用。Core 也不再针对 `kisurf_run_atomic_operation` 做参数形状归一化；参数格式错误统一交给 `AI_TOOL_EXECUTOR` 的 schema validation 和工具 contract 返回 `invalid_arguments` / factual envelope。这样 Core 不再承担 provider 兼容解析或单个工具的参数修正职责。
+
 ### 2.2 AI_AGENT_SESSION_RUNTIME
 
 `AI_AGENT_SESSION_RUNTIME` 管会话和上下文，不让模型显式管理底层 session。
