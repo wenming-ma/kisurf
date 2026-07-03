@@ -1094,6 +1094,27 @@ public:
 };
 
 
+AI_PYTHON_CELL_RESULT panelModelPythonViaResult( const wxString& aAlias )
+{
+    AI_PYTHON_CELL_RESULT result;
+    result.m_Ok = true;
+    result.m_Stdout = wxS( "panel model script completed" );
+    result.m_SdkName = wxS( "kisurf-ai" );
+    result.m_SdkVersion = wxS( "test" );
+    result.m_SdkProtocol = wxS( "session-cell-v1" );
+    result.m_StepLabel = wxS( "panel python via" );
+    result.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia,
+              wxString::Format(
+                      wxS( "{\"position\":{\"x\":1600000,\"y\":2400000},"
+                           "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
+                           "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
+                           "\"alias\":\"%s\"}" ),
+                      aAlias ) } );
+    return result;
+}
+
+
 class PYTHON_SCRIPT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -1218,12 +1239,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_surface_patch" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "surface_apply_patch" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
+                        wxS( "{\"surface_id\":\"board_setup.clearance\","
                              "\"table_id\":\"clearance.rules\","
                              "\"expected_surface_revision\":17,"
                              "\"expected_schema_version\":\"net-class-v1\","
@@ -1240,8 +1258,7 @@ public:
                              "\"column_id\":\"class\",\"value\":\"Power\"},"
                              "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
                              "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
-                             "\"alias\":\"panel_surface_patch_fill_class\"}}]},"
-                             "\"max_steps\":4}" );
+                             "\"alias\":\"panel_surface_patch_fill_class\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
@@ -1395,15 +1412,15 @@ public:
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId =
                         wxS( "call_panel_next_action_script_before_failure" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,"
-                             "\"y\":2400000},\"net\":\"GND\",\"diameter\":600000,"
-                             "\"drill\":300000,\"layer_pair\":{\"start\":\"F.Cu\","
-                             "\"end\":\"B.Cu\"},\"alias\":"
-                             "\"panel_next_action_before_failure\"}}]},"
-                             "\"max_steps\":4}" );
+                        wxS( "{\"script\":\"session.create_via(position={'x':1600000,"
+                             "'y':2400000}, net='GND', diameter=600000, "
+                             "drill=300000, layer_pair={'start':'F.Cu',"
+                             "'end':'B.Cu'}, alias='panel_next_action_before_failure')\","
+                             "\"language\":\"python\","
+                             "\"metadata\":{\"script_id\":\"panel_next_action_before_failure\"},"
+                             "\"max_operation_count\":4}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
@@ -3600,6 +3617,10 @@ BOOST_AUTO_TEST_CASE( PanelModelExposesLatestNextActionProviderRecoveryPolicy )
     AI_ARTIFACT_STORE artifactStore( path );
     AI_AGENT_PANEL_MODEL model{ std::make_unique<AI_STUB_PROVIDER>() };
     model.SetArtifactStore( &artifactStore );
+    model.ConfigureNextActionPythonWorker(
+            std::make_unique<PANEL_MODEL_SCRIPTED_PYTHON_WORKER>(
+                    panelModelPythonViaResult(
+                            wxS( "panel_next_action_before_failure" ) ) ) );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( provider ) );
     model.SetNextActionAgentEnabled( true );
 
@@ -3651,6 +3672,10 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsNextActionProviderRecoveryResumePacket )
     AI_ARTIFACT_STORE artifactStore( path );
     AI_AGENT_PANEL_MODEL model{ std::make_unique<AI_STUB_PROVIDER>() };
     model.SetArtifactStore( &artifactStore );
+    model.ConfigureNextActionPythonWorker(
+            std::make_unique<PANEL_MODEL_SCRIPTED_PYTHON_WORKER>(
+                    panelModelPythonViaResult(
+                            wxS( "panel_next_action_before_failure" ) ) ) );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( provider ) );
     model.SetNextActionAgentEnabled( true );
 
@@ -3706,6 +3731,10 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsAutomaticNextActionProviderRecoveryEpisode
     AI_ARTIFACT_STORE artifactStore( path );
     AI_AGENT_PANEL_MODEL model{ std::make_unique<AI_STUB_PROVIDER>() };
     model.SetArtifactStore( &artifactStore );
+    model.ConfigureNextActionPythonWorker(
+            std::make_unique<PANEL_MODEL_SCRIPTED_PYTHON_WORKER>(
+                    panelModelPythonViaResult(
+                            wxS( "panel_next_action_before_failure" ) ) ) );
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( provider ) );
     model.SetNextActionAgentEnabled( true );
 

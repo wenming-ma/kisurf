@@ -1278,12 +1278,6 @@ bool isAtomicRunOperationTool( const std::string& aToolName )
 }
 
 
-bool isBoundedPlanMutationTool( const std::string& aToolName )
-{
-    return aToolName == "ops.apply_bounded_plan";
-}
-
-
 std::string providerVisibleNextActionToolName( const std::string& aToolName )
 {
     if( aToolName == "observation.read" )
@@ -1306,9 +1300,6 @@ std::string providerVisibleNextActionToolName( const std::string& aToolName )
 
     if( aToolName == "rollback.attempt" )
         return "rollback_attempt";
-
-    if( aToolName == "ops.apply_bounded_plan" )
-        return "ops_apply_bounded_plan";
 
     if( aToolName == "placement.create_via" )
         return "placement_create_via";
@@ -1358,7 +1349,7 @@ std::string providerVisibleNextActionToolText( std::string aText )
            "shadow.apply_candidate", "atomic.run_operation",
            "render.hidden_attempt", "validate.hidden_attempt",
            "rollback.attempt",
-           "ops.apply_bounded_plan", "placement.create_via",
+           "placement.create_via",
            "placement.move_items", "placement.set_footprint_orientation",
            "routing.create_segment", "routing.create_polyline",
            "routing.create_bus_segments", "surface.apply_patch" } )
@@ -1469,7 +1460,6 @@ bool isEditWrapperTool( const std::string& aToolName )
 bool isHiddenMutationBatchTool( const std::string& aToolName )
 {
     return isAtomicRunOperationTool( aToolName )
-           || isBoundedPlanMutationTool( aToolName )
            || isEditWrapperTool( aToolName )
            || isRoutingCreateBusSegmentsTool( aToolName );
 }
@@ -1849,6 +1839,12 @@ bool toolRecordIsExecutedHiddenMutation( const nlohmann::json& aToolRecord )
     if( resultTool == "shadow.apply_candidate" )
     {
         return result.value( "status", std::string() ) == "candidate_applied"
+               && result.value( "mutation_applied", false );
+    }
+
+    if( resultTool == "kisurf_run_script" )
+    {
+        return result.value( "status", std::string() ) == "script_executed"
                && result.value( "mutation_applied", false );
     }
 
@@ -3654,8 +3650,15 @@ void attachReviewProviderToolResultsToAttempt(
 
         const std::string resultTool = result.value( "tool", std::string() );
 
-        if( !isHiddenMutationBatchTool( resultTool )
-            || result.value( "status", std::string() ) != "script_plan_executed"
+        const bool isScriptResult =
+                resultTool == "kisurf_run_script"
+                && result.value( "status", std::string() ) == "script_executed";
+
+        const bool isBatchResult =
+                isHiddenMutationBatchTool( resultTool )
+                && result.value( "status", std::string() ) == "script_plan_executed";
+
+        if( ( !isScriptResult && !isBatchResult )
             || !result.contains( "session_journal" )
             || !result["session_journal"].is_object() )
         {
@@ -12371,19 +12374,6 @@ wxString nextActionRuntimeToolCatalogJson()
                 { "requires_journal", true },
                 { "lowers_to", "surface.apply_patch" },
                 { "max_steps", 1 } },
-              { { "name", "ops.apply_bounded_plan" },
-                { "layer", "integrated" },
-                { "role", "bounded_edit" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "requires_lowering_to",
-                  nlohmann::json::array( { "atomic", "wrapper" } ) },
-                { "max_steps", 32 },
-                { "model_visible", false } },
               { { "name", "kisurf_run_script" },
                 { "layer", "script" },
                 { "role", "bounded_batch_composition" },
@@ -13383,56 +13373,6 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                     parameters["required"] =
                             nlohmann::json::array( { "script" } );
                 }
-                else if( isBoundedPlanMutationTool( aName ) )
-                {
-                    nlohmann::json allowedOperationKinds =
-                            KISURF_AI_SCRIPT_TOOL_CONTRACT::
-                                    AtomicOperationEntriesJson();
-
-                    parameters["properties"]["plan"] =
-                            { { "type", "object" },
-                              { "additionalProperties", false },
-                              { "properties",
-                                { { "operations",
-                                    { { "type", "array" },
-                                      { "minItems", 1 },
-                                      { "maxItems", 32 },
-                                      { "items",
-                                        { { "type", "object" },
-                                          { "additionalProperties", false },
-                                          { "properties",
-                                            { { "kind",
-                                                { { "type", "string" },
-                                                  { "enum", allowedOperationKinds },
-                                                  { "description",
-                                                    "Operation kind to lower into the hidden "
-                                                    "session journal." } } },
-                                              { "arguments",
-                                                { { "type", "object" },
-                                                  { "description",
-                                                    "Arguments for the selected operation kind. "
-                                                    "surface.apply_patch requires surface_id and "
-                                                    "patch.operations / patch.ops / patch.changes. "
-                                                    "Per-kind argument contracts are published in "
-                                                    "$defs.operation_contracts." },
-                                                  { "additionalProperties", true } } } } },
-                                          { "required",
-                                            nlohmann::json::array(
-                                                    { "kind", "arguments" } ) } } } } } } },
-                              { "required",
-                                nlohmann::json::array( { "operations" } ) },
-                              { "description",
-                                "Bounded script plan that lowers only to approved atomic or integrated tools." } };
-                    parameters["properties"]["max_steps"] =
-                            { { "type", "integer" },
-                              { "minimum", 1 },
-                              { "maximum", 32 },
-                              { "description", "Optional tighter step cap for this plan." } };
-                    parameters["$defs"] =
-                            { { "operation_contracts", atomicOperationContracts() } };
-
-                    parameters["required"] = nlohmann::json::array( { "plan" } );
-                }
 
                 return parameters;
             };
@@ -13853,12 +13793,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
                 if( name == "kisurf_run_script" )
                     return std::string( "kisurf_run_script" );
-
-                if( name == "ops_apply_bounded_plan"
-                    || name == "ops.apply_bounded_plan" )
-                {
-                    return std::string( "ops.apply_bounded_plan" );
-                }
 
                 if( name == "placement_create_via"
                     || name == "placement.create_via" )
@@ -14335,27 +14269,20 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         for( const AI_PYTHON_OPERATION_REQUEST& operation :
              workerResult.m_Operations )
         {
-            if( operation.m_Kind == AI_SESSION_OPERATION_KIND::Unknown )
-            {
-                return makeResult(
-                        true, false, wxS( "unsupported_script_operation" ),
-                        wxS( "Python script produced an unsupported operation." ),
-                        { { "tool", toolName },
-                          { "status", "unsupported_script_operation" },
-                          { "operation_index", operationIndex },
-                          { "mutation_applied", false } } );
-            }
-
             nlohmann::json operationArgs =
                     objectFromJsonText( operation.m_ArgumentsJson );
 
             if( !operationArgs.is_object() )
                 operationArgs = nlohmann::json::object();
 
+            const std::string operationKind =
+                    operation.m_Kind == AI_SESSION_OPERATION_KIND::Unknown
+                            ? std::string( "python.unsupported_operation" )
+                            : toUtf8String( AiSessionOperationKindId(
+                                      operation.m_Kind ) );
+
             operations.push_back(
-                    { { "kind",
-                        toUtf8String( AiSessionOperationKindId(
-                                operation.m_Kind ) ) },
+                    { { "kind", operationKind },
                       { "arguments", std::move( operationArgs ) } } );
             ++operationIndex;
         }
@@ -15470,9 +15397,7 @@ namespace
 {
 bool isNextActionScriptOutputTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_script" )
-           || aToolName == wxS( "ops_apply_bounded_plan" )
-           || aToolName == wxS( "ops.apply_bounded_plan" );
+    return aToolName == wxS( "kisurf_run_script" );
 }
 
 

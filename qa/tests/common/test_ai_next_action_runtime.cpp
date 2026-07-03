@@ -24,6 +24,7 @@
 
 #include <chrono>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <set>
 #include <thread>
@@ -130,8 +131,16 @@ nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
 class NEXT_ACTION_SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
+    using RESULT_FACTORY = std::function<AI_PYTHON_CELL_RESULT(
+            const AI_EXECUTION_SESSION&, const AI_PYTHON_CELL_REQUEST& )>;
+
     explicit NEXT_ACTION_SCRIPTED_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
             m_Result( std::move( aResult ) )
+    {
+    }
+
+    explicit NEXT_ACTION_SCRIPTED_PYTHON_WORKER( RESULT_FACTORY aFactory ) :
+            m_ResultFactory( std::move( aFactory ) )
     {
     }
 
@@ -144,7 +153,9 @@ public:
         m_LastSessionId = aSession.SessionId();
         m_LastRequest = aRequest;
 
-        AI_PYTHON_CELL_RESULT result = m_Result;
+        AI_PYTHON_CELL_RESULT result = m_ResultFactory
+                ? m_ResultFactory( aSession, aRequest )
+                : m_Result;
 
         if( !result.m_HasSessionContext )
         {
@@ -159,10 +170,260 @@ public:
     }
 
     AI_PYTHON_CELL_RESULT m_Result;
+    RESULT_FACTORY        m_ResultFactory;
     int                   m_RunCount = 0;
     uint64_t              m_LastSessionId = 0;
     AI_PYTHON_CELL_REQUEST m_LastRequest;
 };
+
+
+wxString runScriptArguments( const wxString& aScriptId,
+                             size_t aMaxOperationCount = 32 )
+{
+    nlohmann::json args =
+            { { "script", "# " + aScriptId.ToStdString() },
+              { "language", "python" },
+              { "metadata", { { "script_id", aScriptId.ToStdString() } } },
+              { "max_operation_count", aMaxOperationCount } };
+
+    return wxString::FromUTF8( args.dump().c_str() );
+}
+
+
+AI_PYTHON_OPERATION_REQUEST pythonOperation(
+        AI_SESSION_OPERATION_KIND aKind, nlohmann::json aArguments )
+{
+    AI_PYTHON_OPERATION_REQUEST operation;
+    operation.m_Kind = aKind;
+    operation.m_ArgumentsJson =
+            wxString::FromUTF8( aArguments.dump().c_str() );
+    return operation;
+}
+
+
+nlohmann::json viaOperationArguments( const std::string& aAlias,
+                                      int aX = 1600000,
+                                      int aY = 2400000 )
+{
+    return { { "position", { { "x", aX }, { "y", aY } } },
+             { "net", "GND" },
+             { "diameter", 600000 },
+             { "drill", 300000 },
+             { "layer_pair", { { "start", "F.Cu" }, { "end", "B.Cu" } } },
+             { "alias", aAlias } };
+}
+
+
+AI_PYTHON_CELL_RESULT nextActionPythonResultWithOperations(
+        std::vector<AI_PYTHON_OPERATION_REQUEST> aOperations,
+        const wxString& aStepLabel = wxS( "next action scripted operation" ) )
+{
+    AI_PYTHON_CELL_RESULT result;
+    result.m_Ok = true;
+    result.m_StepLabel = aStepLabel;
+    result.m_SdkName = wxS( "kisurf-ai" );
+    result.m_SdkVersion = wxS( "test" );
+    result.m_SdkProtocol = wxS( "kisurf.ai.session.v1" );
+    result.m_Operations = std::move( aOperations );
+    return result;
+}
+
+
+AI_PYTHON_CELL_RESULT nextActionPythonViaResult(
+        const std::string& aAlias = "script_via_1" )
+{
+    return nextActionPythonResultWithOperations(
+            { pythonOperation( AI_SESSION_OPERATION_KIND::CreateVia,
+                               viaOperationArguments( aAlias ) ) } );
+}
+
+
+AI_PYTHON_CELL_RESULT largeScriptWorkerResult();
+
+
+nlohmann::json surfacePatchArguments( const std::string& aAlias,
+                                      const std::string& aColumn = "class",
+                                      const std::string& aValue = "Power" )
+{
+    nlohmann::json operations = nlohmann::json::array(
+            { { { "op", "set_cell" },
+                { "row_id", "row.power" },
+                { "column_id", aColumn },
+                { "value", aValue } } } );
+
+    if( aAlias == "surface_patch_fill_class" )
+    {
+        operations.push_back(
+                { { "op", "set_cell" },
+                  { "row_id", "row.gpio" },
+                  { "column_id", aColumn },
+                  { "value", "GPIO" } } );
+    }
+    else if( aAlias == "surface_patch_fill_ops" )
+    {
+        operations = nlohmann::json::array(
+                { { { "op", "fill_row" },
+                    { "row_id", "row.power" },
+                    { "values", { { "class", "Power" }, { "priority", 1 } } } },
+                  { { "op", "fill_column" },
+                    { "column_id", "class" },
+                    { "values",
+                      { { "row.gpio", "GPIO" }, { "row.signal", "Signal" } } } },
+                  { { "op", "fill_range" },
+                    { "cells",
+                      nlohmann::json::array(
+                              { { { "row_id", "row.power" },
+                                  { "column_id", "clearance" },
+                                  { "value", "0.15mm" } } } ) } },
+                  { { "op", "set_property" },
+                    { "property_id", "default_clearance" },
+                    { "value", "0.20mm" } } } );
+    }
+
+    return { { "surface_id", "board_setup.clearance" },
+             { "table_id", "clearance.rules" },
+             { "expected_surface_revision", 17 },
+             { "expected_schema_version", "net-class-v1" },
+             { "expected_selection_fingerprint", "cell:row.power:class" },
+             { "expected_overlap_set",
+               nlohmann::json::array( { "row.power", "row.gpio" } ) },
+             { "target_scope",
+               { { "kind", "column" },
+                 { "panel_id", "board_setup.clearance" },
+                 { "surface_id", "board_setup.clearance" },
+                 { "table_id", "clearance.rules" },
+                 { "column", aColumn } } },
+             { "patch",
+               { { "kind", "SurfacePatch" },
+                 { "operations", std::move( operations ) } } },
+             { "alias", aAlias } };
+}
+
+
+AI_PYTHON_CELL_RESULT defaultNextActionScriptWorkerResult(
+        const AI_EXECUTION_SESSION&, const AI_PYTHON_CELL_REQUEST& aRequest )
+{
+    const std::string scriptId = aRequest.m_CellId.ToStdString();
+
+    if( scriptId == "large-script-output-plan" )
+        return largeScriptWorkerResult();
+
+    if( scriptId.rfind( "budget_via_", 0 ) == 0 )
+    {
+        const size_t sep = scriptId.find( ':' );
+        const std::string alias = sep == std::string::npos
+                                          ? scriptId
+                                          : scriptId.substr( 0, sep );
+        int x = 1600000;
+
+        if( sep != std::string::npos )
+        {
+            try
+            {
+                x = std::stoi( scriptId.substr( sep + 1 ) );
+            }
+            catch( ... )
+            {
+            }
+        }
+
+        return nextActionPythonResultWithOperations(
+                { pythonOperation( AI_SESSION_OPERATION_KIND::CreateVia,
+                                   viaOperationArguments( alias, x ) ) } );
+    }
+
+    if( scriptId == "rollback_probe_via" )
+    {
+        return nextActionPythonResultWithOperations(
+                { pythonOperation( AI_SESSION_OPERATION_KIND::CreateVia,
+                                   viaOperationArguments( "rollback_probe_via" ) ),
+                  pythonOperation( AI_SESSION_OPERATION_KIND::Unknown,
+                                   nlohmann::json::object() ) } );
+    }
+
+    if( scriptId == "route_subject" )
+    {
+        return nextActionPythonResultWithOperations(
+                { pythonOperation(
+                        AI_SESSION_OPERATION_KIND::CreateTrackPolyline,
+                        { { "points",
+                            nlohmann::json::array(
+                                    { { { "x", 1000000 }, { "y", 1000000 } },
+                                      { { "x", 1800000 }, { "y", 1000000 } } } ) },
+                          { "layer", "F.Cu" },
+                          { "net", "GND" },
+                          { "width", 150000 },
+                          { "alias", "route_subject" } } ) } );
+    }
+
+    if( scriptId.rfind( "replacement_path", 0 ) == 0 )
+    {
+        return nextActionPythonResultWithOperations(
+                { pythonOperation( AI_SESSION_OPERATION_KIND::DeleteItems,
+                                   { { "filter",
+                                       { { "alias",
+                                           "route_subject:segment:0" } } } } ),
+                  pythonOperation(
+                          AI_SESSION_OPERATION_KIND::CreateTrackPolyline,
+                          { { "points",
+                              nlohmann::json::array(
+                                      { { { "x", 1000000 }, { "y", 1000000 } },
+                                        { { "x", 1400000 }, { "y", 1200000 } },
+                                        { { "x", 1800000 }, { "y", 1400000 } } } ) },
+                            { "layer", "F.Cu" },
+                            { "net", "GND" },
+                            { "width", 150000 },
+                            { "alias", "replace_path_polyline" },
+                            { "validation_hint",
+                              "run_validate_hidden_attempt_before_publish" } } ) } );
+    }
+
+    if( scriptId.rfind( "surface_patch", 0 ) == 0 )
+    {
+        const std::string column =
+                scriptId.find( "wrong_column" ) != std::string::npos
+                        ? "clearance"
+                        : "class";
+        const std::string value =
+                scriptId.find( "revised" ) != std::string::npos
+                        ? "HighPower"
+                        : scriptId.find( "wrong_column" ) != std::string::npos
+                                  ? "0.20mm"
+                                  : "Power";
+
+        return nextActionPythonResultWithOperations(
+                { pythonOperation( AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+                                   surfacePatchArguments( scriptId, column,
+                                                          value ) ) } );
+    }
+
+    if( scriptId == "script_before_failure" )
+        return nextActionPythonViaResult( "script_before_failure" );
+
+    if( scriptId == "invalid_rollback_via" )
+        return nextActionPythonViaResult( "invalid_rollback_via" );
+
+    if( scriptId == "edit_via_1" )
+        return nextActionPythonViaResult( "edit_via_1" );
+
+    return nextActionPythonViaResult( scriptId.empty() ? "script_via_1"
+                                                       : scriptId );
+}
+
+
+NEXT_ACTION_SCRIPTED_PYTHON_WORKER& defaultNextActionScriptWorker()
+{
+    static NEXT_ACTION_SCRIPTED_PYTHON_WORKER worker{
+            NEXT_ACTION_SCRIPTED_PYTHON_WORKER::RESULT_FACTORY(
+                    defaultNextActionScriptWorkerResult ) };
+    return worker;
+}
+
+
+void attachDefaultNextActionScriptWorker( AI_NEXT_ACTION_RUNTIME& aRuntime )
+{
+    aRuntime.SetPythonWorker( &defaultNextActionScriptWorker() );
+}
 
 
 nlohmann::json candidateToolResultJsonFromSuggestion(
@@ -869,9 +1130,9 @@ public:
 };
 
 
-wxString largeBoundedScriptPlanArguments()
+AI_PYTHON_CELL_RESULT largeScriptWorkerResult()
 {
-    nlohmann::json operations = nlohmann::json::array();
+    std::vector<AI_PYTHON_OPERATION_REQUEST> operations;
 
     for( int i = 0; i < 7; ++i )
     {
@@ -879,23 +1140,20 @@ wxString largeBoundedScriptPlanArguments()
         alias.append( 700, 's' );
 
         operations.push_back(
-                { { "kind", "pcb.create_via" },
-                  { "arguments",
-                    { { "position", { { "x", 1000 + i * 100 }, { "y", 2000 } } },
-                      { "net", "GND" },
-                      { "diameter", 600 },
-                      { "drill", 300 },
-                      { "layer_pair", { { "top", "F.Cu" }, { "bottom", "B.Cu" } } },
-                      { "alias", alias } } } } );
+                pythonOperation(
+                        AI_SESSION_OPERATION_KIND::CreateVia,
+                        { { "position",
+                            { { "x", 1000 + i * 100 }, { "y", 2000 } } },
+                          { "net", "GND" },
+                          { "diameter", 600 },
+                          { "drill", 300 },
+                          { "layer_pair",
+                            { { "top", "F.Cu" }, { "bottom", "B.Cu" } } },
+                          { "alias", alias } } ) );
     }
 
-    nlohmann::json args = {
-        { "plan", { { "operations", std::move( operations ) } } },
-        { "max_steps", 7 },
-        { "plan_id", "large-script-output-plan" }
-    };
-
-    return wxString::FromUTF8( args.dump().c_str() );
+    return nextActionPythonResultWithOperations(
+            std::move( operations ), wxS( "large-script-output-plan" ) );
 }
 
 
@@ -979,8 +1237,9 @@ public:
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_large_script" );
-            call.m_ToolName = wxS( "ops_apply_bounded_plan" );
-            call.m_ArgumentsJson = largeBoundedScriptPlanArguments();
+            call.m_ToolName = wxS( "kisurf_run_script" );
+            call.m_ArgumentsJson =
+                    runScriptArguments( wxS( "large-script-output-plan" ), 7 );
             response.m_ToolCalls.push_back( call );
             attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
@@ -1323,13 +1582,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1382,14 +1637,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_before_failure" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_before_failure\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_before_failure" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1504,15 +1754,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_failing_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"rollback_probe_via\"}},"
-                             "{\"kind\":\"pcb.unsupported_operation\","
-                             "\"arguments\":{}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "rollback_probe_via" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1571,15 +1815,12 @@ public:
                 call.m_ToolCallId =
                         wxString::Format( wxS( "call_script_plan_%llu" ),
                                           index );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxString::Format(
-                                wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                                     "\"arguments\":{\"position\":{\"x\":%llu,\"y\":2400000},"
-                                     "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                                     "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                                     "\"alias\":\"budget_via_%llu\"}}]},\"max_steps\":1}" ),
-                                x, index );
+                        runScriptArguments(
+                                wxString::Format( wxS( "budget_via_%llu:%llu" ),
+                                                  index, x ),
+                                1 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1708,30 +1949,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"expected_surface_revision\":17,"
-                             "\"expected_schema_version\":\"net-class-v1\","
-                             "\"expected_selection_fingerprint\":\"cell:row.power:class\","
-                             "\"expected_overlap_set\":[\"row.power\",\"row.gpio\"],"
-                             "\"target_scope\":{\"kind\":\"column\","
-                             "\"panel_id\":\"board_setup.clearance\","
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"column\":\"class\"},"
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":["
-                             "{\"op\":\"set_cell\",\"row_id\":\"row.power\","
-                             "\"column_id\":\"class\",\"value\":\"Power\"},"
-                             "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
-                             "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
-                             "\"alias\":\"surface_patch_fill_class\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "surface_patch_fill_class" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1789,13 +2009,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1854,30 +2070,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"expected_surface_revision\":17,"
-                             "\"expected_schema_version\":\"net-class-v1\","
-                             "\"expected_selection_fingerprint\":\"cell:row.power:class\","
-                             "\"expected_overlap_set\":[\"row.power\",\"row.gpio\"],"
-                             "\"target_scope\":{\"kind\":\"column\","
-                             "\"panel_id\":\"board_setup.clearance\","
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"column\":\"class\"},"
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":["
-                             "{\"op\":\"set_cell\",\"row_id\":\"row.power\","
-                             "\"column_id\":\"class\",\"value\":\"Power\"},"
-                             "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
-                             "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
-                             "\"alias\":\"surface_patch_fill_class\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "surface_patch_fill_class" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -1962,30 +2157,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch_fill_ops" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"target_scope\":{\"kind\":\"surface\","
-                             "\"panel_id\":\"board_setup.clearance\","
-                             "\"surface_id\":\"board_setup.clearance\"},"
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":["
-                             "{\"op\":\"fill_row\",\"row_id\":\"row.power\","
-                             "\"values\":{\"class\":\"Power\",\"width\":\"0.30mm\"}},"
-                             "{\"op\":\"fill_column\",\"column_id\":\"priority\","
-                             "\"values\":{\"row.power\":1,\"row.gpio\":2}},"
-                             "{\"op\":\"fill_range\",\"cells\":["
-                             "{\"row_id\":\"row.gpio\",\"column_id\":\"class\","
-                             "\"value\":\"GPIO\"}]},"
-                             "{\"op\":\"set_property\","
-                             "\"property_id\":\"default_clearance\","
-                             "\"value\":\"0.20mm\"}]},"
-                             "\"alias\":\"surface_patch_fill_ops\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "surface_patch_fill_ops" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2072,25 +2246,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_wrong_surface_patch" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"target_scope\":{\"kind\":\"column\","
-                             "\"panel_id\":\"board_setup.clearance\","
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"column\":\"clearance\"},"
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":[{\"op\":\"set_cell\","
-                             "\"row_id\":\"row.power\","
-                             "\"column_id\":\"clearance\","
-                             "\"value\":\"0.20mm\"}]},"
-                             "\"alias\":\"surface_patch_wrong_column\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "surface_patch_wrong_column" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2162,20 +2320,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch_initial" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":[{\"op\":\"set_cell\","
-                             "\"row_id\":\"row.power\","
-                             "\"column_id\":\"class\","
-                             "\"value\":\"Power\"}]},"
-                             "\"alias\":\"surface_patch_initial\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "surface_patch_initial" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2188,20 +2335,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch_revised" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":[{\"op\":\"set_cell\","
-                             "\"row_id\":\"row.power\","
-                             "\"column_id\":\"class\","
-                             "\"value\":\"HighPower\"}]},"
-                             "\"alias\":\"surface_patch_revised\"}}]},"
-                             "\"max_steps\":4}" );
+                        runScriptArguments( wxS( "surface_patch_revised" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3017,17 +3153,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"pcb.create_track_polyline\","
-                             "\"arguments\":{\"points\":["
-                             "{\"x\":1000000,\"y\":1000000},"
-                             "{\"x\":1800000,\"y\":1000000}],"
-                             "\"layer\":\"F.Cu\","
-                             "\"net\":\"GND\","
-                             "\"width\":150000,"
-                             "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3046,9 +3174,13 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
-                call.m_ArgumentsJson = replacementPathScriptPlanArguments(
-                        handle.dump(), m_UseConstraintAwareCandidate );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson =
+                        runScriptArguments(
+                                m_UseConstraintAwareCandidate
+                                        ? wxS( "replacement_path_constraint" )
+                                        : wxS( "replacement_path" ),
+                                4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3134,17 +3266,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"pcb.create_track_polyline\","
-                             "\"arguments\":{\"points\":["
-                             "{\"x\":1000000,\"y\":1000000},"
-                             "{\"x\":1800000,\"y\":1000000}],"
-                             "\"layer\":\"F.Cu\","
-                             "\"net\":\"GND\","
-                             "\"width\":150000,"
-                             "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3179,9 +3303,10 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
-                call.m_ArgumentsJson = replacementPathScriptPlanArguments(
-                        handle.dump(), true );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson =
+                        runScriptArguments( wxS( "replacement_path_constraint" ),
+                                            4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3249,17 +3374,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"pcb.create_track_polyline\","
-                             "\"arguments\":{\"points\":["
-                             "{\"x\":1000000,\"y\":1000000},"
-                             "{\"x\":1800000,\"y\":1000000}],"
-                             "\"layer\":\"F.Cu\","
-                             "\"net\":\"GND\","
-                             "\"width\":150000,"
-                             "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3345,17 +3462,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"pcb.create_track_polyline\","
-                             "\"arguments\":{\"points\":["
-                             "{\"x\":1000000,\"y\":1000000},"
-                             "{\"x\":1800000,\"y\":1000000}],"
-                             "\"layer\":\"F.Cu\","
-                             "\"net\":\"GND\","
-                             "\"width\":150000,"
-                             "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3374,9 +3483,10 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
-                call.m_ArgumentsJson = replacementPathScriptPlanArguments(
-                        handle.dump(), true );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson =
+                        runScriptArguments( wxS( "replacement_path_constraint" ),
+                                            4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3467,17 +3577,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{"
-                             "\"kind\":\"pcb.create_track_polyline\","
-                             "\"arguments\":{\"points\":["
-                             "{\"x\":1000000,\"y\":1000000},"
-                             "{\"x\":1800000,\"y\":1000000}],"
-                             "\"layer\":\"F.Cu\","
-                             "\"net\":\"GND\","
-                             "\"width\":150000,"
-                             "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3511,9 +3613,10 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
-                call.m_ArgumentsJson = replacementPathScriptPlanArguments(
-                        handle.dump(), true );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson =
+                        runScriptArguments( wxS( "replacement_path_constraint" ),
+                                            4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3580,13 +3683,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3668,13 +3767,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3974,13 +4069,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -4069,13 +4160,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_edit_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1700000,\"y\":2500000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"edit_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "edit_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -4141,13 +4228,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -4227,13 +4310,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -4313,13 +4392,9 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
-                             "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
-                             "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
-                             "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"invalid_rollback_via\"}}]},\"max_steps\":4}" );
+                        runScriptArguments( wxS( "invalid_rollback_via" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -7240,6 +7315,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAbandonsUnstructuredDecisionWithoutFallbackAttempt 
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -7268,6 +7344,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesRejectHistory )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> first =
             runtime.Update( makeViaTrigger() );
@@ -7307,6 +7384,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectHistoryCapsRollbackRetryAttemptLoop )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> first =
             runtime.Update( makeViaTrigger() );
@@ -7340,6 +7418,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesContextChurnHis
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_REQUIRE( runtime.Update( makeChangedViaTrigger() ).has_value() );
@@ -8809,6 +8888,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesViewportAndCursorRegionF
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViewportBoundViaTrigger() ).has_value() );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
@@ -8831,6 +8911,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -8939,6 +9020,7 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesPromptTraceForDecisionAndReviewTurns )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     runtime.SetPromptTraceStore( &traceStore );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
@@ -8970,6 +9052,7 @@ BOOST_AUTO_TEST_CASE( RuntimeMarksNextActionProviderFailureAfterExecutedReviewTo
     auto* provider = new REVIEW_TOOL_ERROR_AFTER_EXECUTED_NEXT_ACTION_PROVIDER();
     AI_PROMPT_TRACE_STORE traceStore( path );
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    attachDefaultNextActionScriptWorker( runtime );
     runtime.SetPromptTraceStore( &traceStore );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
@@ -9022,6 +9105,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesProviderRecoveryArtifactAfterExecutedReview
     auto* provider = new REVIEW_TOOL_ERROR_AFTER_EXECUTED_NEXT_ACTION_PROVIDER();
     AI_ARTIFACT_STORE artifactStore( path );
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    attachDefaultNextActionScriptWorker( runtime );
     runtime.SetArtifactStore( &artifactStore );
 
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
@@ -9069,8 +9153,10 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     AI_ARTIFACT_STORE artifactStore( path );
     AI_PROMPT_TRACE_STORE traceStore( tracePath );
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    attachDefaultNextActionScriptWorker( runtime );
     runtime.SetArtifactStore( &artifactStore );
     runtime.SetPromptTraceStore( &traceStore );
+    attachDefaultNextActionScriptWorker( runtime );
 
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
     trigger.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
@@ -9145,6 +9231,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     AI_ARTIFACT_STORE artifactStore( path );
     AI_PROMPT_TRACE_STORE traceStore( tracePath );
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    attachDefaultNextActionScriptWorker( runtime );
     runtime.SetArtifactStore( &artifactStore );
     runtime.SetPromptTraceStore( &traceStore );
 
@@ -9162,7 +9249,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
             toolResultPayloadJson( provider->m_Requests.back().m_ToolResults.front() );
     BOOST_CHECK( !rawToolResult.contains( "artifact_ref" ) );
     BOOST_CHECK_EQUAL( rawToolResult["status"].get<std::string>(),
-                       "script_plan_executed" );
+                       "script_executed" );
 
     wxString error;
     AI_ARTIFACT_QUERY query;
@@ -9177,7 +9264,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind,
                        wxString( wxS( "next_action" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_Source,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains(
             wxS( "large-script-output-plan" ) ) );
 
@@ -9199,7 +9286,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
                                               archivedPayload, error ) );
-    BOOST_CHECK( archivedPayload.Contains( wxS( "script_plan_executed" ) ) );
+    BOOST_CHECK( archivedPayload.Contains( wxS( "script_executed" ) ) );
     BOOST_CHECK( archivedPayload.Contains( wxS( "script_output_via_0" ) ) );
 
     wxRemoveFile( path );
@@ -9397,6 +9484,7 @@ BOOST_AUTO_TEST_CASE( RuntimeReplayTraceRecordsFullNextActionLoop )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -9476,6 +9564,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceEvaluationSummarizesPublishedAttempt )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -9550,6 +9639,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceEvaluationCountsValidationIssues )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -9614,6 +9704,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceEvaluationCountsPreviewGateFeedback )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -9672,6 +9763,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceEvaluationCountsRollbackAttempts )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -9734,6 +9826,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceMigrationKeepsCurrentSchemaTraceUnchanged )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -9795,6 +9888,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceBatchEvaluationAggregatesValidAndInvalidTraces 
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -9848,6 +9942,7 @@ BOOST_AUTO_TEST_CASE( ReplayTraceBatchJsonEvaluationUsesVersionedBatchSchema )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -9911,6 +10006,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksExpectedTraceOutcome )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -9963,6 +10059,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksExpectedWorkState )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10009,6 +10106,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksInnerLoopMetrics )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10090,6 +10188,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksAcceptGateMetrics )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -10176,6 +10275,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksBudgetMetrics )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10239,6 +10339,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksRollbackMetrics )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10328,6 +10429,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksValidationIssueMetrics )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10426,6 +10528,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationReportsExpectationMismatch )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10468,6 +10571,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenDatasetEvaluationAggregatesTraceQualityMetrics
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10546,6 +10650,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenDatasetEvaluationAggregatesRecordResults )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10619,6 +10724,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenDatasetJsonEvaluationUsesVersionedDatasetSchem
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10674,6 +10780,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenDatasetFileEvaluationRunsVersionedDataset )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -10853,6 +10960,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesProviderToolCallsBeforeDecisionAndReview )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11070,6 +11178,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedRenderToolArgumentsBeforeService )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11103,6 +11212,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRenderToolArgumentsBeforeService 
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11135,6 +11245,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedValidationToolArgumentsBeforeServic
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11169,6 +11280,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonValidationToolArgumentsBeforeServ
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11201,6 +11313,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAttemptsDecisionToolGeneratedPlanCandidate )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -11237,6 +11350,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksFailedDecisionToolGeneratedPlanCandidate )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -11262,6 +11376,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsFailureFactForToolRoundBudgetExhaustion )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -11331,6 +11446,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPublishWhenReviewToolResultFailed )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -11356,6 +11472,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMutationToolBeforeExceedingPolicy )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 4 );
@@ -11406,6 +11523,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsRenderToolBeforeExceedingPolicy )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -11445,6 +11563,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsValidationToolBeforeExceedingPolicy )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
 
@@ -11482,6 +11601,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesShadowApplyCandidateToolAgainstHiddenAttemp
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11532,6 +11652,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesBoundedScriptPlanToolAgainstHiddenAttempt )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11551,13 +11672,13 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesBoundedScriptPlanToolAgainstHiddenAttempt )
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_script_plan" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"script_plan_executed\"" ) ) );
+            wxS( "\"status\":\"script_executed\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"checkpoint_id\":" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"session_journal\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"lowered_operations\"" ) ) );
@@ -11573,14 +11694,14 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesBoundedScriptPlanToolAgainstHiddenAttempt )
     BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
             wxS( "\"call_script_plan\"" ) ) );
     BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
-            wxS( "\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
             wxS( "\"lowered_operations\"" ) ) );
 
     const wxString& mergedJournal = runtime.Attempts().front().m_JournalJson;
     BOOST_CHECK( mergedJournal.Contains( wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( mergedJournal.Contains(
-            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( mergedJournal.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
@@ -11599,6 +11720,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesAtomicOperationToolAgainstHiddenAttempt )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11663,6 +11785,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRollsBackFailedBoundedScriptPlanBeforeReviewContinu
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11678,11 +11801,11 @@ BOOST_AUTO_TEST_CASE( RuntimeRollsBackFailedBoundedScriptPlanBeforeReviewContinu
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_failing_script_plan" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"script_plan_failed\"" ) ) );
+            wxS( "\"status\":\"script_failed\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
             wxS( "\"error_code\":\"unsupported_script_operation\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"rolled_back\":true" ) ) );
@@ -11709,6 +11832,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksScriptMutationPublishWithoutFreshRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -11719,7 +11843,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksScriptMutationPublishWithoutFreshRender )
             toolResultsWithoutPreviewGateFeedback( provider->m_Requests.back() );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 1 );
     BOOST_CHECK_EQUAL( toolResults.front().m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
                  == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
@@ -11737,6 +11861,7 @@ BOOST_AUTO_TEST_CASE( RuntimeLowersSurfacePatchPlanIntoHiddenAttemptJournal )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -11750,11 +11875,11 @@ BOOST_AUTO_TEST_CASE( RuntimeLowersSurfacePatchPlanIntoHiddenAttemptJournal )
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_surface_patch" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"script_plan_executed\"" ) ) );
+            wxS( "\"status\":\"script_executed\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
             wxS( "\"kind\":\"surface.apply_patch\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
@@ -11791,6 +11916,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesSurfacePatchPreviewFacts )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -11914,6 +12040,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExpandsSurfacePatchFillOps )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -12020,6 +12147,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBeginPreviewProjectsSurfacePatchDiffOverlays )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -12061,6 +12189,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesValueAwareSurfacePatchDiff )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -12122,6 +12251,7 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchToolLowersAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -12196,6 +12326,7 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchPreservesExplicitWritePolicy )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makePanelFillTriggerWithTargetScope() );
@@ -12229,6 +12360,7 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementCreateViaToolLowersAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -12283,6 +12415,7 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementMoveItemsToolLowersAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -12346,6 +12479,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementEditAttemptJournal )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
@@ -12403,6 +12537,7 @@ BOOST_AUTO_TEST_CASE( RuntimePreviewUsesFinalPlacementEditAttemptJournal )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -12440,6 +12575,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectedPlacementEditFingerprintUsesFinalJournal )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> first =
             runtime.Update( makeViaTrigger() );
@@ -12470,6 +12606,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectedIdenticalPlacementEditFingerprintStaysSilen
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> first =
             runtime.Update( makeViaTrigger() );
@@ -12500,6 +12637,7 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementSetFootprintOrientationToolLowersAndFeedsR
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -12566,6 +12704,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateSegmentToolLowersAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12620,6 +12759,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreatePolylineToolLowersAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12683,6 +12823,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateBusSegmentsToolLowersAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12750,6 +12891,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRoutingCandidateBoundedPlanThroughScriptToo
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12769,11 +12911,11 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRoutingCandidateBoundedPlanThroughScriptToo
     BOOST_CHECK_EQUAL( scriptResult.m_ToolCallId,
                        wxString( wxS( "call_execute_candidate_plan" ) ) );
     BOOST_CHECK_EQUAL( scriptResult.m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( scriptResult.m_Allowed );
     BOOST_CHECK( scriptResult.m_Executed );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
-            wxS( "\"status\":\"script_plan_executed\"" ) ) );
+            wxS( "\"status\":\"script_executed\"" ) ) );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.delete_items\"" ) ) );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
@@ -12792,7 +12934,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRoutingCandidateBoundedPlanThroughScriptToo
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"call_execute_candidate_plan\"" ) ) );
 
@@ -12813,6 +12955,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintReroutePublishWithoutHintedValidati
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12830,9 +12973,9 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintReroutePublishWithoutHintedValidati
     const AI_TOOL_CALL_RECORD& scriptResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( scriptResult.m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
-            wxS( "\"status\":\"script_plan_executed\"" ) ) );
+            wxS( "\"status\":\"script_executed\"" ) ) );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
             wxS( "run_validate_hidden_attempt_before_publish" ) ) );
 
@@ -12854,6 +12997,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesConstraintRerouteAfterHintedValidation )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12896,6 +13040,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintRerouteWhenHintedValidationPrecedes
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12915,7 +13060,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintRerouteWhenHintedValidationPrecedes
             toolResults.at( 2 ).m_ToolCallId,
             wxString( wxS( "call_execute_candidate_plan" ) ) );
     BOOST_CHECK( toolResults.at( 2 ).m_ResultJson.Contains(
-            wxS( "\"status\":\"script_plan_executed\"" ) ) );
+            wxS( "\"status\":\"script_executed\"" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
@@ -12934,6 +13079,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAllowsUnusedConstraintCandidateWithoutHintedValidat
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -12971,6 +13117,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAllowsRolledBackConstraintMutationWithoutHintedVali
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -13009,6 +13156,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintRerouteWhenHintedRenderPrecedesMuta
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -13051,6 +13199,7 @@ BOOST_AUTO_TEST_CASE( RuntimeHiddenAttemptExecutesAtomicOperationIntoShadowJourn
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
@@ -13085,6 +13234,7 @@ BOOST_AUTO_TEST_CASE( RuntimeCoercesMalformedReviewBeforeAbandoningActiveToolPre
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13151,6 +13301,7 @@ BOOST_AUTO_TEST_CASE( RuntimeCarriesRecentStepsInsideActiveNextActionSession )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_REQUIRE( runtime.Update( makeChangedViaTrigger() ).has_value() );
@@ -13200,6 +13351,7 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesNextActionSessionJsonPerActiveActionState )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     runtime.SetSessionStore( &store );
 
     AI_SUGGESTION_TRIGGER firstPlacement = makeViaTrigger();
@@ -13309,6 +13461,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotFallbackToWorkStateCandidateAfterAbandon )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -13336,6 +13489,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotGenerateWorkStateCandidateWithoutModelToolRe
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13370,6 +13524,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( trigger );
@@ -13413,6 +13568,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneShapeCandidate )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( trigger );
@@ -13454,6 +13610,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneCopperZoneCandidate )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( trigger );
@@ -13511,6 +13668,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRollbackRetryContinuesBoundedInnerLoop )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13543,6 +13701,7 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewTurnReceivesPriorAttemptFeedbackAfterRollback
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13574,6 +13733,7 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13592,7 +13752,7 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
-            wxS( "\"merged_from_tool\":\"ops_apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( !retryReviewRequest.m_UserText.Contains(
             wxS( "\"merged_from_tool\":\"script_run_bounded_plan\"" ) ) );
     BOOST_CHECK( !retryReviewRequest.m_UserText.Contains(
@@ -13610,6 +13770,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolSeesScriptJournalWithinSameReviewLoop )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13636,7 +13797,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolSeesScriptJournalWithinSameReviewLoop )
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
 
@@ -13674,6 +13835,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksScriptMutationPublishWithoutFreshValidation )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13703,6 +13865,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13716,7 +13879,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 4 );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 2 ).m_ToolName,
@@ -13859,6 +14022,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsSequentialPreviewGateFailuresBackIntoReviewLoo
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13872,7 +14036,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsSequentialPreviewGateFailuresBackIntoReviewLoo
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 5 );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "preview_gate_feedback" ) ) );
     BOOST_CHECK( publishRequest.m_ToolResults.at( 1 ).m_ResultJson.Contains(
@@ -13909,6 +14073,7 @@ BOOST_AUTO_TEST_CASE( RuntimeEditToolWritesActiveFrameAndFeedsRender )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -13928,9 +14093,9 @@ BOOST_AUTO_TEST_CASE( RuntimeEditToolWritesActiveFrameAndFeedsRender )
     BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
                        wxString( wxS( "call_edit_plan" ) ) );
     BOOST_CHECK_EQUAL( editResult.m_ToolName,
-                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"active_attempt_frame\":true" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
@@ -13946,7 +14111,7 @@ BOOST_AUTO_TEST_CASE( RuntimeEditToolWritesActiveFrameAndFeedsRender )
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"edit_via_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_edit_plan\"" ) ) );
 
@@ -13954,7 +14119,7 @@ BOOST_AUTO_TEST_CASE( RuntimeEditToolWritesActiveFrameAndFeedsRender )
     const wxString& journal = runtime.Attempts().front().m_JournalJson;
     BOOST_CHECK( journal.Contains( wxS( "\"edit_via_1\"" ) ) );
     BOOST_CHECK( journal.Contains(
-            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( journal.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_edit_plan\"" ) ) );
 }
@@ -13969,6 +14134,7 @@ BOOST_AUTO_TEST_CASE( RuntimeValidateToolRefreshesAttemptSessionAfterScriptInSam
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &validationService,
                                     &previewService };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14030,6 +14196,7 @@ BOOST_AUTO_TEST_CASE( RuntimeValidateToolPassesRequestedValidationArgs )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &validationService,
                                     &previewService };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14103,6 +14270,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRollbackToolRestoresAttemptJournalBeforeValidationI
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &validationService,
                                     &previewService };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14157,6 +14325,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRollbackToolWithoutRollingBack )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14197,6 +14366,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonScriptPlanBeforeHiddenMutation )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14212,10 +14382,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonScriptPlanBeforeHiddenMutation )
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK( result.m_Message.Contains( wxS( "valid JSON" ) ) );
+                       wxString( wxS( "unknown_tool" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+            wxS( "\"tool\":\"ops_apply_bounded_plan\"" ) ) );
     BOOST_CHECK( !result.m_ResultJson.Contains(
             wxS( "\"script_step_id\"" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
@@ -14239,6 +14408,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsScriptPlanDirectPublishBeforeHiddenMutation 
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14254,11 +14424,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsScriptPlanDirectPublishBeforeHiddenMutation 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "forbidden_runtime_capability" ) ) );
+                       wxString( wxS( "unknown_tool" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"forbidden_runtime_capability\"" ) ) );
-    BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"forbidden_field\":\"plan.operations[0].direct_publish\"" ) ) );
+            wxS( "\"tool\":\"ops_apply_bounded_plan\"" ) ) );
     BOOST_CHECK( !result.m_ResultJson.Contains(
             wxS( "\"script_step_id\"" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
@@ -14284,6 +14452,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsAtomicOperationRawBoardAccessBeforeHiddenMut
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14323,6 +14492,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonShadowApplyCandidateBeforeMutatio
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -14357,6 +14527,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsLegacyCandidateToolBeforeArgumentParsing )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
@@ -14391,6 +14562,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPublishWithoutReviewApproval )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -14412,6 +14584,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPublishWhenReviewOmitsGateBasis )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -14846,6 +15019,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPublishWhenDecisionOpportunityMismatchesWorkS
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -14872,6 +15046,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPlacementPublishWhenDecisionNetMismatchesCand
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -14899,6 +15074,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksRoutingPublishWhenDecisionLayerMismatchesCand
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeRoutingTrigger() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -14928,6 +15104,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksSurfacePublishWhenDecisionTargetScopeMismatch
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makePanelFillTriggerWithTargetScope() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -14952,6 +15129,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksSurfacePatchPublishWhenRenderedTargetScopeMis
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makePanelFillTriggerWithTargetScope() ).has_value() );
     BOOST_REQUIRE_GE( provider->m_CallCount, 4 );
@@ -14979,6 +15157,7 @@ BOOST_AUTO_TEST_CASE( RuntimeWaitDecisionDoesNotRunAttemptOrReview )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
@@ -15000,6 +15179,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExpiresPublishedPreviewWhenContextChanges )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -15027,6 +15207,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExpiresPublishedPreviewWhenDependencyFingerprintCha
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     AI_SUGGESTION_TRIGGER trigger = makeViewportBoundViaTrigger();
 
     std::optional<AI_SUGGESTION_RECORD> suggestion = runtime.Update( trigger );
@@ -15060,6 +15241,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPublishWhenPublishTimeContextDrifted )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
     AI_NEXT_ACTION_CONTEXT_VERSION drifted = makeDependencyContext( trigger );
     drifted.m_ActivitySequence += 1;
@@ -15091,6 +15273,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesWhenPublishTimeContextStillMatches )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
     AI_NEXT_ACTION_CONTEXT_VERSION current = makeDependencyContext( trigger );
     runtime.SetCurrentContextSampler(
@@ -15120,6 +15303,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsAcceptWhenCurrentContextDrifted )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
@@ -15198,6 +15382,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsAcceptWhenDependencyFingerprintDrifted )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
 
     std::optional<AI_SUGGESTION_RECORD> suggestion = runtime.Update( trigger );
@@ -15239,6 +15424,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsAcceptWhenViewportFingerprintDrifted )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
     AI_SUGGESTION_TRIGGER trigger = makeViewportBoundViaTrigger();
 
     std::optional<AI_SUGGESTION_RECORD> suggestion = runtime.Update( trigger );
@@ -15369,6 +15555,7 @@ BOOST_AUTO_TEST_CASE( RuntimeSupersedesPreviousRuntimePreviewLeaseOnNewPublish )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> first =
             runtime.Update( makeViaTrigger() );
@@ -15408,6 +15595,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotRepublishRejectedRuntimeFingerprint )
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
                                     &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
 
     std::optional<AI_SUGGESTION_RECORD> first =
             runtime.Update( makeViaTrigger() );
