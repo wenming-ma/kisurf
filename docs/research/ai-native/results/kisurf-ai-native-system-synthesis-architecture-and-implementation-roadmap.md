@@ -144,6 +144,8 @@ Provider-callable tool 还必须满足 in-process runtime 准入条件：它能�
 
 工具可以是原子操作，也可以是包装能力，但定义机制只有一套。
 
+工具系统必须分清 runtime definition、model projection 和 model-visible result 三种视图。Runtime definition 是完整 C++ 工具类和 editor dependency；model projection 只是 provider 调用所需的 name、description、schema、effect/result kind 和必要约束；model-visible result 只能由统一 executor 标准化成 `AI_TOOL_RESULT_ENVELOPE`。新增工具不能在 handler 中单独拼 provider-facing schema，也不能绕过 envelope 返回第二套成功/失败协议。
+
 #### AI_TOOL_REGISTRY
 
 Registry 保存完整 runtime definition：

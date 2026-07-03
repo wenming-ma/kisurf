@@ -159,6 +159,14 @@ KiCad IPC / Python API 可以作为 schema 和 stable-id contract 的参考，�
 
 模型不看到 C++ handler、raw KiCad pointer、UI renderer、权限实现、undo/journal 细节或内部 target binding。
 
+Tool 模块必须始终区分三种视图，不能混写：
+
+1. **Runtime definition**：完整 C++ 工具定义，只存在于进程内 registry。它包含 handler、editor dependency、target binding、effect class、policy requirement、runtime-only metadata 和 `Execute` 实现。
+2. **Model projection**：provider-visible 工具说明，只包含模型正确调用工具所需的信息。它可以说明工具能力、参数 schema、状态影响、必要约束和 result envelope 形状，但不能暴露 handler、raw pointer、undo/journal/publish/accept 内部机制，也不能写 retry / fallback 策略。
+3. **Model-visible result**：每次调用后由 executor 统一生成的 `AI_TOOL_RESULT_ENVELOPE`。具体工具可以返回内部结构化 payload 或抛出 runtime error，但 provider 最终只能看到统一 envelope；执行成功、失败、blocked、partial、conflict、invalid argument、no change 等语义都在这里事实化。
+
+这三个视图的边界是硬约束。新增工具时，先写 C++ runtime definition，再由 registry 投影出 model projection，最后只通过 executor 生成 result envelope；不能让某个 handler 自己拼一套 provider-facing tool schema，也不能让工具结果绕过 envelope 成为第二套模型协议。
+
 当前实现状态补充：Chat provider-facing 主路径以 `AI_TOOL_REGISTRY::ProjectToolCatalogJson()` 为准。`AI_SESSION_TOOL_CALL_HANDLER::ToolCatalogJson()` 这类 handler-local catalog 只能作为内部能力定义来源，不能成为另一套模型协议。任何 direct-live model projection 都必须经过 chat-direct sanitization：去掉 `requires_journal`、`requires_exact_journal_replay`、`journal_policy`、`session_journal`、`attempt_session_journal`、accept/publish gate 和 shadow/session-only 字段，只保留当前板工具调用需要的能力、参数和有限使用约束。新增或修改工具时，应先更新 C++ tool registry projection；不能新增 handler-local model-facing 协议。
 
 当前实现状态补充：Chat direct sanitization 必须是字段/契约感知的投影步骤，不能做无差别全局字符串替换。它可以隐藏 session 管理、journal、shadow、accept/publish gate 等内部字段，也可以把内部说明里的 session-only / journal 概念移除；但不能改写脚本 SDK 的代码标识符。Provider-facing schema 和失败返回里的 `$defs.python_sdk_contract.entry_object` 必须保持 `session`，示例也必须保持 `session.create_via(...)`、`session.query_items(...)` 等真实 Python facade 名称。否则模型会按不存在的对象名写脚本，工具失败语义也会误导模型。
