@@ -19,6 +19,8 @@ class KiSurfSession:
         self._operations: list[dict[str, Any]] = []
         self._events: list[dict[str, Any]] = []
         self._step_label = ""
+        preloaded = self._request.get("preloaded_facts", {})
+        self._preloaded_facts = preloaded if isinstance(preloaded, dict) else {}
 
     @contextlib.contextmanager
     def step(self, label: str):
@@ -159,8 +161,16 @@ class KiSurfSession:
         _set_optional(args, "target_positions", target_positions)
         self.emit("pcb.move_items", **args)
 
-    def delete_items(self, *, handles: list[Any]) -> None:
-        self.emit("pcb.delete_items", handles=handles)
+    def delete_items(self, *, handles: list[Any] | None = None,
+                     filter: dict[str, Any] | None = None) -> None:
+        args: dict[str, Any] = {}
+        _set_optional(args, "handles", handles)
+        _set_optional(args, "filter", filter)
+
+        if not args:
+            raise ValueError("delete_items requires handles or filter")
+
+        self.emit("pcb.delete_items", **args)
 
     def update_item_geometry(self, *, handle: Any, geometry_patch: Any) -> None:
         self.emit("pcb.update_item_geometry", handle=handle, geometry_patch=geometry_patch)
@@ -356,10 +366,23 @@ class KiSurfSession:
             **patch_options,
         )
 
-    def query_board_summary(self) -> None:
+    def facts(self) -> dict[str, Any]:
+        return _clean(self._preloaded_facts)
+
+    def query_board_summary(self) -> Any:
+        preloaded = self._preloaded_query_result("query.board_summary", None)
+
+        if preloaded is not None:
+            return preloaded
+
         self.emit("query.board_summary")
 
-    def query_items(self, *, filter: dict[str, Any] | None = None) -> None:
+    def query_items(self, *, filter: dict[str, Any] | None = None) -> Any:
+        preloaded = self._preloaded_query_result("query.items", filter)
+
+        if preloaded is not None:
+            return preloaded
+
         args: dict[str, Any] = {}
         _set_optional(args, "filter", filter)
         self.emit("query.items", **args)
@@ -401,6 +424,29 @@ class KiSurfSession:
         _set_optional(args, "layer_mask", layer_mask)
         _set_optional(args, "mode", mode)
         self.emit("render.preview", **args)
+
+    def _preloaded_query_result(self, kind: str,
+                                filter: dict[str, Any] | None) -> Any | None:
+        queries = _preloaded_queries(self._preloaded_facts)
+        normalized_filter = _normalize_query_filter(filter or {})
+
+        for query in queries:
+            if not isinstance(query, dict):
+                continue
+
+            if str(query.get("kind", "")) != kind:
+                continue
+
+            query_filter = query.get("filter", {})
+            query_filter = query_filter if isinstance(query_filter, dict) else {}
+
+            if _normalize_query_filter(query_filter) != normalized_filter:
+                continue
+
+            if "result" in query:
+                return _clean(query["result"])
+
+        return None
 
     def create_via_ring(self, *, center: dict[str, float], radius: float, count: int,
                         net: str = "", diameter: Any = None, drill: Any = None,
@@ -590,3 +636,79 @@ def _clean(value: Any) -> Any:
     if isinstance(value, (list, tuple)):
         return [_clean(inner) for inner in value]
     return value
+
+
+def _normalize_query_type(value: Any) -> Any:
+    if not isinstance(value, str):
+        return value
+
+    normalized = value.strip().lower()
+    aliases = {
+        "footprints": "footprint",
+        "tracks": "track",
+        "track_segments": "track",
+        "segments": "track",
+        "vias": "via",
+        "routes": "routing",
+        "route": "routing",
+        "routing_objects": "routing",
+    }
+    return aliases.get(normalized, normalized)
+
+
+def _normalize_query_filter(filter_value: Any) -> Any:
+    cleaned = _clean(filter_value or {})
+
+    if isinstance(cleaned, dict) and "type" in cleaned:
+        cleaned = dict(cleaned)
+        cleaned["type"] = _normalize_query_type(cleaned.get("type"))
+
+    return cleaned
+
+
+def _query_kind_for_payload(payload: dict[str, Any]) -> str:
+    status = payload.get("status")
+
+    if status == "items" or "items" in payload:
+        return "query.items"
+
+    if status == "board_summary" or "summary" in payload:
+        return "query.board_summary"
+
+    return ""
+
+
+def _preloaded_queries(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    queries: list[dict[str, Any]] = []
+
+    existing = facts.get("queries", [])
+    if isinstance(existing, list):
+        for query in existing:
+            if isinstance(query, dict):
+                queries.append(query)
+
+    candidates: list[dict[str, Any]] = []
+
+    if isinstance(facts.get("payload"), dict):
+        candidates.append(facts["payload"])
+
+    for key in ("kisurf_query_items", "query_items"):
+        if isinstance(facts.get(key), dict):
+            candidates.append(facts[key])
+
+    if _query_kind_for_payload(facts):
+        candidates.append(facts)
+
+    for payload in candidates:
+        kind = _query_kind_for_payload(payload)
+
+        if not kind:
+            continue
+
+        queries.append({
+            "kind": kind,
+            "filter": payload.get("filter", {}),
+            "result": payload,
+        })
+
+    return queries

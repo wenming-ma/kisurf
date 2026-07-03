@@ -46,17 +46,13 @@ AI_TOOL_INVOCATION_RESULT makeResult( const AI_PROVIDER_REQUEST& aRequest,
 
 wxString deniedResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
 {
-    nlohmann::json payload = { { "tool", toUtf8String( aResult.m_ActionName ) },
-                               { "allowed", aResult.m_Allowed },
-                               { "executed", aResult.m_Executed },
-                               { "ok", false },
-                               { "status", "denied" },
-                               { "error_code", toUtf8String( aResult.m_ErrorCode ) },
-                               { "message", toUtf8String( aResult.m_Message ) },
-                               { "valid_tools",
-                                 nlohmann::json::array(
-                                         { "kisurf_get_workspace_view",
-                                           "kisurf_invoke_semantic_ui_action" } ) } };
+    nlohmann::json payload = {
+        { "status", "denied" },
+        { "valid_tools",
+          nlohmann::json::array(
+                  { "kisurf_get_workspace_view",
+                    "kisurf_invoke_semantic_ui_action" } ) }
+    };
 
     const std::string tool = toUtf8String( aResult.m_ActionName );
     const std::string code = toUtf8String( aResult.m_ErrorCode );
@@ -94,7 +90,39 @@ wxString deniedResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
                       { "checked", { { "type", "boolean" } } } } } };
     }
 
-    return fromJson( payload );
+    wxString status = wxS( "failed" );
+
+    if( aResult.m_ErrorCode == wxS( "malformed_arguments" )
+        || aResult.m_ErrorCode == wxS( "unknown_tool" )
+        || aResult.m_ErrorCode == wxS( "unsupported_action" ) )
+    {
+        status = wxS( "invalid" );
+    }
+    else if( aResult.m_ErrorCode == wxS( "disabled_node" )
+             || aResult.m_ErrorCode == wxS( "confirmation_required" )
+             || aResult.m_ErrorCode == wxS( "handler_not_configured" ) )
+    {
+        status = wxS( "blocked" );
+    }
+    else if( aResult.m_ErrorCode == wxS( "unknown_node" ) )
+    {
+        status = wxS( "conflict" );
+    }
+
+    AI_TOOL_RESULT_ENVELOPE envelope;
+    envelope.m_ToolName = aResult.m_ActionName;
+    envelope.m_Ok = false;
+    envelope.m_Status = status;
+    envelope.m_EffectClass =
+            aResult.m_ActionName == wxS( "kisurf_invoke_semantic_ui_action" )
+                    ? AI_TOOL_EFFECT_CLASS::LiveMutation
+                    : AI_TOOL_EFFECT_CLASS::ReadOnly;
+    envelope.m_ErrorCode = aResult.m_ErrorCode;
+    envelope.m_Message = aResult.m_Message;
+    envelope.m_PayloadJson = fromJson( payload );
+    envelope.m_StateChanged = false;
+    envelope.m_BoardChanged = false;
+    return envelope.ToJsonString();
 }
 
 
@@ -276,7 +304,7 @@ std::optional<CONTEXT_TOOL_OPTIONS> parseContextToolOptions(
     {
         if( !isContextToolField( it.key() ) )
         {
-            aError = wxS( "get_context_snapshot received an unknown argument." );
+            aError = wxS( "get_workspace_view context received an unknown argument." );
             return std::nullopt;
         }
     }
@@ -293,7 +321,7 @@ std::optional<CONTEXT_TOOL_OPTIONS> parseContextToolOptions(
         || !jsonBooleanField( aArgs, "include_panels", options.m_IncludePanels )
         || !jsonBooleanField( aArgs, "include_visual", options.m_IncludeVisual ) )
     {
-        aError = wxS( "get_context_snapshot include flags must be booleans." );
+        aError = wxS( "get_workspace_view context include flags must be booleans." );
         return std::nullopt;
     }
 
@@ -303,7 +331,7 @@ std::optional<CONTEXT_TOOL_OPTIONS> parseContextToolOptions(
         || !jsonLimitField( aArgs, "max_anchors", 128, options.m_MaxAnchors )
         || !jsonLimitField( aArgs, "max_panels", 32, options.m_MaxPanels ) )
     {
-        aError = wxS( "get_context_snapshot max limits must be positive integers." );
+        aError = wxS( "get_workspace_view context max limits must be positive integers." );
         return std::nullopt;
     }
 
@@ -382,14 +410,14 @@ bool parseHighlightAnchorIds( const nlohmann::json& aArgs,
 
     if( !ids.is_array() )
     {
-        aError = wxS( "get_visual_frame highlight_anchor_ids must be an array." );
+        aError = wxS( "get_workspace_view visual highlight_anchor_ids must be an array." );
         return false;
     }
 
     if( ids.size() > 32 )
     {
         aError =
-                wxS( "get_visual_frame highlight_anchor_ids must contain at most 32 ids." );
+                wxS( "get_workspace_view visual highlight_anchor_ids must contain at most 32 ids." );
         return false;
     }
 
@@ -400,7 +428,7 @@ bool parseHighlightAnchorIds( const nlohmann::json& aArgs,
         if( !jsonStringValue( idValue, id ) )
         {
             aError = wxS(
-                    "get_visual_frame highlight_anchor_ids entries must be non-empty strings." );
+                    "get_workspace_view visual highlight_anchor_ids entries must be non-empty strings." );
             return false;
         }
 
@@ -426,55 +454,55 @@ std::optional<VISUAL_FRAME_TOOL_OPTIONS> parseVisualFrameToolOptions(
             && it.key() != "dim_unfocused_layers"
             && it.key() != "highlight_anchor_ids" )
         {
-            aError = wxS( "get_visual_frame received an unknown argument." );
+            aError = wxS( "get_workspace_view visual received an unknown argument." );
             return std::nullopt;
         }
     }
 
     if( !jsonBooleanField( aArgs, "include_pixels", options.m_IncludePixels ) )
     {
-        aError = wxS( "get_visual_frame include_pixels must be a boolean." );
+        aError = wxS( "get_workspace_view visual include_pixels must be a boolean." );
         return std::nullopt;
     }
 
     if( !jsonLimitField( aArgs, "max_bytes", 1048576, options.m_MaxBytes ) )
     {
-        aError = wxS( "get_visual_frame max_bytes must be a positive integer." );
+        aError = wxS( "get_workspace_view visual max_bytes must be a positive integer." );
         return std::nullopt;
     }
 
     if( !jsonBooleanField( aArgs, "include_anchor_overlays",
                            options.m_IncludeAnchorOverlays ) )
     {
-        aError = wxS( "get_visual_frame include_anchor_overlays must be a boolean." );
+        aError = wxS( "get_workspace_view visual include_anchor_overlays must be a boolean." );
         return std::nullopt;
     }
 
     if( !jsonLimitField( aArgs, "max_anchor_overlays", 128,
                          options.m_MaxAnchorOverlays ) )
     {
-        aError = wxS( "get_visual_frame max_anchor_overlays must be a positive integer." );
+        aError = wxS( "get_workspace_view visual max_anchor_overlays must be a positive integer." );
         return std::nullopt;
     }
 
     if( aArgs.contains( "focus_layer" )
         && !jsonStringValue( aArgs["focus_layer"], options.m_FocusLayer ) )
     {
-        aError = wxS( "get_visual_frame focus_layer must be a non-empty string." );
+        aError = wxS( "get_workspace_view visual focus_layer must be a non-empty string." );
         return std::nullopt;
     }
 
     if( aArgs.contains( "focus_net" )
         && !jsonStringValue( aArgs["focus_net"], options.m_FocusNet ) )
     {
-        aError = wxS( "get_visual_frame focus_net must be a non-empty string." );
+        aError = wxS( "get_workspace_view visual focus_net must be a non-empty string." );
         return std::nullopt;
     }
 
     if( !jsonBooleanField( aArgs, "dim_unfocused_layers",
                            options.m_DimUnfocusedLayers ) )
     {
-        aError = wxS( "get_visual_frame dim_unfocused_layers must be a boolean." );
+        aError = wxS( "get_workspace_view visual dim_unfocused_layers must be a boolean." );
         return std::nullopt;
     }
 
@@ -501,7 +529,7 @@ bool validateVisualFrameToolOptions( const AI_CONTEXT_SNAPSHOT& aSnapshot,
         if( !anchor || !anchor->m_HasPosition )
         {
             aError = wxS(
-                    "get_visual_frame highlight_anchor_ids must reference positional anchors." );
+                    "get_workspace_view visual highlight_anchor_ids must reference positional anchors." );
             return false;
         }
     }
@@ -831,14 +859,14 @@ std::optional<ACTIVITY_TIMELINE_TOOL_OPTIONS> parseActivityTimelineToolOptions(
         if( it.key() != "max_activity" && it.key() != "kind"
             && it.key() != "action_contains" )
         {
-            aError = wxS( "get_activity_timeline received an unknown argument." );
+            aError = wxS( "get_workspace_view activity received an unknown argument." );
             return std::nullopt;
         }
     }
 
     if( !jsonLimitField( aArgs, "max_activity", 128, options.m_MaxActivity ) )
     {
-        aError = wxS( "get_activity_timeline max_activity must be a positive integer." );
+        aError = wxS( "get_workspace_view activity max_activity must be a positive integer." );
         return std::nullopt;
     }
 
@@ -848,7 +876,7 @@ std::optional<ACTIVITY_TIMELINE_TOOL_OPTIONS> parseActivityTimelineToolOptions(
 
         if( !options.m_Kind )
         {
-            aError = wxS( "get_activity_timeline kind is not supported." );
+            aError = wxS( "get_workspace_view activity kind is not supported." );
             return std::nullopt;
         }
     }
@@ -856,7 +884,7 @@ std::optional<ACTIVITY_TIMELINE_TOOL_OPTIONS> parseActivityTimelineToolOptions(
     if( aArgs.contains( "action_contains" )
         && !jsonStringValue( aArgs["action_contains"], options.m_ActionContains ) )
     {
-        aError = wxS( "get_activity_timeline action_contains must be a non-empty string." );
+        aError = wxS( "get_workspace_view activity action_contains must be a non-empty string." );
         return std::nullopt;
     }
 
@@ -1057,10 +1085,10 @@ nlohmann::json panelStatesViewJson(
 
 struct WORKSPACE_VIEW_TOOL_OPTIONS
 {
-    bool                           m_Context = true;
-    bool                           m_Visual = true;
-    bool                           m_Activity = true;
-    bool                           m_Panels = true;
+    bool                           m_Context = false;
+    bool                           m_Visual = false;
+    bool                           m_Activity = false;
+    bool                           m_Panels = false;
     CONTEXT_TOOL_OPTIONS           m_ContextOptions;
     VISUAL_FRAME_TOOL_OPTIONS      m_VisualOptions;
     ACTIVITY_TIMELINE_TOOL_OPTIONS m_ActivityOptions;
@@ -1090,18 +1118,15 @@ std::optional<WORKSPACE_VIEW_TOOL_OPTIONS> parseWorkspaceViewToolOptions(
         }
     }
 
-    if( aArgs.contains( "views" ) )
+    const bool hasExplicitViews = aArgs.contains( "views" );
+
+    if( hasExplicitViews )
     {
         if( !aArgs["views"].is_array() )
         {
             aError = wxS( "get_workspace_view views must be an array." );
             return std::nullopt;
         }
-
-        options.m_Context = false;
-        options.m_Visual = false;
-        options.m_Activity = false;
-        options.m_Panels = false;
 
         for( const nlohmann::json& view : aArgs["views"] )
         {
@@ -1131,6 +1156,9 @@ std::optional<WORKSPACE_VIEW_TOOL_OPTIONS> parseWorkspaceViewToolOptions(
 
     if( aArgs.contains( "context" ) )
     {
+        if( !hasExplicitViews )
+            options.m_Context = true;
+
         if( !aArgs["context"].is_object() )
         {
             aError = wxS( "get_workspace_view context options must be an object." );
@@ -1148,6 +1176,9 @@ std::optional<WORKSPACE_VIEW_TOOL_OPTIONS> parseWorkspaceViewToolOptions(
 
     if( aArgs.contains( "visual" ) )
     {
+        if( !hasExplicitViews )
+            options.m_Visual = true;
+
         if( !aArgs["visual"].is_object() )
         {
             aError = wxS( "get_workspace_view visual options must be an object." );
@@ -1165,6 +1196,9 @@ std::optional<WORKSPACE_VIEW_TOOL_OPTIONS> parseWorkspaceViewToolOptions(
 
     if( aArgs.contains( "activity" ) )
     {
+        if( !hasExplicitViews )
+            options.m_Activity = true;
+
         if( !aArgs["activity"].is_object() )
         {
             aError = wxS( "get_workspace_view activity options must be an object." );
@@ -1182,6 +1216,9 @@ std::optional<WORKSPACE_VIEW_TOOL_OPTIONS> parseWorkspaceViewToolOptions(
 
     if( aArgs.contains( "panels" ) )
     {
+        if( !hasExplicitViews )
+            options.m_Panels = true;
+
         if( !aArgs["panels"].is_object() )
         {
             aError = wxS( "get_workspace_view panels options must be an object." );
@@ -1456,7 +1493,300 @@ AI_TOOL_INVOCATION_RESULT semanticUiActionResult(
 }
 
 
+wxString semanticToolStatus( const wxString& aPayloadJson,
+                             const wxString& aFallbackStatus )
+{
+    nlohmann::json payload = nlohmann::json::parse(
+            toUtf8String( aPayloadJson ), nullptr, false );
+
+    if( payload.is_object() && payload.contains( "status" )
+        && payload["status"].is_string() )
+    {
+        return wxString::FromUTF8(
+                payload["status"].get_ref<const std::string&>().c_str() );
+    }
+
+    return aFallbackStatus;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT outputFromToolInvocationResult(
+        const AI_TOOL_INVOCATION_RESULT& aResult,
+        bool aStateChanged )
+{
+    nlohmann::json payload = nlohmann::json::parse(
+            toUtf8String( aResult.m_ResultJson ), nullptr, false );
+    const bool inputAlreadyEnvelope =
+            payload.is_object() && payload.contains( "ok" )
+            && payload.contains( "status" ) && payload.contains( "effect" )
+            && payload.contains( "payload" );
+
+    AI_TOOL_EXECUTION_OUTPUT output;
+    output.m_Succeeded = aResult.m_Allowed && aResult.m_ErrorCode.IsEmpty();
+    output.m_Status =
+            inputAlreadyEnvelope
+                    ? wxString::FromUTF8(
+                              payload["status"].get<std::string>().c_str() )
+                    : semanticToolStatus(
+                              aResult.m_ResultJson,
+                              output.m_Succeeded
+                                      ? wxString( wxS( "success" ) )
+                                      : wxString( wxS( "failed" ) ) );
+    output.m_Message = aResult.m_Message;
+    output.m_ErrorCode = aResult.m_ErrorCode;
+    output.m_PayloadJson =
+            inputAlreadyEnvelope ? fromJson( payload["payload"] )
+                                 : aResult.m_ResultJson;
+    output.m_StateChanged = aStateChanged;
+    return output;
+}
+
+
+AI_TOOL_INVOCATION_RESULT semanticUiActionResultFromArgs(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_TOOL_CALL_RECORD& aToolCall,
+        const nlohmann::json& aArgs,
+        const AI_SEMANTIC_UI_TREE_PROVIDER& aSemanticUiTreeProvider,
+        const AI_SEMANTIC_UI_ACTION_INVOKER& aSemanticUiActionInvoker )
+{
+    if( !aSemanticUiTreeProvider || !aSemanticUiActionInvoker )
+    {
+        return deniedResult( aRequest, aToolCall, wxS( "handler_not_configured" ),
+                             wxS( "No semantic UI action bridge is installed." ) );
+    }
+
+    wxString parseError;
+    std::optional<AI_SEMANTIC_UI_ACTION_REQUEST> actionRequest =
+            parseSemanticUiActionRequest( aArgs, parseError );
+
+    if( !actionRequest )
+        return deniedResult( aRequest, aToolCall, wxS( "malformed_arguments" ), parseError );
+
+    const AI_SEMANTIC_UI_TREE tree = aSemanticUiTreeProvider();
+    const AI_SEMANTIC_UI_NODE* node = tree.FindNode( actionRequest->m_NodeId );
+
+    if( !node )
+    {
+        return deniedResult( aRequest, aToolCall, wxS( "unknown_node" ),
+                             wxS( "semantic_ui_action node_id was not present in "
+                                  "the current semantic UI tree." ) );
+    }
+
+    if( !node->m_Enabled )
+    {
+        return deniedResult( aRequest, aToolCall, wxS( "disabled_node" ),
+                             wxS( "semantic_ui_action target node is disabled." ) );
+    }
+
+    if( node->m_RequiresUserConfirmation )
+    {
+        return deniedResult( aRequest, aToolCall,
+                             wxS( "confirmation_required" ),
+                             wxS( "semantic_ui_action target node requires direct "
+                                  "user confirmation." ) );
+    }
+
+    if( !node->m_ActionName.IsEmpty()
+        && node->m_ActionName != actionRequest->m_Action )
+    {
+        return deniedResult( aRequest, aToolCall, wxS( "unsupported_action" ),
+                             wxS( "semantic_ui_action action does not match the "
+                                  "current node action." ) );
+    }
+
+    actionRequest->m_UserConfirmed = false;
+    AI_SEMANTIC_UI_ACTION_RESULT actionResult =
+            aSemanticUiActionInvoker( *actionRequest );
+
+    return semanticUiActionResult( aRequest, aToolCall, *actionRequest,
+                                   actionResult );
+}
+
+
+wxString workspaceViewParametersSchemaJson()
+{
+    nlohmann::json schema = {
+        { "type", "object" },
+        { "properties",
+            { { "views",
+              { { "type", "array" },
+                { "items",
+                  { { "type", "string" },
+                    { "enum",
+                      nlohmann::json::array(
+                              { "context", "visual", "activity", "panels" } ) } } },
+                { "description",
+                  "Optional list of workspace sections to return. Omit it for a summary-only response." } } },
+            { "context",
+              { { "type", "object" },
+                { "additionalProperties", true } } },
+            { "visual",
+              { { "type", "object" },
+                { "additionalProperties", true } } },
+            { "activity",
+              { { "type", "object" },
+                { "additionalProperties", true } } },
+            { "panels",
+              { { "type", "object" },
+                { "additionalProperties", true } } } } },
+        { "additionalProperties", false }
+    };
+
+    return fromJson( schema );
+}
+
+
+wxString semanticUiActionParametersSchemaJson()
+{
+    nlohmann::json schema = {
+        { "type", "object" },
+        { "required", nlohmann::json::array( { "node_id", "action" } ) },
+        { "properties",
+          { { "node_id", { { "type", "string" } } },
+            { "action", { { "type", "string" } } },
+            { "text", { { "type", "string" } } },
+            { "checked", { { "type", "boolean" } } } } },
+        { "additionalProperties", false }
+    };
+
+    return fromJson( schema );
+}
+
+
 } // namespace
+
+
+wxString AI_WORKSPACE_VIEW_TOOL::Name() const
+{
+    return wxS( "kisurf_get_workspace_view" );
+}
+
+
+wxString AI_WORKSPACE_VIEW_TOOL::Description() const
+{
+    return wxS( "Get a bounded workspace view on demand." );
+}
+
+
+wxString AI_WORKSPACE_VIEW_TOOL::ParametersSchemaJson() const
+{
+    return workspaceViewParametersSchemaJson();
+}
+
+
+wxString AI_WORKSPACE_VIEW_TOOL::ResultSchemaJson() const
+{
+    nlohmann::json payloadSchema = {
+        { "type", "object" },
+        { "properties",
+          { { "status", { { "type", "string" } } },
+            { "workspace_view",
+              { { "type", "object" },
+                { "description",
+                  "Bounded workspace view sections requested by the model." } } } } }
+    };
+
+    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_WORKSPACE_VIEW_TOOL::EffectClass() const
+{
+    return AI_TOOL_EFFECT_CLASS::ReadOnly;
+}
+
+
+bool AI_WORKSPACE_VIEW_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return aProfile == AI_AGENT_PROFILE_KIND::Chat;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_WORKSPACE_VIEW_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext,
+        const nlohmann::json& aArguments )
+{
+    AI_TOOL_CALL_RECORD toolCall = aContext.m_ToolCall;
+    toolCall.m_ToolName = Name();
+    toolCall.m_ArgumentsJson = fromJson( aArguments );
+
+    AI_TOOL_INVOCATION_RESULT result =
+            workspaceViewResult( aContext.m_Request, toolCall, aArguments );
+
+    return outputFromToolInvocationResult( result, false );
+}
+
+
+AI_SEMANTIC_UI_ACTION_TOOL::AI_SEMANTIC_UI_ACTION_TOOL(
+        AI_SEMANTIC_UI_TREE_PROVIDER aSemanticUiTreeProvider,
+        AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker ) :
+        m_SemanticUiTreeProvider( std::move( aSemanticUiTreeProvider ) ),
+        m_SemanticUiActionInvoker( std::move( aSemanticUiActionInvoker ) )
+{
+}
+
+
+wxString AI_SEMANTIC_UI_ACTION_TOOL::Name() const
+{
+    return wxS( "kisurf_invoke_semantic_ui_action" );
+}
+
+
+wxString AI_SEMANTIC_UI_ACTION_TOOL::Description() const
+{
+    return wxS( "Invoke a safe semantic UI action." );
+}
+
+
+wxString AI_SEMANTIC_UI_ACTION_TOOL::ParametersSchemaJson() const
+{
+    return semanticUiActionParametersSchemaJson();
+}
+
+
+wxString AI_SEMANTIC_UI_ACTION_TOOL::ResultSchemaJson() const
+{
+    nlohmann::json payloadSchema = {
+        { "type", "object" },
+        { "properties",
+          { { "status", { { "type", "string" } } },
+            { "focused_node_id", { { "type", "string" } } },
+            { "result",
+              { { "type", "object" },
+                { "description",
+                  "Runtime-specific semantic UI action result facts." } } } } }
+    };
+
+    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_SEMANTIC_UI_ACTION_TOOL::EffectClass() const
+{
+    return AI_TOOL_EFFECT_CLASS::LiveMutation;
+}
+
+
+bool AI_SEMANTIC_UI_ACTION_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return aProfile == AI_AGENT_PROFILE_KIND::Chat;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_SEMANTIC_UI_ACTION_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext,
+        const nlohmann::json& aArguments )
+{
+    AI_TOOL_CALL_RECORD toolCall = aContext.m_ToolCall;
+    toolCall.m_ToolName = Name();
+    toolCall.m_ArgumentsJson = fromJson( aArguments );
+
+    AI_TOOL_INVOCATION_RESULT result = semanticUiActionResultFromArgs(
+            aContext.m_Request, toolCall, aArguments, m_SemanticUiTreeProvider,
+            m_SemanticUiActionInvoker );
+
+    return outputFromToolInvocationResult( result, result.m_Executed );
+}
 
 
 AI_SEMANTIC_TOOL_CALL_HANDLER::AI_SEMANTIC_TOOL_CALL_HANDLER(
@@ -1559,34 +1889,4 @@ AI_TOOL_INVOCATION_RESULT AI_SEMANTIC_TOOL_CALL_HANDLER::HandleToolCall(
 
     return deniedResult( aRequest, aToolCall, wxS( "unknown_tool" ),
                          wxS( "Unsupported KiSurf semantic tool call." ) );
-}
-
-
-void AI_TOOL_CALL_DISPATCHER::AddHandler( std::unique_ptr<AI_TOOL_CALL_HANDLER> aHandler )
-{
-    if( aHandler )
-        m_Handlers.push_back( std::move( aHandler ) );
-}
-
-
-AI_TOOL_INVOCATION_RESULT AI_TOOL_CALL_DISPATCHER::HandleToolCall(
-        const AI_PROVIDER_REQUEST& aRequest, const AI_TOOL_CALL_RECORD& aToolCall )
-{
-    std::optional<AI_TOOL_INVOCATION_RESULT> lastUnknown;
-
-    for( const std::unique_ptr<AI_TOOL_CALL_HANDLER>& handler : m_Handlers )
-    {
-        AI_TOOL_INVOCATION_RESULT result = handler->HandleToolCall( aRequest, aToolCall );
-
-        if( result.m_ErrorCode != wxS( "unknown_tool" ) )
-            return result;
-
-        lastUnknown = result;
-    }
-
-    if( lastUnknown )
-        return *lastUnknown;
-
-    return deniedResult( aRequest, aToolCall, wxS( "unknown_tool" ),
-                         wxS( "No KiSurf tool handler accepted this call." ) );
 }

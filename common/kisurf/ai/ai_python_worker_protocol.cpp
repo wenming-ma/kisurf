@@ -193,6 +193,8 @@ std::string AI_PYTHON_WORKER_PROTOCOL::EncodeRunCellRequest(
     fillSessionContext( payload.mutable_run_cell()->mutable_session(), aRequest );
     payload.mutable_run_cell()->mutable_cell()->set_id( toUtf8String( aRequest.m_CellId ) );
     payload.mutable_run_cell()->mutable_cell()->set_text( toUtf8String( aRequest.m_CellText ) );
+    payload.mutable_run_cell()->set_preloaded_facts_json(
+            toUtf8String( aRequest.m_PreloadedFactsJson ) );
     return payload.SerializeAsString();
 }
 

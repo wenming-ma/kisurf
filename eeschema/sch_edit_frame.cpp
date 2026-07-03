@@ -53,7 +53,6 @@
 #include <kiface_base.h>
 #include <kisurf/ai/ai_action_catalog.h>
 #include <kisurf/ai/ai_agent_panel.h>
-#include <kisurf/ai/ai_callback_action_runner.h>
 #include <kisurf/ai/ai_editor_activity_recorder.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
@@ -145,60 +144,6 @@
 
 namespace
 {
-std::string toAiUtf8String( const wxString& aText )
-{
-    wxScopedCharBuffer buffer = aText.ToUTF8();
-    return buffer.data() ? std::string( buffer.data(), buffer.length() ) : std::string();
-}
-
-
-bool runAiToolManagerAction( TOOL_MANAGER* aToolManager, const wxString& aActionName,
-                             wxString& aError )
-{
-    if( !aToolManager )
-    {
-        aError = wxS( "Tool manager is not available." );
-        return false;
-    }
-
-    if( aActionName.IsEmpty() )
-    {
-        aError = wxS( "Action name is empty." );
-        return false;
-    }
-
-    ACTION_MANAGER* actionManager = aToolManager->GetActionManager();
-
-    if( !actionManager )
-    {
-        aError = wxS( "Action manager is not available." );
-        return false;
-    }
-
-    const std::string actionName = toAiUtf8String( aActionName );
-
-    if( actionName.empty() )
-    {
-        aError = wxS( "Action name cannot be encoded as UTF-8." );
-        return false;
-    }
-
-    if( !actionManager->FindAction( actionName ) )
-    {
-        aError = wxString::Format( wxS( "Action '%s' is not registered." ), aActionName );
-        return false;
-    }
-
-    if( !aToolManager->RunAction( actionName ) )
-    {
-        aError = wxString::Format( wxS( "Action '%s' was not handled." ), aActionName );
-        return false;
-    }
-
-    return true;
-}
-
-
 } // namespace
 
 
@@ -338,20 +283,7 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 return snapshot;
             } );
 
-    if( GetToolManager() )
-    {
-        TOOL_MANAGER* toolManager = GetToolManager();
-
-        m_agentPanel->ConfigureActionToolCalls(
-                std::make_unique<AI_CALLBACK_ACTION_RUNNER>(
-                        [toolManager]( const wxString& aActionName, wxString& aError )
-                        {
-                            return runAiToolManagerAction( toolManager, aActionName, aError );
-                        } ),
-                { wxS( "common.Control.showAgentPanel" ) },
-                AI_ACTION_CATALOG::Build( toolManager->GetActionManager(),
-                                          AI_EDITOR_KIND::Schematic, 128 ) );
-    }
+    m_agentPanel->ConfigureActionToolCalls();
 
     m_agentPanel->ConfigureSuggestionReview(
             [this]( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )

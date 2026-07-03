@@ -11,10 +11,14 @@
 #include <boost/test/unit_test.hpp>
 
 #include <kisurf/ai/ai_accept_applier.h>
+#include <kisurf/ai/ai_activity_log.h>
 #include <kisurf/ai/ai_atomic_operation_executor.h>
 #include <kisurf/ai/ai_execution_session.h>
+#include <kisurf/ai/ai_python_local_worker.h>
+#include <kisurf/ai/ai_python_worker.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
+#include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf_ai_pcb_session_apply_adapter.h>
 #include <kisurf_ai_pcb_session_shadow_seeder.h>
 #include <kisurf_ai_pcb_session_validation_service.h>
@@ -59,6 +63,18 @@ std::vector<PCB_VIA*> boardVias( BOARD& aBoard )
     }
 
     return vias;
+}
+
+
+bool viaAtPosition( BOARD& aBoard, const VECTOR2I& aPosition )
+{
+    for( PCB_VIA* via : boardVias( aBoard ) )
+    {
+        if( via->GetPosition() == aPosition )
+            return true;
+    }
+
+    return false;
 }
 
 
@@ -147,6 +163,30 @@ FOOTPRINT* addFootprintWithPad( BOARD& aBoard, NETINFO_ITEM* aNet )
 }
 
 
+FOOTPRINT* addSizedFootprint( BOARD& aBoard, NETINFO_ITEM* aNet,
+                              const wxString& aReference,
+                              const VECTOR2I& aPosition,
+                              const VECTOR2I& aPadSize )
+{
+    FOOTPRINT* footprint = new FOOTPRINT( &aBoard );
+    footprint->SetReference( aReference );
+    footprint->SetPosition( aPosition );
+    footprint->SetLayer( F_Cu );
+
+    PAD* pad = new PAD( footprint );
+    pad->SetNumber( wxS( "1" ) );
+    pad->SetPosition( aPosition );
+    pad->SetLayerSet( PAD::SMDMask() );
+    pad->SetShape( PADSTACK::ALL_LAYERS, PAD_SHAPE::RECTANGLE );
+    pad->SetSize( PADSTACK::ALL_LAYERS, aPadSize );
+    pad->SetNet( aNet );
+    footprint->Add( pad );
+
+    aBoard.Add( footprint );
+    return footprint;
+}
+
+
 AI_PROVIDER_REQUEST pcbChatRequest()
 {
     AI_PROVIDER_REQUEST request;
@@ -171,6 +211,79 @@ AI_TOOL_CALL_RECORD pcbToolCall( const wxString& aName,
     call.m_ArgumentsJson = aArgumentsJson;
     return call;
 }
+
+
+class FAKE_CURRENT_BOARD_MUTATION_TOOL : public AI_TOOL_BASE
+{
+public:
+    wxString Name() const override
+    {
+        return wxS( "kisurf_run_atomic_operation" );
+    }
+
+    wxString Description() const override
+    {
+        return wxS( "Fake current-board mutation tool." );
+    }
+
+    wxString ParametersSchemaJson() const override
+    {
+        return wxS( "{\"type\":\"object\"}" );
+    }
+
+    AI_TOOL_EFFECT_CLASS EffectClass() const override
+    {
+        return AI_TOOL_EFFECT_CLASS::LiveMutation;
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override
+    {
+        wxUnusedVar( aContext );
+        wxUnusedVar( aArguments );
+        return {};
+    }
+};
+
+
+class SCRIPTED_PCB_PYTHON_WORKER : public AI_PYTHON_WORKER
+{
+public:
+    explicit SCRIPTED_PCB_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+            m_Result( std::move( aResult ) )
+    {
+    }
+
+    bool IsConnected() const override { return true; }
+
+    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    {
+        ++m_RunCount;
+
+        AI_PYTHON_CELL_RESULT result = m_Result;
+        result.m_HasSessionContext = true;
+        result.m_SessionId = aSession.SessionId();
+        result.m_BoardId = aRequest.m_BoardId;
+        result.m_BaseHash = aRequest.m_BaseHash;
+        result.m_Epoch = aRequest.m_Epoch;
+        return result;
+    }
+
+    AI_PYTHON_CELL_RESULT m_Result;
+    size_t                m_RunCount = 0;
+};
+
+
+class FAILING_SHADOW_SEEDER : public AI_SESSION_SHADOW_BOARD_SEEDER
+{
+public:
+    void Seed( AI_EXECUTION_SESSION& aSession ) override
+    {
+        wxUnusedVar( aSession );
+        BOOST_FAIL( "Chat direct current-board script tools must not seed a shadow board." );
+    }
+};
 } // namespace
 
 
@@ -452,6 +565,63 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsSeesExistingRoutingItems )
 }
 
 
+BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsBoundsLargeBoardResults )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    for( int ii = 0; ii < 205; ++ii )
+    {
+        addTrackSegment( board, gnd, VECTOR2I( ii * 1000, 0 ),
+                         VECTOR2I( ii * 1000 + 500, 0 ) );
+    }
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+
+    AI_CURRENT_BOARD_TOOL_RESULT defaultBounded =
+            adapter.QueryCurrentBoardItems( wxS( "{\"type\":\"tracks\"}" ) );
+    BOOST_REQUIRE_MESSAGE( defaultBounded.m_Ok,
+                           defaultBounded.m_ResultJson.ToStdString() );
+    nlohmann::json defaultPayload =
+            nlohmann::json::parse( defaultBounded.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( defaultPayload["total_count"].get<size_t>(), 205 );
+    BOOST_CHECK_EQUAL( defaultPayload["returned_count"].get<size_t>(), 200 );
+    BOOST_CHECK( defaultPayload["truncated"].get<bool>() );
+    BOOST_REQUIRE_EQUAL( defaultPayload["items"].size(), 200 );
+
+    AI_CURRENT_BOARD_TOOL_RESULT explicitBounded =
+            adapter.QueryCurrentBoardItems(
+                    wxS( "{\"type\":\"tracks\",\"max_items\":3}" ) );
+    BOOST_REQUIRE_MESSAGE( explicitBounded.m_Ok,
+                           explicitBounded.m_ResultJson.ToStdString() );
+    nlohmann::json explicitPayload =
+            nlohmann::json::parse( explicitBounded.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( explicitPayload["total_count"].get<size_t>(), 205 );
+    BOOST_CHECK_EQUAL( explicitPayload["returned_count"].get<size_t>(), 3 );
+    BOOST_CHECK( explicitPayload["truncated"].get<bool>() );
+    BOOST_REQUIRE_EQUAL( explicitPayload["items"].size(), 3 );
+
+    AI_CURRENT_BOARD_TOOL_RESULT secondPage =
+            adapter.QueryCurrentBoardItems(
+                    wxS( "{\"type\":\"tracks\",\"max_items\":3,\"offset\":2}" ) );
+    BOOST_REQUIRE_MESSAGE( secondPage.m_Ok,
+                           secondPage.m_ResultJson.ToStdString() );
+    nlohmann::json secondPagePayload =
+            nlohmann::json::parse( secondPage.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( secondPagePayload["total_count"].get<size_t>(), 205 );
+    BOOST_CHECK_EQUAL( secondPagePayload["returned_count"].get<size_t>(), 3 );
+    BOOST_CHECK( secondPagePayload["truncated"].get<bool>() );
+    BOOST_CHECK_EQUAL( secondPagePayload["offset"].get<size_t>(), 2 );
+    BOOST_REQUIRE_EQUAL( secondPagePayload["items"].size(), 3 );
+    BOOST_CHECK_EQUAL( secondPagePayload["items"][0]["handle"].dump(),
+                       explicitPayload["items"][2]["handle"].dump() );
+}
+
+
 BOOST_AUTO_TEST_CASE( CurrentBoardAtomicDeleteItemsRemovesExistingRoutingItems )
 {
     BOARD board;
@@ -480,6 +650,579 @@ BOOST_AUTO_TEST_CASE( CurrentBoardAtomicDeleteItemsRemovesExistingRoutingItems )
     BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
                        "applied" );
     BOOST_CHECK_EQUAL( payload["resolved_items"].size(), 2 );
+}
+
+
+BOOST_AUTO_TEST_CASE( CurrentBoardAtomicOperationKeepsExecutorBoundaryOpenForCommit )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    FAKE_CURRENT_BOARD_MUTATION_TOOL    tool;
+    AI_TOOL_EXECUTION_CONTEXT           context;
+    context.m_Profile = AI_AGENT_PROFILE_KIND::Chat;
+    context.m_ExecutionId = 77;
+
+    wxString error;
+    BOOST_REQUIRE_MESSAGE( adapter.BeginExecution( context, tool, error ),
+                           error.ToStdString() );
+
+    AI_CURRENT_BOARD_TOOL_RESULT result =
+            adapter.RunCurrentBoardAtomicOperation(
+                    AI_SESSION_OPERATION_KIND::CreateVia,
+                    wxS( "{\"alias\":\"boundary-via\",\"net\":\"GND\","
+                         "\"position\":{\"x\":100,\"y\":200},"
+                         "\"diameter\":0.6,\"drill\":0.3}" ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( boardVias( board ).empty() );
+    BOOST_CHECK_MESSAGE( adapter.CommitExecution( context, tool, error ),
+                         error.ToStdString() );
+    BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( CurrentBoardExecutionBoundaryRejectsBusyEditor )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    adapter.SetApiCommandAcceptanceGate(
+            []( wxString& aError )
+            {
+                aError = wxS( "PCB editor is busy with an interactive tool." );
+                return false;
+            } );
+
+    FAKE_CURRENT_BOARD_MUTATION_TOOL tool;
+    AI_TOOL_EXECUTION_CONTEXT        context;
+    context.m_Profile = AI_AGENT_PROFILE_KIND::Chat;
+    context.m_ExecutionId = 78;
+
+    wxString error;
+    BOOST_CHECK( !adapter.BeginExecution( context, tool, error ) );
+    BOOST_CHECK( error.Contains( wxS( "busy" ) ) );
+
+    AI_CURRENT_BOARD_TOOL_RESULT result =
+            adapter.RunCurrentBoardAtomicOperation(
+                    AI_SESSION_OPERATION_KIND::CreateVia,
+                    wxS( "{\"alias\":\"blocked-via\",\"net\":\"GND\","
+                         "\"position\":{\"x\":100,\"y\":200},"
+                         "\"diameter\":0.6,\"drill\":0.3}" ) );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK( boardVias( board ).empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( CurrentBoardExecutionRevertRequiresLiveFrame )
+{
+    BOARD board;
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+
+    AI_EXECUTION_REVERT_RESULT result = adapter.RevertExecution( 77 );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_Status, wxString( wxS( "failed" ) ) );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "execution_revert_not_supported" ) ) );
+    BOOST_CHECK( !result.m_StateChanged );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorCurrentBoardAtomicOperationCommitsThroughBoundary )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
+                         wxS( "{\"kind\":\"pcb.create_via\","
+                              "\"arguments\":{\"alias\":\"executor-via\","
+                              "\"net\":\"GND\",\"position\":{\"x\":100,\"y\":200},"
+                              "\"diameter\":0.6,\"drill\":0.3}}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 1 );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK( envelope["payload"]["current_board_apply"]["status"]
+                         .get<std::string>() == "applied" );
+    BOOST_CHECK_GT( envelope["execution_id"].get<uint64_t>(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+    addTrackSegment( board, gnd, VECTOR2I( 1000, 2000 ),
+                     VECTOR2I( 3000, 2000 ) );
+    addVia( board, gnd, VECTOR2I( 2500, 2000 ) );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    AI_PROVIDER_REQUEST request = pcbChatRequest();
+
+    AI_TOOL_INVOCATION_RESULT queryResult = executor.HandleToolCall(
+            request, pcbToolCall( wxS( "kisurf_query_items" ),
+                                  wxS( "{\"type\":\"routing\"}" ) ) );
+    BOOST_REQUIRE_MESSAGE( queryResult.m_Allowed,
+                           queryResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( queryResult.m_Executed,
+                           queryResult.m_ResultJson.ToStdString() );
+    nlohmann::json queryEnvelope =
+            nlohmann::json::parse( queryResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( queryEnvelope["payload"]["returned_count"].get<size_t>(), 2 );
+
+    AI_TOOL_INVOCATION_RESULT deleteResult = executor.HandleToolCall(
+            request, pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
+                                  wxS( "{\"kind\":\"pcb.delete_items\","
+                                       "\"arguments\":{\"filter\":{\"type\":"
+                                       "\"routing\"}}}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
+                           deleteResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( deleteResult.m_Executed,
+                           deleteResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK( board.Tracks().empty() );
+
+    nlohmann::json deleteEnvelope =
+            nlohmann::json::parse( deleteResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK( deleteEnvelope["ok"].get<bool>() );
+    BOOST_CHECK( deleteEnvelope["state_changed"].get<bool>() );
+    BOOST_CHECK( deleteEnvelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( deleteEnvelope["payload"]["resolved_items"].size(), 2 );
+    BOOST_CHECK_EQUAL( deleteEnvelope["payload"]["current_board_apply"]["status"]
+                               .get<std::string>(),
+                       "applied" );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesPythonViaArrayToCurrentBoard )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "create 3x3 via array" );
+
+    for( int row = 0; row < 3; ++row )
+    {
+        for( int col = 0; col < 3; ++col )
+        {
+            nlohmann::json args = {
+                { "alias", "via-" + std::to_string( row ) + "-" + std::to_string( col ) },
+                { "net", "GND" },
+                { "position", { { "x", 1000 + col * 1000 },
+                                { "y", 2000 + row * 1000 } } },
+                { "diameter", 600000 },
+                { "drill", 300000 }
+            };
+
+            workerResult.m_Operations.push_back(
+                    { AI_SESSION_OPERATION_KIND::CreateVia,
+                      wxString::FromUTF8( args.dump().c_str() ) } );
+        }
+    }
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    auto worker = std::make_unique<SCRIPTED_PCB_PYTHON_WORKER>( workerResult );
+    SCRIPTED_PCB_PYTHON_WORKER* rawWorker = worker.get();
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_cell" ),
+                         wxS( "{\"cell_text\":\"for row in range(3):\\n"
+                              "    for col in range(3):\\n"
+                              "        pcb.create_via(...)\"}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( rawWorker->m_RunCount, 1 );
+    BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 9 );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "cell_executed" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["script_runtime_backend"]
+                               .get<std::string>(),
+                       "current_board_operation_loop" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<size_t>(),
+                       9 );
+    BOOST_CHECK( !envelope["payload"].contains( "session_journal" ) );
+    BOOST_CHECK_EQUAL( envelope["payload"]["current_board_apply"]["status"]
+                               .get<std::string>(),
+                       "applied" );
+    BOOST_CHECK_GT( envelope["execution_id"].get<uint64_t>(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorRunCellMoveItemsDoesNotSeedShadowBoard )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    FOOTPRINT* small = addSizedFootprint( board, gnd, wxS( "U_SMALL" ),
+                                          VECTOR2I( 1000000, 1000000 ),
+                                          VECTOR2I( 200000, 200000 ) );
+    FOOTPRINT* medium = addSizedFootprint( board, gnd, wxS( "U_MEDIUM" ),
+                                           VECTOR2I( 2000000, 1000000 ),
+                                           VECTOR2I( 900000, 900000 ) );
+    FOOTPRINT* large = addSizedFootprint( board, gnd, wxS( "U_LARGE" ),
+                                          VECTOR2I( 3000000, 1000000 ),
+                                          VECTOR2I( 1800000, 1400000 ) );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "move footprints by size" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::MoveItems,
+              wxS( "{\"filter\":{\"type\":\"footprint\"},"
+                   "\"target_positions\":["
+                   "{\"x\":10000000,\"y\":7000000},"
+                   "{\"x\":12000000,\"y\":7000000},"
+                   "{\"x\":14000000,\"y\":7000000}]}" ) } );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    FAILING_SHADOW_SEEDER              seeder;
+    auto worker = std::make_unique<SCRIPTED_PCB_PYTHON_WORKER>( workerResult );
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter,
+                                          nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_cell" ),
+                         wxS( "{\"cell_text\":\"session.move_items(...)\"}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    std::set<int> movedXs = { small->GetPosition().x,
+                              medium->GetPosition().x,
+                              large->GetPosition().x };
+
+    BOOST_CHECK_EQUAL( movedXs.size(), 3 );
+    BOOST_CHECK_EQUAL( movedXs.count( 10000000 ), 1 );
+    BOOST_CHECK_EQUAL( movedXs.count( 12000000 ), 1 );
+    BOOST_CHECK_EQUAL( movedXs.count( 14000000 ), 1 );
+    BOOST_CHECK_EQUAL( small->GetPosition().y, 7000000 );
+    BOOST_CHECK_EQUAL( medium->GetPosition().y, 7000000 );
+    BOOST_CHECK_EQUAL( large->GetPosition().y, 7000000 );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["current_board_apply"]["status"]
+                               .get<std::string>(),
+                       "applied" );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesRealPythonViaArrayToCurrentBoard )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    auto worker = std::make_unique<AI_PYTHON_LOCAL_WORKER>(
+            wxS( "python" ), AI_PYTHON_LOCAL_WORKER::DefaultSdkRootPath() );
+
+    BOOST_REQUIRE_MESSAGE( worker->IsConnected(),
+                           worker->SdkRootPath().ToStdString() );
+
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    const std::string cellText =
+            "with session.step('create real 3x3 via array'):\n"
+            "    for row in range(3):\n"
+            "        for col in range(3):\n"
+            "            session.create_via(\n"
+            "                position={'x': 1000000 + col * 1000000,\n"
+            "                          'y': 2000000 + row * 1000000},\n"
+            "                net='GND', diameter=600000, drill=300000,\n"
+            "                alias=f'real_py_via_{row}_{col}')\n";
+
+    nlohmann::json args = { { "cell_text", cellText },
+                            { "cell_id", "real-python-via-array" } };
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_cell" ),
+                         wxString::FromUTF8( args.dump().c_str() ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    std::vector<PCB_VIA*> vias = boardVias( board );
+    BOOST_REQUIRE_EQUAL( vias.size(), 9 );
+    BOOST_CHECK( viaAtPosition( board, VECTOR2I( 1000000, 2000000 ) ) );
+    BOOST_CHECK( viaAtPosition( board, VECTOR2I( 3000000, 4000000 ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<size_t>(),
+                       9 );
+    BOOST_REQUIRE( envelope["payload"].contains( "sdk" ) );
+    BOOST_CHECK( envelope["payload"]["sdk"]["name"].is_string() );
+    BOOST_CHECK( !envelope["payload"]["sdk"]["name"].get<std::string>().empty() );
+    BOOST_CHECK( envelope["payload"]["sdk"]["protocol"].is_string() );
+    BOOST_CHECK( !envelope["payload"]["sdk"]["protocol"].get<std::string>().empty() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["current_board_apply"]["status"]
+                               .get<std::string>(),
+                       "applied" );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorRunCellDeletesRoutingByFilterFromCurrentBoard )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    NETINFO_ITEM* vcc = new NETINFO_ITEM( &board, wxS( "VCC" ), 2 );
+    board.Add( gnd );
+    board.Add( vcc );
+
+    addTrackSegment( board, gnd, VECTOR2I( 0, 0 ), VECTOR2I( 1000000, 0 ) );
+    addTrackSegment( board, vcc, VECTOR2I( 0, 500000 ), VECTOR2I( 1000000, 500000 ) );
+    addVia( board, gnd, VECTOR2I( 250000, 250000 ) );
+
+    BOOST_REQUIRE_EQUAL( board.Tracks().size(), 3 );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( board );
+    auto worker = std::make_unique<AI_PYTHON_LOCAL_WORKER>(
+            wxS( "python" ), AI_PYTHON_LOCAL_WORKER::DefaultSdkRootPath() );
+
+    BOOST_REQUIRE_MESSAGE( worker->IsConnected(),
+                           worker->SdkRootPath().ToStdString() );
+
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter,
+                                          nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    const std::string cellText =
+            "with session.step('delete routing by filter'):\n"
+            "    session.delete_items(filter={'type': 'routing'})\n";
+
+    nlohmann::json args = { { "cell_text", cellText },
+                            { "cell_id", "delete-routing-by-filter" } };
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_cell" ),
+                         wxString::FromUTF8( args.dump().c_str() ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !handler.ActiveSession() );
+    BOOST_CHECK_EQUAL( board.Tracks().size(), 0 );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<size_t>(),
+                       1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["current_board_apply"]["status"]
+                               .get<std::string>(),
+                       "applied" );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatExecutorRunCellPrefetchesQueriesForFootprintSortingScript )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    FOOTPRINT* small = addSizedFootprint( board, gnd, wxS( "U_SMALL" ),
+                                          VECTOR2I( 1000000, 1000000 ),
+                                          VECTOR2I( 200000, 200000 ) );
+    FOOTPRINT* medium = addSizedFootprint( board, gnd, wxS( "U_MEDIUM" ),
+                                           VECTOR2I( 2000000, 1000000 ),
+                                           VECTOR2I( 900000, 900000 ) );
+    FOOTPRINT* large = addSizedFootprint( board, gnd, wxS( "U_LARGE" ),
+                                          VECTOR2I( 3000000, 1000000 ),
+                                          VECTOR2I( 1800000, 1400000 ) );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( board );
+    auto worker = std::make_unique<AI_PYTHON_LOCAL_WORKER>(
+            wxS( "python" ), AI_PYTHON_LOCAL_WORKER::DefaultSdkRootPath() );
+
+    BOOST_REQUIRE_MESSAGE( worker->IsConnected(),
+                           worker->SdkRootPath().ToStdString() );
+
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter,
+                                          nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    const std::string cellText =
+            "payload = session.query_items(filter={'type': 'footprint'})\n"
+            "items = payload['items']\n"
+            "ordered = sorted(items, key=lambda item: item['geometry']['area'])\n"
+            "handles = [item['handle'] for item in ordered]\n"
+            "targets = [\n"
+            "    {'x': 10000000 + index * 2000000, 'y': 7000000}\n"
+            "    for index, item in enumerate(ordered)\n"
+            "]\n"
+            "session.move_items(handles=handles, target_positions=targets)\n";
+
+    nlohmann::json args = {
+        { "cell_text", cellText },
+        { "cell_id", "sort-footprints-by-size" },
+        { "queries",
+          nlohmann::json::array(
+                  { { { "kind", "query.items" },
+                      { "filter", { { "type", "footprint" } } } } } ) }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_cell" ),
+                         wxString::FromUTF8( args.dump().c_str() ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    BOOST_CHECK_EQUAL( small->GetPosition().x, 10000000 );
+    BOOST_CHECK_EQUAL( small->GetPosition().y, 7000000 );
+    BOOST_CHECK_EQUAL( medium->GetPosition().x, 12000000 );
+    BOOST_CHECK_EQUAL( medium->GetPosition().y, 7000000 );
+    BOOST_CHECK_EQUAL( large->GetPosition().x, 14000000 );
+    BOOST_CHECK_EQUAL( large->GetPosition().y, 7000000 );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_REQUIRE( envelope["payload"].contains( "preloaded_queries" ) );
+    BOOST_REQUIRE_EQUAL( envelope["payload"]["preloaded_queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["preloaded_queries"][0]["kind"]
+                               .get<std::string>(),
+                       "query.items" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["preloaded_queries"][0]["returned_count"]
+                               .get<size_t>(),
+                       3 );
 }
 
 

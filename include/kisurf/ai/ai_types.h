@@ -339,6 +339,12 @@ struct KICOMMON_API AI_PROVIDER_INPUT_BLOCK
     size_t   m_SentChars = 0;
 };
 
+struct KICOMMON_API AI_PROVIDER_CONVERSATION_MESSAGE
+{
+    wxString m_Role;
+    wxString m_Content;
+};
+
 enum class AI_PROVIDER_REQUEST_KIND
 {
     Chat,
@@ -355,6 +361,7 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     AI_CONTEXT_VERSION               m_ContextVersion;
     AI_CONTEXT_SNAPSHOT              m_ContextSnapshot;
     wxString                         m_UserText;
+    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> m_ConversationMessages;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolResults;
     wxString                         m_SystemPromptOverride;
     wxString                         m_ResponseFormatJson;

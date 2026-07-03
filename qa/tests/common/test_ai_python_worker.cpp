@@ -148,6 +148,31 @@ BOOST_AUTO_TEST_CASE( EncodeRunCellRequestCarriesSessionAndCellContext )
 }
 
 
+BOOST_AUTO_TEST_CASE( EncodeRunCellRequestCarriesPreloadedFacts )
+{
+    AI_PYTHON_CELL_REQUEST request;
+    request.m_SessionId = 42;
+    request.m_BoardId = wxS( "board-main" );
+    request.m_BaseHash = wxS( "h0" );
+    request.m_Epoch = 7;
+    request.m_CellId = wxS( "cell-preloaded-facts" );
+    request.m_CellText = wxS( "items = session.query_items()" );
+    request.m_PreloadedFactsJson =
+            wxS( "{\"queries\":[{\"kind\":\"query.items\","
+                 "\"result\":{\"returned_count\":1,\"items\":[]}}]}" );
+
+    kiapi::ai::session::WorkerRequest payload;
+    BOOST_REQUIRE( payload.ParseFromString(
+            AI_PYTHON_WORKER_PROTOCOL::EncodeRunCellRequest( request ) ) );
+
+    BOOST_REQUIRE( payload.has_run_cell() );
+    BOOST_CHECK_EQUAL(
+            payload.run_cell().preloaded_facts_json(),
+            "{\"queries\":[{\"kind\":\"query.items\","
+            "\"result\":{\"returned_count\":1,\"items\":[]}}]}" );
+}
+
+
 BOOST_AUTO_TEST_CASE( EncodeRunCellRequestUsesProtobufPayload )
 {
     AI_PYTHON_CELL_REQUEST request;
@@ -509,6 +534,131 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsQueryUnplacedFootprintsHelper )
     BOOST_REQUIRE_EQUAL( result.m_Operations.size(), 1 );
     BOOST_CHECK( result.m_Operations.front().m_Kind
                  == AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints );
+}
+
+
+BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonCell )
+{
+    const wxString interpreter = wxS( "python" );
+
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( interpreter, sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 16;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_CELL_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_CellId = wxS( "cell-sort-from-preloaded-items" );
+    request.m_PreloadedFactsJson =
+            wxS( "{\"queries\":[{\"kind\":\"query.items\","
+                 "\"filter\":{\"type\":\"footprint\"},"
+                 "\"result\":{\"status\":\"items\",\"returned_count\":2,"
+                 "\"items\":["
+                 "{\"handle\":{\"uuid\":\"U2\"},\"properties\":{\"area\":40}},"
+                 "{\"handle\":{\"uuid\":\"U1\"},\"properties\":{\"area\":10}}"
+                 "]}}]}" );
+    request.m_CellText =
+            wxS( "items = session.query_items(filter={'type': 'footprint'})['items']\n"
+                 "for index, item in enumerate(sorted(items, "
+                 "key=lambda value: value['properties']['area'])):\n"
+                 "    session.move_items(handles=[item['handle']], "
+                 "delta={'x': index * 100, 'y': 0})\n" );
+
+    AI_PYTHON_CELL_RESULT result = worker.RunCell( session, request );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Ok,
+                           "error_code=" << toStdString( result.m_ErrorCode )
+                                         << " message=" << toStdString( result.m_Message )
+                                         << " stderr=" << toStdString( result.m_Stderr ) );
+    BOOST_REQUIRE_EQUAL( result.m_Operations.size(), 2 );
+
+    for( const AI_PYTHON_OPERATION_REQUEST& operation : result.m_Operations )
+        BOOST_CHECK( operation.m_Kind == AI_SESSION_OPERATION_KIND::MoveItems );
+
+    nlohmann::json firstMove = nlohmann::json::parse(
+            toStdString( result.m_Operations[0].m_ArgumentsJson ) );
+    nlohmann::json secondMove = nlohmann::json::parse(
+            toStdString( result.m_Operations[1].m_ArgumentsJson ) );
+
+    BOOST_CHECK_EQUAL(
+            firstMove["handles"][0]["uuid"].get<std::string>(), "U1" );
+    BOOST_CHECK_EQUAL( firstMove["delta"]["x"].get<int>(), 0 );
+    BOOST_CHECK_EQUAL(
+            secondMove["handles"][0]["uuid"].get<std::string>(), "U2" );
+    BOOST_CHECK_EQUAL( secondMove["delta"]["x"].get<int>(), 100 );
+}
+
+
+BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
+{
+    const wxString interpreter = wxS( "python" );
+
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( interpreter, sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 17;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_CELL_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_CellId = wxS( "cell-sort-from-query-tool-result" );
+    request.m_PreloadedFactsJson =
+            wxS( "{\"tool\":\"kisurf_query_items\",\"ok\":true,"
+                 "\"payload\":{\"status\":\"items\","
+                 "\"filter\":{\"type\":\"footprints\"},"
+                 "\"returned_count\":2,\"items\":["
+                 "{\"handle\":{\"uuid\":\"U2\"},\"properties\":{\"area\":40}},"
+                 "{\"handle\":{\"uuid\":\"U1\"},\"properties\":{\"area\":10}}"
+                 "]}}" );
+    request.m_CellText =
+            wxS( "items = session.query_items(filter={'type': 'footprint'})['items']\n"
+                 "for index, item in enumerate(sorted(items, "
+                 "key=lambda value: value['properties']['area'])):\n"
+                 "    session.move_items(handles=[item['handle']], "
+                 "delta={'x': index * 100, 'y': 0})\n" );
+
+    AI_PYTHON_CELL_RESULT result = worker.RunCell( session, request );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Ok,
+                           "error_code=" << toStdString( result.m_ErrorCode )
+                                         << " message=" << toStdString( result.m_Message )
+                                         << " stderr=" << toStdString( result.m_Stderr ) );
+    BOOST_REQUIRE_EQUAL( result.m_Operations.size(), 2 );
+
+    nlohmann::json firstMove = nlohmann::json::parse(
+            toStdString( result.m_Operations[0].m_ArgumentsJson ) );
+    nlohmann::json secondMove = nlohmann::json::parse(
+            toStdString( result.m_Operations[1].m_ArgumentsJson ) );
+
+    BOOST_CHECK_EQUAL(
+            firstMove["handles"][0]["uuid"].get<std::string>(), "U1" );
+    BOOST_CHECK_EQUAL(
+            secondMove["handles"][0]["uuid"].get<std::string>(), "U2" );
 }
 
 

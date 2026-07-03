@@ -86,22 +86,22 @@ std::string sourceSlice( const std::string& aSource, const std::string& aStartNe
 BOOST_AUTO_TEST_SUITE( AiPcbToolStateProvider )
 
 
-BOOST_AUTO_TEST_CASE( PcbEditFrameRequestsIdlePulseForActiveNextActionAgentStates )
+BOOST_AUTO_TEST_CASE( PcbEditFrameDoesNotPollNextActionFromIdle )
 {
     const std::string source = readPcbEditFrameSource();
     const std::string idleHandler = sourceSlice(
             source, "Bind( wxEVT_IDLE,", "resolveCanvasType();" );
 
     BOOST_CHECK( idleHandler.find( "ShouldContinueNextActionIdlePulse()" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( idleHandler.find( "PulseNextActionAgent" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( idleHandler.find( "aEvent.RequestMore()" )
-                 != std::string::npos );
+                 == std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( BoardSetupSemanticEventsPulseNextActionAgent )
+BOOST_AUTO_TEST_CASE( BoardSetupSemanticEventsTriggerNextActionSemanticEvent )
 {
     const std::string frameSource = readPcbEditFrameSource();
     const std::string notifyBody = sourceSlice(
@@ -110,7 +110,8 @@ BOOST_AUTO_TEST_CASE( BoardSetupSemanticEventsPulseNextActionAgent )
             "void PCB_EDIT_FRAME::FocusSearch()" );
 
     BOOST_CHECK( notifyBody.find( "CallAfter" ) != std::string::npos );
-    BOOST_CHECK( notifyBody.find( "PulseNextActionAgent" ) != std::string::npos );
+    BOOST_CHECK( notifyBody.find( "HandleNextActionSemanticEvent" ) != std::string::npos );
+    BOOST_CHECK( notifyBody.find( "PulseNextActionAgent" ) == std::string::npos );
 
     const std::string dialogSource = readBoardSetupDialogSource();
     const std::string installBody = sourceSlice(

@@ -628,26 +628,14 @@ std::vector<PCB_TRACK*> boardTracksOfType( BOARD& aBoard, KICAD_T aType )
 BOOST_AUTO_TEST_SUITE( AiPcbSuggestionReview )
 
 
-BOOST_AUTO_TEST_CASE( LegacyRoutePreviewSuggestionCannotAcceptWithoutRuntimeJournal )
+BOOST_AUTO_TEST_CASE( LegacyRoutePreviewSuggestionCannotBypassRuntimePublishGate )
 {
-    PCB_REVIEW_FIXTURE fixture;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( routeSuggestion() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    KISURF_AI_PCB_OBJECT_RESOLVER resolver( fixture.m_Board );
-    PCB_ADD_SPY_COMMIT            commit( fixture.m_Board );
-
-    BOOST_CHECK( !AcceptAiPcbSuggestion( model, suggestion->m_Id, resolver, commit,
-                                         nextActionContextForSuggestion( *suggestion ) ) );
-    BOOST_CHECK_EQUAL( commit.m_PushCount, 0 );
-    BOOST_CHECK_EQUAL( commit.m_RevertCount, 0 );
-
-    std::vector<PCB_TRACK*> tracks = boardTracksOfType( fixture.m_Board, PCB_TRACE_T );
-    BOOST_CHECK( tracks.empty() );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -894,119 +882,70 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidatio
 }
 
 
-BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeWithoutJournalDoesNotFallbackToEditObjects )
+BOOST_AUTO_TEST_CASE( RejectsNextActionRuntimePreviewWithoutPublishEnvelope )
 {
     PCB_REVIEW_FIXTURE fixture;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    AI_SUGGESTION_RECORD suggestionWithoutJournal = routeSuggestion();
-    suggestionWithoutJournal.m_RuntimeProvenanceJson = wxS( "{\"runtime\":\"next_action\"}" );
+    AI_SUGGESTION_RECORD suggestionWithoutEnvelope = routeSuggestion();
+    suggestionWithoutEnvelope.m_RuntimeProvenanceJson = wxS( "{\"runtime\":\"next_action\"}" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.AddSuggestion( suggestionWithoutJournal );
+            model.AddSuggestion( suggestionWithoutEnvelope );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    KISURF_AI_PCB_OBJECT_RESOLVER resolver( fixture.m_Board );
-    PCB_ADD_SPY_COMMIT            commit( fixture.m_Board );
-
-    BOOST_CHECK( !AcceptAiPcbSuggestion( model, suggestion->m_Id, resolver,
-                                         commit,
-                                         nextActionContextForSuggestion( *suggestion ) ) );
-    BOOST_CHECK_EQUAL( commit.m_PushCount, 0 );
+    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_CHECK( model.Suggestions().empty() );
     BOOST_CHECK( boardTracksOfType( fixture.m_Board, PCB_TRACE_T ).empty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeWithoutJournalExpiresSessionApplySuggestion )
+BOOST_AUTO_TEST_CASE( RejectsNextActionRuntimeSessionApplyWithoutPublishEnvelope )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     AI_NEXT_ACTION_CONTEXT_VERSION currentContext = runtimeAcceptContext();
-    AI_SUGGESTION_RECORD suggestionWithoutJournal = routeSuggestion();
-    suggestionWithoutJournal.m_ContextVersion = currentContext.m_ContextVersion;
-    suggestionWithoutJournal.m_RuntimeProvenanceJson =
+    AI_SUGGESTION_RECORD suggestionWithoutEnvelope = routeSuggestion();
+    suggestionWithoutEnvelope.m_ContextVersion = currentContext.m_ContextVersion;
+    suggestionWithoutEnvelope.m_RuntimeProvenanceJson =
             wxS( "{\"runtime\":\"next_action\"}" );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            model.AddSuggestion( suggestionWithoutJournal );
+            model.AddSuggestion( suggestionWithoutEnvelope );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    JOURNAL_REPLAY_SPY_ADAPTER replayAdapter;
-    ACCEPT_GATE_VALIDATION_SERVICE validationService( true );
-
-    BOOST_CHECK( !AcceptAiPcbSuggestion( model, suggestion->m_Id,
-                                         replayAdapter, validationService,
-                                         currentContext ) );
-    BOOST_CHECK_EQUAL( replayAdapter.m_BeginCount, 0 );
-    BOOST_CHECK_EQUAL( validationService.m_RunCount, 0 );
-
-    std::optional<AI_SUGGESTION_RECORD> expired =
-            model.FindSuggestion( suggestion->m_Id );
-    BOOST_REQUIRE( expired.has_value() );
-    BOOST_CHECK( expired->m_Status == AI_SUGGESTION_STATUS::Expired );
-    BOOST_CHECK( expired->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"accept_gate_result\"" ) ) );
-    BOOST_CHECK( expired->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"allowed\":false" ) ) );
-    BOOST_CHECK( expired->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"session_journal_missing\"" ) ) );
+    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_CHECK( model.Suggestions().empty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( RejectSuggestionLeavesBoardUnchanged )
+BOOST_AUTO_TEST_CASE( RejectLegacyRoutePreviewSuggestionCannotBypassRuntimePublishGate )
 {
-    PCB_REVIEW_FIXTURE fixture;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( routeSuggestion() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-    BOOST_CHECK( model.RejectSuggestion( suggestion->m_Id ) );
-    BOOST_CHECK( boardTracksOfType( fixture.m_Board, PCB_TRACE_T ).empty() );
+    BOOST_CHECK( !suggestion.has_value() );
     BOOST_CHECK( !model.LatestActiveSuggestionId().has_value() );
 }
 
 
-BOOST_AUTO_TEST_CASE( LegacyZonePreviewSuggestionCannotAcceptWithoutRuntimeJournal )
+BOOST_AUTO_TEST_CASE( LegacyZonePreviewSuggestionCannotBypassRuntimePublishGate )
 {
-    PCB_REVIEW_FIXTURE fixture;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( zoneSuggestion() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    KISURF_AI_PCB_OBJECT_RESOLVER resolver( fixture.m_Board );
-    PCB_ADD_SPY_COMMIT            commit( fixture.m_Board );
-
-    BOOST_CHECK( !AcceptAiPcbSuggestion( model, suggestion->m_Id, resolver, commit,
-                                         nextActionContextForSuggestion( *suggestion ) ) );
-    BOOST_CHECK_EQUAL( commit.m_PushCount, 0 );
-    BOOST_CHECK_EQUAL( commit.m_RevertCount, 0 );
-    BOOST_CHECK( fixture.m_Board.Zones().empty() );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
-BOOST_AUTO_TEST_CASE( LegacyShapePreviewSuggestionCannotAcceptWithoutRuntimeJournal )
+BOOST_AUTO_TEST_CASE( LegacyShapePreviewSuggestionCannotBypassRuntimePublishGate )
 {
-    PCB_REVIEW_FIXTURE fixture;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( shapeSuggestion() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    KISURF_AI_PCB_OBJECT_RESOLVER resolver( fixture.m_Board );
-    PCB_ADD_SPY_COMMIT            commit( fixture.m_Board );
-
-    BOOST_CHECK( !AcceptAiPcbSuggestion( model, suggestion->m_Id, resolver, commit,
-                                         nextActionContextForSuggestion( *suggestion ) ) );
-    BOOST_CHECK_EQUAL( commit.m_PushCount, 0 );
-    BOOST_CHECK_EQUAL( commit.m_RevertCount, 0 );
-    BOOST_CHECK( fixture.m_Board.Drawings().empty() );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 

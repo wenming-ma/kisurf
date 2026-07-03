@@ -2,6 +2,7 @@
 
 #include <kicommon.h>
 #include <kisurf/ai/ai_activity_log.h>
+#include <kisurf/ai/ai_agent_session_runtime.h>
 #include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_chat_session_store.h>
 #include <kisurf/ai/ai_local_text_memory.h>
@@ -11,6 +12,7 @@
 #include <kisurf/ai/ai_observability_log.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_types.h>
 
 #include <cstdint>
@@ -20,12 +22,6 @@
 #include <optional>
 #include <vector>
 #include <wx/string.h>
-
-struct KICOMMON_API AI_AGENT_MESSAGE
-{
-    wxString m_Role;
-    wxString m_Text;
-};
 
 struct KICOMMON_API AI_CHAT_REQUEST_STATE
 {
@@ -53,8 +49,13 @@ public:
     AI_PROVIDER_RESPONSE ExecutePreparedChatRequest(
             const AI_CHAT_REQUEST_STATE& aState,
             AI_RUNTIME_STREAM_EVENT_SINK aEventSink );
+    AI_PROVIDER_RESPONSE ExecutePreparedChatRequest(
+            const AI_CHAT_REQUEST_STATE& aState,
+            AI_RUNTIME_STREAM_EVENT_SINK aEventSink,
+            AI_RUNTIME_CANCEL_CHECK aCancelCheck );
     AI_PROVIDER_RESPONSE FinishPreparedChatRequest(
             AI_CHAT_REQUEST_STATE aState, AI_PROVIDER_RESPONSE aResponse );
+    void DiscardPreparedChatRequest( AI_CHAT_REQUEST_STATE aState );
 
     bool RecordUserMessageForActiveChat( const wxString& aText );
     bool CancelLastRequest();
@@ -62,7 +63,10 @@ public:
     uint64_t LastRequestId() const { return m_LastRequestId; }
     bool LastRequestCancelled() const;
     void StartNewChat();
-    uint64_t ActiveChatSessionId() const { return m_ActiveChatSessionId; }
+    uint64_t ActiveChatSessionId() const
+    {
+        return m_ChatSessionRuntime.ActiveConversationId();
+    }
     void SetProvider( std::unique_ptr<AI_PROVIDER> aProvider );
     void SetNextActionProvider( std::unique_ptr<AI_PROVIDER> aProvider );
     void SetModelContextLengthChars( size_t aContextLengthChars );
@@ -71,11 +75,6 @@ public:
     void SetMemoryStore( AI_MEMORY_STORE* aStore );
     const wxString& MemoryStorePath() const;
     void SetLocalTextMemoryIndex( AI_LOCAL_TEXT_MEMORY_INDEX* aIndex );
-    void SetLocalTextResearchDirectory( const wxString& aDirectory );
-    const wxString& LocalTextResearchDirectory() const
-    {
-        return m_LocalTextResearchDirectory;
-    }
     bool LoadLocalTextResearchDirectory( const wxString& aDirectory,
                                          const wxString& aProjectId,
                                          const wxString& aDocumentId,
@@ -126,9 +125,17 @@ public:
             const AI_NEXT_ACTION_CONTEXT_VERSION& aContextVersion );
     std::optional<wxString> ActiveDocumentWriteOwnerNamespace() const;
     void ReloadDefaultProviders();
-    void SetToolCallHandler( AI_TOOL_CALL_HANDLER* aHandler );
+    void SetToolExecutor( AI_TOOL_EXECUTOR* aExecutor );
+    void SetToolSessionCancelHandler(
+            std::function<void( const wxString& )> aCancelHandler );
+    void SetToolRegistry( const AI_TOOL_REGISTRY* aRegistry,
+                          AI_AGENT_PROFILE_KIND aProfile );
+    void RegisterMemorySearchTool( AI_TOOL_REGISTRY& aRegistry ) const;
 
-    const std::vector<AI_AGENT_MESSAGE>& Messages() const { return m_Messages; }
+    const std::vector<AI_AGENT_MESSAGE>& Messages() const
+    {
+        return m_ChatSessionRuntime.Messages();
+    }
     AI_ACTIVITY_RECORD RecordActivity( AI_ACTIVITY_RECORD aRecord );
     std::vector<AI_ACTIVITY_RECORD> ActivityRecords() const;
     void SetNextActionAgentEnabled( bool aEnabled );
@@ -168,7 +175,6 @@ public:
     size_t ExpireSuggestions( const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentVersion );
 
 private:
-    void refreshLocalTextResearchDirectory( const AI_CONTEXT_SNAPSHOT& aContextSnapshot );
     void persistActiveChatSession();
 
     AI_ACTIVITY_LOG                         m_ActivityLog;
@@ -178,7 +184,6 @@ private:
     AI_MEMORY_STORE*                        m_MemoryStore = nullptr;
     std::unique_ptr<AI_LOCAL_TEXT_MEMORY_INDEX> m_DefaultLocalTextMemoryIndex;
     AI_LOCAL_TEXT_MEMORY_INDEX*             m_LocalTextMemoryIndex = nullptr;
-    wxString                                m_LocalTextResearchDirectory;
     std::unique_ptr<AI_ARTIFACT_STORE>      m_DefaultArtifactStore;
     AI_ARTIFACT_STORE*                      m_ArtifactStore = nullptr;
     std::unique_ptr<AI_CHAT_SESSION_STORE>  m_DefaultChatSessionStore;
@@ -186,16 +191,18 @@ private:
     std::unique_ptr<AI_NEXT_ACTION_SESSION_STORE> m_DefaultNextActionSessionStore;
     AI_NEXT_ACTION_SESSION_STORE*           m_NextActionSessionStore = nullptr;
     AI_RUNTIME                              m_Runtime;
-    AI_TOOL_CALL_HANDLER*                   m_ToolCallHandler = nullptr;
+    std::function<void( const wxString& )>  m_ToolSessionCancelHandler;
+    const AI_TOOL_REGISTRY*                 m_ToolRegistry = nullptr;
+    AI_AGENT_PROFILE_KIND                   m_ToolRegistryProfile =
+                                                    AI_AGENT_PROFILE_KIND::Chat;
     std::unique_ptr<AI_NEXT_ACTION_RUNTIME> m_NextActionRuntime;
-    std::vector<AI_AGENT_MESSAGE>           m_Messages;
+    AI_AGENT_SESSION_RUNTIME                m_ChatSessionRuntime;
     std::map<AI_AGENT_WORKSPACE_CONTEXT_KIND, AI_AGENT_WORKSPACE_CONTEXT_STATE>
             m_WorkspaceContextStates;
     AI_AGENT_WORKSPACE_CONTEXT_KIND m_ActiveWorkspaceContext =
             AI_AGENT_WORKSPACE_CONTEXT_KIND::General;
     bool                                    m_NextActionAgentEnabled = false;
     uint64_t                                m_LastRequestId = 0;
-    uint64_t                                m_ActiveChatSessionId = 1;
     uint64_t                                m_ChatActivityBoundarySequence = 0;
     size_t                                  m_ProviderInputBudgetChars = 160000;
     wxString                                m_LastChatProjectId;

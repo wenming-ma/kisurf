@@ -14,6 +14,7 @@
 #include <kisurf/ai/ai_execution_session.h>
 #include <kisurf/ai/ai_python_worker.h>
 #include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <nlohmann/json_fwd.hpp>
 
@@ -26,6 +27,43 @@
 #include <vector>
 
 class AI_ACCEPT_APPLY_ADAPTER;
+
+class KICOMMON_API AI_SESSION_RUNTIME_TOOL : public AI_TOOL_BASE
+{
+public:
+    AI_SESSION_RUNTIME_TOOL( wxString aName,
+                             wxString aDescription,
+                             wxString aParametersSchemaJson,
+                             AI_TOOL_EFFECT_CLASS aEffectClass,
+                             AI_TOOL_CALL_HANDLER& aSessionHandler,
+                             std::set<AI_AGENT_PROFILE_KIND> aProfiles = {} );
+
+    wxString Name() const override;
+    wxString Description() const override;
+    wxString ParametersSchemaJson() const override;
+    wxString ResultSchemaJson() const override;
+    AI_TOOL_EFFECT_CLASS EffectClass() const override;
+    wxString CapabilityFlagsJson() const override;
+    wxString TargetRequirementsJson() const override;
+    wxString PolicyRequirementsJson() const override;
+    wxString ObservabilityMetadataJson() const override;
+    bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override;
+
+private:
+    wxString                        m_Name;
+    wxString                        m_Description;
+    wxString                        m_ParametersSchemaJson;
+    AI_TOOL_EFFECT_CLASS            m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    AI_TOOL_CALL_HANDLER&           m_SessionHandler;
+    std::set<AI_AGENT_PROFILE_KIND> m_Profiles;
+};
+
+KICOMMON_API void RegisterChatSessionRuntimeTools(
+        AI_TOOL_REGISTRY& aRegistry,
+        AI_TOOL_CALL_HANDLER& aSessionHandler );
 
 class KICOMMON_API AI_SESSION_SHADOW_BOARD_SEEDER
 {

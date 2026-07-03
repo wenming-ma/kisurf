@@ -3,6 +3,7 @@
 #include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_provider_input_compiler.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
+#include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
 #include <nlohmann/json.hpp>
@@ -25,17 +26,21 @@ std::string toUtf8String( const wxString& aText )
 }
 
 
-wxString deniedToolResultJson( const AI_TOOL_INVOCATION_RESULT& aResult )
-{
-    nlohmann::json payload = { { "action", toUtf8String( aResult.m_ActionName ) },
-                               { "allowed", aResult.m_Allowed },
-                               { "executed", aResult.m_Executed },
-                               { "dry_run", false },
-                               { "status", "denied" },
-                               { "error_code", toUtf8String( aResult.m_ErrorCode ) },
-                               { "message", toUtf8String( aResult.m_Message ) } };
+nlohmann::json modelVisiblePayloadOrSelf( const nlohmann::json& aResult );
 
-    return wxString::FromUTF8( payload.dump().c_str() );
+
+wxString fallbackToolResultEnvelopeJson( const AI_TOOL_INVOCATION_RESULT& aResult )
+{
+    AI_TOOL_RESULT_ENVELOPE envelope;
+    envelope.m_ToolName = aResult.m_ActionName;
+    envelope.m_Ok = false;
+    envelope.m_Status = wxS( "blocked" );
+    envelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    envelope.m_ErrorCode = aResult.m_ErrorCode;
+    envelope.m_Message = aResult.m_Message;
+    envelope.m_StateChanged = false;
+    envelope.m_BoardChanged = false;
+    return envelope.ToJsonString();
 }
 
 
@@ -108,40 +113,41 @@ std::string trimAscii( std::string aText )
 }
 
 
-bool isRuntimeTextToolName( const std::string& aName )
+std::set<std::string> requestToolCatalogNames( const AI_PROVIDER_REQUEST& aRequest )
 {
-    static const std::set<std::string> names = {
-        "kisurf_run_action",
-        "kisurf_check_action",
-        "kisurf_get_workspace_view",
-        "kisurf_invoke_semantic_ui_action",
-        "kisurf_open_session",
-        "kisurf_close_session",
-        "kisurf_run_cell",
-        "kisurf_run_atomic_operation",
-        "kisurf_begin_step",
-        "kisurf_end_step",
-        "kisurf_checkpoint",
-        "kisurf_rollback_to",
-        "kisurf_cancel_session",
-        "kisurf_reject_session",
-        "kisurf_accept_session",
-        "kisurf_observe_step",
-        "kisurf_query_board_summary",
-        "kisurf_query_items",
-        "kisurf_query_item",
-        "kisurf_query_unplaced_footprints",
-        "kisurf_query_selection",
-        "kisurf_query_nets",
-        "kisurf_query_layers",
-        "kisurf_query_design_rules",
-        "kisurf_query_viewport",
-        "kisurf_query_activity_timeline",
-        "kisurf_render_preview",
-        "kisurf_run_validation"
-    };
+    std::set<std::string> names;
 
-    return names.count( aName ) != 0;
+    if( aRequest.m_ToolCatalogJson.IsEmpty() )
+        return names;
+
+    nlohmann::json catalog =
+            nlohmann::json::parse( toUtf8String( aRequest.m_ToolCatalogJson ),
+                                   nullptr, false );
+
+    if( catalog.is_discarded() || !catalog.is_array() )
+        return names;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( !tool.is_object() || !tool.contains( "function" )
+            || !tool["function"].is_object()
+            || !tool["function"].contains( "name" )
+            || !tool["function"]["name"].is_string() )
+        {
+            continue;
+        }
+
+        names.insert( tool["function"]["name"].get<std::string>() );
+    }
+
+    return names;
+}
+
+
+bool isRequestTextToolName( const std::set<std::string>& aNames,
+                            const std::string& aName )
+{
+    return aNames.count( aName ) != 0;
 }
 
 
@@ -537,7 +543,8 @@ void normalizeToolCallArguments( std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
 
 
 std::optional<AI_TOOL_CALL_RECORD> strictTextualToolCall(
-        const AI_PROVIDER_RESPONSE& aResponse )
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::set<std::string>& aAllowedToolNames )
 {
     if( !aResponse.m_ToolCalls.empty() || aResponse.m_Body.IsEmpty() )
         return std::nullopt;
@@ -566,7 +573,7 @@ std::optional<AI_TOOL_CALL_RECORD> strictTextualToolCall(
 
     const std::string toolName = text.substr( nameStart, nameEnd - nameStart );
 
-    if( !isRuntimeTextToolName( toolName ) )
+    if( !isRequestTextToolName( aAllowedToolNames, toolName ) )
         return std::nullopt;
 
     const std::string marker = "(arguments)=";
@@ -594,7 +601,8 @@ std::optional<AI_TOOL_CALL_RECORD> strictTextualToolCall(
 
 
 std::optional<AI_TOOL_CALL_RECORD> colonTextualToolCall(
-        const AI_PROVIDER_RESPONSE& aResponse )
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::set<std::string>& aAllowedToolNames )
 {
     if( !aResponse.m_ToolCalls.empty() || aResponse.m_Body.IsEmpty() )
         return std::nullopt;
@@ -626,7 +634,7 @@ std::optional<AI_TOOL_CALL_RECORD> colonTextualToolCall(
 
     const std::string toolName = text.substr( nameStart, nameEnd - nameStart );
 
-    if( !isRuntimeTextToolName( toolName ) )
+    if( !isRequestTextToolName( aAllowedToolNames, toolName ) )
         return std::nullopt;
 
     nlohmann::json arguments;
@@ -645,12 +653,17 @@ std::optional<AI_TOOL_CALL_RECORD> colonTextualToolCall(
 }
 
 
-void promoteStrictTextualToolCall( AI_PROVIDER_RESPONSE& aResponse )
+void promoteStrictTextualToolCall( const AI_PROVIDER_REQUEST& aRequest,
+                                   AI_PROVIDER_RESPONSE& aResponse )
 {
-    std::optional<AI_TOOL_CALL_RECORD> call = strictTextualToolCall( aResponse );
+    const std::set<std::string> allowedToolNames =
+            requestToolCatalogNames( aRequest );
+
+    std::optional<AI_TOOL_CALL_RECORD> call =
+            strictTextualToolCall( aResponse, allowedToolNames );
 
     if( !call )
-        call = colonTextualToolCall( aResponse );
+        call = colonTextualToolCall( aResponse, allowedToolNames );
 
     if( !call )
         return;
@@ -678,6 +691,7 @@ void recordPythonWorkerEvents( AI_ACTIVITY_LOG& aActivityLog,
 
     nlohmann::json payload = nlohmann::json::parse( toUtf8String( aResult.m_ResultJson ),
                                                     nullptr, false );
+    payload = modelVisiblePayloadOrSelf( payload );
 
     if( payload.is_discarded() || !payload.is_object()
         || !payload.contains( "recorded_events" )
@@ -743,8 +757,8 @@ AI_PROVIDER_INPUT_BLOCK terminalToolFailureFinalizationBlock(
             wxS( "A terminal tool failure occurred for tool '%s' with error "
                  "'%s'. No more tools are available for this request. Produce "
                  "the final user-facing answer now using the successful prior "
-                 "tool results and this failure result. Do not retry the same "
-                 "tool call." ),
+                 "tool results and this failure result. Do not request the "
+                 "identical tool call again." ),
             aFailure.m_ToolName, aFailure.m_ErrorCode );
     return block;
 }
@@ -869,16 +883,20 @@ bool chatRequestNeedsAtLeastOneToolCall( const AI_PROVIDER_REQUEST& aRequest,
               wxS( "新建" ), wxS( "添加" ), wxS( "放置" ), wxS( "移动" ),
               wxS( "修改" ), wxS( "更改" ), wxS( "改成" ), wxS( "生成" ),
               wxS( "绘制" ), wxS( "布线" ), wxS( "走线" ), wxS( "过孔" ),
-              wxS( "铺铜" ), wxS( "检查" ), wxS( "查询" ), wxS( "多少" ),
+              wxS( "铺铜" ), wxS( "排列" ), wxS( "排序" ), wxS( "排布" ),
+              wxS( "摆放" ), wxS( "对齐" ), wxS( "分布" ), wxS( "重排" ),
+              wxS( "检查" ), wxS( "查询" ), wxS( "多少" ),
               wxS( "几个" ), wxS( "delete" ), wxS( "remove" ),
               wxS( "clear" ), wxS( "create" ), wxS( "add" ), wxS( "place" ),
               wxS( "move" ), wxS( "modify" ), wxS( "change" ),
               wxS( "set " ), wxS( "draw" ), wxS( "route" ),
               wxS( "routing" ), wxS( "track" ), wxS( "tracks" ),
               wxS( "via" ), wxS( "vias" ), wxS( "zone" ), wxS( "fill" ),
-              wxS( "drc" ), wxS( "check" ), wxS( "inspect" ),
-              wxS( "count" ), wxS( "how many" ), wxS( "query" ),
-              wxS( "list" ), wxS( "current board" ), wxS( "pcb" ) } );
+              wxS( "arrange" ), wxS( "sort" ), wxS( "align" ),
+              wxS( "distribute" ), wxS( "layout" ), wxS( "drc" ),
+              wxS( "check" ), wxS( "inspect" ), wxS( "count" ),
+              wxS( "how many" ), wxS( "query" ), wxS( "list" ),
+              wxS( "current board" ), wxS( "pcb" ) } );
 }
 
 
@@ -1103,6 +1121,26 @@ AI_PROVIDER_INPUT_BLOCK boardCountSummaryRetryBlock()
 }
 
 
+AI_PROVIDER_INPUT_BLOCK mutationRequiredRetryBlock()
+{
+    AI_PROVIDER_INPUT_BLOCK block;
+    block.m_Id = wxS( "runtime.mutation_required.retry" );
+    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Source = wxS( "ai_runtime" );
+    block.m_Text =
+            wxS( "The current user request is a live-board mutation request, "
+                 "but the tools executed so far only observed the board or did "
+                 "not execute a mutation-capable tool. You must now call a "
+                 "current-board mutation tool such as kisurf_run_atomic_operation "
+                 "or kisurf_run_cell. For simple filtered PCB edits, prefer "
+                 "kisurf_run_atomic_operation with the appropriate typed "
+                 "operation, for example pcb.delete_items with a filter. If the "
+                 "mutation tool reports no matching objects, report that factual "
+                 "tool result afterwards." );
+    return block;
+}
+
+
 AI_PROVIDER_RESPONSE requiredToolCallMissingResponse(
         const AI_PROVIDER_REQUEST& aRequest, const AI_PROVIDER_RESPONSE& aRejectedResponse )
 {
@@ -1113,8 +1151,8 @@ AI_PROVIDER_RESPONSE requiredToolCallMissingResponse(
     response.m_Body =
             wxS( "The AI provider did not return a required KiSurf tool call for "
                  "this concrete board request, so KiSurf did not execute or trust "
-                 "the model's board-state answer. Please retry; the request must "
-                 "use the current-board query or atomic/script tools." );
+                 "the model's board-state answer. Submit the request with the "
+                 "current-board query or atomic/script tools available." );
     wxUnusedVar( aRejectedResponse );
     return response;
 }
@@ -1177,6 +1215,8 @@ std::optional<BOARD_SUMMARY_COUNTS> boardSummaryCountsFromToolCall(
 
     nlohmann::json result = nlohmann::json::parse(
             toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    result = modelVisiblePayloadOrSelf( result );
 
     if( !result.is_object() || !result.contains( "summary" )
         || !result["summary"].is_object() )
@@ -1274,6 +1314,8 @@ uint64_t routingObservationCount( const AI_TOOL_CALL_RECORD& aToolCall )
 {
     nlohmann::json result = nlohmann::json::parse(
             toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    result = modelVisiblePayloadOrSelf( result );
 
     if( !result.is_object() )
         return 0;
@@ -1532,6 +1574,152 @@ bool boardCountAnswerMissingRequestedSummaryFacts(
 }
 
 
+bool chatRequestRequiresLiveBoardMutation( const AI_PROVIDER_REQUEST& aRequest )
+{
+    if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::Chat
+        || aRequest.m_MaxToolRounds == 0
+        || aRequest.m_EditorKind == AI_EDITOR_KIND::Unknown )
+    {
+        return false;
+    }
+
+    const wxString text = aRequest.m_UserText.Lower();
+
+    const bool hasMutationVerb =
+            wxContainsAny( text,
+                           { wxS( "删除" ), wxS( "清除" ), wxS( "移除" ),
+                             wxS( "创建" ), wxS( "新建" ), wxS( "添加" ),
+                             wxS( "放置" ), wxS( "移动" ), wxS( "修改" ),
+                             wxS( "更改" ), wxS( "改成" ), wxS( "生成" ),
+                             wxS( "绘制" ), wxS( "排列" ), wxS( "排序" ),
+                             wxS( "排布" ), wxS( "摆放" ), wxS( "对齐" ),
+                             wxS( "分布" ), wxS( "重排" ), wxS( "delete" ),
+                             wxS( "remove" ), wxS( "clear" ), wxS( "create" ),
+                             wxS( "add" ), wxS( "place" ), wxS( "move" ),
+                             wxS( "modify" ), wxS( "change" ), wxS( "set " ),
+                             wxS( "draw" ), wxS( "arrange" ), wxS( "sort" ),
+                             wxS( "align" ), wxS( "distribute" ),
+                             wxS( "layout" ) } );
+
+    const bool hasRoutingVerb =
+            wxContainsAny( text,
+                           { wxS( "帮我布线" ), wxS( "自动布线" ),
+                             wxS( "开始布线" ), wxS( "route " ),
+                             wxS( "route_" ), wxS( "autoroute" ) } );
+
+    if( !hasMutationVerb && !hasRoutingVerb )
+        return false;
+
+    return wxContainsAny(
+            text,
+            { wxS( "布线" ), wxS( "走线" ), wxS( "过孔" ), wxS( "铺铜" ),
+              wxS( "封装" ), wxS( "元件" ), wxS( "器件" ), wxS( "焊盘" ),
+              wxS( "网络" ), wxS( "板子" ), wxS( "pcb" ), wxS( "board" ),
+              wxS( "routing" ), wxS( "track" ), wxS( "tracks" ),
+              wxS( "trace" ), wxS( "traces" ), wxS( "via" ),
+              wxS( "vias" ), wxS( "zone" ), wxS( "zones" ),
+              wxS( "footprint" ), wxS( "footprints" ), wxS( "component" ),
+              wxS( "components" ), wxS( "pad" ), wxS( "pads" ),
+              wxS( "net" ), wxS( "nets" ) } );
+}
+
+
+bool toolCallIsMutationCapable( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    if( aToolCall.m_ToolName == wxS( "kisurf_run_cell" )
+        || aToolCall.m_ToolName == wxS( "script_run_bounded_plan" ) )
+    {
+        return true;
+    }
+
+    if( aToolCall.m_ToolName != wxS( "kisurf_run_atomic_operation" ) )
+        return false;
+
+    nlohmann::json arguments = nlohmann::json::parse(
+            toUtf8String( aToolCall.m_ArgumentsJson ), nullptr, false );
+
+    if( arguments.is_discarded() || !arguments.is_object()
+        || !arguments.contains( "kind" ) || !arguments["kind"].is_string() )
+    {
+        return true;
+    }
+
+    wxString kind = wxString::FromUTF8(
+            arguments["kind"].get_ref<const std::string&>().c_str() );
+    kind.MakeLower();
+
+    return !wxContainsAny( kind,
+                           { wxS( "query" ), wxS( "observe" ),
+                             wxS( "render" ), wxS( "validate" ) } );
+}
+
+
+bool toolCallResultIndicatesFailure( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    if( !aToolCall.m_ErrorCode.IsEmpty() )
+        return true;
+
+    nlohmann::json result = nlohmann::json::parse(
+            toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    if( result.is_discarded() || !result.is_object() )
+        return false;
+
+    result = modelVisiblePayloadOrSelf( result );
+
+    if( result.contains( "error_code" ) && result["error_code"].is_string()
+        && !result["error_code"].get_ref<const std::string&>().empty() )
+    {
+        return true;
+    }
+
+    if( result.contains( "ok" ) && result["ok"].is_boolean()
+        && !result["ok"].get<bool>() )
+    {
+        return true;
+    }
+
+    if( !result.contains( "status" ) || !result["status"].is_string() )
+        return false;
+
+    wxString status = wxString::FromUTF8(
+            result["status"].get_ref<const std::string&>().c_str() );
+    status.MakeLower();
+
+    return status == wxS( "failed" ) || status == wxS( "invalid" )
+           || status == wxS( "blocked" ) || status == wxS( "conflict" );
+}
+
+
+bool handledToolCallsIncludeExecutedMutation(
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
+{
+    for( const AI_TOOL_CALL_RECORD& toolCall : aHandledToolCalls )
+    {
+        if( toolCall.m_Allowed && toolCall.m_Executed
+            && toolCallIsMutationCapable( toolCall )
+            && !toolCallResultIndicatesFailure( toolCall ) )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+bool mutationRequestNeedsExecutedMutation(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
+{
+    return chatRequestRequiresLiveBoardMutation( aRequest )
+           && !aHandledToolCalls.empty()
+           && aResponse.m_ToolCalls.empty()
+           && !handledToolCallsIncludeExecutedMutation( aHandledToolCalls );
+}
+
+
 bool toolGroundingConflictDetected(
         const AI_PROVIDER_RESPONSE& aResponse,
         const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
@@ -1585,6 +1773,26 @@ AI_PROVIDER_RESPONSE toolGroundingConflictResponse(
 }
 
 
+AI_PROVIDER_RESPONSE requiredMutationToolMissingResponse(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aRejectedResponse )
+{
+    AI_PROVIDER_RESPONSE response;
+    response.m_RequestId = aRequest.m_RequestId;
+    response.m_Kind = AI_SUGGESTION_KIND::Chat;
+    response.m_Title = wxS( "Required mutation tool missing" );
+    response.m_Body =
+            wxS( "The user requested a live-board mutation, but the provider "
+                 "finished without a successful mutation-capable KiSurf tool "
+                 "execution. KiSurf blocked the final answer. No successful "
+                 "mutation-capable KiSurf tool execution was recorded; the "
+                 "available factual tool result remains the only trusted "
+                 "outcome." );
+    wxUnusedVar( aRejectedResponse );
+    return response;
+}
+
+
 AI_PROVIDER_RESPONSE boardSummaryGroundedCountResponse(
         const AI_PROVIDER_REQUEST& aRequest, const AI_PROVIDER_RESPONSE& aRejectedResponse,
         const BOARD_SUMMARY_COUNTS& aSummary )
@@ -1607,6 +1815,12 @@ AI_PROVIDER_RESPONSE guardPostToolBoardStateAnswer(
     uint64_t routingCount = 0;
     const std::optional<BOARD_SUMMARY_COUNTS> summary =
             latestBoardSummaryCounts( aHandledToolCalls );
+
+    if( mutationRequestNeedsExecutedMutation( aRequest, aResponse,
+                                              aHandledToolCalls ) )
+    {
+        return requiredMutationToolMissingResponse( aRequest, aResponse );
+    }
 
     if( summary && boardCountRequestNeedsSummary( aRequest )
         && ( boardCountAnswerMissingRequestedSummaryFacts( aRequest, aResponse,
@@ -1652,6 +1866,55 @@ bool hasExecutedToolCall( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
     }
 
     return false;
+}
+
+
+bool toolResultIndicatesStateChange( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    if( !aToolCall.m_Executed )
+        return false;
+
+    nlohmann::json result = nlohmann::json::parse(
+            toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    if( !result.is_object() )
+        return false;
+
+    if( result.contains( "state_changed" ) && result["state_changed"].is_boolean()
+        && result["state_changed"].get<bool>() )
+    {
+        return true;
+    }
+
+    if( result.contains( "board_changed" ) && result["board_changed"].is_boolean()
+        && result["board_changed"].get<bool>() )
+    {
+        return true;
+    }
+
+    if( result.contains( "effect" ) && result["effect"].is_string()
+        && result["effect"].get<std::string>() == "live_mutation" )
+    {
+        return true;
+    }
+
+    nlohmann::json payload = modelVisiblePayloadOrSelf( result );
+
+    if( payload.is_object() && payload.contains( "board_mutated" )
+        && payload["board_mutated"].is_boolean()
+        && payload["board_mutated"].get<bool>() )
+    {
+        return true;
+    }
+
+    return false;
+}
+
+
+bool hasStateChangingToolCall( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
+{
+    return std::any_of( aToolCalls.begin(), aToolCalls.end(),
+                        toolResultIndicatesStateChange );
 }
 
 
@@ -1739,6 +2002,18 @@ void copyIfPresent( nlohmann::json& aTarget, const nlohmann::json& aSource,
 }
 
 
+nlohmann::json modelVisiblePayloadOrSelf( const nlohmann::json& aResult )
+{
+    if( aResult.is_object() && aResult.contains( "payload" )
+        && aResult["payload"].is_object() )
+    {
+        return aResult["payload"];
+    }
+
+    return aResult;
+}
+
+
 nlohmann::json contextVersionJson( const AI_CONTEXT_VERSION& aVersion )
 {
     return {
@@ -1780,6 +2055,8 @@ nlohmann::json recoveryBasisJson( const AI_PROVIDER_REQUEST& aRequest,
 
         if( result.is_object() )
         {
+            result = modelVisiblePayloadOrSelf( result );
+
             copyIfPresent( tool, result, "session_id" );
             copyIfPresent( tool, result, "hidden_session_id" );
             copyIfPresent( tool, result, "checkpoint_id" );
@@ -1849,6 +2126,25 @@ void markPostSideEffectProviderFailure(
 }
 
 
+void preserveToolCompletionWhenProviderFailsAfterStateChange(
+        AI_PROVIDER_RESPONSE& aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
+{
+    if( promptTraceStatusForResponse( aResponse ) != wxS( "provider_error" )
+        || !hasStateChangingToolCall( aHandledToolCalls ) )
+    {
+        return;
+    }
+
+    aResponse.m_Title = wxS( "KiSurf Runtime" );
+    aResponse.m_Body =
+            wxS( "Tool execution completed, but the provider follow-up failed. "
+                 "The board-changing tool result is recorded in the log with its "
+                 "execution_id." );
+    aResponse.m_ToolCalls.clear();
+}
+
+
 void appendPromptTrace( AI_PROMPT_TRACE_STORE* aStore,
                         const AI_PROVIDER_REQUEST& aRequest,
                         const AI_PROVIDER_RESPONSE& aResponse )
@@ -1864,13 +2160,17 @@ void appendPromptTrace( AI_PROMPT_TRACE_STORE* aStore,
 
 void archiveLargeToolResult( AI_ARTIFACT_STORE* aStore,
                              const AI_PROVIDER_REQUEST& aRequest,
-                             const AI_TOOL_CALL_RECORD& aToolCall )
+                             const AI_TOOL_CALL_RECORD& aToolCall,
+                             const wxString& aAgentKind )
 {
     if( !aStore || aToolCall.m_ResultJson.IsEmpty()
         || aToolCall.m_ResultJson.length() <= aRequest.m_MaxToolResultChars )
     {
         return;
     }
+
+    if( aToolCall.m_ResultJson.Contains( wxS( "\"artifact_archive\"" ) ) )
+        return;
 
     AI_ARTIFACT_RECORD artifact;
     wxString           error;
@@ -1879,7 +2179,7 @@ void archiveLargeToolResult( AI_ARTIFACT_STORE* aStore,
     {
         AiStoreScriptOutputArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
                                      aRequest.m_ContextSnapshot.m_DocumentId,
-                                     wxS( "chat" ), wxS( "trace" ),
+                                     aAgentKind, wxS( "trace" ),
                                      aToolCall.m_ToolCallId,
                                      aToolCall.m_ToolName,
                                      aToolCall.m_ArgumentsJson,
@@ -1890,7 +2190,7 @@ void archiveLargeToolResult( AI_ARTIFACT_STORE* aStore,
 
     AiStoreToolResultArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
                                aRequest.m_ContextSnapshot.m_DocumentId,
-                               wxS( "chat" ), wxS( "trace" ),
+                               aAgentKind, wxS( "trace" ),
                                aToolCall.m_ToolCallId,
                                aToolCall.m_ToolName,
                                aToolCall.m_ResultJson,
@@ -1900,7 +2200,9 @@ void archiveLargeToolResult( AI_ARTIFACT_STORE* aStore,
 
 void archiveProviderRecoveryArtifact( AI_ARTIFACT_STORE* aStore,
                                       const AI_PROVIDER_REQUEST& aRequest,
-                                      AI_PROVIDER_RESPONSE& aResponse )
+                                      AI_PROVIDER_RESPONSE& aResponse,
+                                      const wxString& aAgentKind,
+                                      const wxString& aRuntimeName )
 {
     if( !aStore || aResponse.m_ProviderTraceJson.IsEmpty() )
         return;
@@ -1922,7 +2224,7 @@ void archiveProviderRecoveryArtifact( AI_ARTIFACT_STORE* aStore,
     if( !AiStoreProviderRecoveryArtifact(
                 aRequest.m_ContextSnapshot.m_ProjectId,
                 aRequest.m_ContextSnapshot.m_DocumentId,
-                wxS( "chat" ), wxS( "trace" ), wxS( "AI_RUNTIME" ),
+                aAgentKind, wxS( "trace" ), aRuntimeName,
                 aRequest.m_RequestId, aResponse.m_ProviderTraceJson,
                 *aStore, artifact, error ) )
     {
@@ -1989,7 +2291,203 @@ void archiveVisualObservationForProviderInput( AI_ARTIFACT_STORE* aStore,
 
     visual.m_SidecarJson = fromUtf8String( sidecar.dump() );
 }
+
+
+class AI_CHAT_PROFILE_POLICY : public AI_AGENT_PROFILE_POLICY
+{
+public:
+    bool NeedsToolRetry( const AI_PROVIDER_REQUEST& aRequest,
+                         const AI_PROVIDER_RESPONSE& aResponse ) const override
+    {
+        return chatRequestNeedsAtLeastOneToolCall( aRequest, aResponse );
+    }
+
+    AI_PROVIDER_RESPONSE MissingToolResponse(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_PROVIDER_RESPONSE& aResponse ) const override
+    {
+        return requiredToolCallMissingResponse( aRequest, aResponse );
+    }
+
+    bool NeedsPostToolSummary(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_PROVIDER_RESPONSE& aResponse,
+            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const override
+    {
+        return mutationRequestNeedsExecutedMutation( aRequest, aResponse,
+                                                     aHandledToolCalls )
+               || boardCountAnswerNeedsSummary( aRequest, aResponse,
+                                                aHandledToolCalls );
+    }
+
+    AI_PROVIDER_REQUEST MakePostToolSummaryRequest(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const override
+    {
+        AI_PROVIDER_REQUEST request = aRequest;
+        request.m_ToolResults = aHandledToolCalls;
+        request.m_ContextCompiled = false;
+        request.m_CompiledUserMessageText.Clear();
+        request.m_PromptTraceJson.Clear();
+        request.m_RequireToolCall = true;
+        if( chatRequestRequiresLiveBoardMutation( aRequest )
+            && !handledToolCallsIncludeExecutedMutation( aHandledToolCalls ) )
+        {
+            request.m_ProviderInputBlocks.push_back(
+                    mutationRequiredRetryBlock() );
+        }
+        else
+        {
+            request.m_ProviderInputBlocks.push_back(
+                    boardCountSummaryRetryBlock() );
+        }
+        return request;
+    }
+
+    bool NeedsPostToolVerification(
+            const AI_PROVIDER_RESPONSE& aResponse,
+            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const override
+    {
+        return routingAbsenceNeedsVerification( aResponse, aHandledToolCalls );
+    }
+
+    AI_PROVIDER_REQUEST MakePostToolVerificationRequest(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const override
+    {
+        AI_PROVIDER_REQUEST request = aRequest;
+        request.m_ToolResults = aHandledToolCalls;
+        request.m_ContextCompiled = false;
+        request.m_CompiledUserMessageText.Clear();
+        request.m_PromptTraceJson.Clear();
+        request.m_RequireToolCall = true;
+        request.m_ProviderInputBlocks.push_back(
+                routingAbsenceVerificationRetryBlock() );
+        return request;
+    }
+
+    std::optional<AI_PROVIDER_REQUEST> MakeGroundingRepairRequest(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_PROVIDER_RESPONSE& aResponse,
+            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const override
+    {
+        uint64_t routingCount = 0;
+        const std::optional<BOARD_SUMMARY_COUNTS> summary =
+                latestBoardSummaryCounts( aHandledToolCalls );
+
+        if( !toolGroundingConflictDetected( aResponse, aHandledToolCalls,
+                                            routingCount ) )
+        {
+            return std::nullopt;
+        }
+
+        if( summary && boardCountRequestNeedsSummary( aRequest ) )
+            return std::nullopt;
+
+        AI_PROVIDER_REQUEST request = aRequest;
+        request.m_ToolResults = aHandledToolCalls;
+        request.m_ContextCompiled = false;
+        request.m_CompiledUserMessageText.Clear();
+        request.m_PromptTraceJson.Clear();
+        request.m_RequireToolCall = false;
+        request.m_ProviderInputBlocks.push_back(
+                toolGroundingConflictRetryBlock( routingCount, summary,
+                                                 aResponse ) );
+        return request;
+    }
+
+    AI_PROVIDER_RESPONSE GuardFinalAnswer(
+            const AI_PROVIDER_REQUEST& aRequest,
+            AI_PROVIDER_RESPONSE aResponse,
+            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const override
+    {
+        return guardPostToolBoardStateAnswer( aRequest, std::move( aResponse ),
+                                              aHandledToolCalls );
+    }
+};
 } // namespace
+
+
+bool AI_AGENT_PROFILE_POLICY::NeedsToolRetry(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aResponse ) const
+{
+    wxUnusedVar( aRequest );
+    wxUnusedVar( aResponse );
+    return false;
+}
+
+
+AI_PROVIDER_RESPONSE AI_AGENT_PROFILE_POLICY::MissingToolResponse(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aResponse ) const
+{
+    wxUnusedVar( aRequest );
+    return aResponse;
+}
+
+
+bool AI_AGENT_PROFILE_POLICY::NeedsPostToolSummary(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const
+{
+    wxUnusedVar( aRequest );
+    wxUnusedVar( aResponse );
+    wxUnusedVar( aHandledToolCalls );
+    return false;
+}
+
+
+AI_PROVIDER_REQUEST AI_AGENT_PROFILE_POLICY::MakePostToolSummaryRequest(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const
+{
+    wxUnusedVar( aHandledToolCalls );
+    return aRequest;
+}
+
+
+bool AI_AGENT_PROFILE_POLICY::NeedsPostToolVerification(
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const
+{
+    wxUnusedVar( aResponse );
+    wxUnusedVar( aHandledToolCalls );
+    return false;
+}
+
+
+AI_PROVIDER_REQUEST AI_AGENT_PROFILE_POLICY::MakePostToolVerificationRequest(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const
+{
+    wxUnusedVar( aHandledToolCalls );
+    return aRequest;
+}
+
+
+std::optional<AI_PROVIDER_REQUEST> AI_AGENT_PROFILE_POLICY::MakeGroundingRepairRequest(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const
+{
+    wxUnusedVar( aRequest );
+    wxUnusedVar( aResponse );
+    wxUnusedVar( aHandledToolCalls );
+    return std::nullopt;
+}
+
+
+AI_PROVIDER_RESPONSE AI_AGENT_PROFILE_POLICY::GuardFinalAnswer(
+        const AI_PROVIDER_REQUEST& aRequest,
+        AI_PROVIDER_RESPONSE aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const
+{
+    wxUnusedVar( aRequest );
+    wxUnusedVar( aHandledToolCalls );
+    return aResponse;
+}
 
 
 AI_RUNTIME::AI_RUNTIME( std::unique_ptr<AI_PROVIDER> aProvider ) :
@@ -2017,24 +2515,51 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest )
 }
 
 
-AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
-                                         AI_RUNTIME_STREAM_EVENT_SINK aEventSink )
+AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
+        AI_PROVIDER& aProvider,
+        AI_PROVIDER_REQUEST aRequest,
+        AI_AGENT_CORE_CONTEXT aContext )
 {
-    aRequest.m_RequestId = m_NextRequestId.fetch_add( 1 );
-    AI_TOOL_CALL_HANDLER* handler = nullptr;
-    AI_PROMPT_TRACE_STORE* traceStore = nullptr;
-    AI_ARTIFACT_STORE* artifactStore = nullptr;
-    AI_RUNTIME_STREAM_EVENT_SINK eventSink = std::move( aEventSink );
+    AI_TOOL_EXECUTOR* executor = aContext.m_ToolExecutor;
+    AI_PROMPT_TRACE_STORE* traceStore = aContext.m_PromptTraceStore;
+    AI_ARTIFACT_STORE* artifactStore = aContext.m_ArtifactStore;
+    AI_ACTIVITY_LOG* activityLog = aContext.m_ActivityLog;
+    AI_RUNTIME_STREAM_EVENT_SINK eventSink = std::move( aContext.m_EventSink );
+    AI_AGENT_PROFILE_POLICY defaultProfilePolicy;
+    AI_AGENT_PROFILE_POLICY* profilePolicy = aContext.m_ProfilePolicy
+                                                     ? aContext.m_ProfilePolicy
+                                                     : &defaultProfilePolicy;
+    const wxString agentKind = aContext.m_AgentKind.IsEmpty()
+                                       ? wxString( wxS( "agent" ) )
+                                       : aContext.m_AgentKind;
+    const wxString runtimeName =
+            agentKind == wxS( "next_action" )
+                    ? wxString( wxS( "AI_NEXT_ACTION_RUNTIME" ) )
+                    : wxString( wxS( "AI_RUNTIME" ) );
+    const auto runtimeCancelled =
+            [&aContext]() -> bool
+            {
+                return aContext.m_CancelCheck && aContext.m_CancelCheck();
+            };
+    const auto providerInputForCall =
+            [&aContext]( const AI_PROVIDER_REQUEST& aCompiledRequest,
+                         const AI_PROVIDER_REQUEST& aRawRequest )
+                    -> const AI_PROVIDER_REQUEST&
+            {
+                return aContext.m_ProviderReceivesCompiledInput
+                               ? aCompiledRequest
+                               : aRawRequest;
+            };
+    bool requestCancelled = false;
 
-    {
-        std::lock_guard<std::mutex> lock( m_Mutex );
-        handler = m_ToolCallHandler;
-        traceStore = m_PromptTraceStore;
-        artifactStore = m_ArtifactStore;
-
-        if( !eventSink )
-            eventSink = m_StreamEventSink;
-    }
+    const auto markCancelledResponse =
+            [&aRequest]( AI_PROVIDER_RESPONSE& aResponse )
+            {
+                aResponse.m_RequestId = aRequest.m_RequestId;
+                aResponse.m_Title = wxS( "AI Provider" );
+                aResponse.m_Body = wxS( "Request cancelled." );
+                aResponse.m_ToolCalls.clear();
+            };
 
     AI_RUNTIME_STREAM_EVENT startedEvent;
     startedEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted;
@@ -2042,22 +2567,30 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
     startedEvent.m_Message = wxS( "Request started." );
     emitRuntimeEvent( eventSink, startedEvent );
 
-    archiveVisualObservationForProviderInput( artifactStore, aRequest, wxS( "chat" ) );
+    archiveVisualObservationForProviderInput( artifactStore, aRequest, agentKind );
 
     AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInputWithBudget( aRequest );
+    const AI_PROVIDER_REQUEST& initialProviderRequest =
+            providerInputForCall( providerRequest, aRequest );
 
-    AI_PROVIDER_RESPONSE response = m_Provider->Generate(
-            providerRequest,
+    AI_PROVIDER_RESPONSE response = aProvider.Generate(
+            initialProviderRequest,
             providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              providerRequest ) );
-    promoteStrictTextualToolCall( response );
+                                          initialProviderRequest ) );
+    promoteStrictTextualToolCall( providerRequest, response );
     normalizeToolCallArguments( response.m_ToolCalls );
     emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
 
     appendPromptTrace( traceStore, providerRequest, response );
 
-    if( response.m_ToolCalls.empty()
-        && chatRequestNeedsAtLeastOneToolCall( aRequest, response ) )
+    if( runtimeCancelled() )
+    {
+        requestCancelled = true;
+        markCancelledResponse( response );
+    }
+
+    if( !requestCancelled && response.m_ToolCalls.empty()
+        && profilePolicy->NeedsToolRetry( aRequest, response ) )
     {
         AI_PROVIDER_REQUEST retryRequest = aRequest;
         retryRequest.m_ContextCompiled = false;
@@ -2067,39 +2600,49 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
         retryRequest.m_ProviderInputBlocks.push_back( toolRequiredRetryBlock() );
 
         providerRequest = AiCompileProviderInputWithBudget( retryRequest );
-        response = m_Provider->Generate(
-                providerRequest,
+        const AI_PROVIDER_REQUEST& retryProviderRequest =
+                providerInputForCall( providerRequest, retryRequest );
+        response = aProvider.Generate(
+                retryProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              providerRequest ) );
-        promoteStrictTextualToolCall( response );
+                                              retryProviderRequest ) );
+        promoteStrictTextualToolCall( providerRequest, response );
         normalizeToolCallArguments( response.m_ToolCalls );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
         appendPromptTrace( traceStore, providerRequest, response );
 
         if( response.m_ToolCalls.empty()
-            && chatRequestNeedsAtLeastOneToolCall( aRequest, response ) )
+            && profilePolicy->NeedsToolRetry( aRequest, response ) )
         {
-            response = requiredToolCallMissingResponse( aRequest, response );
+            response = profilePolicy->MissingToolResponse( aRequest, response );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
             appendPromptTrace( traceStore, providerRequest, response );
         }
     }
 
-    std::vector<AI_TOOL_CALL_RECORD> handledToolCalls;
+    std::vector<AI_TOOL_CALL_RECORD> handledToolCalls = aRequest.m_ToolResults;
     size_t                           toolRounds = 0;
     std::optional<AI_TOOL_CALL_RECORD> terminalToolFailure;
 
-    while( !response.m_ToolCalls.empty() && toolRounds < aRequest.m_MaxToolRounds )
+    while( !requestCancelled && !response.m_ToolCalls.empty()
+           && toolRounds < aRequest.m_MaxToolRounds )
     {
         std::vector<AI_TOOL_CALL_RECORD> roundToolCalls = std::move( response.m_ToolCalls );
+        std::vector<AI_TOOL_CALL_RECORD> completedRoundToolCalls;
 
         if( repeatsHandledToolCall( roundToolCalls, handledToolCalls ) )
             break;
 
         for( AI_TOOL_CALL_RECORD& toolCall : roundToolCalls )
         {
+            if( runtimeCancelled() )
+            {
+                requestCancelled = true;
+                break;
+            }
+
             toolCall.m_RequestId = aRequest.m_RequestId;
-            recordModelToolCall( *m_ActivityLog, providerRequest, toolCall );
+            recordModelToolCall( *activityLog, providerRequest, toolCall );
 
             AI_RUNTIME_STREAM_EVENT toolStartedEvent;
             toolStartedEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted;
@@ -2112,9 +2655,10 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
             AI_TOOL_INVOCATION_RESULT result;
 
-            if( handler )
+            if( executor )
             {
-                result = handler->HandleToolCall( providerRequest, toolCall );
+                result = executor->HandleToolCall( providerRequest, toolCall,
+                                                   aContext.m_ToolProfileContext );
             }
             else
             {
@@ -2125,13 +2669,17 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
                 result.m_Executed = false;
                 result.m_ErrorCode = wxS( "no_tool_handler" );
                 result.m_Message = wxS( "No tool handler installed." );
-                result.m_ResultJson = deniedToolResultJson( result );
+                result.m_ResultJson = fallbackToolResultEnvelopeJson( result );
             }
 
+            if( aContext.m_AfterToolResult )
+                aContext.m_AfterToolResult( toolCall, result );
+
             copyToolResult( toolCall, result );
-            recordToolResult( *m_ActivityLog, result );
-            recordPythonWorkerEvents( *m_ActivityLog, result );
-            archiveLargeToolResult( artifactStore, aRequest, toolCall );
+            recordToolResult( *activityLog, result );
+            recordPythonWorkerEvents( *activityLog, result );
+            archiveLargeToolResult( artifactStore, aRequest, toolCall,
+                                    agentKind );
 
             AI_RUNTIME_STREAM_EVENT toolFinishedEvent;
             toolFinishedEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished;
@@ -2140,12 +2688,26 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
             toolFinishedEvent.m_ToolResult = result;
             toolFinishedEvent.m_Message = result.m_Message;
             emitRuntimeEvent( eventSink, toolFinishedEvent );
+
+            completedRoundToolCalls.push_back( std::move( toolCall ) );
         }
 
         handledToolCalls.insert( handledToolCalls.end(),
-                                 std::make_move_iterator( roundToolCalls.begin() ),
-                                 std::make_move_iterator( roundToolCalls.end() ) );
+                                 std::make_move_iterator(
+                                         completedRoundToolCalls.begin() ),
+                                 std::make_move_iterator(
+                                         completedRoundToolCalls.end() ) );
         ++toolRounds;
+
+        if( aContext.m_AfterToolRound )
+            aContext.m_AfterToolRound( handledToolCalls, toolRounds );
+
+        if( requestCancelled || runtimeCancelled() )
+        {
+            requestCancelled = true;
+            markCancelledResponse( response );
+            break;
+        }
 
         if( const AI_TOOL_CALL_RECORD* failure =
                     firstTerminalRuntimeToolFailure( handledToolCalls ) )
@@ -2161,103 +2723,121 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
         continuationRequest.m_PromptTraceJson.Clear();
 
         providerRequest = AiCompileProviderInputWithBudget( continuationRequest );
+        const AI_PROVIDER_REQUEST& continuationProviderRequest =
+                providerInputForCall( providerRequest, continuationRequest );
 
-        AI_PROVIDER_RESPONSE continuationResponse = m_Provider->Generate(
-                providerRequest,
+        AI_PROVIDER_RESPONSE continuationResponse = aProvider.Generate(
+                continuationProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              providerRequest ) );
-        promoteStrictTextualToolCall( continuationResponse );
+                                              continuationProviderRequest ) );
+        promoteStrictTextualToolCall( providerRequest, continuationResponse );
         normalizeToolCallArguments( continuationResponse.m_ToolCalls );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, continuationResponse );
         markPostSideEffectProviderFailure( continuationResponse, providerRequest,
                                            handledToolCalls );
         archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                         continuationResponse );
+                                         continuationResponse, agentKind,
+                                         runtimeName );
         appendPromptTrace( traceStore, providerRequest, continuationResponse );
+        preserveToolCompletionWhenProviderFailsAfterStateChange(
+                continuationResponse, handledToolCalls );
 
-        if( boardCountAnswerNeedsSummary( aRequest, continuationResponse,
-                                          handledToolCalls )
+        if( runtimeCancelled() )
+        {
+            requestCancelled = true;
+            markCancelledResponse( continuationResponse );
+            continuationResponse.m_RequestId = aRequest.m_RequestId;
+            response = std::move( continuationResponse );
+            break;
+        }
+
+        if( profilePolicy->NeedsPostToolSummary( aRequest, continuationResponse,
+                                                 handledToolCalls )
             && toolRounds < aRequest.m_MaxToolRounds )
         {
-            AI_PROVIDER_REQUEST summaryRequest = aRequest;
-            summaryRequest.m_ToolResults = handledToolCalls;
-            summaryRequest.m_ContextCompiled = false;
-            summaryRequest.m_CompiledUserMessageText.Clear();
-            summaryRequest.m_PromptTraceJson.Clear();
-            summaryRequest.m_RequireToolCall = true;
-            summaryRequest.m_ProviderInputBlocks.push_back(
-                    boardCountSummaryRetryBlock() );
+            AI_PROVIDER_REQUEST summaryRequest =
+                    profilePolicy->MakePostToolSummaryRequest( aRequest,
+                                                               handledToolCalls );
 
             providerRequest = AiCompileProviderInputWithBudget( summaryRequest );
-            continuationResponse = m_Provider->Generate(
-                    providerRequest,
+            const AI_PROVIDER_REQUEST& summaryProviderRequest =
+                    providerInputForCall( providerRequest, summaryRequest );
+            continuationResponse = aProvider.Generate(
+                    summaryProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                                  providerRequest ) );
-            promoteStrictTextualToolCall( continuationResponse );
+                                                  summaryProviderRequest ) );
+            promoteStrictTextualToolCall( providerRequest, continuationResponse );
             normalizeToolCallArguments( continuationResponse.m_ToolCalls );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
             markPostSideEffectProviderFailure( continuationResponse, providerRequest,
                                                handledToolCalls );
             archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                             continuationResponse );
+                                             continuationResponse, agentKind,
+                                             runtimeName );
             appendPromptTrace( traceStore, providerRequest,
                                continuationResponse );
+            preserveToolCompletionWhenProviderFailsAfterStateChange(
+                    continuationResponse, handledToolCalls );
         }
-        else if( routingAbsenceNeedsVerification( continuationResponse,
-                                                  handledToolCalls )
+        else if( profilePolicy->NeedsPostToolVerification( continuationResponse,
+                                                           handledToolCalls )
             && toolRounds < aRequest.m_MaxToolRounds )
         {
-            AI_PROVIDER_REQUEST verifyRequest = aRequest;
-            verifyRequest.m_ToolResults = handledToolCalls;
-            verifyRequest.m_ContextCompiled = false;
-            verifyRequest.m_CompiledUserMessageText.Clear();
-            verifyRequest.m_PromptTraceJson.Clear();
-            verifyRequest.m_RequireToolCall = true;
-            verifyRequest.m_ProviderInputBlocks.push_back(
-                    routingAbsenceVerificationRetryBlock() );
+            AI_PROVIDER_REQUEST verifyRequest =
+                    profilePolicy->MakePostToolVerificationRequest(
+                            aRequest, handledToolCalls );
 
             providerRequest = AiCompileProviderInputWithBudget( verifyRequest );
-            continuationResponse = m_Provider->Generate(
-                    providerRequest,
+            const AI_PROVIDER_REQUEST& verifyProviderRequest =
+                    providerInputForCall( providerRequest, verifyRequest );
+            continuationResponse = aProvider.Generate(
+                    verifyProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                                  providerRequest ) );
-            promoteStrictTextualToolCall( continuationResponse );
+                                                  verifyProviderRequest ) );
+            promoteStrictTextualToolCall( providerRequest, continuationResponse );
             normalizeToolCallArguments( continuationResponse.m_ToolCalls );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
             markPostSideEffectProviderFailure( continuationResponse, providerRequest,
                                                handledToolCalls );
             archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                             continuationResponse );
+                                             continuationResponse, agentKind,
+                                             runtimeName );
             appendPromptTrace( traceStore, providerRequest,
                                continuationResponse );
+            preserveToolCompletionWhenProviderFailsAfterStateChange(
+                    continuationResponse, handledToolCalls );
         }
 
         continuationResponse.m_RequestId = aRequest.m_RequestId;
         response = std::move( continuationResponse );
     }
 
-    if( terminalToolFailure )
+    if( !requestCancelled && terminalToolFailure )
     {
         AI_PROVIDER_REQUEST finalRequest =
                 finalAnswerRequestAfterTerminalToolFailure(
                         aRequest, handledToolCalls, *terminalToolFailure );
 
         providerRequest = AiCompileProviderInputWithBudget( finalRequest );
+        const AI_PROVIDER_REQUEST& terminalFailureProviderRequest =
+                providerInputForCall( providerRequest, finalRequest );
 
-        AI_PROVIDER_RESPONSE finalResponse = m_Provider->Generate(
-                providerRequest,
+        AI_PROVIDER_RESPONSE finalResponse = aProvider.Generate(
+                terminalFailureProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              providerRequest ) );
-        promoteStrictTextualToolCall( finalResponse );
+                                              terminalFailureProviderRequest ) );
+        promoteStrictTextualToolCall( providerRequest, finalResponse );
         normalizeToolCallArguments( finalResponse.m_ToolCalls );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
         markPostSideEffectProviderFailure( finalResponse, providerRequest,
                                            handledToolCalls );
         archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                         finalResponse );
+                                         finalResponse, agentKind, runtimeName );
         appendPromptTrace( traceStore, providerRequest, finalResponse );
+        preserveToolCompletionWhenProviderFailsAfterStateChange(
+                finalResponse, handledToolCalls );
         finalResponse.m_RequestId = aRequest.m_RequestId;
 
         if( !finalResponse.m_ToolCalls.empty() )
@@ -2276,103 +2856,125 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
         response = std::move( finalResponse );
     }
 
-    if( !handledToolCalls.empty() && !response.m_ToolCalls.empty()
+    if( !requestCancelled && !handledToolCalls.empty() && !response.m_ToolCalls.empty()
         && toolRounds >= aRequest.m_MaxToolRounds )
     {
-        AI_PROVIDER_REQUEST finalRequest =
-                finalAnswerRequestAfterToolBudget( aRequest, handledToolCalls,
-                                                   toolRounds );
-
-        providerRequest = AiCompileProviderInputWithBudget( finalRequest );
-
-        AI_PROVIDER_RESPONSE finalResponse = m_Provider->Generate(
-                providerRequest,
-                providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              providerRequest ) );
-        promoteStrictTextualToolCall( finalResponse );
-        normalizeToolCallArguments( finalResponse.m_ToolCalls );
-        emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
-        markPostSideEffectProviderFailure( finalResponse, providerRequest,
-                                           handledToolCalls );
-        archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                         finalResponse );
-        appendPromptTrace( traceStore, providerRequest, finalResponse );
-        finalResponse.m_RequestId = aRequest.m_RequestId;
-
-        if( !finalResponse.m_ToolCalls.empty() )
+        if( aContext.m_OnToolRoundBudgetExceeded )
         {
-            finalResponse.m_ToolCalls.clear();
+            std::vector<AI_TOOL_CALL_RECORD> unhandledToolCalls =
+                    std::move( response.m_ToolCalls );
 
-            if( finalResponse.m_Body.IsEmpty()
-                || finalResponse.m_Body == wxS( "Tool call requested." ) )
-            {
-                finalResponse.m_Body =
-                        wxS( "Tool round budget was exhausted after running the "
-                             "available tools. Review the tool results in the log." );
-            }
+            aContext.m_OnToolRoundBudgetExceeded(
+                    unhandledToolCalls, handledToolCalls, toolRounds, aRequest );
+
+            handledToolCalls.insert(
+                    handledToolCalls.end(),
+                    std::make_move_iterator( unhandledToolCalls.begin() ),
+                    std::make_move_iterator( unhandledToolCalls.end() ) );
+
+            response.m_ToolCalls.clear();
         }
+        else
+        {
+            AI_PROVIDER_REQUEST finalRequest =
+                    finalAnswerRequestAfterToolBudget( aRequest, handledToolCalls,
+                                                       toolRounds );
 
-        response = std::move( finalResponse );
+            providerRequest = AiCompileProviderInputWithBudget( finalRequest );
+            const AI_PROVIDER_REQUEST& budgetProviderRequest =
+                    providerInputForCall( providerRequest, finalRequest );
+
+            AI_PROVIDER_RESPONSE finalResponse = aProvider.Generate(
+                    budgetProviderRequest,
+                    providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
+                                                  budgetProviderRequest ) );
+            promoteStrictTextualToolCall( providerRequest, finalResponse );
+            normalizeToolCallArguments( finalResponse.m_ToolCalls );
+            emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
+            markPostSideEffectProviderFailure( finalResponse, providerRequest,
+                                               handledToolCalls );
+            archiveProviderRecoveryArtifact( artifactStore, providerRequest,
+                                             finalResponse, agentKind, runtimeName );
+            appendPromptTrace( traceStore, providerRequest, finalResponse );
+            preserveToolCompletionWhenProviderFailsAfterStateChange(
+                    finalResponse, handledToolCalls );
+            finalResponse.m_RequestId = aRequest.m_RequestId;
+
+            if( !finalResponse.m_ToolCalls.empty() )
+            {
+                finalResponse.m_ToolCalls.clear();
+
+                if( finalResponse.m_Body.IsEmpty()
+                    || finalResponse.m_Body == wxS( "Tool call requested." ) )
+                {
+                    finalResponse.m_Body =
+                            wxS( "Tool round budget was exhausted after running the "
+                                 "available tools. Review the tool results in the log." );
+                }
+            }
+
+            response = std::move( finalResponse );
+        }
     }
 
-    uint64_t groundingConflictRoutingCount = 0;
-    const std::optional<BOARD_SUMMARY_COUNTS> groundingConflictSummary =
-            latestBoardSummaryCounts( handledToolCalls );
-
-    if( toolGroundingConflictDetected( response, handledToolCalls,
-                                       groundingConflictRoutingCount )
-        && !( groundingConflictSummary
-              && boardCountRequestNeedsSummary( aRequest ) ) )
+    if( !requestCancelled )
     {
-        AI_PROVIDER_REQUEST groundingRetryRequest = aRequest;
-        groundingRetryRequest.m_ToolResults = handledToolCalls;
-        groundingRetryRequest.m_ContextCompiled = false;
-        groundingRetryRequest.m_CompiledUserMessageText.Clear();
-        groundingRetryRequest.m_PromptTraceJson.Clear();
-        groundingRetryRequest.m_RequireToolCall = false;
-        groundingRetryRequest.m_ProviderInputBlocks.push_back(
-                toolGroundingConflictRetryBlock( groundingConflictRoutingCount,
-                                                 groundingConflictSummary,
-                                                 response ) );
-
-        providerRequest = AiCompileProviderInputWithBudget( groundingRetryRequest );
-
-        AI_PROVIDER_RESPONSE groundingRetryResponse = m_Provider->Generate(
-                providerRequest,
-                providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              providerRequest ) );
-        promoteStrictTextualToolCall( groundingRetryResponse );
-        normalizeToolCallArguments( groundingRetryResponse.m_ToolCalls );
-        emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
-                                   groundingRetryResponse );
-        markPostSideEffectProviderFailure( groundingRetryResponse, providerRequest,
-                                           handledToolCalls );
-        archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                         groundingRetryResponse );
-        appendPromptTrace( traceStore, providerRequest, groundingRetryResponse );
-        groundingRetryResponse.m_RequestId = aRequest.m_RequestId;
-
-        if( !groundingRetryResponse.m_ToolCalls.empty() )
+        if( std::optional<AI_PROVIDER_REQUEST> groundingRetryRequest =
+                profilePolicy->MakeGroundingRepairRequest( aRequest, response,
+                                                           handledToolCalls ) )
         {
-            groundingRetryResponse.m_ToolCalls.clear();
+            providerRequest = AiCompileProviderInputWithBudget( *groundingRetryRequest );
+            const AI_PROVIDER_REQUEST& groundingProviderRequest =
+                    providerInputForCall( providerRequest, *groundingRetryRequest );
 
-            if( groundingRetryResponse.m_Body.IsEmpty()
-                || groundingRetryResponse.m_Body == wxS( "Tool call requested." ) )
+            AI_PROVIDER_RESPONSE groundingRetryResponse = aProvider.Generate(
+                    groundingProviderRequest,
+                    providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
+                                                  groundingProviderRequest ) );
+            promoteStrictTextualToolCall( providerRequest, groundingRetryResponse );
+            normalizeToolCallArguments( groundingRetryResponse.m_ToolCalls );
+            emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
+                                       groundingRetryResponse );
+            markPostSideEffectProviderFailure( groundingRetryResponse, providerRequest,
+                                               handledToolCalls );
+            archiveProviderRecoveryArtifact( artifactStore, providerRequest,
+                                             groundingRetryResponse, agentKind,
+                                             runtimeName );
+            appendPromptTrace( traceStore, providerRequest, groundingRetryResponse );
+            preserveToolCompletionWhenProviderFailsAfterStateChange(
+                    groundingRetryResponse, handledToolCalls );
+            groundingRetryResponse.m_RequestId = aRequest.m_RequestId;
+
+            if( !groundingRetryResponse.m_ToolCalls.empty() )
             {
-                groundingRetryResponse.m_Body =
-                        wxS( "The provider requested another tool after KiSurf "
-                             "reported a tool-result grounding conflict. Retry the "
-                             "request; the final answer must be grounded in the "
-                             "already returned tool results or call the needed tool "
-                             "inside the normal tool loop." );
-            }
-        }
+                groundingRetryResponse.m_ToolCalls.clear();
 
-        response = std::move( groundingRetryResponse );
+                if( groundingRetryResponse.m_Body.IsEmpty()
+                    || groundingRetryResponse.m_Body == wxS( "Tool call requested." ) )
+                {
+                    groundingRetryResponse.m_Body =
+                            wxS( "The provider requested another tool after KiSurf "
+                                 "reported a tool-result grounding conflict. Submit "
+                                 "the request through the normal tool loop; the final "
+                                 "answer must be grounded in the already returned tool "
+                                 "results or call the needed tool inside that loop." );
+                }
+            }
+
+            response = std::move( groundingRetryResponse );
+        }
     }
 
-    response = guardPostToolBoardStateAnswer( aRequest, std::move( response ),
-                                              handledToolCalls );
+    if( requestCancelled || runtimeCancelled() )
+    {
+        requestCancelled = true;
+        markCancelledResponse( response );
+    }
+    else
+    {
+        response = profilePolicy->GuardFinalAnswer( aRequest, std::move( response ),
+                                                    handledToolCalls );
+    }
 
     if( !handledToolCalls.empty() )
         response.m_ToolCalls = std::move( handledToolCalls );
@@ -2381,11 +2983,8 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
     record.m_RequestId = aRequest.m_RequestId;
     record.m_Request = providerRequest;
     record.m_Response = response;
+    record.m_Cancelled = requestCancelled;
 
-    {
-        std::lock_guard<std::mutex> lock( m_Mutex );
-        m_TraceRecords.push_back( record );
-    }
 
     AI_RUNTIME_STREAM_EVENT finalEvent;
     finalEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
@@ -2395,8 +2994,59 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
     finalEvent.m_Response = response;
     emitRuntimeEvent( eventSink, finalEvent );
 
-    return response;
+    AI_AGENT_CORE_RESULT run;
+    run.m_Response = std::move( response );
+    run.m_TraceRecord = std::move( record );
+    return run;
 }
+
+AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
+                                         AI_RUNTIME_STREAM_EVENT_SINK aEventSink )
+{
+    return Submit( std::move( aRequest ), std::move( aEventSink ),
+                   AI_RUNTIME_CANCEL_CHECK() );
+}
+
+
+AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
+                                         AI_RUNTIME_STREAM_EVENT_SINK aEventSink,
+                                         AI_RUNTIME_CANCEL_CHECK aCancelCheck )
+{
+    aRequest.m_RequestId = m_NextRequestId.fetch_add( 1 );
+
+    AI_PROVIDER* provider = nullptr;
+    AI_AGENT_CORE_CONTEXT context;
+    AI_CHAT_PROFILE_POLICY chatPolicy;
+    context.m_EventSink = std::move( aEventSink );
+    context.m_CancelCheck = std::move( aCancelCheck );
+    context.m_ProfilePolicy = &chatPolicy;
+    context.m_AgentKind = wxS( "chat" );
+
+    {
+        std::lock_guard<std::mutex> lock( m_Mutex );
+        provider = m_Provider.get();
+        context.m_ToolExecutor = m_ToolExecutor;
+        context.m_PromptTraceStore = m_PromptTraceStore;
+        context.m_ArtifactStore = m_ArtifactStore;
+        context.m_ActivityLog = m_ActivityLog;
+
+        if( !context.m_EventSink )
+            context.m_EventSink = m_StreamEventSink;
+    }
+
+    AI_AGENT_CORE core;
+    AI_AGENT_CORE_RESULT run = core.Run( *provider, std::move( aRequest ),
+                                         std::move( context ) );
+
+    {
+        std::lock_guard<std::mutex> lock( m_Mutex );
+        m_TraceRecords.push_back( run.m_TraceRecord );
+    }
+
+    return std::move( run.m_Response );
+}
+
+
 
 
 bool AI_RUNTIME::Cancel( uint64_t aRequestId )
@@ -2426,10 +3076,10 @@ void AI_RUNTIME::SetProvider( std::unique_ptr<AI_PROVIDER> aProvider )
 }
 
 
-void AI_RUNTIME::SetToolCallHandler( AI_TOOL_CALL_HANDLER* aHandler )
+void AI_RUNTIME::SetToolExecutor( AI_TOOL_EXECUTOR* aExecutor )
 {
     std::lock_guard<std::mutex> lock( m_Mutex );
-    m_ToolCallHandler = aHandler;
+    m_ToolExecutor = aExecutor;
 }
 
 

@@ -24,9 +24,13 @@
 #include <optional>
 #include <string>
 #include <vector>
+#include <wx/event.h>
 
 namespace
 {
+constexpr size_t DEFAULT_CURRENT_BOARD_QUERY_ITEM_LIMIT = 200;
+constexpr size_t MAX_CURRENT_BOARD_QUERY_ITEM_LIMIT = 1000;
+
 std::string toUtf8String( const wxString& aText )
 {
     wxScopedCharBuffer buffer = aText.ToUTF8();
@@ -49,6 +53,68 @@ std::optional<int> intField( const nlohmann::json& aArgs, const char* aName )
         return std::nullopt;
 
     return static_cast<int>( aArgs[aName].get<double>() );
+}
+
+
+bool queryItemLimitFromFilter( const nlohmann::json& aFilter, size_t& aLimit,
+                               wxString& aError )
+{
+    aLimit = DEFAULT_CURRENT_BOARD_QUERY_ITEM_LIMIT;
+
+    if( !aFilter.is_object() || !aFilter.contains( "max_items" ) )
+        return true;
+
+    const nlohmann::json& value = aFilter["max_items"];
+
+    if( !value.is_number_integer() )
+    {
+        aError = wxS( "max_items must be a positive integer." );
+        return false;
+    }
+
+    const int64_t requested = value.get<int64_t>();
+
+    if( requested <= 0 )
+    {
+        aError = wxS( "max_items must be a positive integer." );
+        return false;
+    }
+
+    aLimit = static_cast<size_t>( requested );
+
+    if( aLimit > MAX_CURRENT_BOARD_QUERY_ITEM_LIMIT )
+        aLimit = MAX_CURRENT_BOARD_QUERY_ITEM_LIMIT;
+
+    return true;
+}
+
+
+bool queryItemOffsetFromFilter( const nlohmann::json& aFilter, size_t& aOffset,
+                                wxString& aError )
+{
+    aOffset = 0;
+
+    if( !aFilter.is_object() || !aFilter.contains( "offset" ) )
+        return true;
+
+    const nlohmann::json& value = aFilter["offset"];
+
+    if( !value.is_number_integer() )
+    {
+        aError = wxS( "offset must be a non-negative integer." );
+        return false;
+    }
+
+    const int64_t requested = value.get<int64_t>();
+
+    if( requested < 0 )
+    {
+        aError = wxS( "offset must be a non-negative integer." );
+        return false;
+    }
+
+    aOffset = static_cast<size_t>( requested );
+    return true;
 }
 
 
@@ -1486,6 +1552,13 @@ nlohmann::json directItemJson( const BOARD& aBoard, const BOARD_ITEM& aItem )
         item["net"] = toUtf8String( connected->GetNetname() );
     }
 
+    if( const FOOTPRINT* footprint = dynamic_cast<const FOOTPRINT*>( &aItem ) )
+    {
+        item["reference"] = toUtf8String( footprint->GetReference() );
+        item["value"] = toUtf8String( footprint->GetValue() );
+        item["fp_id"] = toUtf8String( footprint->GetFPIDAsString() );
+    }
+
     return item;
 }
 
@@ -2326,6 +2399,15 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::KISURF_AI_PCB_SESSION_APPLY_ADAPTER(
         m_Board( aFrame.GetBoard() ),
         m_ToolManager( aFrame.GetToolManager() )
 {
+    SetApiCommandAcceptanceGate(
+            [this]( wxString& aError )
+            {
+                if( m_Frame && m_Frame->CanAcceptApiCommands() )
+                    return true;
+
+                aError = wxS( "PCB editor is busy or not ready for API command execution." );
+                return false;
+            } );
 }
 
 
@@ -2346,6 +2428,13 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::KISURF_AI_PCB_SESSION_APPLY_ADAPTER(
 
 
 KISURF_AI_PCB_SESSION_APPLY_ADAPTER::~KISURF_AI_PCB_SESSION_APPLY_ADAPTER() = default;
+
+
+void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::SetApiCommandAcceptanceGate(
+        std::function<bool( wxString& aError )> aGate )
+{
+    m_ApiCommandAcceptanceGate = std::move( aGate );
+}
 
 
 KISURF_AI_PCB_SESSION_APPLY_ADAPTER::HANDLE_KEY
@@ -2414,6 +2503,24 @@ void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::seedOperationLiveItemHandleMap(
 }
 
 
+bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::canOpenLiveBoardTransaction(
+        wxString& aError ) const
+{
+    if( m_DirectBoardApply || !m_ApiCommandAcceptanceGate )
+        return true;
+
+    wxString gateError;
+
+    if( m_ApiCommandAcceptanceGate( gateError ) )
+        return true;
+
+    aError = gateError.IsEmpty()
+                     ? wxString( wxS( "PCB editor is not accepting API command execution." ) )
+                     : gateError;
+    return false;
+}
+
+
 bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::beginCurrentBoardToolTransaction(
         wxString& aError )
 {
@@ -2429,6 +2536,15 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::beginCurrentBoardToolTransaction(
         return false;
     }
 
+    if( !canOpenLiveBoardTransaction( aError ) )
+        return false;
+
+    if( m_Commit )
+    {
+        aError = wxS( "Current-board AI tool transaction is already open." );
+        return false;
+    }
+
     m_ItemsByHandle.clear();
     m_DirectBoardMutated = false;
 
@@ -2440,10 +2556,14 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::beginCurrentBoardToolTransaction(
 
 
 bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::commitCurrentBoardToolTransaction(
-        wxString& aError )
+        wxString& aError, uint64_t aExecutionId )
 {
     if( m_DirectBoardApply )
+    {
+        m_CurrentBoardToolBoundaryOpen = false;
+        m_AcceptTransactionUsesExecutionBoundary = false;
         return true;
+    }
 
     if( !m_Commit )
     {
@@ -2452,9 +2572,22 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::commitCurrentBoardToolTransaction(
     }
 
     if( !m_Commit->Empty() )
-        m_Commit->Push( wxS( "AI chat current-board edit" ) );
+    {
+        wxString message = wxS( "AI chat current-board edit" );
+
+        if( aExecutionId > 0 )
+        {
+            message << wxString::Format(
+                    wxS( " #%llu" ),
+                    static_cast<unsigned long long>( aExecutionId ) );
+        }
+
+        m_Commit->Push( message );
+    }
 
     m_Commit.reset();
+    m_CurrentBoardToolBoundaryOpen = false;
+    m_AcceptTransactionUsesExecutionBoundary = false;
     return true;
 }
 
@@ -2470,6 +2603,130 @@ void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::abortCurrentBoardToolTransaction()
     }
 
     m_DirectBoardMutated = false;
+    m_CurrentBoardToolBoundaryOpen = false;
+    m_AcceptTransactionUsesExecutionBoundary = false;
+}
+
+
+bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginExecution(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext, const AI_TOOL_BASE& aTool,
+        wxString& aError )
+{
+    wxUnusedVar( aContext );
+    wxUnusedVar( aTool );
+
+    if( m_CurrentBoardToolBoundaryOpen || m_Commit )
+    {
+        aError = wxS( "Current-board AI tool transaction is already open." );
+        return false;
+    }
+
+    if( !beginCurrentBoardToolTransaction( aError ) )
+        return false;
+
+    m_CurrentBoardToolBoundaryOpen = true;
+    return true;
+}
+
+
+bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::CommitExecution(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext, const AI_TOOL_BASE& aTool,
+        wxString& aError )
+{
+    wxUnusedVar( aTool );
+
+    if( !m_CurrentBoardToolBoundaryOpen )
+    {
+        aError = wxS( "Current-board AI tool transaction is not open." );
+        return false;
+    }
+
+    return commitCurrentBoardToolTransaction( aError, aContext.m_ExecutionId );
+}
+
+
+void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RollbackExecution(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext, const AI_TOOL_BASE& aTool )
+{
+    wxUnusedVar( aContext );
+    wxUnusedVar( aTool );
+
+    if( m_CurrentBoardToolBoundaryOpen || m_Commit )
+        abortCurrentBoardToolTransaction();
+}
+
+
+AI_EXECUTION_REVERT_RESULT
+KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RevertExecution( uint64_t aExecutionId )
+{
+    auto fail =
+            []( const wxString& aCode,
+                const wxString& aMessage ) -> AI_EXECUTION_REVERT_RESULT
+            {
+                AI_EXECUTION_REVERT_RESULT result;
+                result.m_Ok = false;
+                result.m_Status = wxS( "failed" );
+                result.m_ErrorCode = aCode;
+                result.m_Message = aMessage;
+                return result;
+            };
+
+    if( m_CurrentBoardToolBoundaryOpen || m_Commit )
+    {
+        return fail( wxS( "execution_revert_blocked" ),
+                     wxS( "Current-board AI tool transaction is already open." ) );
+    }
+
+    if( !m_Frame )
+    {
+        return fail( wxS( "execution_revert_not_supported" ),
+                     wxS( "Reverting an execution requires a live PCB editor frame." ) );
+    }
+
+    wxString gateError;
+
+    if( !canOpenLiveBoardTransaction( gateError ) )
+    {
+        return fail( wxS( "execution_revert_blocked" ),
+                     gateError.IsEmpty()
+                             ? wxString( wxS( "PCB editor is not ready for current-board AI tools." ) )
+                             : gateError );
+    }
+
+    if( m_Frame->GetUndoCommandCount() <= 0 )
+    {
+        return fail( wxS( "execution_not_revertible" ),
+                     wxS( "No undo command is available." ) );
+    }
+
+    const wxString expectedDescription =
+            wxString::Format( wxS( "AI chat current-board edit #%llu" ),
+                              static_cast<unsigned long long>( aExecutionId ) );
+    const wxString actualDescription = m_Frame->GetUndoActionDescription();
+
+    if( actualDescription != expectedDescription )
+    {
+        return fail( wxS( "execution_not_at_undo_top" ),
+                     wxString::Format(
+                             wxS( "The latest undo command is '%s', not '%s'." ),
+                             actualDescription, expectedDescription ) );
+    }
+
+    wxCommandEvent dummyEvent;
+    m_Frame->RestoreCopyFromUndoList( dummyEvent );
+
+    nlohmann::json payload = {
+        { "reverted_execution_id", aExecutionId },
+        { "undo_description", toUtf8String( actualDescription ) }
+    };
+
+    AI_EXECUTION_REVERT_RESULT result;
+    result.m_Ok = true;
+    result.m_Status = wxS( "reverted" );
+    result.m_Message = wxS( "Execution reverted through KiCad undo." );
+    result.m_PayloadJson = wxString::FromUTF8( payload.dump().c_str() );
+    result.m_StateChanged = true;
+    return result;
 }
 
 
@@ -2532,8 +2789,27 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginTransaction(
         return false;
     }
 
+    if( !canOpenLiveBoardTransaction( aError ) )
+        return false;
+
+    if( m_CurrentBoardToolBoundaryOpen )
+    {
+        m_ItemsByHandle.clear();
+        m_DirectBoardMutated = false;
+        m_AcceptTransactionUsesExecutionBoundary = true;
+        seedLiveItemHandleMap( aSession );
+        return true;
+    }
+
+    if( m_Commit )
+    {
+        aError = wxS( "AI session accept transaction is already open." );
+        return false;
+    }
+
     m_ItemsByHandle.clear();
     m_DirectBoardMutated = false;
+    m_AcceptTransactionUsesExecutionBoundary = false;
 
     if( !m_DirectBoardApply )
         m_Commit = std::make_unique<BOARD_COMMIT>( m_ToolManager, true, false );
@@ -2890,6 +3166,13 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::ApplyOperation(
 
 bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::CommitTransaction( wxString& aError )
 {
+    if( m_AcceptTransactionUsesExecutionBoundary )
+    {
+        m_AcceptTransactionUsesExecutionBoundary = false;
+        m_ItemsByHandle.clear();
+        return true;
+    }
+
     if( m_DirectBoardApply )
     {
         m_ItemsByHandle.clear();
@@ -2927,6 +3210,13 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::HasBoardChanges() const
 
 void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::AbortTransaction()
 {
+    if( m_AcceptTransactionUsesExecutionBoundary )
+    {
+        abortCurrentBoardToolTransaction();
+        m_ItemsByHandle.clear();
+        return;
+    }
+
     if( m_Commit )
     {
         m_Commit->Revert();
@@ -2996,14 +3286,35 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::QueryCurrentBoardItems(
     if( filter.is_discarded() || !filter.is_object() )
         filter = nlohmann::json::object();
 
+    size_t maxItems = DEFAULT_CURRENT_BOARD_QUERY_ITEM_LIMIT;
+    size_t offset = 0;
+    wxString limitError;
+
+    if( !queryItemLimitFromFilter( filter, maxItems, limitError ) )
+        return currentBoardError( wxS( "invalid_arguments" ), limitError );
+
+    wxString offsetError;
+
+    if( !queryItemOffsetFromFilter( filter, offset, offsetError ) )
+        return currentBoardError( wxS( "invalid_arguments" ), offsetError );
+
     std::vector<BOARD_ITEM*> items = queryDirectBoardItems( *m_Board, filter );
+    std::vector<BOARD_ITEM*> returnedItems;
+    returnedItems.reserve( std::min( items.size(), maxItems ) );
+
+    for( size_t ii = std::min( offset, items.size() );
+         ii < items.size() && returnedItems.size() < maxItems; ++ii )
+        returnedItems.push_back( items[ii] );
+
     nlohmann::json payload = {
         { "status", "items" },
         { "total_count", items.size() },
-        { "returned_count", items.size() },
-        { "truncated", false },
+        { "returned_count", returnedItems.size() },
+        { "truncated", offset + returnedItems.size() < items.size() },
+        { "max_items", maxItems },
+        { "offset", offset },
         { "filter", filter },
-        { "items", directItemArrayJson( *m_Board, items ) },
+        { "items", directItemArrayJson( *m_Board, returnedItems ) },
         { "board_mutated", false }
     };
 
@@ -3054,8 +3365,10 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
     normalizeModelFacingLengthShortcutsInPlace( args );
 
     wxString error;
+    const bool transactionProvidedByBoundary =
+            m_CurrentBoardToolBoundaryOpen && ( m_DirectBoardApply || m_Commit );
 
-    if( !beginCurrentBoardToolTransaction( error ) )
+    if( !transactionProvidedByBoundary && !beginCurrentBoardToolTransaction( error ) )
         return currentBoardError( wxS( "current_board_unavailable" ), error );
 
     BOARD& board = *m_Board;
@@ -3375,10 +3688,11 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
                              AiSessionOperationKindId( aKind ) ) );
     }
 
-    if( !commitCurrentBoardToolTransaction( error ) )
+    const bool boardMutated = HasBoardChanges() || appliedOperationCount > 0;
+
+    if( !transactionProvidedByBoundary && !commitCurrentBoardToolTransaction( error ) )
         return fail( wxS( "commit_failed" ), error );
 
-    const bool boardMutated = HasBoardChanges() || appliedOperationCount > 0;
     nlohmann::json payload = {
         { "status", "atomic_operation_executed" },
         { "kind", toUtf8String( AiSessionOperationKindId( aKind ) ) },

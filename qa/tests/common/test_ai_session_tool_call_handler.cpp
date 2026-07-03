@@ -226,6 +226,13 @@ bool stringEnumContainsAll( const nlohmann::json& aSchema,
 }
 
 
+bool jsonStringArrayContains( const nlohmann::json& aArray, const char* aValue )
+{
+    return aArray.is_array()
+           && std::find( aArray.begin(), aArray.end(), aValue ) != aArray.end();
+}
+
+
 bool surfacePatchSchemaDeclaresFillOps( const nlohmann::json& aPatchSchema )
 {
     if( !aPatchSchema.is_object() || aPatchSchema.value( "type", std::string() ) != "object"
@@ -292,6 +299,12 @@ bool queryFilterSchemaSupportsShadowFilters( const nlohmann::json& aSchema )
            && properties["alias"].value( "type", std::string() ) == "string"
            && properties.contains( "selection" )
            && properties["selection"].value( "type", std::string() ) == "boolean"
+           && properties.contains( "max_items" )
+           && properties["max_items"].value( "type", std::string() ) == "integer"
+           && properties["max_items"].value( "minimum", 0 ) == 1
+           && properties.contains( "offset" )
+           && properties["offset"].value( "type", std::string() ) == "integer"
+           && properties["offset"].value( "minimum", 1 ) == 0
            && properties.contains( "bbox" )
            && boxSchemaSupportsCanonicalForms( properties["bbox"] )
            && properties.contains( "handle" )
@@ -454,6 +467,7 @@ public:
         m_LastSessionId = aSession.SessionId();
         m_LastCellId = aRequest.m_CellId;
         m_LastCellText = aRequest.m_CellText;
+        m_LastPreloadedFactsJson = aRequest.m_PreloadedFactsJson;
 
         if( m_EventSink )
         {
@@ -485,6 +499,7 @@ public:
     uint64_t              m_LastSessionId = 0;
     wxString              m_LastCellId;
     wxString              m_LastCellText;
+    wxString              m_LastPreloadedFactsJson;
     AI_PYTHON_EVENT_SINK* m_EventSink = nullptr;
     std::vector<AI_PYTHON_EVENT> m_StreamEvents;
 };
@@ -987,6 +1002,56 @@ public:
 BOOST_AUTO_TEST_SUITE( AiSessionToolCallHandler )
 
 
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
+{
+    AI_SESSION_TOOL_CALL_HANDLER handler;
+    AI_TOOL_REGISTRY             registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    std::vector<AI_MODEL_TOOL_PROJECTION> tools =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::Chat );
+
+    auto findTool =
+            [&]( const wxString& aName ) -> const AI_MODEL_TOOL_PROJECTION*
+            {
+                for( const AI_MODEL_TOOL_PROJECTION& tool : tools )
+                {
+                    if( tool.m_Name == aName )
+                        return &tool;
+                }
+
+                return nullptr;
+            };
+
+    const AI_MODEL_TOOL_PROJECTION* runCell = findTool( wxS( "kisurf_run_cell" ) );
+    BOOST_REQUIRE( runCell );
+    BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "execution_id" ) ) );
+    BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "diagnostics" ) ) );
+    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains( wxS( "\"kind\":\"wrapper\"" ) ) );
+    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\":\"script\"" ) ) );
+    BOOST_CHECK( runCell->m_TargetRequirementsJson.Contains( wxS( "current_board" ) ) );
+    BOOST_CHECK( runCell->m_PolicyRequirementsJson.Contains(
+            wxS( "one_undo_commit_per_tool_execution" ) ) );
+    BOOST_CHECK( runCell->m_ObservabilityMetadataJson.Contains(
+            wxS( "records_execution_id" ) ) );
+
+    const AI_MODEL_TOOL_PROJECTION* atomic =
+            findTool( wxS( "kisurf_run_atomic_operation" ) );
+    BOOST_REQUIRE( atomic );
+    BOOST_CHECK( atomic->m_CapabilityFlagsJson.Contains( wxS( "\"kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( atomic->m_PolicyRequirementsJson.Contains(
+            wxS( "one_undo_commit_per_tool_execution" ) ) );
+
+    const AI_MODEL_TOOL_PROJECTION* query =
+            findTool( wxS( "kisurf_query_items" ) );
+    BOOST_REQUIRE( query );
+    BOOST_CHECK( query->m_CapabilityFlagsJson.Contains( wxS( "\"kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( query->m_CapabilityFlagsJson.Contains( wxS( "\"role\":\"observation\"" ) ) );
+    BOOST_CHECK( !query->m_PolicyRequirementsJson.Contains(
+            wxS( "one_undo_commit_per_tool_execution" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( SessionToolCatalogDeclaresLayeredAtomicScriptContract )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;
@@ -1337,6 +1402,15 @@ BOOST_AUTO_TEST_CASE( ChatDirectToolCatalogUsesCurrentBoardSurfaceOnly )
     BOOST_CHECK_EQUAL( catalogText.find( "session handles" ), std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "shadow_board" ), std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "shadow-board" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "requires_journal" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "requires_exact_journal_replay" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "journal_policy" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "session_journal" ), std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "attempt_session_journal" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( catalogText.find( "current-board operation log" ),
+                       std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "retry_hint" ), std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "retryable" ), std::string::npos );
     BOOST_CHECK_EQUAL( catalogText.find( "try again" ), std::string::npos );
@@ -1373,6 +1447,64 @@ BOOST_AUTO_TEST_CASE( ChatDirectToolCatalogUsesCurrentBoardSurfaceOnly )
     BOOST_CHECK_EQUAL( toolByName["kisurf_run_cell"].value( "side_effect",
                                                             std::string() ),
                        "live_mutation" );
+    BOOST_REQUIRE( toolByName["kisurf_run_cell"].contains( "python_sdk_contract" ) );
+
+    const nlohmann::json& sdkContract =
+            toolByName["kisurf_run_cell"]["python_sdk_contract"];
+    BOOST_CHECK_EQUAL( sdkContract.value( "entry_object", std::string() ),
+                       "session" );
+    BOOST_CHECK_EQUAL( sdkContract.value( "execution_target", std::string() ),
+                       "current_board" );
+    BOOST_CHECK( sdkContract.value( "script_lowers_to_atomic_ops", false ) );
+    BOOST_REQUIRE( sdkContract.contains( "query_result_contract" ) );
+    BOOST_CHECK( sdkContract["query_result_contract"].value(
+            "synchronous_preloaded_facts", false ) );
+    BOOST_CHECK( !sdkContract["query_result_contract"].value(
+            "live_cxx_query_rpc", true ) );
+    BOOST_CHECK( sdkContract["query_result_contract"].value(
+            "same_tool_query_prefetch", false ) );
+    BOOST_CHECK( sdkContract["query_result_contract"].value(
+                         "model_workflow", std::string() )
+                         .find( "kisurf_run_cell.queries[]" )
+                 != std::string::npos );
+    BOOST_CHECK( sdkContract["query_result_contract"].value(
+                         "run_cell_queries_argument", std::string() )
+                         .find( "query.items" )
+                 != std::string::npos );
+    BOOST_REQUIRE( sdkContract["query_result_contract"].contains(
+            "accepted_preloaded_fact_shapes" ) );
+    const nlohmann::json& factShapes =
+            sdkContract["query_result_contract"]["accepted_preloaded_fact_shapes"];
+    BOOST_CHECK( std::find( factShapes.begin(), factShapes.end(),
+                            "queries[]" ) != factShapes.end() );
+    BOOST_CHECK( std::find( factShapes.begin(), factShapes.end(),
+                            "query_tool_payload" ) != factShapes.end() );
+    BOOST_CHECK( std::find( factShapes.begin(), factShapes.end(),
+                            "tool_result_envelope.payload" ) != factShapes.end() );
+    BOOST_REQUIRE( sdkContract.contains( "common_methods" ) );
+
+    const nlohmann::json& commonMethods = sdkContract["common_methods"];
+
+    for( const std::string& method :
+         { "create_via",
+           "create_track_segment",
+           "create_track_polyline",
+           "move_items",
+           "delete_items",
+           "query_items",
+           "query_board_summary" } )
+    {
+        BOOST_CHECK( std::find( commonMethods.begin(), commonMethods.end(), method )
+                     != commonMethods.end() );
+    }
+
+    BOOST_REQUIRE( sdkContract.contains( "method_details" ) );
+    BOOST_REQUIRE( sdkContract["method_details"].contains( "delete_items" ) );
+    BOOST_CHECK( sdkContract["method_details"]["delete_items"].value(
+                         "supports_filter", false ) );
+    BOOST_CHECK( sdkContract["method_details"]["delete_items"]
+                         .value( "example", std::string() )
+                         .find( "filter={'type':'routing'}" ) != std::string::npos );
 
     BOOST_REQUIRE( toolByName.contains( "kisurf_query_items" ) );
     BOOST_CHECK_EQUAL( toolByName["kisurf_query_items"].value(
@@ -1445,6 +1577,99 @@ BOOST_AUTO_TEST_CASE( ChatDirectQuerySummaryDoesNotExposeSessionOrShadow )
     const std::string payloadText = payload.dump();
     BOOST_CHECK_EQUAL( payloadText.find( "session_id" ), std::string::npos );
     BOOST_CHECK_EQUAL( payloadText.find( "shadow" ), std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectContextObservationToolsDoNotOpenSession )
+{
+    RECORDING_SESSION_SHADOW_BOARD_SEEDER seeder;
+    AI_SESSION_TOOL_CALL_HANDLER          handler( nullptr, nullptr, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    for( const wxString& toolName :
+         { wxS( "kisurf_query_layers" ),
+           wxS( "kisurf_query_selection" ),
+           wxS( "kisurf_query_unplaced_footprints" ),
+           wxS( "kisurf_query_design_rules" ),
+           wxS( "kisurf_query_viewport" ),
+           wxS( "kisurf_query_activity_timeline" ) } )
+    {
+        AI_PROVIDER_REQUEST request =
+                toolName == wxS( "kisurf_query_unplaced_footprints" )
+                        ? requestWithSchematicFootprintContext()
+                        : requestWithRichContext();
+
+        AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+                request, toolCall( toolName, wxS( "{}" ) ) );
+
+        BOOST_REQUIRE_MESSAGE( result.m_Allowed,
+                               toolName << ": " << result.m_ResultJson );
+
+        nlohmann::json payload =
+                nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+        BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(), "chat_direct" );
+        BOOST_CHECK( !payload["board_mutated"].get<bool>() );
+        BOOST_CHECK( !payload.contains( "session" ) );
+        BOOST_CHECK( !payload.contains( "shadow_board_mutated" ) );
+        BOOST_CHECK_EQUAL( payload.dump().find( "session_id" ), std::string::npos );
+        BOOST_CHECK_EQUAL( payload.dump().find( "shadow" ), std::string::npos );
+        BOOST_CHECK( !handler.ActiveSession() );
+
+        if( toolName == wxS( "kisurf_query_layers" ) )
+        {
+            BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "layers" );
+            BOOST_CHECK( jsonStringArrayContains( payload["layers"], "F.Cu" ) );
+            BOOST_CHECK( jsonStringArrayContains( payload["layers"], "B.Cu" ) );
+            BOOST_CHECK_EQUAL( payload["visible_object_count"].get<size_t>(), 1 );
+            BOOST_CHECK_EQUAL( payload["selected_object_count"].get<size_t>(), 1 );
+        }
+        else if( toolName == wxS( "kisurf_query_selection" ) )
+        {
+            BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "selection" );
+            BOOST_CHECK_EQUAL( payload["selected_count"].get<size_t>(), 1 );
+            BOOST_CHECK_EQUAL( payload["selected_context_count"].get<size_t>(), 1 );
+            BOOST_REQUIRE_EQUAL( payload["selected_objects"].size(), 1 );
+            BOOST_CHECK_EQUAL( payload["selected_objects"][0]["label"].get<std::string>(),
+                               "U1.1" );
+        }
+        else if( toolName == wxS( "kisurf_query_unplaced_footprints" ) )
+        {
+            BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
+                               "unplaced_footprints" );
+            BOOST_CHECK_EQUAL( payload["expected_count"].get<size_t>(), 2 );
+            BOOST_CHECK_EQUAL( payload["placed_count"].get<size_t>(), 1 );
+            BOOST_CHECK_EQUAL( payload["unplaced_count"].get<size_t>(), 1 );
+            BOOST_REQUIRE_EQUAL( payload["unplaced"].size(), 1 );
+            BOOST_CHECK_EQUAL( payload["unplaced"][0]["reference"].get<std::string>(),
+                               "U2" );
+        }
+        else if( toolName == wxS( "kisurf_query_design_rules" ) )
+        {
+            BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
+                               "design_rules" );
+            BOOST_CHECK_EQUAL( payload["design_rules"]["clearance_min"].get<int>(),
+                               150000 );
+        }
+        else if( toolName == wxS( "kisurf_query_viewport" ) )
+        {
+            BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "viewport" );
+            BOOST_CHECK_CLOSE( payload["viewport"]["zoom"].get<double>(), 3.5, 0.001 );
+            BOOST_CHECK( payload["cursor"]["has_position"].get<bool>() );
+            BOOST_CHECK_EQUAL( payload["visual"]["source"].get<std::string>(),
+                               "pcbnew.canvas" );
+        }
+        else if( toolName == wxS( "kisurf_query_activity_timeline" ) )
+        {
+            BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
+                               "activity_timeline" );
+            BOOST_CHECK_EQUAL( payload["event_count"].get<size_t>(), 1 );
+            BOOST_REQUIRE_EQUAL( payload["events"].size(), 1 );
+            BOOST_CHECK_EQUAL( payload["events"][0]["action"].get<std::string>(),
+                               "pcbnew.InteractiveRoute" );
+        }
+    }
+
+    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
 }
 
 
@@ -1580,6 +1805,21 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
     BOOST_CHECK( !missingCellPayload.contains( "retry_hint" ) );
     BOOST_CHECK( missingCellPayload["expected_arguments"].is_object() );
 
+    const std::string missingCellExpectedArgs =
+            missingCellPayload["expected_arguments"].dump();
+    BOOST_CHECK( missingCellExpectedArgs.find( "session.query_items" )
+                 != std::string::npos );
+    BOOST_CHECK( missingCellExpectedArgs.find( "session.create_via" )
+                 != std::string::npos );
+    BOOST_CHECK( missingCellExpectedArgs.find( "\"entry_object\":\"session\"" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( missingCellExpectedArgs.find(
+                               "current-board operation.query_items" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( missingCellExpectedArgs.find(
+                               "current-board operation.create_via" ),
+                       std::string::npos );
+
     AI_TOOL_INVOCATION_RESULT unsupported = handler.HandleToolCall(
             requestWithContext(),
             toolCall( wxS( "kisurf_run_atomic_operation" ),
@@ -1647,6 +1887,58 @@ BOOST_AUTO_TEST_CASE( LiveBoardQueryPrefersLiveBoardSeederOverContextSnapshot )
                        "track_segment" );
     BOOST_CHECK_EQUAL( payload["items"][0]["metadata"]["seed_source"].get<std::string>(),
                        "live_board" );
+}
+
+
+BOOST_AUTO_TEST_CASE( QueryItemsBoundsSessionShadowResults )
+{
+    SEEDED_SESSION_SHADOW_BOARD_SEEDER seeder( 205 );
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, nullptr, nullptr, &seeder );
+    AI_PROVIDER_REQUEST request = requestWithContext();
+
+    AI_TOOL_INVOCATION_RESULT defaultResult = handler.HandleToolCall(
+            request, toolCall( wxS( "kisurf_query_items" ),
+                               wxS( "{\"filter\":{\"type\":\"track_segment\"}}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( defaultResult.m_Allowed,
+                           defaultResult.m_ResultJson.ToStdString() );
+    nlohmann::json defaultPayload =
+            nlohmann::json::parse( defaultResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( defaultPayload["total_count"].get<size_t>(), 205 );
+    BOOST_CHECK_EQUAL( defaultPayload["returned_count"].get<size_t>(), 200 );
+    BOOST_CHECK( defaultPayload["truncated"].get<bool>() );
+    BOOST_REQUIRE_EQUAL( defaultPayload["items"].size(), 200 );
+
+    AI_TOOL_INVOCATION_RESULT explicitResult = handler.HandleToolCall(
+            request, toolCall( wxS( "kisurf_query_items" ),
+                               wxS( "{\"filter\":{\"type\":\"track_segment\"},"
+                                    "\"max_items\":4}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( explicitResult.m_Allowed,
+                           explicitResult.m_ResultJson.ToStdString() );
+    nlohmann::json explicitPayload =
+            nlohmann::json::parse( explicitResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( explicitPayload["total_count"].get<size_t>(), 205 );
+    BOOST_CHECK_EQUAL( explicitPayload["returned_count"].get<size_t>(), 4 );
+    BOOST_CHECK( explicitPayload["truncated"].get<bool>() );
+    BOOST_REQUIRE_EQUAL( explicitPayload["items"].size(), 4 );
+
+    AI_TOOL_INVOCATION_RESULT pageResult = handler.HandleToolCall(
+            request, toolCall( wxS( "kisurf_query_items" ),
+                               wxS( "{\"filter\":{\"type\":\"track_segment\"},"
+                                    "\"max_items\":4,\"offset\":3}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( pageResult.m_Allowed,
+                           pageResult.m_ResultJson.ToStdString() );
+    nlohmann::json pagePayload =
+            nlohmann::json::parse( pageResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( pagePayload["total_count"].get<size_t>(), 205 );
+    BOOST_CHECK_EQUAL( pagePayload["returned_count"].get<size_t>(), 4 );
+    BOOST_CHECK( pagePayload["truncated"].get<bool>() );
+    BOOST_CHECK_EQUAL( pagePayload["offset"].get<size_t>(), 3 );
+    BOOST_REQUIRE_EQUAL( pagePayload["items"].size(), 4 );
+    BOOST_CHECK_EQUAL( pagePayload["items"][0]["alias"].get<std::string>(),
+                       "live:track-3" );
 }
 
 
@@ -1912,6 +2204,43 @@ BOOST_AUTO_TEST_CASE( RunCellWithConnectedWorkerAppliesLoweredAtomicOps )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Journal().Operations().size(), 1 );
     BOOST_CHECK_EQUAL( handler.ActiveSession()->ShadowBoard().LiveItemCount(), 1 );
     BOOST_REQUIRE( handler.ActiveSession()->ResolveAlias( wxS( "py-via-0" ) ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+
+    auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
+    SCRIPTED_PYTHON_WORKER* worker = workerOwner.get();
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( workerOwner ) );
+
+    nlohmann::json args = {
+        { "cell_text", "items = session.query_items(filter={'type':'footprint'})" },
+        { "cell_id", "cell-preloaded" },
+        { "preloaded_facts",
+          { { "queries",
+              nlohmann::json::array(
+                      { { { "kind", "query.items" },
+                          { "filter", { { "type", "footprint" } } },
+                          { "result",
+                            { { "status", "items" },
+                              { "returned_count", 1 },
+                              { "items", nlohmann::json::array() } } } } } ) } } }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( worker->m_RunCount, 1 );
+
+    nlohmann::json preloaded = nlohmann::json::parse(
+            worker->m_LastPreloadedFactsJson.ToStdString() );
+    BOOST_REQUIRE( preloaded.contains( "queries" ) );
+    BOOST_CHECK_EQUAL( preloaded["queries"][0]["kind"].get<std::string>(),
+                       "query.items" );
 }
 
 
@@ -4349,12 +4678,14 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveApplyCommitsAtomicOperationImmediately )
     BOOST_REQUIRE( payload.contains( "current_board_reference_policy" ) );
     BOOST_CHECK( payload["current_board_reference_policy"]
                         ["handles_in_this_result_reusable"].get<bool>() );
-    BOOST_CHECK_EQUAL( payload["current_board_reference_policy"]
-                              ["preferred_followup_reference"]["alias"].get<std::string>(),
-                       "direct-current-via" );
-    BOOST_CHECK_EQUAL( payload["current_board_reference_policy"]
-                              ["fallback_query_tool"].get<std::string>(),
-                       "kisurf_query_items" );
+    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
+            "preferred_followup_reference" ) );
+    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
+            "fallback_query_tool" ) );
+    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
+            "fallback_query_arguments" ) );
+    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
+            "instruction" ) );
 
     const std::string payloadText = payload.dump();
     BOOST_CHECK_EQUAL( payloadText.find( "session" ), std::string::npos );
@@ -4441,11 +4772,15 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
 {
     AI_PYTHON_CELL_RESULT workerResult;
     workerResult.m_Ok = true;
-    workerResult.m_StepLabel = wxS( "direct script via" );
+    workerResult.m_StepLabel = wxS( "direct script batch" );
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::CreateVia,
               wxS( "{\"alias\":\"direct-script-via\",\"net\":\"GND\","
                    "\"position\":{\"x\":11,\"y\":12}}" ) } );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateTrackSegment,
+              wxS( "{\"alias\":\"direct-script-track\",\"net\":\"GND\","
+                   "\"start\":{\"x\":11,\"y\":12},\"end\":{\"x\":21,\"y\":12}}" ) } );
 
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
     RECORDING_SESSION_PREVIEW_SERVICE preview;
@@ -4463,9 +4798,12 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
     BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
-    BOOST_REQUIRE_EQUAL( adapter.m_RunOperationCount, 1 );
-    BOOST_CHECK( adapter.m_OperationKinds.front()
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 2 );
+    BOOST_REQUIRE_EQUAL( adapter.m_OperationKinds.size(), 2 );
+    BOOST_CHECK( adapter.m_OperationKinds[0]
                  == AI_SESSION_OPERATION_KIND::CreateVia );
+    BOOST_CHECK( adapter.m_OperationKinds[1]
+                 == AI_SESSION_OPERATION_KIND::CreateTrackSegment );
     BOOST_CHECK_EQUAL( preview.m_RenderCount, 0 );
     BOOST_CHECK( !handler.ActiveSession() );
 
@@ -4474,8 +4812,11 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
     BOOST_CHECK( payload["board_mutated"].get<bool>() );
     BOOST_CHECK( !payload.contains( "session" ) );
     BOOST_CHECK( !payload.contains( "shadow_board_mutated" ) );
+    BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 2 );
     BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
                        "applied" );
+    BOOST_CHECK_EQUAL( payload["current_board_apply"]["applied_operation_count"].get<size_t>(),
+                       2 );
 }
 
 
@@ -4581,7 +4922,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryItemsAcceptsTopLevelFilterKeys )
             requestWithContext(),
             toolCall( wxS( "kisurf_query_items" ),
                       wxS( "{\"type\":\"routing\",\"net\":\"GND\","
-                           "\"layer\":\"F.Cu\"}" ) ) );
+                           "\"layer\":\"F.Cu\",\"max_items\":7}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 1 );
@@ -4591,7 +4932,45 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryItemsAcceptsTopLevelFilterKeys )
     BOOST_CHECK_EQUAL( forwardedFilter["type"].get<std::string>(), "routing" );
     BOOST_CHECK_EQUAL( forwardedFilter["net"].get<std::string>(), "GND" );
     BOOST_CHECK_EQUAL( forwardedFilter["layer"].get<std::string>(), "F.Cu" );
+    BOOST_CHECK_EQUAL( forwardedFilter["max_items"].get<int>(), 7 );
     BOOST_CHECK( !handler.ActiveSession() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    SEEDED_SESSION_SHADOW_BOARD_SEEDER   seeder( 4 );
+    RECORDING_SESSION_VALIDATION_SERVICE validationService;
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter, nullptr, &seeder,
+                                                  &validationService );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithUserText( wxS( "帮我检查一下当前视图中是否有 DRC 错误？" ) ),
+            toolCall( wxS( "kisurf_run_validation" ),
+                      wxS( "{\"level\":\"drc_lite\"}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
+    BOOST_REQUIRE_EQUAL( adapter.m_OperationKinds.size(), 1 );
+    BOOST_CHECK( adapter.m_OperationKinds.front()
+                 == AI_SESSION_OPERATION_KIND::RunValidation );
+    BOOST_CHECK_EQUAL( validationService.m_RunCount, 1 );
+    BOOST_CHECK( validationService.m_LastArgumentsJson.Contains( wxS( "drc_lite" ) ) );
+    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    nlohmann::json payload =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( payload["kind"].get<std::string>(),
+                       "pcb.run_validation" );
+    BOOST_CHECK_EQUAL( payload["validation"]["native_backend"].get<std::string>(),
+                       "recording" );
+    BOOST_CHECK_EQUAL( payload["validation"]["issue_count"].get<size_t>(), 1 );
+    BOOST_CHECK( !payload.contains( "session" ) );
+    BOOST_CHECK_EQUAL( payload.dump().find( "shadow" ), std::string::npos );
 }
 
 

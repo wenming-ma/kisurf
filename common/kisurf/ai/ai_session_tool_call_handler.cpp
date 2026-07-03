@@ -11,6 +11,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_accept_applier.h>
 #include <kisurf/ai/ai_atomic_operation_executor.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_shadow_board.h>
 
 #include <core/typeinfo.h>
@@ -23,10 +24,13 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <vector>
 
 namespace
 {
 constexpr uint64_t DEFAULT_SCRIPT_OPERATION_LIMIT = 256;
+constexpr uint64_t DEFAULT_QUERY_ITEM_LIMIT = 200;
+constexpr uint64_t MAX_QUERY_ITEM_LIMIT = 1000;
 
 class SCOPE_EXIT
 {
@@ -201,23 +205,21 @@ bool chatDirectToolRequiresCurrentBoardAdapter( const wxString& aToolName )
 
 nlohmann::json sessionAtomicOperationSetJson()
 {
-    return nlohmann::json::array(
-            { "pcb.create_via",
-              "pcb.create_track_segment",
-              "pcb.create_track_polyline",
-              "pcb.create_zone",
-              "pcb.create_shape",
-              "pcb.move_items",
-              "pcb.delete_items",
-              "pcb.update_item_geometry",
-              "pcb.set_item_net",
-              "pcb.set_item_layer",
-              "pcb.set_item_properties",
-              "pcb.set_metadata",
-              "pcb.refill_zones",
-              "pcb.rebuild_connectivity",
-              "pcb.run_validation",
-              "surface.apply_patch" } );
+    return KISURF_AI_SCRIPT_TOOL_CONTRACT::AtomicOperationEntriesJson();
+}
+
+
+nlohmann::json scriptRuntimeContractJson( const char* aExecutionTarget )
+{
+    return KISURF_AI_SCRIPT_TOOL_CONTRACT::RuntimeContractJson(
+            aExecutionTarget );
+}
+
+
+nlohmann::json pythonSdkContractJson( const char* aExecutionTarget )
+{
+    return KISURF_AI_SCRIPT_TOOL_CONTRACT::PythonSdkContractJson(
+            aExecutionTarget );
 }
 
 
@@ -347,6 +349,7 @@ nlohmann::json catalogPointSchema( const char* aDescription )
 }
 
 
+[[maybe_unused]]
 nlohmann::json catalogLengthSchema( const char* aDescription, double aMinimum )
 {
     const std::string description =
@@ -437,6 +440,7 @@ nlohmann::json catalogHandleSchema( const char* aDescription )
 }
 
 
+[[maybe_unused]]
 nlohmann::json catalogHandleArraySchema( const char* aDescription )
 {
     return { { "type", "array" },
@@ -496,6 +500,7 @@ nlohmann::json catalogPointArraySchema( const char* aDescription, int aMinItems 
 }
 
 
+[[maybe_unused]]
 nlohmann::json catalogSurfacePatchSchema()
 {
     nlohmann::json valueSchema =
@@ -631,7 +636,20 @@ nlohmann::json catalogQueryItemsFilterSchema()
                  { "net", { { "type", "string" } } },
                    { "layer", { { "type", "string" } } },
                    { "alias", { { "type", "string" } } },
-                   { "selection", { { "type", "boolean" } } },
+                 { "selection", { { "type", "boolean" } } },
+                   { "max_items",
+                     { { "type", "integer" },
+                       { "minimum", 1 },
+                       { "maximum", 1000 },
+                       { "description",
+                         "Maximum number of matching items to return. Current-board "
+                         "queries are bounded by default." } } },
+                   { "offset",
+                     { { "type", "integer" },
+                       { "minimum", 0 },
+                       { "description",
+                         "Zero-based offset into the matching item list. Use with "
+                         "max_items to page bounded large-board observation results." } } },
                    { "session_only",
                      { { "type", "boolean" },
                        { "description",
@@ -710,6 +728,7 @@ nlohmann::json catalogValidationArgumentsSchema()
 }
 
 
+[[maybe_unused]]
 nlohmann::json catalogGeometryPatchSchema()
 {
     nlohmann::json schema = { { "type", "object" },
@@ -734,6 +753,7 @@ nlohmann::json catalogGeometryPatchSchema()
 }
 
 
+[[maybe_unused]]
 nlohmann::json catalogZoneOutlineSchema()
 {
     nlohmann::json schema = { { "type", "object" },
@@ -752,6 +772,7 @@ nlohmann::json catalogZoneOutlineSchema()
 }
 
 
+[[maybe_unused]]
 nlohmann::json catalogTypedPropertiesSchema()
 {
     nlohmann::json schema = {
@@ -786,278 +807,7 @@ nlohmann::json catalogTypedPropertiesSchema()
 
 nlohmann::json sessionAtomicOperationContractsJson()
 {
-    return {
-        { "pcb.create_via",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "position", catalogPointSchema( "Via center position." ) },
-                { "net", { { "type", "string" } } },
-                { "diameter", catalogLengthSchema( "Via diameter.", 1 ) },
-                { "drill", catalogLengthSchema( "Via drill.", 1 ) },
-                { "layer_pair",
-                  { { "description", "Via layer pair, usually [start, end]." },
-                    { "anyOf",
-                      nlohmann::json::array(
-                              { catalogStringArraySchema( "Layer-pair names." ),
-                                { { "type", "object" },
-                                  { "additionalProperties", true } } } ) } } },
-                { "alias", { { "type", "string" } } },
-                { "metadata",
-                  { { "type", "object" }, { "additionalProperties", true } } } } },
-            { "required", nlohmann::json::array( { "position" } ) } } },
-        { "pcb.create_track_segment",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "start", catalogPointSchema( "Track segment start point." ) },
-                { "end", catalogPointSchema( "Track segment end point." ) },
-                { "layer", { { "type", "string" } } },
-                { "net", { { "type", "string" } } },
-                { "width", catalogLengthSchema( "Track width.", 1 ) },
-                { "parallel_to",
-                  { { "description",
-                      "Optional reference track segment. When start/end are omitted, "
-                      "the executor copies the reference start/end and applies offset." },
-                    { "anyOf",
-                      nlohmann::json::array(
-                              { { { "type", "string" } },
-                                { { "type", "integer" }, { "minimum", 1 } },
-                                { { "type", "object" },
-                                  { "additionalProperties", true } } } ) } } },
-                { "offset", catalogPointSchema( "Relative or parallel point offset." ) },
-                { "alias", { { "type", "string" } } },
-                { "metadata",
-                  { { "type", "object" }, { "additionalProperties", true } } } } },
-            { "anyOf",
-              nlohmann::json::array(
-                      { { { "required", nlohmann::json::array( { "start", "end" } ) } },
-                        { { "required",
-                            nlohmann::json::array( { "parallel_to", "offset" } ) } } } ) } } },
-        { "pcb.create_track_polyline",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "points",
-                  catalogPointArraySchema(
-                          "Ordered route polyline points using internal coordinates.",
-                          2 ) },
-                { "layer", { { "type", "string" } } },
-                { "net", { { "type", "string" } } },
-                { "width", catalogLengthSchema( "Track width.", 1 ) },
-                { "alias", { { "type", "string" } } } } },
-            { "required", nlohmann::json::array( { "points" } ) } } },
-        { "pcb.create_zone",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "outline", catalogZoneOutlineSchema() },
-                { "layer_set", catalogStringArraySchema( "Copper layers." ) },
-                { "net", { { "type", "string" } } },
-                { "clearance", catalogLengthSchema( "Zone clearance.", 0 ) },
-                { "priority", { { "type", "number" }, { "minimum", 0 } } },
-                { "fill_mode",
-                  { { "type", "string" },
-                    { "enum",
-                      nlohmann::json::array( { "solid", "hatch_pattern",
-                                                "copper_thieving" } ) } } },
-                { "alias", { { "type", "string" } } },
-                { "metadata",
-                  { { "type", "object" }, { "additionalProperties", true } } } } },
-            { "required", nlohmann::json::array( { "outline" } ) } } },
-        { "pcb.create_shape",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "shape_type",
-                  { { "type", "string" },
-                    { "enum",
-                      nlohmann::json::array( { "segment", "line", "rectangle",
-                                                "circle", "arc", "polygon",
-                                                "poly" } ) },
-                    { "description",
-                      "Shape primitive to create. Polygon/poly use geometry.points." } } },
-                { "geometry",
-                  { { "type", "object" },
-                    { "additionalProperties", true },
-                    { "description",
-                      "Shape geometry. Segment/rectangle use start/end; circle uses "
-                      "center/radius; arc uses start/mid/end; polygon uses points." },
-                    { "properties",
-                      { { "start", catalogPointSchema( "Shape start point." ) },
-                        { "end", catalogPointSchema( "Shape end point." ) },
-                        { "center", catalogPointSchema( "Circle center point." ) },
-                        { "mid", catalogPointSchema( "Arc midpoint." ) },
-                        { "radius", catalogLengthSchema( "Circle radius.", 1 ) },
-                        { "points",
-                          catalogPointArraySchema(
-                                  "Polygon outline points using internal coordinates.",
-                                  3 ) } } } } },
-                { "layer", { { "type", "string" } } },
-                { "width", catalogLengthSchema( "Shape stroke width.", 0 ) },
-                { "fill", { { "type", "boolean" } } },
-                { "alias", { { "type", "string" } } },
-                { "metadata",
-                  { { "type", "object" }, { "additionalProperties", true } } } } },
-            { "required", nlohmann::json::array( { "shape_type", "geometry" } ) } } },
-        { "pcb.move_items",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "handles", catalogHandleArraySchema( "Items to move." ) },
-                { "handle", catalogHandleSchema( "Single item to move." ) },
-                { "items",
-                  { { "description",
-                      "Alias, handle object, array of aliases/handles, or "
-                      "per-item objects such as "
-                      "[{\"handle\":items[0].handle,\"position\":{\"x\":25.5,\"y\":19.75}}]. "
-                      "Small numeric coordinates are millimeters; large integers are "
-                      "KiCad internal units." } } },
-                { "item", catalogHandleSchema( "Single item to move." ) },
-                { "alias",
-                  { { "type", "string" },
-                    { "description",
-                      "Shortcut for moving a single item by alias." } } },
-                { "delta", catalogPointSchema( "Movement delta." ) },
-                { "position",
-                  catalogPointSchema( "Single absolute target point shortcut." ) },
-                { "target",
-                  catalogPointSchema( "Single absolute target point shortcut." ) },
-                { "target_point",
-                  catalogPointSchema( "Single absolute target point shortcut." ) },
-                { "target_position",
-                  catalogPointSchema( "Single target point shortcut." ) },
-                { "destination",
-                  catalogPointSchema( "Single absolute target point shortcut." ) },
-                { "to",
-                  catalogPointSchema( "Single absolute target point shortcut." ) },
-                { "move_to",
-                  catalogPointSchema( "Single absolute target point shortcut." ) },
-                { "target_positions",
-                  { { "description",
-                      "Single target point, ordered target array, or keyed target map." },
-                    { "anyOf",
-                      nlohmann::json::array(
-                              { catalogPointSchema( "Single target point." ),
-                                { { "type", "array" },
-                                  { "items",
-                                    catalogPointSchema( "Ordered target point." ) } },
-                                { { "type", "object" },
-                                  { "additionalProperties", true } } } ) } } } } } } },
-        { "pcb.delete_items",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "handles", catalogHandleArraySchema( "Items to delete." ) },
-                { "handle", catalogHandleSchema( "Single item to delete." ) },
-                { "items",
-                  { { "description",
-                      "Alias, handle object, or array of aliases/handles to delete." } } },
-                { "item", catalogHandleSchema( "Single item to delete." ) },
-                { "alias",
-                  { { "type", "string" },
-                    { "description",
-                      "Shortcut for deleting a single item by alias." } } },
-                { "filter",
-                  { { "description",
-                      "Bulk delete matching current-board items. Prefer "
-                      "{\"type\":\"tracks\"} for deleting all track segments "
-                      "instead of enumerating every handle." },
-                    { "allOf", nlohmann::json::array(
-                                       { catalogQueryItemsFilterSchema() } ) } } } } },
-            { "required", nlohmann::json::array() } } },
-        { "pcb.update_item_geometry",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "handle", catalogHandleSchema( "Item to update." ) },
-                { "geometry_patch", catalogGeometryPatchSchema() } } },
-            { "required", nlohmann::json::array( { "handle", "geometry_patch" } ) } } },
-        { "pcb.set_item_net",
-          { { "type", "object" },
-            { "additionalProperties", false },
-            { "properties",
-              { { "handle", catalogHandleSchema( "Item to update." ) },
-                { "net", { { "type", "string" } } } } },
-            { "required", nlohmann::json::array( { "handle", "net" } ) } } },
-        { "pcb.set_item_layer",
-          { { "type", "object" },
-            { "additionalProperties", false },
-            { "properties",
-              { { "handle", catalogHandleSchema( "Item to update." ) },
-                { "layer", { { "type", "string" } } },
-                { "layer_set",
-                  catalogStringArraySchema( "Layer set for multilayer items." ) } } },
-            { "required", nlohmann::json::array( { "handle" } ) } } },
-        { "pcb.set_item_properties",
-          { { "type", "object" },
-            { "additionalProperties", false },
-            { "properties",
-              { { "handle", catalogHandleSchema( "Item to update." ) },
-                { "typed_props", catalogTypedPropertiesSchema() } } },
-            { "required", nlohmann::json::array( { "handle", "typed_props" } ) } } },
-        { "pcb.set_metadata",
-          { { "type", "object" },
-            { "additionalProperties", false },
-            { "properties",
-              { { "handle", catalogHandleSchema( "Item to update." ) },
-                { "key_values",
-                  { { "type", "object" }, { "additionalProperties", true } } } } },
-            { "required", nlohmann::json::array( { "handle", "key_values" } ) } } },
-        { "pcb.refill_zones",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "handles", catalogHandleArraySchema( "Zone handles to refill." ) },
-                { "affected_area",
-                  catalogBoxSchema(
-                          "Zone refill area in internal coordinates." ) },
-                { "all", { { "type", "boolean" } } } } } } },
-        { "pcb.rebuild_connectivity",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "scope",
-                  catalogOperationScopeSchema(
-                          "Connectivity rebuild scope." ) } } } } },
-        { "pcb.run_validation",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "scope",
-                  catalogOperationScopeSchema( "Validation scope." ) },
-                { "level",
-                  { { "type", "string" },
-                    { "enum",
-                      nlohmann::json::array( { "geometry", "drc_lite",
-                                                "full_drc" } ) } } } } } } },
-        { "surface.apply_patch",
-          { { "type", "object" },
-            { "additionalProperties", true },
-            { "properties",
-              { { "surface_id", { { "type", "string" } } },
-                { "table_id", { { "type", "string" } } },
-                { "target_scope",
-                  { { "type", "object" }, { "additionalProperties", true } } },
-                { "patch", catalogSurfacePatchSchema() },
-                { "write_policy",
-                  { { "type", "string" },
-                    { "enum",
-                      nlohmann::json::array( { "fill_empty_only",
-                                                "allow_overwrite" } ) } } },
-                { "expected_surface_revision",
-                  { { "description", "Surface revision expected at accept time." } } },
-                { "expected_schema_version",
-                  { { "description", "Surface schema version expected at accept time." } } },
-                { "expected_selection_fingerprint",
-                  { { "description", "Focused selection fingerprint expected at accept time." } } },
-                { "expected_overlap_set",
-                  { { "description", "Protected overlap set expected at accept time." } } },
-                { "alias", { { "type", "string" } } },
-                { "metadata",
-                  { { "type", "object" }, { "additionalProperties", true } } } } },
-            { "required", nlohmann::json::array( { "surface_id", "patch" } ) } } }
-    };
+    return KISURF_AI_SCRIPT_TOOL_CONTRACT::OperationContractsJson();
 }
 
 
@@ -1161,6 +911,10 @@ nlohmann::json sessionToolCatalogJson()
                       "point_relative_to",
                       "point_between",
                       "create_parallel_track_segment" } );
+            tool["python_sdk_contract"] =
+                    pythonSdkContractJson( "session_shadow_board" );
+            tool["script_runtime_contract"] =
+                    scriptRuntimeContractJson( "session_shadow_board" );
         }
         else if( name == "kisurf_query_items" )
         {
@@ -1222,7 +976,12 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
                "live_board",
                "step_id",
                "observation",
-               "journaled" } )
+               "journaled",
+               "requires_journal",
+               "requires_exact_journal_replay",
+               "journal_policy",
+               "session_journal",
+               "attempt_session_journal" } )
         {
             aValue.erase( key );
         }
@@ -1253,14 +1012,16 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
         return;
 
     std::string text = aValue.get<std::string>();
+    replaceAll( text, " unless session_only is true", "" );
+    replaceAll( text, " unless session_only is true.", "." );
+    replaceAll( text, "session_only", "current board only" );
     replaceAll( text, "Session handle", "Current-board handle" );
     replaceAll( text, "session handle", "current-board handle" );
     replaceAll( text, "session-local", "current-board" );
     replaceAll( text, "Direct live", "Current-board direct" );
     replaceAll( text, "direct-live", "current-board" );
     replaceAll( text, "live session handle", "current-board handle" );
-    replaceAll( text, "session journal", "current-board operation log" );
-    replaceAll( text, "session", "current-board operation" );
+    replaceAll( text, "session journal", "operation log" );
     replaceAll( text, "current live board", "current board" );
     replaceAll( text, "current-live-board", "current-board" );
     replaceAll( text, "Live-board", "Current-board" );
@@ -1315,6 +1076,14 @@ nlohmann::json chatDirectToolCatalogJson()
         }
 
         sanitizeChatLiveJson( tool );
+
+        if( name == wxS( "kisurf_run_cell" ) )
+        {
+            tool["python_sdk_contract"] = pythonSdkContractJson( "current_board" );
+            tool["script_runtime_contract"] =
+                    scriptRuntimeContractJson( "current_board" );
+        }
+
         tools.push_back( std::move( tool ) );
     }
 
@@ -1353,8 +1122,67 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
     {
         return { { "type", "object" },
                  { "required", nlohmann::json::array( { "cell_text" } ) },
+                 { "$defs",
+                   { { "script_runtime_contract",
+                       scriptRuntimeContractJson( "current_board" ) },
+                     { "python_sdk_contract",
+                       pythonSdkContractJson( "current_board" ) } } },
                  { "properties",
-                   { { "cell_text", { { "type", "string" } } },
+                   { { "cell_text",
+                       { { "type", "string" },
+                         { "description",
+                            "Python code executed by the KiSurf script runtime. "
+                            "The script entry object is session; call methods such "
+                            "as session.create_via(...), "
+                            "session.create_track_segment(...), "
+                            "session.move_items(...), "
+                            "session.delete_items(...), "
+                            "session.query_items(...), and "
+                            "session.query_board_summary(). When Python needs "
+                            "current-board facts in the same tool call, pass "
+                            "queries[] so the runtime prefetches those facts "
+                            "before worker execution. Without queries[] or "
+                            "preloaded_facts, "
+                            "a script query helper emits a query operation; with "
+                            "preloaded_facts from a prior observation tool result, "
+                            "the helper can synchronously return matching facts for "
+                            "Python loops, sorting, and batch planning." } } },
+                     { "queries",
+                       { { "type", "array" },
+                         { "description",
+                           "Optional same-call current-board query prefetches. "
+                           "Use this when cell_text needs session.query_items(...) "
+                           "or session.query_board_summary() results for Python "
+                           "loops, sorting, or batch planning. Results are injected "
+                           "into the Python capability facade as preloaded facts." },
+                         { "items",
+                           { { "type", "object" },
+                             { "required",
+                               nlohmann::json::array( { "kind" } ) },
+                             { "properties",
+                               { { "kind",
+                                   { { "type", "string" },
+                                     { "enum",
+                                       nlohmann::json::array(
+                                               { "query.items",
+                                                 "query.item",
+                                                 "query.board_summary",
+                                                 "query.nets" } ) } } },
+                                 { "filter",
+                                   { { "type", "object" },
+                                     { "additionalProperties", true },
+                                     { "description",
+                                       "Filter for query.items/query.item, such "
+                                       "as {\"type\":\"footprint\"}." } } } } } } } } },
+                     { "preloaded_facts",
+                       { { "type", "object" },
+                         { "description",
+                           "Optional facts copied from prior observation tool results. "
+                           "Use {\"queries\":[{\"kind\":\"query.items\","
+                           "\"filter\":{...},\"result\":{...}}]} to let "
+                           "session.query_items(...) synchronously return data inside "
+                           "this cell. This does not grant raw board access." },
+                         { "additionalProperties", true } } },
                      { "cell_id", { { "type", "string" } } },
                      { "max_operation_count",
                        { { "type", "integer" }, { "minimum", 1 },
@@ -1365,6 +1193,9 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
     {
         return { { "type", "object" },
                  { "required", nlohmann::json::array( { "kind", "arguments" } ) },
+                 { "$defs",
+                   { { "operation_contracts",
+                       sessionAtomicOperationContractsJson() } } },
                  { "properties",
                    { { "kind",
                        { { "type", "string" },
@@ -1520,6 +1351,56 @@ bool getRequiredUint64( const nlohmann::json& aArguments, const char* aName,
         return false;
     }
 
+    return true;
+}
+
+
+bool queryItemLimitFromFilter( const nlohmann::json& aFilter,
+                               uint64_t& aLimit, wxString& aError )
+{
+    aLimit = DEFAULT_QUERY_ITEM_LIMIT;
+
+    if( !aFilter.is_object() || !aFilter.contains( "max_items" ) )
+        return true;
+
+    if( !jsonIntegerToUint64( aFilter["max_items"], aLimit ) )
+    {
+        aError = wxS( "max_items must be a positive integer." );
+        return false;
+    }
+
+    if( aLimit > MAX_QUERY_ITEM_LIMIT )
+        aLimit = MAX_QUERY_ITEM_LIMIT;
+
+    return true;
+}
+
+
+bool queryItemOffsetFromFilter( const nlohmann::json& aFilter,
+                                uint64_t& aOffset, wxString& aError )
+{
+    aOffset = 0;
+
+    if( !aFilter.is_object() || !aFilter.contains( "offset" ) )
+        return true;
+
+    const nlohmann::json& value = aFilter["offset"];
+
+    if( !value.is_number_unsigned() && !value.is_number_integer() )
+    {
+        aError = wxS( "offset must be a non-negative integer." );
+        return false;
+    }
+
+    const int64_t offset = value.get<int64_t>();
+
+    if( offset < 0 )
+    {
+        aError = wxS( "offset must be a non-negative integer." );
+        return false;
+    }
+
+    aOffset = static_cast<uint64_t>( offset );
     return true;
 }
 
@@ -2091,7 +1972,8 @@ nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
 
 AI_PYTHON_CELL_REQUEST pythonCellRequest( const AI_EXECUTION_SESSION& aSession,
                                           const wxString& aCellText,
-                                          const wxString& aCellId )
+                                          const wxString& aCellId,
+                                          const nlohmann::json& aPreloadedFacts )
 {
     AI_PYTHON_CELL_REQUEST request;
     request.m_SessionId = aSession.SessionId();
@@ -2100,6 +1982,9 @@ AI_PYTHON_CELL_REQUEST pythonCellRequest( const AI_EXECUTION_SESSION& aSession,
     request.m_Epoch = aSession.Epoch();
     request.m_CellText = aCellText;
     request.m_CellId = aCellId;
+    request.m_PreloadedFactsJson =
+            aPreloadedFacts.is_object() ? fromJson( aPreloadedFacts )
+                                        : wxString( wxS( "{}" ) );
     return request;
 }
 
@@ -2347,7 +2232,7 @@ nlohmann::json queryItemsFilterFromArguments( const nlohmann::json& aArguments )
     static constexpr const char* FILTER_KEYS[] = {
         "type",         "net",       "layer",          "alias",
         "handle",       "selection", "bbox",           "session_only",
-        "live_board",   "live_board_seed"
+        "live_board",   "live_board_seed", "max_items", "offset"
     };
 
     for( const char* key : FILTER_KEYS )
@@ -2974,6 +2859,49 @@ void collectExpectedFootprintsFromContextArray(
 }
 
 
+bool contextObjectIsPcbFootprint( const nlohmann::json& aObject,
+                                  const nlohmann::json& aDetails )
+{
+    if( jsonStringFieldUtf8( aDetails, "kind" ) == "footprint" )
+        return true;
+
+    if( aObject.is_object() && aObject.contains( "type" )
+        && aObject["type"].is_number_integer() )
+    {
+        return BaseType( static_cast<KICAD_T>( aObject["type"].get<int>() ) )
+               == PCB_FOOTPRINT_T;
+    }
+
+    return false;
+}
+
+
+void collectPlacedFootprintsFromContextArray(
+        const nlohmann::json& aObjects,
+        std::map<std::string, nlohmann::json>& aPlacedByReference )
+{
+    if( !aObjects.is_array() )
+        return;
+
+    for( const nlohmann::json& object : aObjects )
+    {
+        const nlohmann::json details = contextObjectDetails( object );
+
+        if( !contextObjectIsPcbFootprint( object, details ) )
+            continue;
+
+        nlohmann::json record = expectedFootprintRecordJson( object, details );
+        const std::string reference = jsonStringFieldUtf8( record, "reference" );
+
+        if( reference.empty() )
+            continue;
+
+        record["source"] = "pcb_context";
+        aPlacedByReference[reference] = std::move( record );
+    }
+}
+
+
 std::string shadowMetadataString( const AI_SHADOW_ITEM& aItem, const char* aName )
 {
     const auto it = aItem.m_Metadata.find( wxString::FromUTF8( aName ) );
@@ -3072,6 +3000,187 @@ std::optional<nlohmann::json> findNestedObjectByName( const nlohmann::json& aRoo
     }
 
     return std::nullopt;
+}
+
+
+bool isChatDirectContextObservationTool( const wxString& aToolName )
+{
+    return aToolName == wxS( "kisurf_query_layers" )
+           || aToolName == wxS( "kisurf_query_selection" )
+           || aToolName == wxS( "kisurf_query_unplaced_footprints" )
+           || aToolName == wxS( "kisurf_query_design_rules" )
+           || aToolName == wxS( "kisurf_query_viewport" )
+           || aToolName == wxS( "kisurf_query_activity_timeline" );
+}
+
+
+nlohmann::json chatDirectContextObservationPayload(
+        const AI_PROVIDER_REQUEST& aRequest, const wxString& aToolName )
+{
+    const nlohmann::json context = contextPayloadJson( aRequest );
+    nlohmann::json       payload = {
+        { "mode", "chat_direct" },
+        { "board_mutated", false },
+        { "source", "context_snapshot" }
+    };
+
+    if( context.contains( "version" ) )
+        payload["version"] = context["version"];
+
+    if( aToolName == wxS( "kisurf_query_layers" ) )
+    {
+        std::set<std::string> nets;
+        std::set<std::string> layers;
+
+        if( context.contains( "visible_objects" ) && context["visible_objects"].is_array() )
+        {
+            for( const nlohmann::json& object : context["visible_objects"] )
+                collectNetAndLayerHintsFromContextObject( object, nets, layers );
+        }
+
+        if( context.contains( "selected_objects" ) && context["selected_objects"].is_array() )
+        {
+            for( const nlohmann::json& object : context["selected_objects"] )
+                collectNetAndLayerHintsFromContextObject( object, nets, layers );
+        }
+
+        payload["status"] = "layers";
+        payload["layers"] = stringSetJson( layers );
+        payload["visible_object_count"] =
+                context.value( "visible_object_count", static_cast<size_t>( 0 ) );
+        payload["selected_object_count"] =
+                context.value( "selected_object_count", static_cast<size_t>( 0 ) );
+        return payload;
+    }
+
+    if( aToolName == wxS( "kisurf_query_selection" ) )
+    {
+        nlohmann::json selectedObjects =
+                context.contains( "selected_objects" ) && context["selected_objects"].is_array()
+                        ? context["selected_objects"]
+                        : nlohmann::json::array();
+
+        size_t contextSelectedCount =
+                context.value( "selected_object_count", static_cast<size_t>( 0 ) );
+
+        if( selectedObjects.is_array() && !selectedObjects.empty() )
+            contextSelectedCount = selectedObjects.size();
+
+        payload["status"] = "selection";
+        payload["selected_count"] = contextSelectedCount;
+        payload["selected_context_count"] = contextSelectedCount;
+        payload["selected_objects"] = std::move( selectedObjects );
+        payload["selected_handles"] = nlohmann::json::array();
+        payload["selection_revision"] = {
+            { "current",
+              aRequest.m_ContextVersion.m_SelectionRevision },
+            { "policy", "current_context_snapshot" }
+        };
+        return payload;
+    }
+
+    if( aToolName == wxS( "kisurf_query_unplaced_footprints" ) )
+    {
+        std::map<std::string, nlohmann::json> expectedByReference;
+        std::map<std::string, nlohmann::json> placedByReference;
+        nlohmann::json unplaced = nlohmann::json::array();
+
+        if( context.contains( "visible_objects" ) )
+        {
+            collectExpectedFootprintsFromContextArray( context["visible_objects"],
+                                                       expectedByReference );
+            collectPlacedFootprintsFromContextArray( context["visible_objects"],
+                                                     placedByReference );
+        }
+
+        if( context.contains( "selected_objects" ) )
+        {
+            collectExpectedFootprintsFromContextArray( context["selected_objects"],
+                                                       expectedByReference );
+            collectPlacedFootprintsFromContextArray( context["selected_objects"],
+                                                     placedByReference );
+        }
+
+        for( const auto& [reference, record] : expectedByReference )
+        {
+            if( placedByReference.find( reference ) == placedByReference.end() )
+                unplaced.push_back( record );
+        }
+
+        payload["status"] = "unplaced_footprints";
+        payload["expected_count"] = expectedByReference.size();
+        payload["placed_count"] = placedByReference.size();
+        payload["unplaced_count"] = unplaced.size();
+        payload["expected"] = mapValuesJson( expectedByReference );
+        payload["placed"] = mapValuesJson( placedByReference );
+        payload["unplaced"] = std::move( unplaced );
+        return payload;
+    }
+
+    if( aToolName == wxS( "kisurf_query_design_rules" ) )
+    {
+        if( std::optional<nlohmann::json> rules =
+                    findNestedObjectByName( context, "design_rules" ) )
+        {
+            payload["status"] = "design_rules";
+            payload["design_rules"] = *rules;
+        }
+        else
+        {
+            payload["status"] = "design_rules_unavailable";
+            payload["design_rules"] = nlohmann::json::object();
+            payload["message"] =
+                    "No design rule snapshot is attached to the current editor context.";
+        }
+
+        return payload;
+    }
+
+    if( aToolName == wxS( "kisurf_query_viewport" ) )
+    {
+        payload["status"] = "viewport";
+        payload["viewport"] = nlohmann::json::object();
+
+        if( std::optional<nlohmann::json> viewport =
+                    findNestedObjectByName( context, "viewport" ) )
+        {
+            payload["viewport"] = *viewport;
+        }
+
+        if( context.contains( "tool_state" ) && context["tool_state"].is_object() )
+        {
+            const nlohmann::json& toolState = context["tool_state"];
+
+            if( toolState.contains( "cursor" ) )
+                payload["cursor"] = toolState["cursor"];
+
+            if( toolState.contains( "kind" ) )
+                payload["tool_state_kind"] = toolState["kind"];
+
+            if( toolState.contains( "active_action" ) )
+                payload["active_action"] = toolState["active_action"];
+        }
+
+        if( context.contains( "visual" ) )
+            payload["visual"] = context["visual"];
+
+        return payload;
+    }
+
+    if( aToolName == wxS( "kisurf_query_activity_timeline" ) )
+    {
+        payload["status"] = "activity_timeline";
+        payload["event_count"] =
+                context.value( "recent_activity_count", static_cast<size_t>( 0 ) );
+        payload["events"] =
+                context.contains( "recent_activity" ) && context["recent_activity"].is_array()
+                        ? context["recent_activity"]
+                        : nlohmann::json::array();
+        return payload;
+    }
+
+    payload["status"] = "unsupported_context_observation";
+    return payload;
 }
 
 
@@ -4065,7 +4174,360 @@ bool invocationResultHasPendingSessionMutation( const AI_TOOL_INVOCATION_RESULT&
 
     return false;
 }
+
+
+wxString toolStatusFromPayload( const wxString& aPayloadJson,
+                                const wxString& aFallback )
+{
+    nlohmann::json payload = parseObjectJson( aPayloadJson );
+
+    if( payload.contains( "status" ) && payload["status"].is_string() )
+    {
+        return wxString::FromUTF8(
+                payload["status"].get_ref<const std::string&>().c_str() );
+    }
+
+    return aFallback;
+}
+
+
+wxString jsonToWx( const nlohmann::json& aJson )
+{
+    const std::string text = aJson.dump();
+    return wxString::FromUTF8( text.c_str() );
+}
+
+
+nlohmann::json sessionToolResultSchemaJson()
+{
+    return {
+        { "type", "object" },
+        { "required",
+          nlohmann::json::array( { "tool", "ok", "status", "effect",
+                                   "execution_id", "error_code", "message",
+                                   "details", "diagnostics", "state_changed",
+                                   "board_changed", "payload" } ) },
+        { "properties",
+          { { "tool", { { "type", "string" } } },
+            { "ok", { { "type", "boolean" } } },
+            { "status",
+              { { "type", "string" },
+                { "enum",
+                  nlohmann::json::array( { "success", "no_change",
+                                            "partial", "blocked",
+                                            "invalid", "conflict",
+                                            "failed" } ) } } },
+            { "effect",
+              { { "type", "string" },
+                { "enum",
+                  nlohmann::json::array( { "read_only", "live_mutation",
+                                            "hidden_mutation",
+                                            "runtime_only_promotion",
+                                            "no_state_change" } ) } } },
+            { "execution_id", { { "type", "integer" } } },
+            { "attempt_id", {} },
+            { "blocking_state", { { "type", "string" } } },
+            { "error_code", { { "type", "string" } } },
+            { "message", { { "type", "string" } } },
+            { "details", { { "type", "object" } } },
+            { "diagnostics", { { "type", "array" } } },
+            { "state_changed", { { "type", "boolean" } } },
+            { "board_changed", { { "type", "boolean" } } },
+            { "payload", { { "type", "object" } } } } }
+    };
+}
+
+
+nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
+{
+    if( aToolName == wxS( "kisurf_run_cell" ) )
+    {
+        return {
+            { "kind", "wrapper" },
+            { "subtype", "script" },
+            { "role", "edit_apply" },
+            { "language", "python" },
+            { "lowers_to", nlohmann::json::array( { "atomic" } ) },
+            { "raw_board_access", false },
+            { "direct_publish", false }
+        };
+    }
+
+    if( aToolName == wxS( "kisurf_run_atomic_operation" ) )
+    {
+        return {
+            { "kind", "atomic" },
+            { "role", "edit_apply" },
+            { "raw_board_access", false },
+            { "direct_publish", false }
+        };
+    }
+
+    if( aToolName == wxS( "kisurf_run_validation" ) )
+    {
+        return {
+            { "kind", "atomic" },
+            { "role", "validation" },
+            { "raw_board_access", false },
+            { "direct_publish", false }
+        };
+    }
+
+    return {
+        { "kind", "atomic" },
+        { "role", "observation" },
+        { "raw_board_access", false },
+        { "direct_publish", false }
+    };
+}
+
+
+nlohmann::json sessionToolTargetRequirementsJson( const wxString& aToolName )
+{
+    nlohmann::json target = {
+        { "editor", "pcb" },
+        { "target", "current_board" },
+        { "current_board_implicit", true }
+    };
+
+    if( aToolName == wxS( "kisurf_run_cell" )
+        || aToolName == wxS( "kisurf_run_atomic_operation" ) )
+    {
+        target["requires_current_board_apply_adapter"] = true;
+    }
+
+    return target;
+}
+
+
+nlohmann::json sessionToolPolicyRequirementsJson(
+        const wxString& aToolName, AI_TOOL_EFFECT_CLASS aEffectClass )
+{
+    wxUnusedVar( aToolName );
+
+    if( aEffectClass == AI_TOOL_EFFECT_CLASS::ReadOnly )
+    {
+        return {
+            { "state_policy", "read_only" },
+            { "preview_policy", "no_direct_preview_publish" }
+        };
+    }
+
+    return {
+        { "mutation_target", "current_board" },
+        { "undo_policy", "one_undo_commit_per_tool_execution" },
+        { "preview_policy", "no_chat_preview_accept_gate" },
+        { "session_lifecycle", "runtime_managed" }
+    };
+}
+
+
+nlohmann::json sessionToolObservabilityMetadataJson(
+        const wxString& aToolName, AI_TOOL_EFFECT_CLASS aEffectClass )
+{
+    return {
+        { "trace_kind", "tool_execution" },
+        { "records_execution_id", true },
+        { "records_tool_call", true },
+        { "records_result_envelope", true },
+        { "records_board_changed", aEffectClass != AI_TOOL_EFFECT_CLASS::ReadOnly },
+        { "source", toUtf8String( aToolName ) }
+    };
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT toolOutputFromInvocationResult(
+        const AI_TOOL_INVOCATION_RESULT& aResult,
+        AI_TOOL_EFFECT_CLASS aEffectClass )
+{
+    AI_TOOL_EXECUTION_OUTPUT output;
+    output.m_Succeeded = aResult.m_Allowed && aResult.m_ErrorCode.IsEmpty();
+    output.m_Status = toolStatusFromPayload(
+            aResult.m_ResultJson,
+            output.m_Succeeded ? wxString( wxS( "success" ) )
+                               : wxString( wxS( "failed" ) ) );
+    output.m_Message = aResult.m_Message;
+    output.m_ErrorCode = aResult.m_ErrorCode;
+    output.m_PayloadJson = aResult.m_ResultJson;
+    output.m_StateChanged =
+            aEffectClass != AI_TOOL_EFFECT_CLASS::ReadOnly && aResult.m_Executed;
+    return output;
+}
 } // namespace
+
+
+AI_SESSION_RUNTIME_TOOL::AI_SESSION_RUNTIME_TOOL(
+        wxString aName,
+        wxString aDescription,
+        wxString aParametersSchemaJson,
+        AI_TOOL_EFFECT_CLASS aEffectClass,
+        AI_TOOL_CALL_HANDLER& aSessionHandler,
+        std::set<AI_AGENT_PROFILE_KIND> aProfiles ) :
+        m_Name( std::move( aName ) ),
+        m_Description( std::move( aDescription ) ),
+        m_ParametersSchemaJson( std::move( aParametersSchemaJson ) ),
+        m_EffectClass( aEffectClass ),
+        m_SessionHandler( aSessionHandler ),
+        m_Profiles( std::move( aProfiles ) )
+{
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::Name() const
+{
+    return m_Name;
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::Description() const
+{
+    return m_Description;
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::ParametersSchemaJson() const
+{
+    return m_ParametersSchemaJson;
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::ResultSchemaJson() const
+{
+    return jsonToWx( sessionToolResultSchemaJson() );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_SESSION_RUNTIME_TOOL::EffectClass() const
+{
+    return m_EffectClass;
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::CapabilityFlagsJson() const
+{
+    return jsonToWx( sessionToolCapabilityFlagsJson( m_Name ) );
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::TargetRequirementsJson() const
+{
+    return jsonToWx( sessionToolTargetRequirementsJson( m_Name ) );
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::PolicyRequirementsJson() const
+{
+    return jsonToWx( sessionToolPolicyRequirementsJson( m_Name, m_EffectClass ) );
+}
+
+
+wxString AI_SESSION_RUNTIME_TOOL::ObservabilityMetadataJson() const
+{
+    return jsonToWx(
+            sessionToolObservabilityMetadataJson( m_Name, m_EffectClass ) );
+}
+
+
+bool AI_SESSION_RUNTIME_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return m_Profiles.empty() || m_Profiles.find( aProfile ) != m_Profiles.end();
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_SESSION_RUNTIME_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext,
+        const nlohmann::json& aArguments )
+{
+    AI_TOOL_CALL_RECORD toolCall = aContext.m_ToolCall;
+    toolCall.m_ToolName = m_Name;
+    toolCall.m_ArgumentsJson = fromJson( aArguments );
+
+    AI_TOOL_INVOCATION_RESULT delegated =
+            m_SessionHandler.HandleToolCall( aContext.m_Request, toolCall );
+
+    return toolOutputFromInvocationResult( delegated, m_EffectClass );
+}
+
+
+void RegisterChatSessionRuntimeTools(
+        AI_TOOL_REGISTRY& aRegistry,
+        AI_TOOL_CALL_HANDLER& aSessionHandler )
+{
+    const std::set<AI_AGENT_PROFILE_KIND> chatOnly =
+            { AI_AGENT_PROFILE_KIND::Chat };
+
+    struct TOOL_SPEC
+    {
+        wxString             m_Name;
+        wxString             m_Description;
+        AI_TOOL_EFFECT_CLASS m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    };
+
+    const std::vector<TOOL_SPEC> tools =
+            { { wxS( "kisurf_run_cell" ),
+                wxS( "Execute Python code through the shared KiSurf script "
+                     "runtime on the current board. The script entry object is "
+                     "session; use SDK methods such as session.create_via(...), "
+                     "session.create_track_segment(...), "
+                     "session.create_track_polyline(...), session.move_items(...), "
+                     "session.delete_items(...), session.query_items(...), and "
+                     "session.query_board_summary(). Use the tool's queries[] "
+                     "argument to prefetch current-board facts before Python "
+                     "execution when the script needs query results for loops, "
+                     "sorting, or batch planning. Without queries[] or "
+                     "preloaded_facts, a "
+                     "script query helper emits an operation; with preloaded_facts "
+                     "copied from a prior observation tool result, query helpers "
+                     "can synchronously return matching facts for Python sorting, "
+                     "loops, and batch planning. The script lowers to typed "
+                     "atomic operations and one tool execution becomes one normal "
+                     "KiCad undo step." ),
+                AI_TOOL_EFFECT_CLASS::LiveMutation },
+              { wxS( "kisurf_run_atomic_operation" ),
+                wxS( "Run one typed atomic operation on the current board." ),
+                AI_TOOL_EFFECT_CLASS::LiveMutation },
+              { wxS( "kisurf_query_board_summary" ),
+                wxS( "Query the current board summary." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_items" ),
+                wxS( "Query current-board items." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_item" ),
+                wxS( "Query one current-board item." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_unplaced_footprints" ),
+                wxS( "Query placed and unplaced footprint references." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_selection" ),
+                wxS( "Query the current editor selection." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_nets" ),
+                wxS( "Query current board nets." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_layers" ),
+                wxS( "Query current board layers." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_design_rules" ),
+                wxS( "Query current design-rule context." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_viewport" ),
+                wxS( "Query current viewport metadata." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_query_activity_timeline" ),
+                wxS( "Query recent activity timeline entries." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_run_validation" ),
+                wxS( "Run typed validation against current-board context." ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly } };
+
+    for( const TOOL_SPEC& tool : tools )
+    {
+        aRegistry.Register( std::make_unique<AI_SESSION_RUNTIME_TOOL>(
+                tool.m_Name, tool.m_Description,
+                fromJson( expectedSessionArgumentsJson( tool.m_Name ) ),
+                tool.m_EffectClass, aSessionHandler, chatOnly ) );
+    }
+}
 
 
 AI_SESSION_TOOL_CALL_HANDLER::AI_SESSION_TOOL_CALL_HANDLER(
@@ -4331,21 +4793,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::maybeApplyDirectLiveMuta
     payload["current_board_reference_policy"] = {
         { "handles_in_this_result_reusable", false },
         { "cleared_handle_fields",
-          nlohmann::json::array( { "created_handles", "resolved_handles" } ) },
-        { "preferred_followup_reference", nlohmann::json::object() },
-        { "fallback_query_tool", "kisurf_query_items" },
-        { "fallback_query_arguments",
-          { { "filter",
-              { { "alias", aliases.empty() ? nlohmann::json() : aliases.front() } } } } },
-        { "instruction",
-          "For any later edit of an item touched by this tool call, use aliases "
-          "or re-query the current board first; do not reuse created_handles or "
-          "resolved_handles from this result." }
+          nlohmann::json::array( { "created_handles", "resolved_handles" } ) }
     };
-
-    if( !aliases.empty() )
-        payload["current_board_reference_policy"]["preferred_followup_reference"] =
-                { { "alias", aliases.front() } };
 
     payload["created_handles"] = nlohmann::json::array();
     payload["resolved_handles"] = nlohmann::json::array();
@@ -4700,17 +5149,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     if( !payload.contains( "current_board_reference_policy" ) )
                     {
                         payload["current_board_reference_policy"] = {
-                            { "handles_in_this_result_reusable", true },
-                            { "preferred_followup_reference",
-                              aliases.empty() ? nlohmann::json::object()
-                                              : nlohmann::json(
-                                                        { { "alias",
-                                                            aliases.front() } } ) },
-                            { "fallback_query_tool", "kisurf_query_items" },
-                            { "instruction",
-                              "For later edits, prefer the current-board item "
-                              "handle or alias returned in created_items or "
-                              "resolved_items. Re-query if the board has changed." }
+                            { "handles_in_this_result_reusable", true }
                         };
                     }
                 }
@@ -4720,6 +5159,18 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                       aCurrentBoardResult.m_Message,
                                       std::move( payload ) );
             };
+
+    if( m_DirectLiveApplyAfterMutation
+        && isChatDirectContextObservationTool( aToolCall.m_ToolName ) )
+    {
+        nlohmann::json payload =
+                chatDirectContextObservationPayload( aRequest,
+                                                     aToolCall.m_ToolName );
+        sanitizeChatLiveJson( payload );
+        return allowedResult( aRequest, aToolCall, false,
+                              wxS( "Context observation returned." ),
+                              std::move( payload ) );
+    }
 
     if( m_DirectLiveApplyAfterMutation && !currentBoardAdapter
         && chatDirectToolRequiresCurrentBoardAdapter( aToolCall.m_ToolName ) )
@@ -4797,6 +5248,97 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         if( aToolCall.m_ToolName == wxS( "kisurf_query_nets" ) )
             return currentBoardInvocationResult(
                     currentBoardAdapter->QueryCurrentBoardNets() );
+
+        if( aToolCall.m_ToolName == wxS( "kisurf_run_validation" ) )
+        {
+            wxString argumentError;
+
+            if( !validateRunValidationArguments( arguments, argumentError ) )
+            {
+                return deniedChatDirectResult(
+                        aRequest, aToolCall, wxS( "malformed_arguments" ),
+                        argumentError );
+            }
+
+            AI_CURRENT_BOARD_TOOL_RESULT currentBoardResult =
+                    currentBoardAdapter->RunCurrentBoardAtomicOperation(
+                            AI_SESSION_OPERATION_KIND::RunValidation,
+                            fromJson( arguments ) );
+
+            if( currentBoardResult.m_Ok )
+            {
+                nlohmann::json payload =
+                        parseObjectJson( currentBoardResult.m_ResultJson );
+
+                if( !payload.contains( "validation" )
+                    || !payload["validation"].is_object() )
+                {
+                    payload["validation"] = nlohmann::json::object();
+                }
+
+                nlohmann::json& validation = payload["validation"];
+
+                if( !validation.contains( "scope" ) )
+                    validation["scope"] = stringFieldOr( arguments, "scope", "current_board" );
+
+                if( !validation.contains( "level" ) )
+                    validation["level"] = stringFieldOr( arguments, "level", "geometry" );
+
+                if( !validation.contains( "issues" )
+                    || !validation["issues"].is_array() )
+                {
+                    validation["issues"] = nlohmann::json::array();
+                }
+
+                if( !validation.contains( "warnings" )
+                    || !validation["warnings"].is_array() )
+                {
+                    validation["warnings"] = nlohmann::json::array();
+                }
+
+                if( !validation.contains( "issue_count" ) )
+                    validation["issue_count"] = validation["issues"].size();
+
+                currentBoardResult.m_ResultJson = fromJson( payload );
+
+                if( m_ValidationService )
+                {
+                    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+                    options.m_SessionId = m_NextSessionId++;
+                    options.m_EditorKind = effectiveEditorKind( aRequest );
+                    options.m_ContextVersion = effectiveContextVersion( aRequest );
+                    options.m_BoardId = defaultBoardId( options.m_EditorKind );
+                    options.m_BaseHash = contextBaseHash( aRequest );
+
+                    AI_EXECUTION_SESSION validationSession( std::move( options ) );
+                    AI_SESSION_VALIDATION_RESULT validationResult =
+                            m_ValidationService->RunValidation(
+                                    validationSession, fromJson( arguments ),
+                                    currentBoardResult.m_ResultJson );
+
+                    if( !validationResult.m_ResultJson.IsEmpty() )
+                        currentBoardResult.m_ResultJson = validationResult.m_ResultJson;
+
+                    if( !validationResult.m_Message.IsEmpty() )
+                        currentBoardResult.m_Message = validationResult.m_Message;
+
+                    if( !validationResult.m_Ok )
+                    {
+                        return deniedChatDirectResult(
+                                aRequest, aToolCall,
+                                validationResult.m_ErrorCode.IsEmpty()
+                                        ? wxString( wxS( "validation_failed" ) )
+                                        : validationResult.m_ErrorCode,
+                                validationResult.m_Message.IsEmpty()
+                                        ? wxString( wxS( "Current-board validation failed." ) )
+                                        : validationResult.m_Message,
+                                parseObjectJson( currentBoardResult.m_ResultJson ) );
+                    }
+                }
+            }
+
+            return currentBoardInvocationResult( std::move( currentBoardResult ) );
+        }
 
         if( aToolCall.m_ToolName == wxS( "kisurf_run_atomic_operation" ) )
         {
@@ -4934,6 +5476,124 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
         wxString cellId = optionalString( arguments, "cell_id" );
         wxString cellText = optionalString( arguments, "cell_text" );
+        nlohmann::json preloadedFacts =
+                arguments.contains( "preloaded_facts" )
+                && arguments["preloaded_facts"].is_object()
+                        ? arguments["preloaded_facts"]
+                        : nlohmann::json::object();
+        nlohmann::json preloadedQuerySummaries = nlohmann::json::array();
+
+        if( arguments.contains( "queries" ) )
+        {
+            if( !arguments["queries"].is_array() )
+            {
+                return deniedForMode( wxS( "malformed_arguments" ),
+                                     wxS( "kisurf_run_cell queries must be an array." ) );
+            }
+
+            if( !currentBoardAdapter )
+            {
+                clearActiveSessionState( true );
+                return deniedChatDirectResult(
+                        aRequest, aToolCall, wxS( "current_board_query_unavailable" ),
+                        wxS( "kisurf_run_cell queries require a current-board query "
+                             "adapter." ),
+                        { { "status", "current_board_query_unavailable" },
+                          { "mode", "chat_direct" },
+                          { "board_mutated", false },
+                          { "queries_preloaded", false } } );
+            }
+
+            if( !preloadedFacts.contains( "queries" )
+                || !preloadedFacts["queries"].is_array() )
+            {
+                preloadedFacts["queries"] = nlohmann::json::array();
+            }
+
+            for( const nlohmann::json& query : arguments["queries"] )
+            {
+                if( !query.is_object() || !query.contains( "kind" )
+                    || !query["kind"].is_string() )
+                {
+                    return deniedForMode(
+                            wxS( "malformed_arguments" ),
+                            wxS( "Each kisurf_run_cell query requires a string kind." ) );
+                }
+
+                const std::string kind = query["kind"].get<std::string>();
+                const nlohmann::json filter =
+                        query.contains( "filter" ) && query["filter"].is_object()
+                                ? query["filter"]
+                                : nlohmann::json::object();
+
+                AI_CURRENT_BOARD_TOOL_RESULT queryResult;
+
+                if( kind == "query.items" || kind == "query.item" )
+                {
+                    queryResult =
+                            currentBoardAdapter->QueryCurrentBoardItems(
+                                    fromJson( filter ) );
+                }
+                else if( kind == "query.board_summary" )
+                {
+                    queryResult = currentBoardAdapter->QueryCurrentBoardSummary();
+                }
+                else if( kind == "query.nets" )
+                {
+                    queryResult = currentBoardAdapter->QueryCurrentBoardNets();
+                }
+                else
+                {
+                    return deniedForMode(
+                            wxS( "malformed_arguments" ),
+                            wxString::Format(
+                                    wxS( "Unsupported kisurf_run_cell query kind '%s'." ),
+                                    wxString::FromUTF8( kind.c_str() ) ) );
+                }
+
+                nlohmann::json queryPayload =
+                        parseObjectJson( queryResult.m_ResultJson );
+                sanitizeChatLiveJson( queryPayload );
+
+                if( !queryResult.m_Ok )
+                {
+                    return deniedChatDirectResult(
+                            aRequest, aToolCall,
+                            queryResult.m_ErrorCode.IsEmpty()
+                                    ? wxString( wxS( "current_board_query_failed" ) )
+                                    : queryResult.m_ErrorCode,
+                            queryResult.m_Message,
+                            { { "status", "current_board_query_failed" },
+                              { "kind", kind },
+                              { "filter", filter },
+                              { "query_result", queryPayload },
+                              { "board_mutated", false } } );
+                }
+
+                preloadedFacts["queries"].push_back(
+                        { { "kind", kind },
+                          { "filter", filter },
+                          { "result", queryPayload },
+                          { "source", "kisurf_run_cell.queries" } } );
+
+                nlohmann::json summary = {
+                    { "kind", kind },
+                    { "filter", filter },
+                    { "status", queryPayload.value( "status", std::string() ) }
+                };
+
+                if( queryPayload.contains( "returned_count" ) )
+                    summary["returned_count"] = queryPayload["returned_count"];
+
+                if( queryPayload.contains( "total_count" ) )
+                    summary["total_count"] = queryPayload["total_count"];
+
+                if( queryPayload.contains( "truncated" ) )
+                    summary["truncated"] = queryPayload["truncated"];
+
+                preloadedQuerySummaries.push_back( std::move( summary ) );
+            }
+        }
 
         if( m_PythonWorker && m_PythonWorker->IsConnected() )
         {
@@ -4941,7 +5601,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     m_Session->Checkpoint( cellCheckpointName( cellId ) );
             rememberCheckpointPreviewState( checkpointId );
             const AI_PYTHON_CELL_REQUEST cellRequest =
-                    pythonCellRequest( *m_Session, cellText, cellId );
+                    pythonCellRequest( *m_Session, cellText, cellId,
+                                       preloadedFacts );
             beginPythonEventCapture( cellId );
             m_PythonWorker->SetEventSink( this );
             AI_PYTHON_CELL_RESULT workerResult =
@@ -5171,11 +5832,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     { "mode", "chat_direct" },
                     { "cell_id", toUtf8String( cellId ) },
                     { "python_worker", "connected" },
+                    { "script_runtime_backend", "current_board_operation_loop" },
                     { "sdk", pythonSdkJson( workerResult ) },
                     { "applied_operation_count", appliedOperationCount },
+                    { "journaled_operation_count", 0 },
                     { "operation_count", operationCount },
                     { "max_operation_count", maxOperationCount },
                     { "operation_results", operationResults },
+                    { "preloaded_queries", preloadedQuerySummaries },
                     { "events", pythonEventsJson( workerResult.m_Events ) },
                     { "recorded_events", recordedPythonEvents },
                     { "stdout", toUtf8String( workerResult.m_Stdout ) },
@@ -5976,17 +6640,38 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         std::vector<AI_SHADOW_ITEM> queriedItems =
                 m_Session->ShadowBoard().QueryItems( filterJson );
 
+        nlohmann::json filter = nlohmann::json::parse( toUtf8String( filterJson ) );
+        uint64_t maxItems = DEFAULT_QUERY_ITEM_LIMIT;
+        uint64_t offset = 0;
+        wxString limitError;
+
+        if( !queryItemLimitFromFilter( filter, maxItems, limitError ) )
+            return deniedForMode( wxS( "malformed_arguments" ), limitError );
+
+        wxString offsetError;
+
+        if( !queryItemOffsetFromFilter( filter, offset, offsetError ) )
+            return deniedForMode( wxS( "malformed_arguments" ), offsetError );
+
         nlohmann::json items = nlohmann::json::array();
 
-        for( const AI_SHADOW_ITEM& item : queriedItems )
-            items.push_back( shadowItemJson( item ) );
+        for( size_t ii = static_cast<size_t>( std::min<uint64_t>(
+                          offset, static_cast<uint64_t>( queriedItems.size() ) ) );
+             ii < queriedItems.size(); ++ii )
+        {
+            if( items.size() >= maxItems )
+                break;
 
-        nlohmann::json filter = nlohmann::json::parse( toUtf8String( filterJson ) );
+            items.push_back( shadowItemJson( queriedItems[ii] ) );
+        }
+
         nlohmann::json payload = {
             { "status", "items" },
             { "total_count", queriedItems.size() },
             { "returned_count", items.size() },
-            { "truncated", false },
+            { "truncated", offset + items.size() < queriedItems.size() },
+            { "max_items", maxItems },
+            { "offset", offset },
             { "filter", filter },
             { "items", std::move( items ) },
             { "session", sessionJson( *m_Session ) },

@@ -11,8 +11,10 @@
 #pragma once
 
 #include <kisurf/ai/ai_accept_applier.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <map>
+#include <functional>
 #include <memory>
 #include <utility>
 
@@ -23,7 +25,9 @@ class PCB_EDIT_FRAME;
 class TOOL_MANAGER;
 
 class KISURF_AI_PCB_SESSION_APPLY_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER,
-                                             public AI_CURRENT_BOARD_TOOL_ADAPTER
+                                             public AI_CURRENT_BOARD_TOOL_ADAPTER,
+                                             public AI_TOOL_EXECUTION_BOUNDARY,
+                                             public AI_EXECUTION_REVERT_SERVICE
 {
 public:
     explicit KISURF_AI_PCB_SESSION_APPLY_ADAPTER( PCB_EDIT_FRAME& aFrame );
@@ -45,6 +49,15 @@ public:
     AI_CURRENT_BOARD_TOOL_RESULT QueryCurrentBoardNets() override;
     AI_CURRENT_BOARD_TOOL_RESULT RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson ) override;
+    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                         const AI_TOOL_BASE& aTool, wxString& aError ) override;
+    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                          const AI_TOOL_BASE& aTool, wxString& aError ) override;
+    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                            const AI_TOOL_BASE& aTool ) override;
+    AI_EXECUTION_REVERT_RESULT RevertExecution( uint64_t aExecutionId ) override;
+    void SetApiCommandAcceptanceGate(
+            std::function<bool( wxString& aError )> aGate );
 
 private:
     using HANDLE_KEY = std::pair<uint64_t, uint64_t>;
@@ -54,8 +67,10 @@ private:
     void seedOperationLiveItemHandleMap(
             const AI_SESSION_OPERATION_RECORD& aOperation );
     bool beginCurrentBoardToolTransaction( wxString& aError );
-    bool commitCurrentBoardToolTransaction( wxString& aError );
+    bool commitCurrentBoardToolTransaction( wxString& aError,
+                                            uint64_t aExecutionId = 0 );
     void abortCurrentBoardToolTransaction();
+    bool canOpenLiveBoardTransaction( wxString& aError ) const;
     void stageModify( BOARD_ITEM* aItem );
     void addCreatedItem( BOARD_ITEM* aItem );
     void removeItem( BOARD_ITEM* aItem );
@@ -67,4 +82,7 @@ private:
     std::map<HANDLE_KEY, BOARD_ITEM*> m_ItemsByHandle;
     bool                              m_DirectBoardApply = false;
     bool                              m_DirectBoardMutated = false;
+    bool                              m_CurrentBoardToolBoundaryOpen = false;
+    bool                              m_AcceptTransactionUsesExecutionBoundary = false;
+    std::function<bool( wxString& )>  m_ApiCommandAcceptanceGate;
 };

@@ -15,9 +15,6 @@
 
 namespace
 {
-constexpr size_t PROVIDER_CONTRACT_INLINE_CHAR_LIMIT = 4096;
-constexpr size_t PROVIDER_CONTRACT_MAX_SUMMARY_NAMES = 96;
-
 std::string toUtf8String( const wxString& aText )
 {
     wxScopedCharBuffer buffer = aText.ToUTF8();
@@ -199,233 +196,6 @@ void appendOmittedBlockTrace( AI_PROVIDER_REQUEST& aRequest,
 }
 
 
-std::vector<std::string> providerToolNames( const nlohmann::json& aCatalog )
-{
-    const nlohmann::json* tools = nullptr;
-
-    if( aCatalog.is_array() )
-        tools = &aCatalog;
-    else if( aCatalog.is_object() && aCatalog.contains( "tools" )
-             && aCatalog["tools"].is_array() )
-        tools = &aCatalog["tools"];
-
-    std::vector<std::string> names;
-
-    if( !tools )
-        return names;
-
-    for( const nlohmann::json& tool : *tools )
-    {
-        if( !tool.is_object() || !tool.contains( "function" )
-            || !tool["function"].is_object() )
-        {
-            continue;
-        }
-
-        const nlohmann::json& fn = tool["function"];
-
-        if( fn.contains( "name" ) && fn["name"].is_string() )
-            names.push_back( fn["name"].get<std::string>() );
-    }
-
-    return names;
-}
-
-
-wxString summarizedToolCatalogBlockText( const wxString& aRawCatalog,
-                                         nlohmann::json& aMetadata )
-{
-    const nlohmann::json catalog = nlohmann::json::parse(
-            toUtf8String( aRawCatalog ), nullptr, false );
-    const std::vector<std::string> names =
-            catalog.is_discarded() ? std::vector<std::string>()
-                                   : providerToolNames( catalog );
-
-    nlohmann::json summary = {
-        { "status", "summarized_tool_catalog" },
-        { "tool_count", names.size() },
-        { "original_chars", aRawCatalog.length() },
-        { "hash", stableHashText( aRawCatalog ) },
-        { "detail_policy",
-          "full tool schemas remain in AI_PROVIDER_REQUEST.m_ToolCatalogJson and provider top-level tools" }
-    };
-
-    nlohmann::json toolNames = nlohmann::json::array();
-    const size_t nameLimit =
-            std::min( names.size(), PROVIDER_CONTRACT_MAX_SUMMARY_NAMES );
-
-    for( size_t ii = 0; ii < nameLimit; ++ii )
-        toolNames.push_back( names[ii] );
-
-    summary["tool_names"] = std::move( toolNames );
-
-    if( nameLimit < names.size() )
-    {
-        summary["tool_names_truncated"] = true;
-        summary["omitted_tool_name_count"] = names.size() - nameLimit;
-    }
-    else
-    {
-        summary["tool_names_truncated"] = false;
-    }
-
-    aMetadata["summarized"] = true;
-    aMetadata["summary_kind"] = "tool_catalog_names_hash";
-    aMetadata["tool_count"] = names.size();
-    aMetadata["original_chars"] = aRawCatalog.length();
-    aMetadata["hash"] = stableHashText( aRawCatalog );
-
-    wxString blockText;
-    blockText << wxS( "Provider callable tool catalog summary:\n" )
-              << fromUtf8String( summary.dump() );
-    return blockText;
-}
-
-
-const nlohmann::json* responseSchemaObject( const nlohmann::json& aResponseFormat )
-{
-    if( aResponseFormat.is_object() && aResponseFormat.contains( "json_schema" )
-        && aResponseFormat["json_schema"].is_object()
-        && aResponseFormat["json_schema"].contains( "schema" )
-        && aResponseFormat["json_schema"]["schema"].is_object() )
-    {
-        return &aResponseFormat["json_schema"]["schema"];
-    }
-
-    if( aResponseFormat.is_object() && aResponseFormat.contains( "schema" )
-        && aResponseFormat["schema"].is_object() )
-    {
-        return &aResponseFormat["schema"];
-    }
-
-    return nullptr;
-}
-
-
-std::string responseSchemaName( const nlohmann::json& aResponseFormat )
-{
-    if( aResponseFormat.is_object() && aResponseFormat.contains( "json_schema" )
-        && aResponseFormat["json_schema"].is_object()
-        && aResponseFormat["json_schema"].contains( "name" )
-        && aResponseFormat["json_schema"]["name"].is_string() )
-    {
-        return aResponseFormat["json_schema"]["name"].get<std::string>();
-    }
-
-    if( aResponseFormat.is_object() && aResponseFormat.contains( "name" )
-        && aResponseFormat["name"].is_string() )
-    {
-        return aResponseFormat["name"].get<std::string>();
-    }
-
-    return std::string();
-}
-
-
-std::vector<std::string> responseSchemaPropertyNames(
-        const nlohmann::json& aResponseFormat )
-{
-    const nlohmann::json* schema = responseSchemaObject( aResponseFormat );
-
-    if( !schema || !schema->contains( "properties" )
-        || !( *schema )["properties"].is_object() )
-    {
-        return {};
-    }
-
-    std::vector<std::string> names;
-
-    for( auto it = ( *schema )["properties"].begin();
-         it != ( *schema )["properties"].end(); ++it )
-    {
-        names.push_back( it.key() );
-    }
-
-    return names;
-}
-
-
-size_t responseSchemaRequiredCount( const nlohmann::json& aResponseFormat )
-{
-    const nlohmann::json* schema = responseSchemaObject( aResponseFormat );
-
-    if( !schema || !schema->contains( "required" )
-        || !( *schema )["required"].is_array() )
-    {
-        return 0;
-    }
-
-    return ( *schema )["required"].size();
-}
-
-
-wxString summarizedResponseFormatBlockText( const wxString& aRawResponseFormat,
-                                            nlohmann::json& aMetadata )
-{
-    const nlohmann::json responseFormat = nlohmann::json::parse(
-            toUtf8String( aRawResponseFormat ), nullptr, false );
-
-    const bool parsed = !responseFormat.is_discarded()
-                        && responseFormat.is_object();
-    const std::string type =
-            parsed ? responseFormat.value( "type", std::string( "unknown" ) )
-                   : std::string( "unknown" );
-    const std::string name = parsed ? responseSchemaName( responseFormat )
-                                    : std::string();
-    const std::vector<std::string> propertyNames =
-            parsed ? responseSchemaPropertyNames( responseFormat )
-                   : std::vector<std::string>();
-    const size_t requiredCount =
-            parsed ? responseSchemaRequiredCount( responseFormat ) : 0;
-
-    nlohmann::json summary = {
-        { "status", "summarized_response_schema" },
-        { "type", type },
-        { "schema_name", name },
-        { "property_count", propertyNames.size() },
-        { "required_count", requiredCount },
-        { "original_chars", aRawResponseFormat.length() },
-        { "hash", stableHashText( aRawResponseFormat ) },
-        { "detail_policy",
-          "full response schema remains in AI_PROVIDER_REQUEST.m_ResponseFormatJson and provider top-level response_format" }
-    };
-
-    nlohmann::json names = nlohmann::json::array();
-    const size_t nameLimit =
-            std::min( propertyNames.size(), PROVIDER_CONTRACT_MAX_SUMMARY_NAMES );
-
-    for( size_t ii = 0; ii < nameLimit; ++ii )
-        names.push_back( propertyNames[ii] );
-
-    summary["property_names"] = std::move( names );
-
-    if( nameLimit < propertyNames.size() )
-    {
-        summary["property_names_truncated"] = true;
-        summary["omitted_property_name_count"] = propertyNames.size() - nameLimit;
-    }
-    else
-    {
-        summary["property_names_truncated"] = false;
-    }
-
-    aMetadata["status"] = "summarized_response_schema";
-    aMetadata["summarized"] = true;
-    aMetadata["summary_kind"] = "response_schema_names_hash";
-    aMetadata["type"] = type;
-    aMetadata["schema_name"] = name;
-    aMetadata["property_count"] = propertyNames.size();
-    aMetadata["required_count"] = requiredCount;
-    aMetadata["original_chars"] = aRawResponseFormat.length();
-    aMetadata["hash"] = stableHashText( aRawResponseFormat );
-
-    wxString blockText;
-    blockText << wxS( "Provider response contract summary:\n" )
-              << fromUtf8String( summary.dump() );
-    return blockText;
-}
-
-
 void appendRetrievedMemoryBlocks( AI_PROVIDER_REQUEST& aRequest, wxString& aText )
 {
     size_t includedRecords = 0;
@@ -549,83 +319,6 @@ void appendVisualObservationArtifactBlock( AI_PROVIDER_REQUEST& aRequest,
     appendContextBlock( aRequest, aText, wxS( "visual.observation_artifact" ),
                         wxS( "visual_observation_artifact" ), visual.m_Source,
                         blockText, true, fromUtf8String( metadata.dump() ) );
-}
-
-
-void appendProviderContractBlocks( AI_PROVIDER_REQUEST& aRequest, wxString& aText )
-{
-    if( !aRequest.m_ResponseFormatJson.IsEmpty() )
-    {
-        nlohmann::json metadata = nlohmann::json::object();
-        nlohmann::json responseFormat = nlohmann::json::parse(
-                toUtf8String( aRequest.m_ResponseFormatJson ), nullptr, false );
-
-        if( !responseFormat.is_discarded() && responseFormat.is_object() )
-        {
-            metadata["type"] =
-                    responseFormat.value( "type", std::string( "unknown" ) );
-
-            if( responseFormat.contains( "json_schema" )
-                && responseFormat["json_schema"].is_object() )
-            {
-                metadata["schema_name"] = responseFormat["json_schema"].value(
-                        "name", std::string() );
-            }
-        }
-
-        wxString blockText;
-
-        if( aRequest.m_ResponseFormatJson.length()
-            > PROVIDER_CONTRACT_INLINE_CHAR_LIMIT )
-        {
-            blockText = summarizedResponseFormatBlockText(
-                    aRequest.m_ResponseFormatJson, metadata );
-        }
-        else
-        {
-            blockText << wxS( "Provider response contract:\n" )
-                      << aRequest.m_ResponseFormatJson;
-        }
-
-        appendContextBlock( aRequest, aText, wxS( "provider.response_format" ),
-                            wxS( "response_schema" ),
-                            wxS( "provider_contract" ), blockText, false,
-                            fromUtf8String( metadata.dump() ) );
-    }
-
-    if( !aRequest.m_ToolCatalogJson.IsEmpty() )
-    {
-        nlohmann::json metadata = nlohmann::json::object();
-        nlohmann::json toolCatalog = nlohmann::json::parse(
-                toUtf8String( aRequest.m_ToolCatalogJson ), nullptr, false );
-
-        if( toolCatalog.is_array() )
-            metadata["tool_count"] = toolCatalog.size();
-        else if( toolCatalog.is_object() && toolCatalog.contains( "tools" )
-                 && toolCatalog["tools"].is_array() )
-        {
-            metadata["tool_count"] = toolCatalog["tools"].size();
-        }
-
-        wxString blockText;
-
-        if( aRequest.m_ToolCatalogJson.length()
-            > PROVIDER_CONTRACT_INLINE_CHAR_LIMIT )
-        {
-            blockText = summarizedToolCatalogBlockText(
-                    aRequest.m_ToolCatalogJson, metadata );
-        }
-        else
-        {
-            blockText << wxS( "Provider callable tool catalog:\n" )
-                      << aRequest.m_ToolCatalogJson;
-        }
-
-        appendContextBlock( aRequest, aText, wxS( "provider.tool_catalog" ),
-                            wxS( "tool_catalog" ), wxS( "provider_contract" ),
-                            blockText, false,
-                            fromUtf8String( metadata.dump() ) );
-    }
 }
 
 
@@ -909,6 +602,8 @@ nlohmann::json semanticSummaryForCompressedToolResult(
 
     for( const char* field :
          { "status", "ok", "allowed", "executed", "error_code", "message",
+           "execution_id", "attempt_id", "effect", "details", "diagnostics",
+           "blocking_state", "state_changed", "board_changed",
            "expected_arguments", "valid_tools",
            "valid_operations", "total_count", "returned_count", "truncated",
            "filter", "summary", "board_mutated", "shadow_board_mutated",
@@ -952,7 +647,15 @@ wxString compressedToolResultJson( const AI_TOOL_CALL_RECORD& aToolResult,
         raw = fromUtf8String( result.dump() );
     }
 
-    if( raw.length() <= aMaxChars )
+    nlohmann::json rawJson =
+            nlohmann::json::parse( toUtf8String( raw ), nullptr, false );
+    const bool hasArchivedArtifactRef =
+            rawJson.is_object() && rawJson.contains( "artifact_archive" )
+            && rawJson["artifact_archive"].is_object()
+            && rawJson["artifact_archive"].contains( "artifact_ref" )
+            && rawJson["artifact_archive"]["artifact_ref"].is_object();
+
+    if( !hasArchivedArtifactRef && raw.length() <= aMaxChars )
         return raw;
 
     const std::string hash = stableHashText( raw );
@@ -965,6 +668,11 @@ wxString compressedToolResultJson( const AI_TOOL_CALL_RECORD& aToolResult,
         { "retention", "trace" },
         { "tool_call_id", toUtf8String( aToolResult.m_ToolCallId ) }
     };
+
+    if( hasArchivedArtifactRef )
+    {
+        artifactRef = rawJson["artifact_archive"]["artifact_ref"];
+    }
 
     const size_t retainedChars =
             std::max<size_t>( 24, std::min<size_t>( 64, aMaxChars / 3 ) );
@@ -1011,7 +719,13 @@ void appendToolResultTrace( AI_PROVIDER_REQUEST& aRequest,
     block.m_OriginalChars = aOriginal.m_ResultJson.length();
     block.m_SentChars = aCompiled.m_ResultJson.length();
 
-    if( block.m_SentChars < block.m_OriginalChars )
+    nlohmann::json compiled = nlohmann::json::parse(
+            toUtf8String( aCompiled.m_ResultJson ), nullptr, false );
+    const bool hasArtifactRef =
+            !compiled.is_discarded() && compiled.is_object()
+            && compiled.contains( "artifact_ref" );
+
+    if( block.m_SentChars < block.m_OriginalChars || hasArtifactRef )
     {
         block.m_OmissionReason = wxS( "compressed" );
         aRequest.m_ProviderInputWasShrunk = true;
@@ -1025,9 +739,6 @@ void appendToolResultTrace( AI_PROVIDER_REQUEST& aRequest,
 
     if( !block.m_OmissionReason.IsEmpty() )
     {
-        nlohmann::json compiled = nlohmann::json::parse(
-                toUtf8String( aCompiled.m_ResultJson ), nullptr, false );
-
         if( !compiled.is_discarded() && compiled.is_object()
             && compiled.contains( "artifact_ref" ) )
         {
@@ -1041,7 +752,7 @@ void appendToolResultTrace( AI_PROVIDER_REQUEST& aRequest,
 
 
 void appendOmittedInputSummaryBlock( AI_PROVIDER_REQUEST& aRequest,
-                                     wxString& aText )
+                                      wxString& aText )
 {
     nlohmann::json omitted = nlohmann::json::array();
 
@@ -1049,6 +760,13 @@ void appendOmittedInputSummaryBlock( AI_PROVIDER_REQUEST& aRequest,
     {
         if( block.m_Id == wxS( "provider.input.omissions" ) )
             continue;
+
+        if( !aRequest.m_IncludeContextSnapshotInPrompt
+            && ( block.m_Id == wxS( "editor.recent_activity" )
+                 || block.m_Id == wxS( "visual.frame.pixels" ) ) )
+        {
+            continue;
+        }
 
         if( block.m_Included && block.m_OmissionReason.IsEmpty() )
             continue;
@@ -1207,6 +925,45 @@ void maybeOmitVisualPixels( AI_PROVIDER_REQUEST& aRequest )
 }
 
 
+bool isNextActionRequestKind( AI_PROVIDER_REQUEST_KIND aKind )
+{
+    return aKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision
+           || aKind == AI_PROVIDER_REQUEST_KIND::NextActionReview;
+}
+
+
+wxString workspaceObservationToolNameForRequest(
+        AI_PROVIDER_REQUEST_KIND aKind )
+{
+    if( isNextActionRequestKind( aKind ) )
+        return wxS( "observation_read" );
+
+    return wxS( "kisurf_get_workspace_view" );
+}
+
+
+wxString workspaceObservationToolInstructionForRequest(
+        AI_PROVIDER_REQUEST_KIND aKind )
+{
+    if( isNextActionRequestKind( aKind ) )
+    {
+        return wxS( "Call observation_read when the current Next Action "
+                    "observation facts are needed. Use explicit render, "
+                    "validation, visual-reference, and hidden-attempt tools "
+                    "from the callable catalog for deeper inspection instead "
+                    "of assuming Chat workspace tools are available. " );
+    }
+
+    return wxS( "Call kisurf_get_workspace_view when board state, board view, "
+                "selection, activity, panel state, or validation context is needed. "
+                "Use workspace view parameters to request layers, regions, "
+                "element filters, overlays, pixels, and concise or detailed "
+                "response format explicitly. Use current-board query tools for "
+                "item handles, counts, nets, layers, selection, and validation "
+                "facts when a concrete edit or inspection task needs them. " );
+}
+
+
 void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
 {
     nlohmann::json blocks = nlohmann::json::array();
@@ -1283,8 +1040,6 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
     appendContextBlock( compiled, userContent, wxS( "user.request" ),
                         wxS( "user_text" ), wxS( "chat" ), userBlock, true );
 
-    appendProviderContractBlocks( compiled, userContent );
-
     if( compiled.m_IncludeContextSnapshotInPrompt )
         appendVisualObservationArtifactBlock( compiled, userContent );
 
@@ -1307,24 +1062,23 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
     }
     else if( compiled.m_ContextSnapshot.HasContext() )
     {
+        const wxString observationTool =
+                workspaceObservationToolNameForRequest( compiled.m_RequestKind );
+
         nlohmann::json metadata = {
             { "editor_kind", editorKindName( compiled.m_ContextSnapshot.m_EditorKind ) },
             { "context_version", contextVersionJson( compiled.m_ContextSnapshot.m_Version ) },
             { "context_inline_policy", "minimal_prompt_tools_on_demand" },
-            { "workspace_observation_tool", "kisurf_get_workspace_view" }
+            { "workspace_observation_tool", toUtf8String( observationTool ) }
         };
 
         wxString contextAccessBlock;
         contextAccessBlock
                 << wxS( "Editor context is available on demand through tools, "
                          "not preloaded into this prompt. " )
-                << wxS( "Call kisurf_get_workspace_view when board state, board view, " )
-                << wxS( "selection, activity, panel state, or validation context is needed. "
-                         "Use workspace view parameters to request layers, regions, "
-                         "element filters, overlays, pixels, and concise or detailed "
-                         "response format explicitly. Use current-board query tools for "
-                         "item handles, counts, nets, layers, selection, and validation "
-                         "facts when a concrete edit or inspection task needs them.\n" )
+                << workspaceObservationToolInstructionForRequest(
+                           compiled.m_RequestKind )
+                << wxS( "\n" )
                 << fromUtf8String( metadata.dump() );
 
         appendContextBlock( compiled, userContent, wxS( "editor.context.access" ),
@@ -1351,6 +1105,12 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
 
     compiled.m_CompiledUserMessageText = userContent;
     compiled.m_ContextEstimatedChars = userContent.length();
+
+    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message :
+         compiled.m_ConversationMessages )
+    {
+        compiled.m_ContextEstimatedChars += message.m_Content.length();
+    }
 
     for( const AI_TOOL_CALL_RECORD& toolResult : compiled.m_ToolResults )
         compiled.m_ContextEstimatedChars += toolResult.m_ResultJson.length();
@@ -1396,11 +1156,24 @@ wxString AiCompileProviderMessagesJson( const AI_PROVIDER_REQUEST& aRequest,
 
     nlohmann::json messages = nlohmann::json::array(
             { { { "role", "system" },
-                { "content", toUtf8String( systemPrompt ) } },
-              { { "role", "user" },
-                { "content",
-                  providerUserMessageContent( compiled.m_CompiledUserMessageText,
-                                              visual ) } } } );
+                { "content", toUtf8String( systemPrompt ) } } } );
+
+    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message :
+         compiled.m_ConversationMessages )
+    {
+        if( message.m_Role.IsEmpty() || message.m_Content.IsEmpty() )
+            continue;
+
+        messages.push_back( {
+                { "role", toUtf8String( message.m_Role ) },
+                { "content", toUtf8String( message.m_Content ) } } );
+    }
+
+    messages.push_back( {
+            { "role", "user" },
+            { "content",
+              providerUserMessageContent( compiled.m_CompiledUserMessageText,
+                                          visual ) } } );
 
     appendProviderToolResultMessages( messages, compiled.m_ToolResults,
                                       compiled.m_ContextVersion );

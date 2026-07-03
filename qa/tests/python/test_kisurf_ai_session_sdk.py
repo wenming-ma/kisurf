@@ -232,6 +232,19 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
         self.assertEqual(result["operations"][8]["arguments"]["handles"], ["zone0"])
         self.assertEqual(result["operations"][10]["arguments"]["level"], "geometry")
 
+    def test_delete_items_can_target_explicit_filter_for_bulk_mutation(self):
+        session = KiSurfSession()
+
+        session.delete_items(filter={"type": "routing", "net": "GND"})
+
+        result = session.to_result()
+
+        self.assertEqual(len(result["operations"]), 1)
+        operation = result["operations"][0]
+        self.assertEqual(operation["kind"], "pcb.delete_items")
+        self.assertEqual(operation["arguments"]["filter"], {"type": "routing", "net": "GND"})
+        self.assertNotIn("handles", operation["arguments"])
+
     def test_set_item_layer_can_emit_layer_set(self):
         session = KiSurfSession()
 

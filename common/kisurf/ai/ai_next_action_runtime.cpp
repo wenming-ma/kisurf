@@ -19,6 +19,9 @@
 #include <kisurf/ai/ai_next_action_candidate_library.h>
 #include <kisurf/ai/ai_next_action_session_store.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
+#include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_script_operation_runtime.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
@@ -338,6 +341,74 @@ bool hasActionPreviewOperation( const AI_SUGGESTION_RECORD& aSuggestion )
 }
 
 
+bool hasNextActionRuntimePreviewArtifact( const AI_SUGGESTION_RECORD& aSuggestion );
+nlohmann::json parseObjectBody( const wxString& aBody );
+
+
+bool hasPublishedPreviewPayload( const AI_SUGGESTION_RECORD& aSuggestion )
+{
+    return !aSuggestion.m_PreviewObjects.empty()
+           || !aSuggestion.m_EditObjects.empty()
+           || hasPreviewableOperation( aSuggestion )
+           || hasActionPreviewOperation( aSuggestion )
+           || hasNextActionRuntimePreviewArtifact( aSuggestion );
+}
+
+
+bool hasRuntimePublishEnvelope( const AI_SUGGESTION_RECORD& aSuggestion )
+{
+    nlohmann::json provenance = parseObjectBody( aSuggestion.m_RuntimeProvenanceJson );
+
+    if( !provenance.is_object()
+        || provenance.value( "runtime", std::string() ) != "next_action"
+        || !provenance.contains( "preview_lease" )
+        || !provenance.contains( "accept_token" )
+        || !provenance["preview_lease"].is_object()
+        || !provenance["accept_token"].is_object() )
+    {
+        return false;
+    }
+
+    const nlohmann::json& lease = provenance["preview_lease"];
+    const nlohmann::json& token = provenance["accept_token"];
+
+    if( !lease.value( "active", false ) )
+        return false;
+
+    const uint64_t leaseId = lease.value( "lease_id", uint64_t( 0 ) );
+
+    if( leaseId == 0 || leaseId != token.value( "lease_id", uint64_t( 0 ) ) )
+        return false;
+
+    if( lease.value( "owner_namespace", std::string() ) != "nextaction"
+        || token.value( "owner_namespace", std::string() ) != "nextaction" )
+    {
+        return false;
+    }
+
+    if( token.value( "attempt_id", uint64_t( 0 ) ) == 0 )
+        return false;
+
+    if( token.value( "dependency_fingerprint", std::string() ).empty()
+        || token.value( "touched_object_set_fingerprint", std::string() ).empty() )
+    {
+        return false;
+    }
+
+    if( !token.contains( "context_version" ) || !token["context_version"].is_object() )
+        return false;
+
+    const nlohmann::json& version = token["context_version"];
+
+    return version.value( "document_revision", uint64_t( 0 ) )
+                   == aSuggestion.m_ContextVersion.m_DocumentRevision
+           && version.value( "selection_revision", uint64_t( 0 ) )
+                      == aSuggestion.m_ContextVersion.m_SelectionRevision
+           && version.value( "view_revision", uint64_t( 0 ) )
+                      == aSuggestion.m_ContextVersion.m_ViewRevision;
+}
+
+
 bool textContainsBlockingStatus( const std::string& aText )
 {
     std::string text = aText;
@@ -616,22 +687,38 @@ wxString atomicFailureResultJson( const AI_ATOMIC_EXECUTION_RESULT& aExecution,
 }
 
 
+const nlohmann::json& nextActionPayloadOrSelf( const nlohmann::json& aResult )
+{
+    if( aResult.is_object()
+        && aResult.contains( "payload" )
+        && aResult["payload"].is_object()
+        && !aResult["payload"].empty() )
+    {
+        return aResult["payload"];
+    }
+
+    return aResult;
+}
+
+
 bool operationResultBlocksPreviewPublish( const nlohmann::json& aResult )
 {
-    if( aResult.contains( "ok" ) && aResult["ok"].is_boolean()
-        && !aResult["ok"].get<bool>() )
+    const nlohmann::json& result = nextActionPayloadOrSelf( aResult );
+
+    if( result.contains( "ok" ) && result["ok"].is_boolean()
+        && !result["ok"].get<bool>() )
     {
         return true;
     }
 
-    if( aResult.contains( "error_code" ) && aResult["error_code"].is_string()
-        && !aResult["error_code"].get<std::string>().empty() )
+    if( result.contains( "error_code" ) && result["error_code"].is_string()
+        && !result["error_code"].get<std::string>().empty() )
     {
         return true;
     }
 
-    if( aResult.contains( "status" ) && aResult["status"].is_string()
-        && textContainsBlockingStatus( aResult["status"].get<std::string>() ) )
+    if( result.contains( "status" ) && result["status"].is_string()
+        && textContainsBlockingStatus( result["status"].get<std::string>() ) )
     {
         return true;
     }
@@ -1187,7 +1274,7 @@ bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments,
 bool isBoundedPlanMutationTool( const std::string& aToolName )
 {
     return aToolName == "script.run_bounded_plan"
-           || aToolName == "repair.apply_bounded_plan";
+           || aToolName == "ops.apply_bounded_plan";
 }
 
 
@@ -1197,45 +1284,177 @@ bool isAtomicRunOperationTool( const std::string& aToolName )
 }
 
 
-bool isSurfaceRepairPatchTool( const std::string& aToolName )
+std::string providerVisibleNextActionToolName( const std::string& aToolName )
 {
-    return aToolName == "surface.repair_patch";
+    if( aToolName == "observation.read" )
+        return "observation_read";
+
+    if( aToolName == "observation.resolve_visual_reference" )
+        return "observation_resolve_visual_reference";
+
+    if( aToolName == "shadow.apply_candidate" )
+        return "shadow_apply_candidate";
+
+    if( aToolName == "atomic.run_operation" )
+        return "atomic_run_operation";
+
+    if( aToolName == "render.hidden_attempt" )
+        return "render_hidden_attempt";
+
+    if( aToolName == "validate.hidden_attempt" )
+        return "validate_hidden_attempt";
+
+    if( aToolName == "rollback.attempt" )
+        return "rollback_attempt";
+
+    if( aToolName == "script.run_bounded_plan" )
+        return "script_run_bounded_plan";
+
+    if( aToolName == "ops.apply_bounded_plan" )
+        return "ops_apply_bounded_plan";
+
+    if( aToolName == "placement.create_via" )
+        return "placement_create_via";
+
+    if( aToolName == "placement.move_items" )
+        return "placement_move_items";
+
+    if( aToolName == "placement.set_footprint_orientation" )
+        return "placement_set_footprint_orientation";
+
+    if( aToolName == "routing.create_segment" )
+        return "routing_create_segment";
+
+    if( aToolName == "routing.create_polyline" )
+        return "routing_create_polyline";
+
+    if( aToolName == "routing.create_bus_segments" )
+        return "routing_create_bus_segments";
+
+    if( aToolName == "surface.apply_patch" )
+        return "surface_apply_patch";
+
+    return aToolName;
 }
 
 
-bool isPlacementRepairViaTool( const std::string& aToolName )
+void replaceAllAscii( std::string& aText, const std::string& aNeedle,
+                      const std::string& aReplacement )
 {
-    return aToolName == "placement.repair_via";
+    if( aNeedle.empty() )
+        return;
+
+    size_t pos = 0;
+
+    while( ( pos = aText.find( aNeedle, pos ) ) != std::string::npos )
+    {
+        aText.replace( pos, aNeedle.size(), aReplacement );
+        pos += aReplacement.size();
+    }
 }
 
 
-bool isPlacementRepairMoveItemsTool( const std::string& aToolName )
+std::string providerVisibleNextActionToolText( std::string aText )
 {
-    return aToolName == "placement.repair_move_items";
+    for( const char* name :
+         { "observation.read", "observation.resolve_visual_reference",
+           "shadow.apply_candidate", "atomic.run_operation",
+           "render.hidden_attempt", "validate.hidden_attempt",
+           "rollback.attempt", "script.run_bounded_plan",
+           "ops.apply_bounded_plan", "placement.create_via",
+           "placement.move_items", "placement.set_footprint_orientation",
+           "routing.create_segment", "routing.create_polyline",
+           "routing.create_bus_segments", "surface.apply_patch" } )
+    {
+        replaceAllAscii( aText, name,
+                         providerVisibleNextActionToolName( name ) );
+    }
+
+    return aText;
 }
 
 
-bool isPlacementRepairFootprintOrientationTool( const std::string& aToolName )
+bool shouldNormalizeNextActionToolTextField( const std::string& aKey )
 {
-    return aToolName == "placement.repair_footprint_orientation";
+    return aKey == "tool" || aKey == "candidate_tool"
+           || aKey == "merged_from_tool" || aKey == "source_tool"
+           || aKey == "tool_name" || aKey == "message";
 }
 
 
-bool isRoutingRepairSegmentTool( const std::string& aToolName )
+void normalizeNextActionToolNamesForProvider( nlohmann::json& aValue,
+                                              const std::string& aKey = std::string() )
 {
-    return aToolName == "routing.repair_segment";
+    if( aValue.is_string() )
+    {
+        if( !shouldNormalizeNextActionToolTextField( aKey ) )
+            return;
+
+        const std::string value = aValue.get<std::string>();
+        const std::string normalized =
+                providerVisibleNextActionToolText( value );
+
+        if( normalized != value )
+            aValue = normalized;
+
+        return;
+    }
+
+    if( aValue.is_array() )
+    {
+        for( nlohmann::json& item : aValue )
+            normalizeNextActionToolNamesForProvider( item, aKey );
+
+        return;
+    }
+
+    if( aValue.is_object() )
+    {
+        for( auto& [key, item] : aValue.items() )
+            normalizeNextActionToolNamesForProvider( item, key );
+    }
 }
 
 
-bool isRoutingRepairPolylineTool( const std::string& aToolName )
+bool isSurfaceApplyPatchTool( const std::string& aToolName )
 {
-    return aToolName == "routing.repair_polyline";
+    return aToolName == "surface.apply_patch";
 }
 
 
-bool isRoutingRepairBusSegmentsTool( const std::string& aToolName )
+bool isPlacementCreateViaTool( const std::string& aToolName )
 {
-    return aToolName == "routing.repair_bus_segments";
+    return aToolName == "placement.create_via";
+}
+
+
+bool isPlacementMoveItemsTool( const std::string& aToolName )
+{
+    return aToolName == "placement.move_items";
+}
+
+
+bool isPlacementSetFootprintOrientationTool( const std::string& aToolName )
+{
+    return aToolName == "placement.set_footprint_orientation";
+}
+
+
+bool isRoutingCreateSegmentTool( const std::string& aToolName )
+{
+    return aToolName == "routing.create_segment";
+}
+
+
+bool isRoutingCreatePolylineTool( const std::string& aToolName )
+{
+    return aToolName == "routing.create_polyline";
+}
+
+
+bool isRoutingCreateBusSegmentsTool( const std::string& aToolName )
+{
+    return aToolName == "routing.create_bus_segments";
 }
 
 
@@ -1275,14 +1494,14 @@ bool isPlacementFootprintOrientationCandidateTool( const std::string& aToolName 
 }
 
 
-bool isRepairWrapperTool( const std::string& aToolName )
+bool isEditWrapperTool( const std::string& aToolName )
 {
-    return isSurfaceRepairPatchTool( aToolName )
-           || isPlacementRepairViaTool( aToolName )
-           || isPlacementRepairMoveItemsTool( aToolName )
-           || isPlacementRepairFootprintOrientationTool( aToolName )
-           || isRoutingRepairSegmentTool( aToolName )
-           || isRoutingRepairPolylineTool( aToolName );
+    return isSurfaceApplyPatchTool( aToolName )
+           || isPlacementCreateViaTool( aToolName )
+           || isPlacementMoveItemsTool( aToolName )
+           || isPlacementSetFootprintOrientationTool( aToolName )
+           || isRoutingCreateSegmentTool( aToolName )
+           || isRoutingCreatePolylineTool( aToolName );
 }
 
 
@@ -1290,8 +1509,8 @@ bool isHiddenMutationBatchTool( const std::string& aToolName )
 {
     return isAtomicRunOperationTool( aToolName )
            || isBoundedPlanMutationTool( aToolName )
-           || isRepairWrapperTool( aToolName )
-           || isRoutingRepairBusSegmentsTool( aToolName );
+           || isEditWrapperTool( aToolName )
+           || isRoutingCreateBusSegmentsTool( aToolName );
 }
 
 
@@ -1512,7 +1731,8 @@ bool decisionSurfaceTargetScopeMatchesRenderedPatchPreviews(
             continue;
         }
 
-        const nlohmann::json& result = toolRecord["result"];
+        const nlohmann::json& result =
+                nextActionPayloadOrSelf( toolRecord["result"] );
 
         if( !result.contains( "surface_patch_previews" )
             || !result["surface_patch_previews"].is_array() )
@@ -1609,7 +1829,10 @@ bool toolRecordIsExecutedValidation( const nlohmann::json& aToolRecord )
         return false;
     }
 
-    return aToolRecord["result"].value( "tool", std::string() )
+    const nlohmann::json& result =
+            nextActionPayloadOrSelf( aToolRecord["result"] );
+
+    return result.value( "tool", std::string() )
            == "validate.hidden_attempt";
 }
 
@@ -1638,7 +1861,10 @@ bool toolRecordIsExecutedRender( const nlohmann::json& aToolRecord )
         return false;
     }
 
-    return aToolRecord["result"].value( "tool", std::string() )
+    const nlohmann::json& result =
+            nextActionPayloadOrSelf( aToolRecord["result"] );
+
+    return result.value( "tool", std::string() )
            == "render.hidden_attempt";
 }
 
@@ -1654,7 +1880,8 @@ bool toolRecordIsExecutedHiddenMutation( const nlohmann::json& aToolRecord )
         return false;
     }
 
-    const nlohmann::json& result = aToolRecord["result"];
+    const nlohmann::json& result =
+            nextActionPayloadOrSelf( aToolRecord["result"] );
     const std::string     resultTool =
             result.value( "tool", std::string() );
 
@@ -1687,7 +1914,8 @@ std::string toolRecordRolledBackToolCallId( const nlohmann::json& aToolRecord )
         return std::string();
     }
 
-    const nlohmann::json& result = aToolRecord["result"];
+    const nlohmann::json& result =
+            nextActionPayloadOrSelf( aToolRecord["result"] );
 
     if( result.value( "tool", std::string() ) != "rollback.attempt"
         || result.value( "status", std::string() ) != "rolled_back" )
@@ -2223,7 +2451,22 @@ bool decisionHasExplicitKind( const wxString& aDecisionJson )
 
 bool providerResponseIsError( const AI_PROVIDER_RESPONSE& aResponse )
 {
-    return aResponse.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0;
+    if( aResponse.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0 )
+        return true;
+
+    nlohmann::json trace = nlohmann::json::parse(
+            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
+
+    if( !trace.is_object() || !trace.contains( "runtime_guard" )
+        || !trace["runtime_guard"].is_object() )
+    {
+        return false;
+    }
+
+    const nlohmann::json& guard = trace["runtime_guard"];
+
+    return guard.value( "reason", std::string() )
+           == "post_side_effect_ambiguity";
 }
 
 
@@ -2710,6 +2953,67 @@ nlohmann::json toolCallRecordJson( const AI_TOOL_CALL_RECORD& aToolCall )
 
     record["result"] = std::move( result );
     return record;
+}
+
+
+nlohmann::json nextActionToolResultPayloadJson( const wxString& aResultJson )
+{
+    nlohmann::json result =
+            nlohmann::json::parse( toUtf8String( aResultJson ), nullptr, false );
+
+    if( result.is_discarded() || !result.is_object() )
+        return nlohmann::json::object();
+
+    if( result.contains( "payload" ) && result["payload"].is_object() )
+    {
+        if( !result["payload"].empty() )
+            return result["payload"];
+
+        nlohmann::json payload = nlohmann::json::object();
+
+        for( const char* key : { "tool", "status", "effect", "error_code",
+                                 "message", "state_changed", "board_changed",
+                                 "execution_id" } )
+        {
+            if( result.contains( key ) )
+                payload[key] = result[key];
+        }
+
+        if( payload.contains( "error_code" ) && payload["error_code"].is_string()
+            && ( !payload.contains( "status" ) || !payload["status"].is_string()
+                 || payload["status"].get<std::string>() == "failed"
+                 || payload["status"].get<std::string>() == "denied" ) )
+        {
+            payload["status"] = payload["error_code"];
+        }
+
+        return payload;
+    }
+
+    return result;
+}
+
+
+wxString nextActionToolResultPayloadText( const wxString& aResultJson )
+{
+    return fromUtf8String( nextActionToolResultPayloadJson( aResultJson ).dump() );
+}
+
+
+wxString nextActionToolResultWithPayload( const wxString& aResultJson,
+                                          nlohmann::json aPayload )
+{
+    nlohmann::json result =
+            nlohmann::json::parse( toUtf8String( aResultJson ), nullptr, false );
+
+    if( result.is_object() && result.contains( "payload" )
+        && result["payload"].is_object() )
+    {
+        result["payload"] = std::move( aPayload );
+        return fromUtf8String( result.dump() );
+    }
+
+    return fromUtf8String( aPayload.dump() );
 }
 
 
@@ -3422,7 +3726,8 @@ void attachReviewProviderToolResultsToAttempt(
             continue;
         }
 
-        const nlohmann::json& result = toolRecord["result"];
+        const nlohmann::json& result =
+                nextActionPayloadOrSelf( toolRecord["result"] );
 
         const std::string resultTool = result.value( "tool", std::string() );
 
@@ -3997,20 +4302,20 @@ bool attemptHasReviewToolRoundsRemaining(
 }
 
 
-bool reviewDeclaresRepairableGateFailure( const wxString& aReviewJson,
+bool reviewDeclaresRecoverableGateFailure( const wxString& aReviewJson,
                                           const wxString& aReason )
 {
     nlohmann::json review = parseObjectBody( aReviewJson );
 
-    if( !review.contains( "repairable_gate_failures" )
-        || !review["repairable_gate_failures"].is_array() )
+    if( !review.contains( "recoverable_gate_failures" )
+        || !review["recoverable_gate_failures"].is_array() )
     {
         return false;
     }
 
     const std::string reason = toUtf8String( aReason );
 
-    for( const nlohmann::json& entry : review["repairable_gate_failures"] )
+    for( const nlohmann::json& entry : review["recoverable_gate_failures"] )
     {
         if( entry.is_string() && entry.get<std::string>() == reason )
             return true;
@@ -4027,7 +4332,7 @@ bool previewGateFailureCanReenterReview(
     if( aGate.m_Allowed )
         return false;
 
-    bool hasRepairableReason = false;
+    bool hasRecoverableReason = false;
 
     for( const wxString& reason : aGate.m_Reasons )
     {
@@ -4044,20 +4349,38 @@ bool previewGateFailureCanReenterReview(
             || reason == wxS( "validation_freshness_failed" )
             || reason == wxS( "validation_hint_not_satisfied" ) )
         {
-            hasRepairableReason = true;
+            hasRecoverableReason = true;
         }
 
         if( reason == wxS( "render_gate_failed" )
             || reason == wxS( "validation_gate_failed" ) )
         {
-            if( reviewDeclaresRepairableGateFailure( aReviewJson, reason ) )
-                hasRepairableReason = true;
+            if( reviewDeclaresRecoverableGateFailure( aReviewJson, reason ) )
+                hasRecoverableReason = true;
             else
                 return false;
         }
     }
 
-    return hasRepairableReason;
+    return hasRecoverableReason;
+}
+
+
+wxString runtimeFeedbackEnvelopeJson( const wxString& aToolName,
+                                      const wxString& aStatus,
+                                      const wxString& aErrorCode,
+                                      const wxString& aMessage,
+                                      const nlohmann::json& aPayload )
+{
+    AI_TOOL_RESULT_ENVELOPE envelope;
+    envelope.m_ToolName = aToolName;
+    envelope.m_Ok = false;
+    envelope.m_Status = aStatus;
+    envelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    envelope.m_ErrorCode = aErrorCode;
+    envelope.m_Message = aMessage;
+    envelope.m_PayloadJson = fromUtf8String( aPayload.dump() );
+    return envelope.ToJsonString();
 }
 
 
@@ -4075,16 +4398,18 @@ AI_TOOL_CALL_RECORD previewGateFeedbackToolResult(
     feedback.m_ArgumentsJson = wxS( "{}" );
     feedback.m_Allowed = true;
     feedback.m_Executed = true;
-    feedback.m_Message = wxS( "preview gate rejected publish; continue review" );
+    feedback.m_Message = wxS( "Preview gate rejected publish." );
 
-    nlohmann::json result =
-            { { "tool", "preview.gate_feedback" },
+    nlohmann::json payload =
+            { { "status", "preview_gate_rejected" },
               { "direct_publish", false },
               { "publish_allowed", false },
               { "preview_gate_result",
                 parseObjectBody( aPublish.m_GateResult.AsJsonText() ) },
               { "publish_decision", parseObjectBody( aPublish.m_RawJson ) } };
-    feedback.m_ResultJson = fromUtf8String( result.dump() );
+    feedback.m_ResultJson = runtimeFeedbackEnvelopeJson(
+            feedback.m_ToolName, wxS( "blocked" ),
+            wxS( "preview_gate_rejected" ), feedback.m_Message, payload );
     return feedback;
 }
 
@@ -4117,30 +4442,24 @@ AI_TOOL_CALL_RECORD reviewSchemaFeedbackToolResult(
     feedback.m_Allowed = true;
     feedback.m_Executed = true;
     feedback.m_Message =
-            wxS( "review response did not match the required JSON schema; "
-                 "return a structured review decision" );
+            wxS( "Review response did not match the required JSON schema." );
 
-    nlohmann::json result =
-            { { "tool", "review.schema_feedback" },
-              { "status", "invalid_review_schema" },
+    nlohmann::json payload =
+            { { "status", "invalid_review_schema" },
               { "direct_publish", false },
               { "publish_allowed", false },
-              { "message",
-                "Review must return JSON with decision_kind. To publish, "
-                "include review_basis.render_valid, "
-                "review_basis.validation_passed, "
-                "review_basis.budget_within_limits, and "
-                "review_basis.self_review_passed set to true." },
-              { "required_shape",
-                { { "decision_kind", "publish|retry|rollback_retry|abandon" },
-                  { "reason_code", "short_machine_readable_reason" },
-                  { "review_basis",
-                    { { "render_valid", true },
-                      { "validation_passed", true },
-                      { "budget_within_limits", true },
-                      { "self_review_passed", true } } } } },
+              { "schema_error", "missing required field: decision_kind" },
+              { "missing_fields", nlohmann::json::array( { "decision_kind" } ) },
+              { "required_fields", nlohmann::json::array( { "decision_kind" } ) },
+              { "required_review_basis",
+                nlohmann::json::array( { "render_valid",
+                                          "validation_passed",
+                                          "budget_within_limits",
+                                          "self_review_passed" } ) },
               { "original_review_excerpt", toUtf8String( excerpt ) } };
-    feedback.m_ResultJson = fromUtf8String( result.dump() );
+    feedback.m_ResultJson = runtimeFeedbackEnvelopeJson(
+            feedback.m_ToolName, wxS( "invalid" ),
+            wxS( "invalid_review_schema" ), feedback.m_Message, payload );
     return feedback;
 }
 
@@ -5497,8 +5816,8 @@ nlohmann::json routingReachabilityFactsJson(
                     }
 
                     fact["suggested_tool_call"] =
-                            { { "name", "routing.repair_segment" },
-                              { "purpose", "hidden_attempt_repair_hint" },
+                            { { "name", "routing.create_segment" },
+                              { "purpose", "hidden_attempt_edit_hint" },
                               { "arguments", toolArgs } };
                 }
 
@@ -7108,8 +7427,8 @@ nlohmann::json placementCandidateFactJson(
         && modeContext["layer_pair"].is_object() )
     {
         fact["suggested_tool_call"] =
-                { { "name", "placement.repair_via" },
-                  { "purpose", "hidden_attempt_repair_hint" },
+                { { "name", "placement.create_via" },
+                  { "purpose", "hidden_attempt_edit_hint" },
                   { "arguments",
                     { { "position", fact["candidate_position"] },
                       { "net", modeContext["net"] },
@@ -7359,8 +7678,8 @@ nlohmann::json routingCorridorFactJson(
         toolArgs["width"] = fact["width"];
 
     fact["suggested_tool_call"] =
-            { { "name", "routing.repair_segment" },
-              { "purpose", "hidden_attempt_repair_hint" },
+            { { "name", "routing.create_segment" },
+              { "purpose", "hidden_attempt_edit_hint" },
               { "arguments", toolArgs } };
 
     int cursorX = 0;
@@ -8547,7 +8866,8 @@ std::vector<AI_SUGGESTION_RECORD> decisionToolGeneratedCandidates(
             continue;
         }
 
-        const nlohmann::json& result = toolRecord["result"];
+        const nlohmann::json& result =
+                nextActionPayloadOrSelf( toolRecord["result"] );
 
         if( result.value( "status", std::string() )
                     != "candidates_generated"
@@ -9471,6 +9791,132 @@ wxString editObjectLabelForJournalOperation( const nlohmann::json& aOperation,
 }
 
 
+nlohmann::json journalPreviewDetailsForOperation(
+        AI_SESSION_OPERATION_KIND aKind,
+        const nlohmann::json& aArguments,
+        const nlohmann::json& aJournalDetails )
+{
+    nlohmann::json details = aJournalDetails;
+
+    auto copyIfPresent =
+            [&]( const char* aFrom, const char* aTo )
+            {
+                if( aArguments.contains( aFrom ) )
+                    details[aTo] = aArguments[aFrom];
+            };
+
+    auto copyGeometryIfPresent =
+            [&]( const nlohmann::json& aGeometry, const char* aFrom,
+                 const char* aTo )
+            {
+                if( aGeometry.is_object() && aGeometry.contains( aFrom ) )
+                    details[aTo] = aGeometry[aFrom];
+            };
+
+    auto firstLayerName =
+            [&]() -> std::optional<nlohmann::json>
+            {
+                if( aArguments.contains( "layer" )
+                    && aArguments["layer"].is_string() )
+                {
+                    return aArguments["layer"];
+                }
+
+                if( aArguments.contains( "layer_set" ) )
+                {
+                    const nlohmann::json& layerSet = aArguments["layer_set"];
+
+                    if( layerSet.is_string() )
+                        return layerSet;
+
+                    if( layerSet.is_array() && !layerSet.empty()
+                        && layerSet.front().is_string() )
+                    {
+                        return layerSet.front();
+                    }
+                }
+
+                return std::nullopt;
+            };
+
+    switch( aKind )
+    {
+    case AI_SESSION_OPERATION_KIND::CreateVia:
+        details["operation"] = "place_via_preview";
+        details["net"] = aArguments.value( "net", std::string( "AI_PREVIEW" ) );
+        details["diameter"] = aArguments.value( "diameter", 600000 );
+        details["drill"] = aArguments.value( "drill", 300000 );
+        copyIfPresent( "position", "position" );
+        break;
+
+    case AI_SESSION_OPERATION_KIND::CreateTrackSegment:
+        details["operation"] = "route_segment_preview";
+        details["net"] = aArguments.value( "net", std::string() );
+        details["layer"] = aArguments.value( "layer", std::string( "F.Cu" ) );
+        details["width"] = aArguments.value( "width", 150000 );
+        copyIfPresent( "start", "start" );
+        copyIfPresent( "end", "end" );
+        break;
+
+    case AI_SESSION_OPERATION_KIND::CreateShape:
+    {
+        details["operation"] = "create_shape_preview";
+        details["shape"] = aArguments.value(
+                "shape", aArguments.value( "shape_type", std::string( "segment" ) ) );
+        details["layer"] = aArguments.value( "layer", std::string( "Dwgs.User" ) );
+        details["width"] = aArguments.value( "width", 100000 );
+
+        const nlohmann::json geometry =
+                aArguments.contains( "geometry" ) && aArguments["geometry"].is_object()
+                        ? aArguments["geometry"]
+                        : aArguments;
+        copyGeometryIfPresent( geometry, "start", "start" );
+        copyGeometryIfPresent( geometry, "end", "end" );
+        copyGeometryIfPresent( geometry, "center", "center" );
+        copyGeometryIfPresent( geometry, "radius", "radius" );
+        copyGeometryIfPresent( geometry, "mid", "mid" );
+        copyGeometryIfPresent( geometry, "points", "points" );
+        break;
+    }
+
+    case AI_SESSION_OPERATION_KIND::CreateZone:
+    {
+        details["operation"] = "create_copper_zone_preview";
+        details["net"] = aArguments.value( "net", std::string( "AI_PREVIEW" ) );
+
+        if( std::optional<nlohmann::json> layer = firstLayerName() )
+            details["layer"] = *layer;
+        else
+            details["layer"] = "F.Cu";
+
+        if( aArguments.contains( "points" ) )
+        {
+            details["points"] = aArguments["points"];
+        }
+        else if( aArguments.contains( "outline" ) && aArguments["outline"].is_object() )
+        {
+            const nlohmann::json& outline = aArguments["outline"];
+
+            if( outline.contains( "points" ) )
+                details["points"] = outline["points"];
+
+            if( outline.contains( "holes" ) )
+                details["holes"] = outline["holes"];
+        }
+
+        if( aArguments.contains( "holes" ) )
+            details["holes"] = aArguments["holes"];
+        break;
+    }
+
+    default:
+        break;
+    }
+
+    return details;
+}
+
+
 std::vector<AI_OBJECT_REF> editObjectsFromAttemptJournal(
         const wxString& aJournalJson )
 {
@@ -9505,7 +9951,7 @@ std::vector<AI_OBJECT_REF> editObjectsFromAttemptJournal(
                         ? operation["arguments"]
                         : nlohmann::json::object();
 
-        nlohmann::json details =
+        nlohmann::json journalDetails =
                 { { "source", "next_action_attempt_journal" },
                   { "kind", kind },
                   { "arguments", arguments },
@@ -9518,20 +9964,25 @@ std::vector<AI_OBJECT_REF> editObjectsFromAttemptJournal(
         for( const char* key : { "merged_from_tool", "merged_from_tool_call_id" } )
         {
             if( operation.contains( key ) )
-                details[key] = operation[key];
+                journalDetails[key] = operation[key];
         }
 
         if( operation.contains( "resolved_handles" ) )
-            details["resolved_handles"] = operation["resolved_handles"];
+            journalDetails["resolved_handles"] = operation["resolved_handles"];
 
         if( operation.contains( "created_handles" ) )
-            details["created_handles"] = operation["created_handles"];
+            journalDetails["created_handles"] = operation["created_handles"];
 
         if( operation.contains( "result" ) )
-            details["result"] = operation["result"];
+            journalDetails["result"] = operation["result"];
 
         if( operation.contains( "warnings" ) )
-            details["warnings"] = operation["warnings"];
+            journalDetails["warnings"] = operation["warnings"];
+
+        const AI_SESSION_OPERATION_KIND operationKind =
+                sessionOperationKindFromId( kind );
+        nlohmann::json details = journalPreviewDetailsForOperation(
+                operationKind, arguments, journalDetails );
 
         editObjects.emplace_back(
                 KIID(), editObjectTypeForJournalOperation( kind ),
@@ -10605,17 +11056,23 @@ AiEvaluateNextActionReplayTraceJson( const wxString& aReplayTraceJson )
                         ++result.m_PreviewGateFeedbackCount;
 
                         if( toolResult.contains( "result" )
-                            && toolResult["result"].is_object()
-                            && toolResult["result"].contains(
-                                    "preview_gate_result" )
-                            && toolResult["result"]["preview_gate_result"].is_object()
-                            && toolResult["result"]["preview_gate_result"].contains(
-                                    "reasons" )
-                            && toolResult["result"]["preview_gate_result"]["reasons"]
-                                       .is_array() )
+                            && toolResult["result"].is_object() )
                         {
+                            const nlohmann::json& payload =
+                                    nextActionPayloadOrSelf( toolResult["result"] );
+
+                            if( !payload.contains( "preview_gate_result" )
+                                || !payload["preview_gate_result"].is_object()
+                                || !payload["preview_gate_result"].contains(
+                                        "reasons" )
+                                || !payload["preview_gate_result"]["reasons"]
+                                           .is_array() )
+                            {
+                                continue;
+                            }
+
                             for( const nlohmann::json& reason :
-                                 toolResult["result"]["preview_gate_result"]["reasons"] )
+                                 payload["preview_gate_result"]["reasons"] )
                             {
                                 if( !reason.is_string() )
                                     continue;
@@ -12413,6 +12870,315 @@ bool AI_NEXT_ACTION_TOOL_REGISTRY::HasHiddenAttemptServices() const
 }
 
 
+AI_NEXT_ACTION_RUNTIME_TOOL::AI_NEXT_ACTION_RUNTIME_TOOL(
+        wxString aName,
+        wxString aDescription,
+        wxString aParametersSchemaJson,
+        AI_TOOL_EFFECT_CLASS aEffectClass,
+        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools,
+        bool aAcceptsRawArguments ) :
+        m_Name( std::move( aName ) ),
+        m_Description( std::move( aDescription ) ),
+        m_ParametersSchemaJson( std::move( aParametersSchemaJson ) ),
+        m_EffectClass( aEffectClass ),
+        m_Tools( aTools ),
+        m_AcceptsRawArguments( aAcceptsRawArguments )
+{
+}
+
+
+wxString AI_NEXT_ACTION_RUNTIME_TOOL::Name() const
+{
+    return m_Name;
+}
+
+
+wxString AI_NEXT_ACTION_RUNTIME_TOOL::Description() const
+{
+    return m_Description;
+}
+
+
+wxString AI_NEXT_ACTION_RUNTIME_TOOL::ParametersSchemaJson() const
+{
+    return m_ParametersSchemaJson;
+}
+
+
+wxString AI_NEXT_ACTION_RUNTIME_TOOL::ResultSchemaJson() const
+{
+    nlohmann::json payloadSchema = {
+        { "type", "object" },
+        { "additionalProperties", true },
+        { "description",
+          "Next Action runtime tool payload. The top-level provider-visible "
+          "result is always an AI_TOOL_RESULT_ENVELOPE." }
+    };
+
+    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_NEXT_ACTION_RUNTIME_TOOL::EffectClass() const
+{
+    return m_EffectClass;
+}
+
+
+bool AI_NEXT_ACTION_RUNTIME_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return aProfile == AI_AGENT_PROFILE_KIND::NextAction;
+}
+
+
+bool AI_NEXT_ACTION_RUNTIME_TOOL::AcceptsRawArguments() const
+{
+    return m_AcceptsRawArguments;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_NEXT_ACTION_RUNTIME_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext,
+        const nlohmann::json& aArguments )
+{
+    auto outputWithPayload =
+            []( bool aSucceeded, const wxString& aStatus,
+                const wxString& aErrorCode, const wxString& aMessage,
+                nlohmann::json aPayload )
+            {
+                AI_TOOL_EXECUTION_OUTPUT output;
+                output.m_Allowed = aSucceeded;
+                output.m_Succeeded = aSucceeded;
+                output.m_Status = aStatus;
+                output.m_ErrorCode = aErrorCode;
+                output.m_Message = aMessage;
+                output.m_PayloadJson = fromUtf8String( aPayload.dump() );
+                return output;
+            };
+
+    AI_TOOL_CALL_RECORD delegatedCall = aContext.m_ToolCall;
+
+    if( delegatedCall.m_ArgumentsJson.IsEmpty() )
+        delegatedCall.m_ArgumentsJson = fromUtf8String( aArguments.dump() );
+
+    const nlohmann::json originalArguments =
+            nlohmann::json::parse( toUtf8String( delegatedCall.m_ArgumentsJson ),
+                                   nullptr, false );
+
+    if( m_Name == wxS( "atomic_run_operation" ) && originalArguments.is_object()
+        && ( !originalArguments.contains( "kind" )
+             || !originalArguments.contains( "arguments" ) ) )
+    {
+        nlohmann::json missing = nlohmann::json::array();
+
+        if( !originalArguments.contains( "kind" ) )
+            missing.push_back( "kind" );
+
+        if( !originalArguments.contains( "arguments" ) )
+            missing.push_back( "arguments" );
+
+        return outputWithPayload(
+                false, wxS( "failed" ), wxS( "invalid_arguments" ),
+                wxS( "atomic_run_operation requires kind and arguments." ),
+                { { "tool", toUtf8String( m_Name ) },
+                  { "status", "failed" },
+                  { "error_code", "invalid_arguments" },
+                  { "missing_arguments", std::move( missing ) },
+                  { "effect", "no_state_change" } } );
+    }
+
+    if( m_Name == wxS( "rollback_attempt" ) && originalArguments.is_object()
+        && !originalArguments.contains( "checkpoint_id" ) )
+    {
+        return outputWithPayload(
+                false, wxS( "failed" ), wxS( "invalid_arguments" ),
+                wxS( "Missing required argument: checkpoint_id." ),
+                { { "tool", toUtf8String( m_Name ) },
+                  { "status", "failed" },
+                  { "error_code", "invalid_arguments" },
+                  { "missing_argument", "checkpoint_id" },
+                  { "effect", "no_state_change" } } );
+    }
+
+    const auto* binding =
+            static_cast<const AI_NEXT_ACTION_TOOL_EXECUTION_BINDING*>(
+                    aContext.m_ProfileContext );
+
+    if( !binding || !binding->m_Tools || !binding->m_Observation )
+    {
+        return outputWithPayload(
+                false, wxS( "failed" ), wxS( "missing_next_action_context" ),
+                wxS( "Next Action tool execution requires bound observation context." ),
+                { { "tool", toUtf8String( m_Name ) },
+                  { "status", "missing_next_action_context" } } );
+    }
+
+    AI_TOOL_INVOCATION_RESULT delegated =
+            binding->m_Tools->HandleToolCall(
+                    aContext.m_Request, delegatedCall, *binding->m_Observation,
+                    binding->m_Attempt, binding->m_AttemptSession );
+
+    nlohmann::json payload =
+            nlohmann::json::parse( toUtf8String( delegated.m_ResultJson ),
+                                   nullptr, false );
+
+    if( payload.is_discarded() )
+        payload = { { "text", toUtf8String( delegated.m_ResultJson ) } };
+
+    wxString status = wxS( "failed" );
+
+    if( payload.is_object() && payload.contains( "status" )
+        && payload["status"].is_string() )
+    {
+        status = fromUtf8String( payload["status"].get<std::string>() );
+    }
+    else if( delegated.m_Allowed && delegated.m_ErrorCode.IsEmpty() )
+    {
+        status = wxS( "success" );
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT output;
+    output.m_Allowed = delegated.m_Allowed;
+    output.m_Succeeded = delegated.m_Allowed && delegated.m_ErrorCode.IsEmpty();
+    output.m_Status = status;
+    output.m_ErrorCode = delegated.m_ErrorCode;
+    output.m_Message = delegated.m_Message;
+    output.m_PayloadJson = fromUtf8String( payload.dump() );
+    output.m_StateChanged =
+            delegated.m_Executed
+            && m_EffectClass == AI_TOOL_EFFECT_CLASS::HiddenMutation;
+
+    if( binding->m_Attempt )
+    {
+        output.m_HasAttemptId = true;
+        output.m_AttemptId = binding->m_Attempt->m_Id;
+    }
+
+    return output;
+}
+
+
+void RegisterNextActionRuntimeTools(
+        AI_TOOL_REGISTRY& aRegistry,
+        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
+{
+    auto safeFunctionName =
+            []( std::string aName )
+            {
+                std::replace( aName.begin(), aName.end(), '.', '_' );
+                return aName;
+            };
+
+    auto effectFromSideEffect =
+            []( const std::string& aSideEffect )
+            {
+                if( aSideEffect == "shadow_mutation" )
+                    return AI_TOOL_EFFECT_CLASS::HiddenMutation;
+
+                if( aSideEffect == "runtime_promotion" )
+                    return AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion;
+
+                return AI_TOOL_EFFECT_CLASS::ReadOnly;
+            };
+
+    std::map<std::string, AI_TOOL_EFFECT_CLASS> effectBySafeName;
+    nlohmann::json fullCatalog =
+            nlohmann::json::parse( toUtf8String( aTools.ToolCatalogJson() ),
+                                   nullptr, false );
+
+    if( fullCatalog.is_array() )
+    {
+        for( const nlohmann::json& entry : fullCatalog )
+        {
+            if( !entry.is_object() || !entry.contains( "name" )
+                || !entry["name"].is_string() )
+            {
+                continue;
+            }
+
+            const std::string safeName =
+                    safeFunctionName( entry["name"].get<std::string>() );
+            effectBySafeName[safeName] = effectFromSideEffect(
+                    entry.value( "side_effect", std::string() ) );
+        }
+    }
+
+    nlohmann::json callableCatalog =
+            nlohmann::json::parse( toUtf8String( aTools.CallableToolCatalogJson() ),
+                                   nullptr, false );
+
+    if( !callableCatalog.is_array() )
+        return;
+
+    for( const nlohmann::json& tool : callableCatalog )
+    {
+        if( !tool.is_object() || !tool.contains( "function" )
+            || !tool["function"].is_object() )
+        {
+            continue;
+        }
+
+        const nlohmann::json& function = tool["function"];
+
+        if( !function.contains( "name" ) || !function["name"].is_string() )
+            continue;
+
+        const std::string name = function["name"].get<std::string>();
+        const std::string description =
+                function.value( "description", std::string( "Next Action runtime tool." ) );
+
+        nlohmann::json parameters = function.value(
+                "parameters",
+                nlohmann::json{ { "type", "object" },
+                                { "properties", nlohmann::json::object() },
+                                { "additionalProperties", true } } );
+
+        AI_TOOL_EFFECT_CLASS effect = AI_TOOL_EFFECT_CLASS::ReadOnly;
+        const auto effectIt = effectBySafeName.find( name );
+
+        if( effectIt != effectBySafeName.end() )
+            effect = effectIt->second;
+
+        aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
+                fromUtf8String( name ), fromUtf8String( description ),
+                fromUtf8String( parameters.dump() ), effect, aTools ) );
+    }
+}
+
+
+void registerRejectedNextActionLegacyToolAdapters(
+        AI_TOOL_REGISTRY& aRegistry,
+        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
+{
+    const nlohmann::json parameters =
+            { { "type", "object" }, { "additionalProperties", true } };
+
+    const std::vector<const char*> legacyNames = {
+        "placement_generate_via_pattern_candidates",
+        "placement_generate_footprint_transform_candidates",
+        "placement_generate_footprint_orientation_candidates",
+        "routing_generate_segment_candidates",
+        "routing_generate_parallel_segment_candidates",
+        "routing_generate_bus_segment_candidates",
+        "routing_generate_replace_path_candidates",
+        "routing_generate_constraint_aware_reroute_candidates",
+        "surface_generate_fill_candidates"
+    };
+
+    for( const char* name : legacyNames )
+    {
+        if( aRegistry.Find( fromUtf8String( name ) ) )
+            continue;
+
+        aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
+                fromUtf8String( name ),
+                wxS( "Rejected legacy Next Action tool name." ),
+                fromUtf8String( parameters.dump() ),
+                AI_TOOL_EFFECT_CLASS::ReadOnly, aTools, true ) );
+    }
+}
+
+
 wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
 {
     nlohmann::json tools = nlohmann::json::array(
@@ -12460,9 +13226,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "role", "checkpoint_rollback" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false } },
-              { { "name", "placement.repair_via" },
+              { { "name", "placement.create_via" },
                 { "layer", "integrated" },
-                { "role", "placement_repair" },
+                { "role", "placement_edit" },
                 { "work_state", "placement" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12474,9 +13240,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "argument_contract",
                   { { "net", "empty string for NoNet" } } },
                 { "max_steps", 1 } },
-              { { "name", "placement.repair_move_items" },
+              { { "name", "placement.move_items" },
                 { "layer", "integrated" },
-                { "role", "placement_repair" },
+                { "role", "placement_edit" },
                 { "work_state", "placement" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12486,9 +13252,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_journal", true },
                 { "lowers_to", "pcb.move_items" },
                 { "max_steps", 1 } },
-              { { "name", "placement.repair_footprint_orientation" },
+              { { "name", "placement.set_footprint_orientation" },
                 { "layer", "integrated" },
-                { "role", "placement_repair" },
+                { "role", "placement_edit" },
                 { "work_state", "placement" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12498,9 +13264,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_journal", true },
                 { "lowers_to", "pcb.set_item_properties" },
                 { "max_steps", 1 } },
-              { { "name", "routing.repair_segment" },
+              { { "name", "routing.create_segment" },
                 { "layer", "integrated" },
-                { "role", "routing_repair" },
+                { "role", "routing_edit" },
                 { "work_state", "routing" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12510,9 +13276,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_journal", true },
                 { "lowers_to", "pcb.create_track_segment" },
                 { "max_steps", 1 } },
-              { { "name", "routing.repair_polyline" },
+              { { "name", "routing.create_polyline" },
                 { "layer", "integrated" },
-                { "role", "routing_repair" },
+                { "role", "routing_edit" },
                 { "work_state", "routing" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12522,9 +13288,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_journal", true },
                 { "lowers_to", "pcb.create_track_polyline" },
                 { "max_steps", 1 } },
-              { { "name", "routing.repair_bus_segments" },
+              { { "name", "routing.create_bus_segments" },
                 { "layer", "integrated" },
-                { "role", "routing_repair" },
+                { "role", "routing_edit" },
                 { "work_state", "routing" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12534,9 +13300,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_journal", true },
                 { "lowers_to", "pcb.create_track_segment[]" },
                 { "max_steps", 16 } },
-              { { "name", "surface.repair_patch" },
+              { { "name", "surface.apply_patch" },
                 { "layer", "integrated" },
-                { "role", "surface_repair" },
+                { "role", "surface_edit" },
                 { "work_state", "structured_surface" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
@@ -12546,9 +13312,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_journal", true },
                 { "lowers_to", "surface.apply_patch" },
                 { "max_steps", 1 } },
-              { { "name", "repair.apply_bounded_plan" },
+              { { "name", "ops.apply_bounded_plan" },
                 { "layer", "integrated" },
-                { "role", "bounded_repair" },
+                { "role", "bounded_edit" },
                 { "side_effect", "shadow_mutation" },
                 { "can_publish", false },
                 { "raw_board_access", false },
@@ -12556,7 +13322,7 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_checkpoint", true },
                 { "requires_journal", true },
                 { "requires_lowering_to",
-                  nlohmann::json::array( { "atomic", "integrated" } ) },
+                  nlohmann::json::array( { "atomic", "wrapper" } ) },
                 { "max_steps", 32 } },
               { { "name", "script.run_bounded_plan" },
                 { "layer", "script" },
@@ -12568,7 +13334,7 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 { "requires_checkpoint", true },
                 { "requires_journal", true },
                 { "requires_lowering_to",
-                  nlohmann::json::array( { "atomic", "integrated" } ) },
+                  nlohmann::json::array( { "atomic", "wrapper" } ) },
                 { "max_steps", 32 } },
               { { "publication_policy",
                   { { "runtime_gate_owned", true },
@@ -12597,8 +13363,8 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
                 if( aName.rfind( "script.", 0 ) == 0 )
                     return std::string( "script" );
 
-                if( aName.rfind( "repair.", 0 ) == 0 )
-                    return std::string( "repair" );
+                if( aName.rfind( "ops.", 0 ) == 0 )
+                    return std::string( "ops" );
 
                 return std::string( "runtime" );
             };
@@ -12606,8 +13372,31 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
     for( nlohmann::json& tool : tools )
     {
         if( tool.is_object() && tool.contains( "name" ) )
+        {
+            const std::string name = tool.value( "name", std::string() );
+
             tool["namespace"] = namespaceForTool(
-                    tool.value( "name", std::string() ) );
+                    name );
+
+            const std::string legacyLayer =
+                    tool.value( "layer", std::string() );
+
+            if( legacyLayer == "atomic" )
+            {
+                tool["capability_kind"] = "atomic";
+            }
+            else if( legacyLayer == "integrated" || legacyLayer == "script" )
+            {
+                tool["capability_kind"] = "wrapper";
+
+                if( legacyLayer == "script" )
+                    tool["wrapper_subtype"] = "script";
+                else
+                    tool["wrapper_subtype"] = "edit";
+            }
+
+            tool.erase( "layer" );
+        }
     }
 
     return fromUtf8String( tools.dump() );
@@ -12767,7 +13556,7 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                               { "description",
                                 "Optional visual observation sidecar JSON to resolve "
                                 "against, such as preview_frame.sidecar returned by "
-                                "render.hidden_attempt. If omitted, the current "
+                                "render_hidden_attempt. If omitted, the current "
                                 "observation visual sidecar is used." } };
                     parameters["properties"]["sidecar"] =
                             { { "type", "object" },
@@ -13113,295 +13902,8 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                 auto atomicOperationContracts =
                         [&]()
                         {
-                            return nlohmann::json{
-                                { "pcb.create_via",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "position", pointSchema( "Via center position." ) },
-                                        { "net", { { "type", "string" } } },
-                                        { "diameter",
-                                          { { "type", "integer" }, { "minimum", 1 } } },
-                                        { "drill",
-                                          { { "type", "integer" }, { "minimum", 1 } } },
-                                        { "layer_pair",
-                                          { { "description",
-                                              "Via layer pair, usually [start, end]." },
-                                            { "anyOf",
-                                              nlohmann::json::array(
-                                                      { stringArraySchema( "Layer-pair names." ),
-                                                        { { "type", "object" },
-                                                          { "additionalProperties", true } } } ) } } },
-                                        { "alias", { { "type", "string" } } },
-                                        { "metadata",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "position" } ) } } },
-                                { "pcb.create_track_segment",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "start", pointSchema( "Track segment start point." ) },
-                                        { "end", pointSchema( "Track segment end point." ) },
-                                        { "layer", { { "type", "string" } } },
-                                        { "net", { { "type", "string" } } },
-                                        { "width",
-                                          { { "type", "integer" }, { "minimum", 1 } } },
-                                        { "parallel_to",
-                                          { { "description",
-                                              "Optional reference track segment. When start/end are omitted, "
-                                              "the executor copies the reference start/end and applies offset." },
-                                            { "anyOf",
-                                              nlohmann::json::array(
-                                                      { { { "type", "string" },
-                                                          { "description",
-                                                            "Session handle alias." } },
-                                                        { { "type", "integer" },
-                                                          { "minimum", 1 } },
-                                                        { { "type", "object" },
-                                                          { "additionalProperties", true },
-                                                          { "description",
-                                                            "Handle object such as {alias} or {handle_id,generation}." } } } ) } } },
-                                        { "offset",
-                                          pointSchema( "Relative or parallel point offset." ) },
-                                        { "alias", { { "type", "string" } } },
-                                        { "metadata",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } } } },
-                                    { "anyOf",
-                                      nlohmann::json::array(
-                                              { { { "required",
-                                                    nlohmann::json::array(
-                                                            { "start", "end" } ) } },
-                                                { { "required",
-                                                    nlohmann::json::array(
-                                                            { "parallel_to", "offset" } ) } } } ) } } },
-                                { "pcb.create_track_polyline",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "points",
-                                          pointArraySchema(
-                                                  "Ordered route polyline points using internal coordinates.",
-                                                  2 ) },
-                                        { "layer", { { "type", "string" } } },
-                                        { "net", { { "type", "string" } } },
-                                        { "width",
-                                          { { "type", "integer" }, { "minimum", 1 } } },
-                                        { "alias", { { "type", "string" } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "points" } ) } } },
-                                { "pcb.create_zone",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "outline",
-                                          zoneOutlineSchema() },
-                                        { "layer_set",
-                                          stringArraySchema( "Copper layers for the zone." ) },
-                                        { "net", { { "type", "string" } } },
-                                        { "clearance",
-                                          { { "type", "number" }, { "minimum", 0 } } },
-                                        { "priority",
-                                          { { "type", "number" }, { "minimum", 0 } } },
-                                        { "fill_mode",
-                                          { { "type", "string" },
-                                            { "enum",
-                                              nlohmann::json::array(
-                                                      { "solid", "hatch_pattern",
-                                                        "copper_thieving" } ) } } },
-                                        { "alias", { { "type", "string" } } },
-                                        { "metadata",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "outline" } ) } } },
-                                { "pcb.create_shape",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "shape_type",
-                                          { { "type", "string" },
-                                            { "enum",
-                                              nlohmann::json::array(
-                                                      { "segment", "line",
-                                                        "rectangle", "circle",
-                                                        "arc", "polygon", "poly" } ) },
-                                            { "description",
-                                              "Shape primitive to create. Polygon/poly use geometry.points." } } },
-                                        { "geometry",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true },
-                                            { "description",
-                                              "Shape geometry. Segment/rectangle use start/end; "
-                                              "circle uses center/radius; arc uses start/mid/end; "
-                                              "polygon uses points." },
-                                            { "properties",
-                                              { { "start", pointSchema( "Shape start point." ) },
-                                                { "end", pointSchema( "Shape end point." ) },
-                                                { "center", pointSchema( "Circle center point." ) },
-                                                { "mid", pointSchema( "Arc midpoint." ) },
-                                                { "radius",
-                                                  { { "type", "integer" },
-                                                    { "minimum", 1 } } },
-                                                { "points",
-                                                  pointArraySchema(
-                                                          "Polygon outline points using internal coordinates.",
-                                                          3 ) } } } } },
-                                        { "layer", { { "type", "string" } } },
-                                        { "width",
-                                          { { "type", "integer" }, { "minimum", 0 } } },
-                                        { "fill", { { "type", "boolean" } } },
-                                        { "alias", { { "type", "string" } } },
-                                        { "metadata",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "shape_type",
-                                                               "geometry" } ) } } },
-                                { "pcb.move_items",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "handles", handleArraySchema( "Items to move." ) },
-                                        { "delta", pointSchema( "Movement delta." ) },
-                                        { "target_positions",
-                                          { { "description",
-                                              "Single target point, ordered target array, or keyed target map." },
-                                            { "anyOf",
-                                              nlohmann::json::array(
-                                                      { pointSchema( "Single target point." ),
-                                                        { { "type", "array" },
-                                                          { "items",
-                                                            pointSchema( "Ordered target point." ) } },
-                                                        { { "type", "object" },
-                                                          { "additionalProperties", true } } } ) } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handles" } ) } } },
-                                { "pcb.delete_items",
-                                  { { "type", "object" },
-                                    { "additionalProperties", false },
-                                    { "properties",
-                                      { { "handles",
-                                          handleArraySchema( "Items to delete." ) } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handles" } ) } } },
-                                { "pcb.update_item_geometry",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "handle", handleSchema() },
-                                        { "geometry_patch",
-                                          geometryPatchSchema() } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handle",
-                                                               "geometry_patch" } ) } } },
-                                { "pcb.set_item_net",
-                                  { { "type", "object" },
-                                    { "additionalProperties", false },
-                                    { "properties",
-                                      { { "handle", handleSchema() },
-                                        { "net", { { "type", "string" } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handle", "net" } ) } } },
-                                { "pcb.set_item_layer",
-                                  { { "type", "object" },
-                                    { "additionalProperties", false },
-                                    { "properties",
-                                      { { "handle", handleSchema() },
-                                        { "layer", { { "type", "string" } } },
-                                        { "layer_set",
-                                          stringArraySchema( "Layer set for multilayer items." ) } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handle" } ) } } },
-                                { "pcb.set_item_properties",
-                                  { { "type", "object" },
-                                    { "additionalProperties", false },
-                                    { "properties",
-                                      { { "handle", handleSchema() },
-                                        { "typed_props",
-                                          typedPropertiesSchema() } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handle",
-                                                               "typed_props" } ) } } },
-                                { "pcb.set_metadata",
-                                  { { "type", "object" },
-                                    { "additionalProperties", false },
-                                    { "properties",
-                                      { { "handle", handleSchema() },
-                                        { "key_values",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "handle",
-                                                               "key_values" } ) } } },
-                                { "pcb.refill_zones",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "handles",
-                                          handleArraySchema( "Zone handles to refill." ) },
-                                        { "affected_area",
-                                          boxSchema(
-                                                  "Zone refill area in internal coordinates." ) },
-                                        { "all", { { "type", "boolean" } } } } } } },
-                                { "pcb.rebuild_connectivity",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "scope",
-                                          operationScopeSchema(
-                                                  "Connectivity rebuild scope." ) } } } } },
-                                { "pcb.run_validation",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "scope",
-                                          operationScopeSchema(
-                                                  "Validation scope." ) },
-                                        { "level",
-                                          { { "type", "string" },
-                                            { "enum",
-                                              nlohmann::json::array(
-                                                      { "geometry", "drc_lite",
-                                                        "full_drc" } ) } } } } } } },
-                                { "surface.apply_patch",
-                                  { { "type", "object" },
-                                    { "additionalProperties", true },
-                                    { "properties",
-                                      { { "surface_id", { { "type", "string" } } },
-                                        { "table_id", { { "type", "string" } } },
-                                        { "target_scope",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } },
-                                        { "patch", surfacePatchSchema() },
-                                        { "write_policy",
-                                          { { "type", "string" },
-                                            { "enum",
-                                              nlohmann::json::array(
-                                                      { "fill_empty_only",
-                                                        "allow_overwrite" } ) } } },
-                                        { "expected_surface_revision",
-                                          { { "description",
-                                              "Surface revision expected at accept time." } } },
-                                        { "expected_schema_version",
-                                          { { "description",
-                                              "Surface schema version expected at accept time." } } },
-                                        { "expected_selection_fingerprint",
-                                          { { "description",
-                                              "Focused selection fingerprint expected at accept time." } } },
-                                        { "expected_overlap_set",
-                                          { { "description",
-                                              "Protected overlap set expected at accept time." } } },
-                                        { "alias", { { "type", "string" } } },
-                                        { "metadata",
-                                          { { "type", "object" },
-                                            { "additionalProperties", true } } } } },
-                                    { "required",
-                                      nlohmann::json::array( { "surface_id",
-                                                               "patch" } ) } } }
-                            };
+                            return KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                                    OperationContractsJson();
                         };
 
                 auto busSegmentSchema =
@@ -13446,23 +13948,8 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["kind"] =
                             { { "type", "string" },
                               { "enum",
-                                nlohmann::json::array(
-                                        { "pcb.create_via",
-                                          "pcb.create_track_segment",
-                                          "pcb.create_track_polyline",
-                                          "pcb.create_zone",
-                                          "pcb.create_shape",
-                                          "pcb.move_items",
-                                          "pcb.delete_items",
-                                          "pcb.update_item_geometry",
-                                          "pcb.set_item_net",
-                                          "pcb.set_item_layer",
-                                          "pcb.set_item_properties",
-                                          "pcb.set_metadata",
-                                          "pcb.refill_zones",
-                                          "pcb.rebuild_connectivity",
-                                          "pcb.run_validation",
-                                          "surface.apply_patch" } ) },
+                                KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                                        AtomicOperationEntriesJson() },
                               { "description",
                                 "Approved typed atomic operation to run in the hidden attempt." } };
                     parameters["properties"]["arguments"] =
@@ -13689,14 +14176,14 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                             { "replace_handles", "replacement_points",
                               "constraints", "net", "layer", "width" } );
                 }
-                else if( isPlacementRepairViaTool( aName ) )
+                else if( isPlacementCreateViaTool( aName ) )
                 {
                     parameters["properties"]["position"] =
-                            pointSchema( "Board position for the repaired via, using integer internal coordinates." );
+                            pointSchema( "Board position for the created via, using integer internal coordinates." );
                     parameters["properties"]["net"] =
                             { { "type", "string" },
                               { "description",
-                                "Net assigned to the repaired via; use empty string for NoNet." } };
+                                "Net assigned to the created via; use empty string for NoNet." } };
                     parameters["properties"]["diameter"] =
                             { { "type", "integer" },
                               { "minimum", 1 },
@@ -13712,14 +14199,14 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["alias"] =
                             { { "type", "string" },
                               { "description",
-                                "Optional model-readable alias for this repaired via." } };
+                                "Optional model-readable alias for this created via." } };
                     parameters["properties"]["metadata"] =
                             { { "type", "object" },
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "position", "net", "diameter", "drill", "layer_pair" } );
                 }
-                else if( isPlacementRepairMoveItemsTool( aName ) )
+                else if( isPlacementMoveItemsTool( aName ) )
                 {
                     parameters["properties"]["handles"] =
                             handleArraySchema(
@@ -13729,14 +14216,14 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["alias"] =
                             { { "type", "string" },
                               { "description",
-                                "Optional model-readable alias for this move repair batch." } };
+                                "Optional model-readable alias for this move batch." } };
                     parameters["properties"]["metadata"] =
                             { { "type", "object" },
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "handles", "delta" } );
                 }
-                else if( isPlacementRepairFootprintOrientationTool( aName ) )
+                else if( isPlacementSetFootprintOrientationTool( aName ) )
                 {
                     parameters["properties"]["handles"] =
                             handleArraySchema(
@@ -13756,19 +14243,19 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["alias"] =
                             { { "type", "string" },
                               { "description",
-                                "Optional model-readable alias for this orientation repair." } };
+                                "Optional model-readable alias for this orientation update." } };
                     parameters["properties"]["metadata"] =
                             { { "type", "object" },
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "handles", "target_orientation_degrees" } );
                 }
-                else if( isRoutingRepairSegmentTool( aName ) )
+                else if( isRoutingCreateSegmentTool( aName ) )
                 {
                     parameters["properties"]["start"] =
-                            pointSchema( "Start point for the repaired route segment, using integer internal coordinates." );
+                            pointSchema( "Start point for the created route segment, using integer internal coordinates." );
                     parameters["properties"]["end"] =
-                            pointSchema( "End point for the repaired route segment, using integer internal coordinates." );
+                            pointSchema( "End point for the created route segment, using integer internal coordinates." );
                     parameters["properties"]["layer"] =
                             { { "type", "string" },
                               { "description", "Routing layer for the segment." } };
@@ -13782,14 +14269,14 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["alias"] =
                             { { "type", "string" },
                               { "description",
-                                "Optional model-readable alias for this repaired segment." } };
+                                "Optional model-readable alias for this created segment." } };
                     parameters["properties"]["metadata"] =
                             { { "type", "object" },
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "start", "end", "layer", "net", "width" } );
                 }
-                else if( isRoutingRepairPolylineTool( aName ) )
+                else if( isRoutingCreatePolylineTool( aName ) )
                 {
                     parameters["properties"]["points"] =
                             pointArraySchema( "Ordered route polyline points using integer internal coordinates.", 2 );
@@ -13806,14 +14293,14 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["alias"] =
                             { { "type", "string" },
                               { "description",
-                                "Optional model-readable alias prefix for the repaired polyline." } };
+                                "Optional model-readable alias prefix for the created polyline." } };
                     parameters["properties"]["metadata"] =
                             { { "type", "object" },
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "points", "layer", "net", "width" } );
                 }
-                else if( isRoutingRepairBusSegmentsTool( aName ) )
+                else if( isRoutingCreateBusSegmentsTool( aName ) )
                 {
                     parameters["properties"]["segments"] =
                             { { "type", "array" },
@@ -13836,14 +14323,14 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                     parameters["properties"]["alias"] =
                             { { "type", "string" },
                               { "description",
-                                "Optional model-readable alias prefix for the bus repair." } };
+                                "Optional model-readable alias prefix for the bus segments." } };
                     parameters["properties"]["metadata"] =
                             { { "type", "object" },
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "segments" } );
                 }
-                else if( isSurfaceRepairPatchTool( aName ) )
+                else if( isSurfaceApplyPatchTool( aName ) )
                 {
                     parameters["properties"]["surface_id"] =
                             { { "type", "string" },
@@ -13913,23 +14400,8 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                 else if( isBoundedPlanMutationTool( aName ) )
                 {
                     nlohmann::json allowedOperationKinds =
-                            nlohmann::json::array(
-                                    { "pcb.create_via",
-                                      "pcb.create_track_segment",
-                                      "pcb.create_track_polyline",
-                                      "pcb.create_zone",
-                                      "pcb.create_shape",
-                                      "pcb.move_items",
-                                      "pcb.delete_items",
-                                      "pcb.update_item_geometry",
-                                      "pcb.set_item_net",
-                                      "pcb.set_item_layer",
-                                      "pcb.set_item_properties",
-                                      "pcb.set_metadata",
-                                      "pcb.refill_zones",
-                                      "pcb.rebuild_connectivity",
-                                      "pcb.run_validation",
-                                      "surface.apply_patch" } );
+                            KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                                    AtomicOperationEntriesJson();
 
                     parameters["properties"]["plan"] =
                             { { "type", "object" },
@@ -13972,6 +14444,21 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
                               { "description", "Optional tighter step cap for this plan." } };
                     parameters["$defs"] =
                             { { "operation_contracts", atomicOperationContracts() } };
+
+                    if( aName == "script.run_bounded_plan" )
+                    {
+                        parameters["$defs"]["script_runtime_contract"] =
+                                KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                                        RuntimeContractJson(
+                                                "hidden_attempt" );
+                        parameters["$defs"]["script_runtime_contract"]
+                                  ["live_board_touched_before_accept"] = false;
+                        parameters["$defs"]["python_sdk_contract"] =
+                                KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                                        PythonSdkContractJson(
+                                                "hidden_attempt" );
+                    }
+
                     parameters["required"] = nlohmann::json::array( { "plan" } );
                 }
 
@@ -13995,8 +14482,9 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
         if( name.empty() )
             continue;
 
+        const std::string safeName = safeFunctionName( name );
         const std::string description =
-                "KiSurf Next Action tool: " + name + ". Layer="
+                "KiSurf Next Action callable tool: " + safeName + ". Layer="
                 + tool.value( "layer", std::string( "unknown" ) )
                 + ", namespace="
                 + tool.value( "namespace", std::string( "unknown" ) )
@@ -14008,7 +14496,7 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::CallableToolCatalogJson() const
         callable.push_back(
                 { { "type", "function" },
                   { "function",
-                    { { "name", safeFunctionName( name ) },
+                    { { "name", safeName },
                       { "description", description },
                       { "parameters", parametersFor( name ) } } } } );
     }
@@ -14394,53 +14882,53 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     return std::string( "script.run_bounded_plan" );
                 }
 
-                if( name == "repair_apply_bounded_plan"
-                    || name == "repair.apply_bounded_plan" )
+                if( name == "ops_apply_bounded_plan"
+                    || name == "ops.apply_bounded_plan" )
                 {
-                    return std::string( "repair.apply_bounded_plan" );
+                    return std::string( "ops.apply_bounded_plan" );
                 }
 
-                if( name == "placement_repair_via"
-                    || name == "placement.repair_via" )
+                if( name == "placement_create_via"
+                    || name == "placement.create_via" )
                 {
-                    return std::string( "placement.repair_via" );
+                    return std::string( "placement.create_via" );
                 }
 
-                if( name == "placement_repair_move_items"
-                    || name == "placement.repair_move_items" )
+                if( name == "placement_move_items"
+                    || name == "placement.move_items" )
                 {
-                    return std::string( "placement.repair_move_items" );
+                    return std::string( "placement.move_items" );
                 }
 
-                if( name == "placement_repair_footprint_orientation"
-                    || name == "placement.repair_footprint_orientation" )
+                if( name == "placement_set_footprint_orientation"
+                    || name == "placement.set_footprint_orientation" )
                 {
                     return std::string(
-                            "placement.repair_footprint_orientation" );
+                            "placement.set_footprint_orientation" );
                 }
 
-                if( name == "routing_repair_segment"
-                    || name == "routing.repair_segment" )
+                if( name == "routing_create_segment"
+                    || name == "routing.create_segment" )
                 {
-                    return std::string( "routing.repair_segment" );
+                    return std::string( "routing.create_segment" );
                 }
 
-                if( name == "routing_repair_polyline"
-                    || name == "routing.repair_polyline" )
+                if( name == "routing_create_polyline"
+                    || name == "routing.create_polyline" )
                 {
-                    return std::string( "routing.repair_polyline" );
+                    return std::string( "routing.create_polyline" );
                 }
 
-                if( name == "routing_repair_bus_segments"
-                    || name == "routing.repair_bus_segments" )
+                if( name == "routing_create_bus_segments"
+                    || name == "routing.create_bus_segments" )
                 {
-                    return std::string( "routing.repair_bus_segments" );
+                    return std::string( "routing.create_bus_segments" );
                 }
 
-                if( name == "surface_repair_patch"
-                    || name == "surface.repair_patch" )
+                if( name == "surface_apply_patch"
+                    || name == "surface.apply_patch" )
                 {
-                    return std::string( "surface.repair_patch" );
+                    return std::string( "surface.apply_patch" );
                 }
 
                 return std::string();
@@ -14858,14 +15346,14 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                                         { "arguments", args["arguments"] } } } ) } } },
                       { "max_steps", 1 } };
         }
-        else if( isRoutingRepairBusSegmentsTool( toolName ) )
+        else if( isRoutingCreateBusSegmentsTool( toolName ) )
         {
             if( !args.contains( "segments" ) || !args["segments"].is_array()
                 || args["segments"].empty() || args["segments"].size() > 16 )
             {
                 return makeResult(
                         false, false, wxS( "malformed_arguments" ),
-                        wxS( "routing.repair_bus_segments requires 1-16 segments." ),
+                        wxS( "routing.create_bus_segments requires 1-16 segments." ),
                         { { "tool", boundedPlanToolName },
                           { "status", "malformed_arguments" } } );
             }
@@ -14913,7 +15401,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 {
                     return makeResult(
                             false, false, wxS( "malformed_arguments" ),
-                            wxS( "routing.repair_bus_segments requires every "
+                            wxS( "routing.create_bus_segments requires every "
                                  "segment to resolve start, end, net, layer, and width." ),
                             { { "tool", boundedPlanToolName },
                               { "status", "malformed_arguments" },
@@ -14952,13 +15440,13 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     { { "plan", { { "operations", std::move( operations ) } } },
                       { "max_steps", laneIndex } };
         }
-        else if( isRepairWrapperTool( toolName ) )
+        else if( isEditWrapperTool( toolName ) )
         {
             std::string operationKind;
             wxString    malformedMessage;
             bool        malformed = false;
 
-            if( isPlacementRepairViaTool( toolName ) )
+            if( isPlacementCreateViaTool( toolName ) )
             {
                 operationKind = "pcb.create_via";
                 malformed = !args.contains( "position" )
@@ -14972,10 +15460,10 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args.contains( "layer_pair" )
                              || !args["layer_pair"].is_object();
                 malformedMessage =
-                        wxS( "placement.repair_via requires position, net, "
+                        wxS( "placement.create_via requires position, net, "
                              "diameter, drill, and layer_pair." );
             }
-            else if( isPlacementRepairMoveItemsTool( toolName ) )
+            else if( isPlacementMoveItemsTool( toolName ) )
             {
                 operationKind = "pcb.move_items";
                 malformed = !args.contains( "handles" )
@@ -14984,9 +15472,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args.contains( "delta" )
                              || !args["delta"].is_object();
                 malformedMessage =
-                        wxS( "placement.repair_move_items requires handles and delta." );
+                        wxS( "placement.move_items requires handles and delta." );
             }
-            else if( isPlacementRepairFootprintOrientationTool( toolName ) )
+            else if( isPlacementSetFootprintOrientationTool( toolName ) )
             {
                 operationKind = "pcb.set_item_properties";
                 malformed = !args.contains( "handles" )
@@ -14995,7 +15483,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args.contains( "target_orientation_degrees" )
                              || !args["target_orientation_degrees"].is_number();
                 malformedMessage =
-                        wxS( "placement.repair_footprint_orientation requires "
+                        wxS( "placement.set_footprint_orientation requires "
                              "handles and target_orientation_degrees." );
 
                 if( !malformed )
@@ -15020,7 +15508,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     args["typed_props"] = std::move( typedProps );
                 }
             }
-            else if( isRoutingRepairSegmentTool( toolName ) )
+            else if( isRoutingCreateSegmentTool( toolName ) )
             {
                 operationKind = "pcb.create_track_segment";
                 malformed = !args.contains( "start" )
@@ -15034,10 +15522,10 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args.contains( "width" )
                              || !args["width"].is_number_integer();
                 malformedMessage =
-                        wxS( "routing.repair_segment requires start, end, "
+                        wxS( "routing.create_segment requires start, end, "
                              "layer, net, and width." );
             }
-            else if( isRoutingRepairPolylineTool( toolName ) )
+            else if( isRoutingCreatePolylineTool( toolName ) )
             {
                 operationKind = "pcb.create_track_polyline";
                 malformed = !args.contains( "points" )
@@ -15050,7 +15538,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args.contains( "width" )
                              || !args["width"].is_number_integer();
                 malformedMessage =
-                        wxS( "routing.repair_polyline requires points, layer, "
+                        wxS( "routing.create_polyline requires points, layer, "
                              "net, and width." );
             }
             else
@@ -15061,7 +15549,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args.contains( "patch" )
                              || !args["patch"].is_object();
                 malformedMessage =
-                        wxS( "surface.repair_patch requires surface_id and patch." );
+                        wxS( "surface.apply_patch requires surface_id and patch." );
             }
 
             if( malformed )
@@ -15181,135 +15669,30 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             session = fallbackSession.get();
         }
 
+        AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+        planOptions.m_ToolName = fromUtf8String( boundedPlanToolName );
+        planOptions.m_CheckpointName = wxS( "before_next_action_script_plan" );
+        planOptions.m_StepLabel = wxS( "next action bounded script plan" );
+        planOptions.m_FailureStatus = wxS( "script_operation_failed" );
+        planOptions.m_RollbackOnFailure = true;
+
+        AI_SCRIPT_OPERATION_PLAN_RESULT planResult =
+                AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+                        *session, operations, planOptions );
+
         const size_t operationCountBefore =
-                session->Journal().Operations().size();
-        const uint64_t checkpointId =
-                session->Checkpoint( wxS( "before_next_action_script_plan" ) );
-        const uint64_t stepId =
-                session->BeginStep( wxS( "next action bounded script plan" ) );
-
-        nlohmann::json lowered = nlohmann::json::array();
-        bool           failed = false;
-        wxString       failureCode;
-        wxString       failureMessage;
-        size_t         index = 0;
-
-        for( const nlohmann::json& operation : operations )
-        {
-            nlohmann::json loweredOperation =
-                    { { "index", index },
-                      { "status", "pending" },
-                      { "publish_allowed", false } };
-
-            if( !operation.is_object() || !operation.contains( "kind" )
-                || !operation["kind"].is_string() )
-            {
-                failed = true;
-                failureCode = wxS( "malformed_script_operation" );
-                failureMessage = wxS( "Each bounded script operation requires kind." );
-                loweredOperation["status"] = "malformed_script_operation";
-                lowered.push_back( std::move( loweredOperation ) );
-                break;
-            }
-
-            const std::string kindName = operation["kind"].get<std::string>();
-            const AI_SESSION_OPERATION_KIND operationKind =
-                    sessionOperationKindFromId( kindName );
-            nlohmann::json operationArgs =
-                    operation.contains( "arguments" )
-                    && operation["arguments"].is_object()
-                            ? operation["arguments"]
-                            : nlohmann::json::object();
-
-            if( kindName == "surface.apply_patch"
-                && !operationArgs.contains( "write_policy" )
-                && !( operationArgs.contains( "patch" )
-                      && operationArgs["patch"].is_object()
-                      && operationArgs["patch"].contains( "write_policy" ) ) )
-            {
-                operationArgs["write_policy"] = "fill_empty_only";
-            }
-
-            loweredOperation["kind"] = kindName;
-            loweredOperation["arguments"] = operationArgs;
-
-            if( operationKind == AI_SESSION_OPERATION_KIND::Unknown )
-            {
-                failed = true;
-                failureCode = wxS( "unsupported_script_operation" );
-                failureMessage = wxS( "Bounded script plan contains an unsupported operation." );
-                loweredOperation["status"] = "unsupported_script_operation";
-                lowered.push_back( std::move( loweredOperation ) );
-                break;
-            }
-
-            const wxString operationArgsJson =
-                    fromUtf8String( operationArgs.dump() );
-            AI_ATOMIC_EXECUTION_RESULT execution =
-                    AI_ATOMIC_OPERATION_EXECUTOR::Execute( *session, operationKind,
-                                                           operationArgsJson );
-            nlohmann::json executionResult =
-                    objectFromJsonText( execution.m_ResultJson );
-
-            if( !execution.m_Ok )
-            {
-                AI_SESSION_OPERATION_RECORD record;
-                record.m_Kind = operationKind;
-                record.m_ArgumentsJson = operationArgsJson;
-                record.m_ResultJson =
-                        atomicFailureResultJson( execution,
-                                                 "script_operation_failed" );
-                record.m_Warnings = execution.m_Warnings;
-                session->AppendOperation( std::move( record ) );
-
-                failed = true;
-                failureCode = execution.m_ErrorCode.IsEmpty()
-                                      ? wxString( wxS( "script_operation_failed" ) )
-                                      : execution.m_ErrorCode;
-                failureMessage = execution.m_Message.IsEmpty()
-                                         ? wxString( wxS( "Bounded script operation failed." ) )
-                                         : execution.m_Message;
-                loweredOperation["status"] = "script_operation_failed";
-            }
-            else
-            {
-                loweredOperation["status"] = "operation_executed";
-            }
-
-            loweredOperation["ok"] = execution.m_Ok;
-            loweredOperation["result"] = std::move( executionResult );
-            loweredOperation["warnings"] = warningArrayJson( execution.m_Warnings );
-            lowered.push_back( std::move( loweredOperation ) );
-
-            if( failed )
-                break;
-
-            ++index;
-        }
-
-        AI_SESSION_OBSERVATION observation = session->EndStep( stepId );
-        bool                   rolledBackFailedPlan = false;
-
-        if( failed )
-        {
-            rolledBackFailedPlan = session->RollbackTo( checkpointId );
-            observation.m_Epoch = session->Epoch();
-            observation.m_OperationCount =
-                    session->Journal().Operations().size();
-            observation.m_Summary =
-                    rolledBackFailedPlan
-                            ? wxS( "bounded_script_plan.rollback_on_failure" )
-                            : wxS( "bounded_script_plan.rollback_failed" );
-        }
-
-        nlohmann::json journal =
-                objectFromJsonText( sessionJournalJson( *session, observation ) );
-
-        const size_t operationCountAfter = session->Journal().Operations().size();
+                planResult.m_OperationCountBefore;
+        const uint64_t checkpointId = planResult.m_CheckpointId;
+        const uint64_t stepId = planResult.m_StepId;
+        nlohmann::json lowered = std::move( planResult.m_LoweredOperations );
+        const bool failed = !planResult.m_Ok;
+        const wxString failureCode = planResult.m_ErrorCode;
+        const wxString failureMessage = planResult.m_Message;
+        const bool rolledBackFailedPlan =
+                planResult.m_RolledBackFailedPlan;
+        nlohmann::json journal = std::move( planResult.m_SessionJournal );
         const size_t mergedOperationCount =
-                operationCountAfter >= operationCountBefore
-                        ? operationCountAfter - operationCountBefore
-                        : 0;
+                planResult.m_MergedOperationCount;
         const std::string toolCallId = toUtf8String( aToolCall.m_ToolCallId );
 
         if( usingActiveAttemptFrame )
@@ -15687,11 +16070,11 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
     }
 
     return makeResult(
-            false, false, wxS( "unsupported_tool_in_runtime_loop" ),
-            wxS( "This Next Action tool is cataloged but not yet executable "
-                 "inside the provider tool-call loop." ),
+            false, false, wxS( "runtime_tool_dispatch_invariant_failed" ),
+            wxS( "Next Action runtime tool dispatch reached no execution branch." ),
             { { "tool", toolName },
-              { "status", "unsupported_tool_in_runtime_loop" } } );
+              { "status", "runtime_tool_dispatch_invariant_failed" },
+              { "dispatch_invariant_failed", true } } );
 }
 
 
@@ -15752,15 +16135,6 @@ void AI_NEXT_ACTION_RUNTIME::SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aSto
 
 namespace
 {
-wxString nextActionPromptTraceStatusForResponse( const AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( aResponse.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0 )
-        return wxS( "provider_error" );
-
-    return wxS( "provider_response" );
-}
-
-
 bool isNextActionScriptOutputTool( const wxString& aToolName )
 {
     return aToolName == wxS( "kisurf_run_cell" )
@@ -15768,180 +16142,32 @@ bool isNextActionScriptOutputTool( const wxString& aToolName )
 }
 
 
-bool nextActionHasExecutedToolCall( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
+void attachArchivedToolResultRef( AI_TOOL_CALL_RECORD& aToolCall,
+                                  const AI_ARTIFACT_RECORD& aArtifact,
+                                  const char* aKind )
 {
-    for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
-    {
-        if( toolCall.m_Executed )
-            return true;
-    }
+    nlohmann::json result =
+            nlohmann::json::parse( toUtf8String( aToolCall.m_ResultJson ),
+                                   nullptr, false );
 
-    return false;
-}
-
-
-nlohmann::json nextActionExecutedToolCallRefsJson(
-        const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
-{
-    nlohmann::json refs = nlohmann::json::array();
-
-    for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
-    {
-        if( !toolCall.m_Executed )
-            continue;
-
-        refs.push_back( {
-                { "tool_call_id", toUtf8String( toolCall.m_ToolCallId ) },
-                { "tool_name", toUtf8String( toolCall.m_ToolName ) },
-                { "allowed", toolCall.m_Allowed },
-                { "executed", toolCall.m_Executed },
-                { "error_code", toUtf8String( toolCall.m_ErrorCode ) }
-        } );
-    }
-
-    return refs;
-}
-
-
-void nextActionCopyIfPresent( nlohmann::json& aTarget,
-                              const nlohmann::json& aSource,
-                              const char* aKey )
-{
-    if( aSource.contains( aKey ) )
-        aTarget[aKey] = aSource[aKey];
-}
-
-
-nlohmann::json nextActionContextVersionJson( const AI_CONTEXT_VERSION& aVersion )
-{
-    return {
-        { "document_revision", aVersion.m_DocumentRevision },
-        { "selection_revision", aVersion.m_SelectionRevision },
-        { "view_revision", aVersion.m_ViewRevision }
-    };
-}
-
-
-nlohmann::json nextActionRecoveryBasisJson(
-        const AI_PROVIDER_REQUEST& aRequest,
-        const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
-{
-    nlohmann::json basis = {
-        { "requires_checkpoint_resume", true },
-        { "executed_tool_result_count", 0 },
-        { "board_state_version",
-          nextActionContextVersionJson( aRequest.m_ContextVersion ) },
-        { "tool_results", nlohmann::json::array() }
-    };
-
-    size_t executedCount = 0;
-
-    for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
-    {
-        if( !toolCall.m_Executed )
-            continue;
-
-        ++executedCount;
-
-        nlohmann::json tool = {
-            { "tool_call_id", toUtf8String( toolCall.m_ToolCallId ) },
-            { "tool_name", toUtf8String( toolCall.m_ToolName ) },
-            { "allowed", toolCall.m_Allowed },
-            { "executed", toolCall.m_Executed }
-        };
-
-        nlohmann::json result = nlohmann::json::parse(
-                toUtf8String( toolCall.m_ResultJson ), nullptr, false );
-
-        if( result.is_object() )
-        {
-            nextActionCopyIfPresent( tool, result, "session_id" );
-            nextActionCopyIfPresent( tool, result, "hidden_session_id" );
-            nextActionCopyIfPresent( tool, result, "checkpoint_id" );
-            nextActionCopyIfPresent( tool, result, "rollback_checkpoint_id" );
-            nextActionCopyIfPresent( tool, result, "preview_id" );
-            nextActionCopyIfPresent( tool, result, "attempt_id" );
-
-            if( result.contains( "session_journal" )
-                && result["session_journal"].is_object()
-                && result["session_journal"].contains( "operations" )
-                && result["session_journal"]["operations"].is_array() )
-            {
-                tool["session_journal"] = result["session_journal"];
-                tool["journal_operation_count"] =
-                        result["session_journal"]["operations"].size();
-            }
-
-            if( result.contains( "attempt_session_journal" )
-                && result["attempt_session_journal"].is_object()
-                && result["attempt_session_journal"].contains( "operations" )
-                && result["attempt_session_journal"]["operations"].is_array() )
-            {
-                tool["attempt_session_journal"] = result["attempt_session_journal"];
-                tool["attempt_journal_operation_count"] =
-                        result["attempt_session_journal"]["operations"].size();
-            }
-        }
-
-        basis["tool_results"].push_back( std::move( tool ) );
-    }
-
-    basis["executed_tool_result_count"] = executedCount;
-    return basis;
-}
-
-
-void markNextActionPostSideEffectProviderFailure(
-        AI_PROVIDER_RESPONSE& aResponse,
-        const AI_PROVIDER_REQUEST& aRequest,
-        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
-{
-    if( nextActionPromptTraceStatusForResponse( aResponse ) != wxS( "provider_error" )
-        || !nextActionHasExecutedToolCall( aHandledToolCalls ) )
-    {
-        return;
-    }
-
-    nlohmann::json trace = nlohmann::json::parse(
-            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
-
-    if( trace.is_discarded() || !trace.is_object() )
-    {
-        trace = nlohmann::json::object();
-        trace["schema"] = { { "name", "kisurf.ai.provider_trace" },
-                            { "version", 1 } };
-    }
-
-    trace["runtime_guard"] = {
-        { "reason", "post_side_effect_ambiguity" },
-        { "action", "checkpoint_or_journal_recovery_required" },
-        { "replay_policy", "do_not_blindly_reexecute_tools" },
-        { "executed_tool_calls",
-          nextActionExecutedToolCallRefsJson( aHandledToolCalls ) },
-        { "recovery_basis",
-          nextActionRecoveryBasisJson( aRequest, aHandledToolCalls ) }
-    };
-
-    aResponse.m_ProviderTraceJson = fromUtf8String( trace.dump() );
-}
-
-
-void appendNextActionPromptTrace( AI_PROMPT_TRACE_STORE* aStore,
-                                  const AI_PROVIDER_REQUEST& aRequest,
-                                  const AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( !aStore )
+    if( result.is_discarded() || !result.is_object() )
         return;
 
-    wxString error;
-    aStore->Append( aRequest, nextActionPromptTraceStatusForResponse( aResponse ),
-                    aResponse.m_ProviderTraceJson, error );
+    result["artifact_archive"] = {
+        { "artifact_ref",
+          { { "uri", toUtf8String( aArtifact.m_Uri ) },
+            { "kind", aKind },
+            { "retention", toUtf8String( aArtifact.m_RetentionClass ) },
+            { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) } } }
+    };
+
+    aToolCall.m_ResultJson = fromUtf8String( result.dump() );
 }
 
 
 void archiveLargeNextActionToolResult( AI_ARTIFACT_STORE* aStore,
                                        const AI_PROVIDER_REQUEST& aRequest,
-                                       const AI_TOOL_CALL_RECORD& aToolCall )
+                                       AI_TOOL_CALL_RECORD& aToolCall )
 {
     if( !aStore || aToolCall.m_ResultJson.IsEmpty()
         || aToolCall.m_ResultJson.length() <= aRequest.m_MaxToolResultChars )
@@ -15954,107 +16180,31 @@ void archiveLargeNextActionToolResult( AI_ARTIFACT_STORE* aStore,
 
     if( isNextActionScriptOutputTool( aToolCall.m_ToolName ) )
     {
-        AiStoreScriptOutputArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
-                                     aRequest.m_ContextSnapshot.m_DocumentId,
-                                     wxS( "next_action" ), wxS( "trace" ),
-                                     aToolCall.m_ToolCallId,
-                                     aToolCall.m_ToolName,
-                                     aToolCall.m_ArgumentsJson,
-                                     aToolCall.m_ResultJson,
-                                     *aStore, artifact, error );
+        if( AiStoreScriptOutputArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
+                                         aRequest.m_ContextSnapshot.m_DocumentId,
+                                         wxS( "next_action" ), wxS( "trace" ),
+                                         aToolCall.m_ToolCallId,
+                                         aToolCall.m_ToolName,
+                                         aToolCall.m_ArgumentsJson,
+                                         aToolCall.m_ResultJson,
+                                         *aStore, artifact, error ) )
+        {
+            attachArchivedToolResultRef( aToolCall, artifact,
+                                         "script_output" );
+        }
         return;
     }
 
-    AiStoreToolResultArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
-                               aRequest.m_ContextSnapshot.m_DocumentId,
-                               wxS( "next_action" ), wxS( "trace" ),
-                               aToolCall.m_ToolCallId,
-                               aToolCall.m_ToolName,
-                               aToolCall.m_ResultJson,
-                               *aStore, artifact, error );
-}
-
-
-void archiveNextActionProviderRecoveryArtifact(
-        AI_ARTIFACT_STORE* aStore,
-        const AI_PROVIDER_REQUEST& aRequest,
-        AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( !aStore || aResponse.m_ProviderTraceJson.IsEmpty() )
-        return;
-
-    nlohmann::json trace = nlohmann::json::parse(
-            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
-
-    if( trace.is_discarded() || !trace.is_object()
-        || !trace.contains( "runtime_guard" )
-        || !trace["runtime_guard"].is_object()
-        || !trace["runtime_guard"].contains( "recovery_basis" ) )
+    if( AiStoreToolResultArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
+                                   aRequest.m_ContextSnapshot.m_DocumentId,
+                                   wxS( "next_action" ), wxS( "trace" ),
+                                   aToolCall.m_ToolCallId,
+                                   aToolCall.m_ToolName,
+                                   aToolCall.m_ResultJson,
+                                   *aStore, artifact, error ) )
     {
-        return;
+        attachArchivedToolResultRef( aToolCall, artifact, "tool_result" );
     }
-
-    AI_ARTIFACT_RECORD artifact;
-    wxString           error;
-
-    if( !AiStoreProviderRecoveryArtifact(
-                aRequest.m_ContextSnapshot.m_ProjectId,
-                aRequest.m_ContextSnapshot.m_DocumentId,
-                wxS( "next_action" ), wxS( "trace" ),
-                wxS( "AI_NEXT_ACTION_RUNTIME" ),
-                aRequest.m_RequestId, aResponse.m_ProviderTraceJson,
-                *aStore, artifact, error ) )
-    {
-        return;
-    }
-
-    trace["runtime_guard"]["recovery_artifact_ref"] = {
-        { "uri", toUtf8String( artifact.m_Uri ) },
-        { "kind", "provider_recovery" },
-        { "retention", toUtf8String( artifact.m_RetentionClass ) },
-        { "request_id", aRequest.m_RequestId }
-    };
-
-    aResponse.m_ProviderTraceJson = fromUtf8String( trace.dump() );
-}
-
-
-void archiveNextActionVisualObservationForProviderInput(
-        AI_ARTIFACT_STORE* aStore,
-        AI_PROVIDER_REQUEST& aRequest )
-{
-    AI_VISUAL_SNAPSHOT& visual = aRequest.m_ContextSnapshot.m_Visual;
-
-    if( !aStore || !visual.HasPixels() )
-        return;
-
-    AI_VISUAL_OBSERVATION_ARTIFACT visualArtifact;
-    visualArtifact.m_Snapshot = visual;
-    visualArtifact.m_SidecarJson = visual.m_SidecarJson;
-
-    AI_ARTIFACT_RECORD artifact;
-    wxString           error;
-
-    if( !AiStoreVisualObservationArtifact(
-                aRequest.m_ContextSnapshot.m_ProjectId,
-                aRequest.m_ContextSnapshot.m_DocumentId,
-                wxS( "next_action" ), wxS( "trace" ),
-                visualArtifact, *aStore, artifact, error ) )
-    {
-        return;
-    }
-
-    nlohmann::json sidecar = parseObjectBody( visual.m_SidecarJson );
-
-    sidecar["artifact_ref"] = {
-        { "uri", toUtf8String( artifact.m_Uri ) },
-        { "kind", "visual_observation" },
-        { "retention", toUtf8String( artifact.m_RetentionClass ) },
-        { "frame_id", toUtf8String( visual.m_FrameId ) },
-        { "frame_kind", toUtf8String( visual.m_FrameKind ) }
-    };
-
-    visual.m_SidecarJson = fromUtf8String( sidecar.dump() );
 }
 
 
@@ -16170,19 +16320,20 @@ void archiveNextActionValidationReport( AI_ARTIFACT_STORE* aStore,
     AI_ARTIFACT_RECORD artifact;
     wxString           error;
 
+    nlohmann::json result = nextActionToolResultPayloadJson( aToolCall.m_ResultJson );
+    const wxString validationReportJson = fromUtf8String( result.dump() );
+
     if( !AiStoreValidationReportArtifact(
                 aRequest.m_ContextSnapshot.m_ProjectId,
                 aRequest.m_ContextSnapshot.m_DocumentId,
                 wxS( "next_action" ), wxS( "trace" ),
                 aToolCall.m_ToolCallId,
                 aToolCall.m_ToolName,
-                aToolCall.m_ResultJson,
+                validationReportJson,
                 *aStore, artifact, error ) )
     {
         return;
     }
-
-    nlohmann::json result = parseObjectBody( aToolCall.m_ResultJson );
 
     result["artifact_ref"] = {
         { "uri", toUtf8String( artifact.m_Uri ) },
@@ -16191,7 +16342,9 @@ void archiveNextActionValidationReport( AI_ARTIFACT_STORE* aStore,
         { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) }
     };
 
-    aToolCall.m_ResultJson = fromUtf8String( result.dump() );
+    aToolCall.m_ResultJson =
+            nextActionToolResultWithPayload( aToolCall.m_ResultJson,
+                                             std::move( result ) );
 }
 
 
@@ -16206,7 +16359,7 @@ void attachNextActionValidationIssueCrops( AI_ARTIFACT_STORE* aStore,
         return;
     }
 
-    nlohmann::json result = parseObjectBody( aToolCall.m_ResultJson );
+    nlohmann::json result = nextActionToolResultPayloadJson( aToolCall.m_ResultJson );
 
     if( !result.contains( "service_result" )
         || !result["service_result"].is_object()
@@ -16349,7 +16502,9 @@ void attachNextActionValidationIssueCrops( AI_ARTIFACT_STORE* aStore,
 
     result["issue_visual_artifact_count"] = cropRefs.size();
     result["issue_visual_artifacts"] = std::move( cropRefs );
-    aToolCall.m_ResultJson = fromUtf8String( result.dump() );
+    aToolCall.m_ResultJson =
+            nextActionToolResultWithPayload( aToolCall.m_ResultJson,
+                                             std::move( result ) );
 }
 }
 
@@ -16359,20 +16514,16 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt )
 {
-    archiveNextActionVisualObservationForProviderInput( m_ArtifactStore, aRequest );
-
-    AI_PROVIDER_RESPONSE response = m_Provider->Generate( aRequest );
-    markNextActionPostSideEffectProviderFailure( response, aRequest,
-                                                 aRequest.m_ToolResults );
-    archiveNextActionProviderRecoveryArtifact( m_ArtifactStore, aRequest,
-                                               response );
-    appendNextActionPromptTrace( m_PromptTraceStore,
-                                 AiCompileProviderInputWithBudget( aRequest ),
-                                 response );
-
-    std::vector<AI_TOOL_CALL_RECORD> handledToolCalls = aRequest.m_ToolResults;
-    size_t                           toolRounds = 0;
-    AI_EXECUTION_SESSION*            attemptFrame = nullptr;
+    AI_EXECUTION_SESSION* attemptFrame = nullptr;
+    AI_TOOL_REGISTRY      executorRegistry;
+    RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
+    RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
+                              m_LocalTextMemoryIndex );
+    registerRejectedNextActionLegacyToolAdapters( executorRegistry, m_Tools );
+    AI_ACTIVITY_LOG  executorLog( 256 );
+    AI_TOOL_EXECUTOR executor( executorRegistry,
+                               AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
 
     if( aAttempt )
     {
@@ -16382,118 +16533,132 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
             attemptFrame = frameIt->second.get();
     }
 
-    while( !response.m_ToolCalls.empty()
-           && toolRounds < aRequest.m_MaxToolRounds )
-    {
-        std::vector<AI_TOOL_CALL_RECORD> roundToolCalls =
-                std::move( response.m_ToolCalls );
+    AI_NEXT_ACTION_TOOL_EXECUTION_BINDING toolBinding;
+    toolBinding.m_Tools = &m_Tools;
+    toolBinding.m_Observation = &aObservation;
+    toolBinding.m_Attempt = aAttempt;
+    toolBinding.m_AttemptSession = attemptFrame;
 
-        for( AI_TOOL_CALL_RECORD& toolCall : roundToolCalls )
-        {
-            toolCall.m_RequestId = aRequest.m_RequestId;
+    AI_AGENT_CORE_CONTEXT coreContext;
+    coreContext.m_ActivityLog = &executorLog;
+    coreContext.m_ToolExecutor = &executor;
+    coreContext.m_ToolProfileContext = &toolBinding;
+    coreContext.m_PromptTraceStore = m_PromptTraceStore;
+    coreContext.m_ArtifactStore = m_ArtifactStore;
+    coreContext.m_AgentKind = wxS( "next_action" );
+    coreContext.m_ProviderReceivesCompiledInput = false;
+    coreContext.m_AfterToolResult =
+            [&]( AI_TOOL_CALL_RECORD& aToolCall,
+                 AI_TOOL_INVOCATION_RESULT& aResult )
+            {
+                aToolCall.m_Allowed = aResult.m_Allowed;
+                aToolCall.m_Executed = aResult.m_Executed;
+                aToolCall.m_ErrorCode = aResult.m_ErrorCode;
+                aToolCall.m_Message = aResult.m_Message;
+                aToolCall.m_ResultJson = aResult.m_ResultJson;
 
-            AI_TOOL_INVOCATION_RESULT result =
-                    m_Tools.HandleToolCall( aRequest, toolCall, aObservation,
-                                            aAttempt, attemptFrame );
-            toolCall.m_Allowed = result.m_Allowed;
-            toolCall.m_Executed = result.m_Executed;
-            toolCall.m_ErrorCode = result.m_ErrorCode;
-            toolCall.m_Message = result.m_Message;
-            toolCall.m_ResultJson = result.m_ResultJson;
-            attachNextActionValidationIssueCrops( m_ArtifactStore, aRequest,
-                                                  toolCall );
-            archiveNextActionValidationReport( m_ArtifactStore, aRequest, toolCall );
-            if( aAttempt && toolCall.m_ToolName == wxS( "validate_hidden_attempt" ) )
-                aAttempt->m_ValidationFactsJson = toolCall.m_ResultJson;
+                attachNextActionValidationIssueCrops( m_ArtifactStore, aRequest,
+                                                      aToolCall );
+                archiveNextActionValidationReport( m_ArtifactStore, aRequest,
+                                                   aToolCall );
 
-            archiveLargeNextActionToolResult( m_ArtifactStore, aRequest, toolCall );
-        }
+                if( aAttempt
+                    && aToolCall.m_ToolName == wxS( "validate_hidden_attempt" ) )
+                {
+                    aAttempt->m_ValidationFactsJson =
+                            nextActionToolResultPayloadText(
+                                    aToolCall.m_ResultJson );
+                }
 
-        handledToolCalls.insert(
-                handledToolCalls.end(),
-                std::make_move_iterator( roundToolCalls.begin() ),
-                std::make_move_iterator( roundToolCalls.end() ) );
-        ++toolRounds;
+                archiveLargeNextActionToolResult( m_ArtifactStore, aRequest,
+                                                  aToolCall );
 
-        if( aAttempt )
-        {
-            ++aAttempt->m_BudgetCounters.m_ToolRoundCount;
-            syncAttemptBudgetCountersToProvenance( *aAttempt );
+                aResult.m_Allowed = aToolCall.m_Allowed;
+                aResult.m_Executed = aToolCall.m_Executed;
+                aResult.m_ErrorCode = aToolCall.m_ErrorCode;
+                aResult.m_Message = aToolCall.m_Message;
+                aResult.m_ResultJson = aToolCall.m_ResultJson;
+            };
+    coreContext.m_AfterToolRound =
+            [&]( const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
+                 size_t aToolRounds )
+            {
+                wxUnusedVar( aToolRounds );
 
-            const nlohmann::json toolTrace =
-                    { { "provider_tool_results",
-                        toolCallRecordsJson( handledToolCalls ) } };
-            attachReviewProviderToolResultsToAttempt(
-                    *aAttempt, fromUtf8String( toolTrace.dump() ) );
-        }
+                if( !aAttempt )
+                    return;
 
-        AI_PROVIDER_REQUEST continuationRequest = aRequest;
-        continuationRequest.m_ToolResults = handledToolCalls;
+                ++aAttempt->m_BudgetCounters.m_ToolRoundCount;
+                syncAttemptBudgetCountersToProvenance( *aAttempt );
 
-        response = m_Provider->Generate( continuationRequest );
-        markNextActionPostSideEffectProviderFailure( response, continuationRequest,
-                                                     handledToolCalls );
-        archiveNextActionProviderRecoveryArtifact( m_ArtifactStore,
-                                                   continuationRequest,
-                                                   response );
-        appendNextActionPromptTrace( m_PromptTraceStore,
-                                     AiCompileProviderInputWithBudget( continuationRequest ),
-                                     response );
-        response.m_RequestId = aRequest.m_RequestId;
-    }
+                const nlohmann::json toolTrace =
+                        { { "provider_tool_results",
+                            toolCallRecordsJson( aHandledToolCalls ) } };
+                attachReviewProviderToolResultsToAttempt(
+                        *aAttempt, fromUtf8String( toolTrace.dump() ) );
+            };
+    coreContext.m_OnToolRoundBudgetExceeded =
+            [&]( std::vector<AI_TOOL_CALL_RECORD>& aUnhandledToolCalls,
+                 std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
+                 size_t aToolRounds,
+                 const AI_PROVIDER_REQUEST& aOriginalRequest )
+            {
+                for( AI_TOOL_CALL_RECORD& toolCall : aUnhandledToolCalls )
+                {
+                    toolCall.m_RequestId = aOriginalRequest.m_RequestId;
+                    toolCall.m_Allowed = false;
+                    toolCall.m_Executed = false;
+                    toolCall.m_ErrorCode = wxS( "tool_round_budget_exceeded" );
+                    toolCall.m_Message =
+                            wxS( "Next Action tool round budget was exhausted "
+                                 "before this tool call could run." );
 
-    if( !response.m_ToolCalls.empty()
-        && toolRounds >= aRequest.m_MaxToolRounds )
-    {
-        std::vector<AI_TOOL_CALL_RECORD> unhandledToolCalls =
-                std::move( response.m_ToolCalls );
+                    nlohmann::json payload =
+                            { { "status", "tool_round_budget_exceeded" },
+                              { "provider_tool_name",
+                                toUtf8String( toolCall.m_ToolName ) },
+                              { "tool_call_id",
+                                toUtf8String( toolCall.m_ToolCallId ) },
+                              { "allowed", false },
+                              { "executed", false },
+                              { "publish_allowed", false },
+                              { "error_code", "tool_round_budget_exceeded" },
+                              { "message",
+                                "Next Action tool round budget was exhausted "
+                                "before this tool call could run." },
+                              { "max_tool_rounds",
+                                aOriginalRequest.m_MaxToolRounds },
+                              { "completed_tool_rounds", aToolRounds } };
 
-        for( AI_TOOL_CALL_RECORD& toolCall : unhandledToolCalls )
-        {
-            toolCall.m_RequestId = aRequest.m_RequestId;
-            toolCall.m_Allowed = false;
-            toolCall.m_Executed = false;
-            toolCall.m_ErrorCode = wxS( "tool_round_budget_exceeded" );
-            toolCall.m_Message = wxS( "Next Action tool round budget was "
-                                      "exhausted before this tool call could run." );
+                    AI_TOOL_RESULT_ENVELOPE envelope;
+                    envelope.m_ToolName = toolCall.m_ToolName;
+                    envelope.m_Ok = false;
+                    envelope.m_Status = wxS( "blocked" );
+                    envelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+                    envelope.m_ErrorCode = wxS( "tool_round_budget_exceeded" );
+                    envelope.m_Message = toolCall.m_Message;
+                    envelope.m_PayloadJson = fromUtf8String( payload.dump() );
+                    toolCall.m_ResultJson = envelope.ToJsonString();
+                }
 
-            nlohmann::json result =
-                    { { "tool", toUtf8String( toolCall.m_ToolName ) },
-                      { "provider_tool_name", toUtf8String( toolCall.m_ToolName ) },
-                      { "tool_call_id", toUtf8String( toolCall.m_ToolCallId ) },
-                      { "status", "tool_round_budget_exceeded" },
-                      { "allowed", false },
-                      { "executed", false },
-                      { "publish_allowed", false },
-                      { "error_code", "tool_round_budget_exceeded" },
-                      { "message",
-                        "Next Action tool round budget was exhausted before "
-                        "this tool call could run." },
-                      { "max_tool_rounds", aRequest.m_MaxToolRounds },
-                      { "completed_tool_rounds", toolRounds } };
+                if( !aAttempt )
+                    return;
 
-            toolCall.m_ResultJson = fromUtf8String( result.dump() );
-        }
+                std::vector<AI_TOOL_CALL_RECORD> allToolCalls = aHandledToolCalls;
+                allToolCalls.insert(
+                        allToolCalls.end(),
+                        aUnhandledToolCalls.begin(), aUnhandledToolCalls.end() );
 
-        handledToolCalls.insert(
-                handledToolCalls.end(),
-                std::make_move_iterator( unhandledToolCalls.begin() ),
-                std::make_move_iterator( unhandledToolCalls.end() ) );
+                const nlohmann::json toolTrace =
+                        { { "provider_tool_results",
+                            toolCallRecordsJson( allToolCalls ) } };
+                attachReviewProviderToolResultsToAttempt(
+                        *aAttempt, fromUtf8String( toolTrace.dump() ) );
+            };
 
-        if( aAttempt )
-        {
-            const nlohmann::json toolTrace =
-                    { { "provider_tool_results",
-                        toolCallRecordsJson( handledToolCalls ) } };
-            attachReviewProviderToolResultsToAttempt(
-                    *aAttempt, fromUtf8String( toolTrace.dump() ) );
-        }
-    }
-
-    if( !handledToolCalls.empty() )
-        response.m_ToolCalls = std::move( handledToolCalls );
-
-    return response;
+    AI_AGENT_CORE        core;
+    AI_AGENT_CORE_RESULT result = core.Run( *m_Provider, aRequest, coreContext );
+    return result.m_Response;
 }
 
 
@@ -16513,87 +16678,12 @@ uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
 }
 
 
-void AI_NEXT_ACTION_RUNTIME::attachRetrievedMemory(
-        AI_PROVIDER_REQUEST& aRequest ) const
+wxString AI_NEXT_ACTION_RUNTIME::callableToolCatalogJson() const
 {
-    if( aRequest.m_ContextSnapshot.m_ProjectId.IsEmpty()
-        || aRequest.m_ContextSnapshot.m_DocumentId.IsEmpty() )
-    {
-        return;
-    }
-
-    if( m_MemoryStore
-        && aRequest.m_RetrievedMemoryBlocks.size() < aRequest.m_MaxRetrievedMemoryRecords )
-    {
-        AI_MEMORY_QUERY query;
-        query.m_ProjectId = aRequest.m_ContextSnapshot.m_ProjectId;
-        query.m_DocumentId = aRequest.m_ContextSnapshot.m_DocumentId;
-        query.m_AcceptanceState = wxS( "accepted" );
-        query.m_MinTrustLevel = 70;
-        query.m_Limit = aRequest.m_MaxRetrievedMemoryRecords
-                        - aRequest.m_RetrievedMemoryBlocks.size();
-
-        wxString error;
-        std::vector<AI_MEMORY_RECORD> records = m_MemoryStore->Query( query, error );
-
-        if( error.IsEmpty() )
-        {
-            for( const AI_MEMORY_RECORD& record : records )
-                aRequest.m_RetrievedMemoryBlocks.push_back(
-                        AiMemoryRecordToProviderInputBlock( record ) );
-        }
-    }
-
-    if( m_LocalTextMemoryIndex
-        && aRequest.m_RetrievedMemoryBlocks.size() < aRequest.m_MaxRetrievedMemoryRecords )
-    {
-        wxString searchText;
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
-            searchText << wxS( "review " );
-        else
-            searchText << wxS( "decision " );
-
-        searchText << AiDynamicContextKind( aRequest.m_ContextSnapshot ) << wxS( " " )
-                   << AiToolStateKindName( aRequest.m_ContextSnapshot.m_ToolState.m_Kind );
-
-        switch( aRequest.m_ContextSnapshot.m_ToolState.m_Kind )
-        {
-        case AI_TOOL_STATE_KIND::RoutingTrack:
-            searchText << wxS( " routing route track" );
-            break;
-
-        case AI_TOOL_STATE_KIND::PlacingVia:
-            searchText << wxS( " placement placing via" );
-            break;
-
-        case AI_TOOL_STATE_KIND::PlacingFootprint:
-            searchText << wxS( " placement placing footprint component" );
-            break;
-
-        case AI_TOOL_STATE_KIND::DrawingZone:
-            searchText << wxS( " placement drawing zone copper" );
-            break;
-
-        default:
-            break;
-        }
-
-        AI_LOCAL_TEXT_MEMORY_QUERY query;
-        query.m_Text = searchText;
-        query.m_ProjectId = aRequest.m_ContextSnapshot.m_ProjectId;
-        query.m_DocumentId = aRequest.m_ContextSnapshot.m_DocumentId;
-
-        const size_t remaining =
-                aRequest.m_MaxRetrievedMemoryRecords - aRequest.m_RetrievedMemoryBlocks.size();
-
-        for( const AI_LOCAL_TEXT_MEMORY_RESULT& result :
-             m_LocalTextMemoryIndex->Search( query, remaining ) )
-        {
-            aRequest.m_RetrievedMemoryBlocks.push_back(
-                    AiLocalTextMemoryResultToProviderInputBlock( result ) );
-        }
-    }
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, m_Tools );
+    RegisterMemorySearchTool( registry, m_MemoryStore, m_LocalTextMemoryIndex );
+    return registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
 }
 
 
@@ -16897,6 +16987,12 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
 std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::AddPublishedSuggestion(
         AI_SUGGESTION_RECORD aSuggestion )
 {
+    if( hasPublishedPreviewPayload( aSuggestion )
+        && !hasRuntimePublishEnvelope( aSuggestion ) )
+    {
+        return std::nullopt;
+    }
+
     return storeSuggestion( std::move( aSuggestion ) );
 }
 
@@ -17141,7 +17237,8 @@ void showSurfacePatchPreviewOverlaysFromToolRecords(
             continue;
         }
 
-        const nlohmann::json& result = toolRecord["result"];
+        const nlohmann::json& result =
+                nextActionPayloadOrSelf( toolRecord["result"] );
 
         if( !result.contains( "surface_patch_previews" )
             || !result["surface_patch_previews"].is_array() )
@@ -17512,8 +17609,8 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
               { "work_state_packet", workStatePacketJson( aEvent ) },
               { "context_access",
                 { { "inline_policy", "minimal_prompt_tools_on_demand" },
-                  { "workspace_observation_tool", "kisurf_get_workspace_view" },
-                  { "parameterized_observation", true } } } };
+                  { "workspace_observation_tool", "observation_read" },
+                  { "parameterized_observation", false } } } };
 
     packet.m_ObservationJson = fromUtf8String( facts.dump() );
     return packet;
@@ -17540,11 +17637,44 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
+
+    const wxString callableCatalogJson = callableToolCatalogJson();
+    nlohmann::json callableCatalog =
+            nlohmann::json::parse( toUtf8String( callableCatalogJson ),
+                                   nullptr, false );
+    nlohmann::json callableToolNames = nlohmann::json::array();
+
+    if( callableCatalog.is_array() )
+    {
+        for( const nlohmann::json& tool : callableCatalog )
+        {
+            if( !tool.is_object() || !tool.contains( "function" )
+                || !tool["function"].is_object() )
+            {
+                continue;
+            }
+
+            const nlohmann::json& function = tool["function"];
+
+            if( function.contains( "name" ) && function["name"].is_string() )
+                callableToolNames.push_back(
+                        function["name"].get<std::string>() );
+        }
+    }
+
     nlohmann::json decisionInput =
             { { "observation",
                 nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
-              { "internal_tool_catalog",
-                nlohmann::json::parse( toUtf8String( m_Tools.ToolCatalogJson() ) ) } };
+              { "callable_tool_names", std::move( callableToolNames ) },
+              { "publication_policy",
+                { { "runtime_gate_owned", true },
+                  { "required_review_decision", "publish" },
+                  { "publish_is_callable_tool", false },
+                  { "publish_path", "review_decision_then_runtime_promotion" } } },
+              { "tool_catalog_policy",
+                "Provider tool calls must use only callable_tool_names. Internal "
+                "runtime tool names are not model-callable." } };
+    normalizeNextActionToolNamesForProvider( decisionInput );
     request.m_UserText = fromUtf8String( decisionInput.dump() );
     request.m_SystemPromptOverride =
             wxS( "You are KiSurf's Next Action Agent. Decide whether the current "
@@ -17559,7 +17689,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
                  "route_head\",\"selected_candidate_index\":0}. Never return "
                  "{\"type\":\"object\"}." );
     request.m_ResponseFormatJson = wxS( "{\"type\":\"json_object\"}" );
-    request.m_ToolCatalogJson = m_Tools.CallableToolCatalogJson();
+    request.m_ToolCatalogJson = callableCatalogJson;
     request.m_MaxToolRounds =
             attemptPolicyForWorkState( aObservation.m_Kind ).m_MaxToolRounds;
     request.m_DisableDefaultTools = true;
@@ -17568,8 +17698,6 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
 
     if( !recentSteps.m_Id.IsEmpty() )
         request.m_ProviderInputBlocks.push_back( std::move( recentSteps ) );
-
-    attachRetrievedMemory( request );
 
     AI_PROVIDER_RESPONSE response =
             generateWithToolLoop( request, aObservation, nullptr );
@@ -17605,9 +17733,37 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         return review;
     }
 
+    const wxString callableCatalogJson = callableToolCatalogJson();
+    nlohmann::json callableCatalog =
+            nlohmann::json::parse( toUtf8String( callableCatalogJson ),
+                                   nullptr, false );
+    nlohmann::json callableToolNames = nlohmann::json::array();
+
+    if( callableCatalog.is_array() )
+    {
+        for( const nlohmann::json& tool : callableCatalog )
+        {
+            if( !tool.is_object() || !tool.contains( "function" )
+                || !tool["function"].is_object() )
+            {
+                continue;
+            }
+
+            const nlohmann::json& function = tool["function"];
+
+            if( function.contains( "name" ) && function["name"].is_string() )
+                callableToolNames.push_back(
+                        function["name"].get<std::string>() );
+        }
+    }
+
     nlohmann::json reviewInput =
             { { "observation", nlohmann::json::parse(
                                       toUtf8String( aObservation.AsJsonText() ) ) },
+              { "callable_tool_names", std::move( callableToolNames ) },
+              { "tool_catalog_policy",
+                "Provider tool calls must use only callable_tool_names. Internal "
+                "runtime tool names are not model-callable." },
               { "publish_contract",
                 { { "required_review_basis",
                     nlohmann::json::array( { "render_valid",
@@ -17680,8 +17836,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         reviewInput["previous_review_decision"] =
                 parseObjectBody( aStep.m_ReviewDecisionJson );
 
-    reviewInput["internal_tool_catalog"] =
-            nlohmann::json::parse( toUtf8String( m_Tools.ToolCatalogJson() ) );
+    normalizeNextActionToolNamesForProvider( reviewInput );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = aStep.m_Id * 10 + 2;
@@ -17709,7 +17864,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                  "budget_within_limits, and self_review_passed all true. Never "
                  "return {\"type\":\"object\"}." );
     request.m_ResponseFormatJson = wxS( "{\"type\":\"json_object\"}" );
-    request.m_ToolCatalogJson = m_Tools.CallableToolCatalogJson();
+    request.m_ToolCatalogJson = callableCatalogJson;
     const ATTEMPT_BUDGET_POLICY policy = attemptPolicyForWorkState(
             budgetPolicyWorkStateForCandidate( aAttempt.m_Candidate ) );
     request.m_MaxToolRounds =
@@ -17724,8 +17879,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
 
     if( !recentSteps.m_Id.IsEmpty() )
         request.m_ProviderInputBlocks.push_back( std::move( recentSteps ) );
-
-    attachRetrievedMemory( request );
 
     AI_PROVIDER_RESPONSE response =
             generateWithToolLoop( request, aObservation, &aAttempt );
@@ -17745,7 +17898,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                   { "provider_error", true },
                   { "message",
                     "Provider failed during Next Action review; do not "
-                    "schema-repair or blindly replay hidden tools." },
+                    "schema coercion or blindly replay hidden tools." },
                   { "provider_body_excerpt", toUtf8String( excerpt ) },
                   { "provider_tool_results",
                     toolCallRecordsJson( response.m_ToolCalls ) } };

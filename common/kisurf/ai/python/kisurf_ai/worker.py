@@ -332,6 +332,16 @@ def _raise_async_exception(thread_id: int, exception_type: type[BaseException]) 
 
 
 def _legacy_run_cell_request(request: session_pb2.RunCellRequest) -> dict[str, object]:
+    preloaded_facts: object = {}
+
+    if request.preloaded_facts_json:
+        try:
+            parsed = json.loads(request.preloaded_facts_json)
+            if isinstance(parsed, dict):
+                preloaded_facts = parsed
+        except json.JSONDecodeError:
+            preloaded_facts = {}
+
     return {
         "protocol": PROTOCOL_VERSION,
         "type": "run_cell",
@@ -340,6 +350,7 @@ def _legacy_run_cell_request(request: session_pb2.RunCellRequest) -> dict[str, o
             "id": request.cell.id,
             "text": request.cell.text,
         },
+        "preloaded_facts": preloaded_facts,
     }
 
 

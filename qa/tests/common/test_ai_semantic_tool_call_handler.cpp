@@ -5,42 +5,20 @@
 #include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 
-#include <utility>
+#include <wx/ffile.h>
 
 namespace
 {
-class FIXED_RESULT_TOOL_HANDLER : public AI_TOOL_CALL_HANDLER
+std::string readRepoRelativeFile( const wxString& aPath )
 {
-public:
-    explicit FIXED_RESULT_TOOL_HANDLER( wxString aErrorCode, bool aAllowed = false ) :
-            m_ErrorCode( std::move( aErrorCode ) ),
-            m_Allowed( aAllowed )
-    {
-    }
+    wxFFile file( aPath, wxS( "rb" ) );
+    BOOST_REQUIRE_MESSAGE( file.IsOpened(),
+                           "Unable to read source file: " << aPath.ToStdString() );
 
-    AI_TOOL_INVOCATION_RESULT HandleToolCall( const AI_PROVIDER_REQUEST& aRequest,
-                                              const AI_TOOL_CALL_RECORD& aToolCall ) override
-    {
-        ++m_CallCount;
-
-        AI_TOOL_INVOCATION_RESULT result;
-        result.m_RequestId = aRequest.m_RequestId;
-        result.m_ToolCallId = aToolCall.m_ToolCallId;
-        result.m_ActionName = aToolCall.m_ToolName;
-        result.m_Allowed = m_Allowed;
-        result.m_Executed = false;
-        result.m_ErrorCode = m_ErrorCode;
-        result.m_Message = m_Allowed ? wxS( "handled" ) : wxS( "not handled" );
-        result.m_ResultJson = wxS( "{}" );
-        return result;
-    }
-
-    int m_CallCount = 0;
-
-private:
-    wxString m_ErrorCode;
-    bool     m_Allowed = false;
-};
+    wxString contents;
+    BOOST_REQUIRE( file.ReadAll( &contents ) );
+    return contents.ToStdString();
+}
 
 
 AI_PROVIDER_REQUEST requestWithSelection()
@@ -319,13 +297,22 @@ AI_TOOL_CALL_RECORD toolCall( const wxString& aToolName, const wxString& aArgume
 
 void checkToolFailureFactContract( const AI_TOOL_INVOCATION_RESULT& aResult )
 {
-    nlohmann::json payload = nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
-    BOOST_CHECK( !payload["ok"].get<bool>() );
-    BOOST_CHECK( payload["error_code"].is_string() );
-    BOOST_CHECK( payload["message"].is_string() );
-    BOOST_CHECK( payload["valid_tools"].is_array() );
-    BOOST_CHECK( !payload.contains( "retryable" ) );
-    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    nlohmann::json envelope =
+            nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["status"].is_string() );
+    BOOST_CHECK( envelope["effect"].is_string() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK( envelope["error_code"].is_string() );
+    BOOST_CHECK( envelope["message"].is_string() );
+    BOOST_CHECK( envelope["details"].is_object() );
+    BOOST_CHECK( envelope["diagnostics"].is_array() );
+    BOOST_CHECK( envelope["payload"].is_object() );
+    BOOST_CHECK( envelope["payload"]["valid_tools"].is_array() );
+    BOOST_CHECK( !envelope.contains( "retryable" ) );
+    BOOST_CHECK( !envelope.contains( "retry_hint" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "retryable" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "retry_hint" ) );
 }
 
 
@@ -443,7 +430,7 @@ BOOST_AUTO_TEST_CASE( SemanticToolFailuresExposeFactContract )
 }
 
 
-BOOST_AUTO_TEST_CASE( WorkspaceViewToolReturnsAllSectionsByDefault )
+BOOST_AUTO_TEST_CASE( WorkspaceViewToolReturnsOnlySummaryByDefault )
 {
     AI_SEMANTIC_TOOL_CALL_HANDLER handler;
 
@@ -460,19 +447,19 @@ BOOST_AUTO_TEST_CASE( WorkspaceViewToolReturnsAllSectionsByDefault )
     BOOST_CHECK_EQUAL( payload["tool"].get<std::string>(), "kisurf_get_workspace_view" );
 
     const nlohmann::json& view = payload["workspace_view"];
-    BOOST_CHECK( view.contains( "context" ) );
-    BOOST_CHECK( view.contains( "visual" ) );
-    BOOST_CHECK( view.contains( "activity" ) );
-    BOOST_CHECK_EQUAL( view["context"]["editor"].get<std::string>(), "pcb" );
-    BOOST_CHECK_EQUAL( view["context"]["dynamic_context"]["kind"].get<std::string>(),
+    BOOST_REQUIRE( view.contains( "summary" ) );
+    BOOST_CHECK( !view.contains( "context" ) );
+    BOOST_CHECK( !view.contains( "visual" ) );
+    BOOST_CHECK( !view.contains( "activity" ) );
+    BOOST_CHECK( !view.contains( "panels" ) );
+
+    const nlohmann::json& summary = view["summary"];
+    BOOST_CHECK( summary["included_views"].empty() );
+    BOOST_CHECK_EQUAL( summary["editor"].get<std::string>(), "pcb" );
+    BOOST_CHECK_EQUAL( summary["dynamic_context_kind"].get<std::string>(),
                        "routing" );
-    BOOST_CHECK_EQUAL( view["visual"]["source"].get<std::string>(), "pcbnew.canvas" );
-    BOOST_REQUIRE( view["visual"].contains( "render_directives" ) );
-    const nlohmann::json& directives = view["visual"]["render_directives"];
-    BOOST_CHECK_EQUAL( directives["focus_layer"].get<std::string>(), "F.Cu" );
-    BOOST_CHECK_EQUAL( directives["focus_net"].get<std::string>(), "/GPIO" );
-    BOOST_CHECK( directives["dim_unfocused_layers"].get<bool>() );
-    BOOST_CHECK_EQUAL( view["activity"]["activity_count"].get<int>(), 4 );
+    BOOST_CHECK_EQUAL( summary["visual_source"].get<std::string>(),
+                       "pcbnew.canvas" );
 }
 
 
@@ -817,6 +804,36 @@ BOOST_AUTO_TEST_CASE( WorkspaceViewToolRejectsMalformedArguments )
 }
 
 
+BOOST_AUTO_TEST_CASE( WorkspaceViewToolNestedFailuresUseWorkspaceViewSemantics )
+{
+    AI_SEMANTIC_TOOL_CALL_HANDLER handler;
+
+    const wxString malformedCalls[] = {
+        wxS( "{\"context\":{\"unknown\":true}}" ),
+        wxS( "{\"visual\":{\"include_pixels\":\"yes\"}}" ),
+        wxS( "{\"activity\":{\"kind\":\"mouse\"}}" )
+    };
+
+    for( const wxString& arguments : malformedCalls )
+    {
+        AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+                requestWithActivityTimeline(),
+                toolCall( wxS( "kisurf_get_workspace_view" ), arguments ) );
+
+        BOOST_TEST_CONTEXT( arguments )
+        {
+            BOOST_CHECK( !result.m_Allowed );
+            BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                               wxString( wxS( "malformed_arguments" ) ) );
+            BOOST_CHECK( result.m_Message.Contains( wxS( "get_workspace_view" ) ) );
+            BOOST_CHECK( !result.m_Message.Contains( wxS( "get_context_snapshot" ) ) );
+            BOOST_CHECK( !result.m_Message.Contains( wxS( "get_visual_frame" ) ) );
+            BOOST_CHECK( !result.m_Message.Contains( wxS( "get_activity_timeline" ) ) );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( WorkspaceViewToolDeniesOversizeVisualPixels )
 {
     AI_SEMANTIC_TOOL_CALL_HANDLER handler;
@@ -829,6 +846,179 @@ BOOST_AUTO_TEST_CASE( WorkspaceViewToolDeniesOversizeVisualPixels )
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "visual_too_large" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( NativeWorkspaceViewToolRunsThroughRegistryExecutor )
+{
+    AI_ACTIVITY_LOG  log( 8 );
+    AI_TOOL_REGISTRY registry;
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_WORKSPACE_VIEW_TOOL>() ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            requestWithSelection(),
+            toolCall( wxS( "kisurf_get_workspace_view" ), wxS( "{}" ) ) );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_get_workspace_view" );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "workspace_view_ready" );
+    BOOST_CHECK( envelope["payload"]["workspace_view"]["summary"].is_object() );
+}
+
+
+BOOST_AUTO_TEST_CASE( NativeSemanticToolsProjectEnvelopeResultSchema )
+{
+    AI_TOOL_REGISTRY registry;
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_WORKSPACE_VIEW_TOOL>() ) );
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
+            []()
+            {
+                return semanticUiActionTree();
+            },
+            []( const AI_SEMANTIC_UI_ACTION_REQUEST& )
+            {
+                AI_SEMANTIC_UI_ACTION_RESULT result;
+                result.m_Success = true;
+                return result;
+            } ) ) );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    auto descriptionFor =
+            [&]( const std::string& aName ) -> std::string
+            {
+                for( const nlohmann::json& tool : catalog )
+                {
+                    if( tool["function"].value( "name", std::string() ) == aName )
+                        return tool["function"].value( "description", std::string() );
+                }
+
+                return std::string();
+            };
+
+    for( const std::string& toolName : { "kisurf_get_workspace_view",
+                                         "kisurf_invoke_semantic_ui_action" } )
+    {
+        const std::string description = descriptionFor( toolName );
+        BOOST_TEST_CONTEXT( toolName )
+        {
+            BOOST_CHECK( description.find( "Result schema:" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"details\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"diagnostics\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"execution_id\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"enum\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"success\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"blocked\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"invalid\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"conflict\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"no_state_change\"" ) != std::string::npos );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( NativeSemanticUiActionToolRunsThroughRegistryExecutor )
+{
+    int                           invokeCount = 0;
+    AI_SEMANTIC_UI_ACTION_REQUEST captured;
+
+    AI_ACTIVITY_LOG  log( 8 );
+    AI_TOOL_REGISTRY registry;
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
+            []()
+            {
+                return semanticUiActionTree();
+            },
+            [&]( const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest )
+            {
+                ++invokeCount;
+                captured = aRequest;
+
+                AI_SEMANTIC_UI_ACTION_RESULT actionResult;
+                actionResult.m_Success = true;
+                actionResult.m_Message = wxS( "ok" );
+                actionResult.m_FocusedNodeId = wxS( "agent.input" );
+                return actionResult;
+            } ) ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            requestWithSelection(),
+            toolCall( wxS( "kisurf_invoke_semantic_ui_action" ),
+                      wxS( "{\"node_id\":\"agent.input\","
+                           "\"action\":\"set_text\","
+                           "\"text\":\"hello\"}" ) ) );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK_EQUAL( invokeCount, 1 );
+    BOOST_CHECK_EQUAL( captured.m_NodeId, wxString( wxS( "agent.input" ) ) );
+    BOOST_CHECK_EQUAL( captured.m_Action, wxString( wxS( "set_text" ) ) );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "kisurf_invoke_semantic_ui_action" );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "live_mutation" );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "ui_action_executed" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["focused_node_id"].get<std::string>(),
+                       "agent.input" );
+}
+
+
+BOOST_AUTO_TEST_CASE( NativeSemanticUiActionToolFailureHasNoStateChangeEnvelope )
+{
+    int invokeCount = 0;
+
+    AI_ACTIVITY_LOG  log( 8 );
+    AI_TOOL_REGISTRY registry;
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
+            []()
+            {
+                return semanticUiActionTree();
+            },
+            [&]( const AI_SEMANTIC_UI_ACTION_REQUEST& )
+            {
+                ++invokeCount;
+                return AI_SEMANTIC_UI_ACTION_RESULT();
+            } ) ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            requestWithSelection(),
+            toolCall( wxS( "kisurf_invoke_semantic_ui_action" ),
+                      wxS( "{\"node_id\":\"agent.disabled\","
+                           "\"action\":\"invoke\"}" ) ) );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "disabled_node" ) ) );
+    BOOST_CHECK_EQUAL( invokeCount, 0 );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "blocked" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "disabled_node" );
+    BOOST_CHECK( !envelope["payload"].contains( "payload" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "effect" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "diagnostics" ) );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(), "denied" );
 }
 
 
@@ -1032,26 +1222,19 @@ BOOST_AUTO_TEST_CASE( SemanticUiActionToolRedactsFailureMessages )
 }
 
 
-BOOST_AUTO_TEST_CASE( DispatcherFallsThroughUnknownToolToNextHandler )
+BOOST_AUTO_TEST_CASE( SemanticToolHandlerDoesNotExposeLegacyDispatcher )
 {
-    auto first = std::make_unique<FIXED_RESULT_TOOL_HANDLER>( wxS( "unknown_tool" ) );
-    auto second = std::make_unique<FIXED_RESULT_TOOL_HANDLER>( wxString(), true );
-    FIXED_RESULT_TOOL_HANDLER* firstPtr = first.get();
-    FIXED_RESULT_TOOL_HANDLER* secondPtr = second.get();
+    const std::string header = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_semantic_tool_call_handler.h" ) );
+    const std::string source = readRepoRelativeFile(
+            wxS( "common/kisurf/ai/ai_semantic_tool_call_handler.cpp" ) );
 
-    AI_TOOL_CALL_DISPATCHER dispatcher;
-    dispatcher.AddHandler( std::move( first ) );
-    dispatcher.AddHandler( std::move( second ) );
-
-    AI_TOOL_INVOCATION_RESULT result = dispatcher.HandleToolCall(
-            requestWithSelection(),
-            toolCall( wxS( "kisurf_run_action" ),
-                      wxS( "{\"action\":\"common.Control.showAgentPanel\"}" ) ) );
-
-    BOOST_CHECK( result.m_Allowed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString() );
-    BOOST_CHECK_EQUAL( firstPtr->m_CallCount, 1 );
-    BOOST_CHECK_EQUAL( secondPtr->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( header.find( "AI_TOOL_CALL_DISPATCHER" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "AI_TOOL_CALL_DISPATCHER::" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "handler->HandleToolCall" ),
+                       std::string::npos );
 }
 
 

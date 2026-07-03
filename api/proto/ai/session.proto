@@ -89,6 +89,7 @@ message RunCellRequest
 {
   SessionContext session = 1;
   Cell cell = 2;
+  string preloaded_facts_json = 3;
 }
 
 message CancelSessionRequest

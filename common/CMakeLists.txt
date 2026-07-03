@@ -126,11 +126,11 @@ set( KICOMMON_SRCS
 
     # KiSurf AI Native
     kisurf/ai/ai_accept_applier.cpp
-    kisurf/ai/ai_action_tool_call_handler.cpp
     kisurf/ai/ai_activity_log.cpp
     kisurf/ai/ai_agent_panel.cpp
     kisurf/ai/ai_agent_panel_base.cpp
     kisurf/ai/ai_agent_panel_model.cpp
+    kisurf/ai/ai_agent_session_runtime.cpp
     kisurf/ai/ai_agent_panel_semantic.cpp
     kisurf/ai/ai_artifact_store.cpp
     kisurf/ai/ai_chat_session_store.cpp
@@ -138,7 +138,6 @@ set( KICOMMON_SRCS
     kisurf/ai/ai_model_settings_dialog_base.cpp
     kisurf/ai/ai_observability_log.cpp
     kisurf/ai/ai_panel_state_wx_adapter.cpp
-    kisurf/ai/ai_callback_action_runner.cpp
     kisurf/ai/ai_context_index.cpp
     kisurf/ai/ai_provider_input_compiler.cpp
     kisurf/ai/ai_local_text_memory.cpp
@@ -158,6 +157,8 @@ set( KICOMMON_SRCS
     kisurf/ai/ai_python_local_worker.cpp
     kisurf/ai/ai_python_worker_protocol.cpp
     kisurf/ai/ai_runtime.cpp
+    kisurf/ai/ai_script_operation_runtime.cpp
+    kisurf/ai/ai_script_tool_contract.cpp
     kisurf/ai/ai_semantic_ui.cpp
     kisurf/ai/ai_semantic_tool_call_handler.cpp
     kisurf/ai/ai_session_tool_call_handler.cpp

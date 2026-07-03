@@ -88,7 +88,6 @@
 #include <kisurf/ai/ai_action_catalog.h>
 #include <kisurf/ai/ai_agent_panel.h>
 #include <kisurf/ai/ai_agent_panel_semantic.h>
-#include <kisurf/ai/ai_callback_action_runner.h>
 #include <kisurf/ai/ai_context_anchor_provider.h>
 #include <kisurf/ai/ai_editor_activity_recorder.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
@@ -186,60 +185,6 @@ using namespace std::placeholders;
 
 namespace
 {
-std::string toAiUtf8String( const wxString& aText )
-{
-    wxScopedCharBuffer buffer = aText.ToUTF8();
-    return buffer.data() ? std::string( buffer.data(), buffer.length() ) : std::string();
-}
-
-
-bool runAiToolManagerAction( TOOL_MANAGER* aToolManager, const wxString& aActionName,
-                             wxString& aError )
-{
-    if( !aToolManager )
-    {
-        aError = wxS( "Tool manager is not available." );
-        return false;
-    }
-
-    if( aActionName.IsEmpty() )
-    {
-        aError = wxS( "Action name is empty." );
-        return false;
-    }
-
-    ACTION_MANAGER* actionManager = aToolManager->GetActionManager();
-
-    if( !actionManager )
-    {
-        aError = wxS( "Action manager is not available." );
-        return false;
-    }
-
-    const std::string actionName = toAiUtf8String( aActionName );
-
-    if( actionName.empty() )
-    {
-        aError = wxS( "Action name cannot be encoded as UTF-8." );
-        return false;
-    }
-
-    if( !actionManager->FindAction( actionName ) )
-    {
-        aError = wxString::Format( wxS( "Action '%s' is not registered." ), aActionName );
-        return false;
-    }
-
-    if( !aToolManager->RunAction( actionName ) )
-    {
-        aError = wxString::Format( wxS( "Action '%s' was not handled." ), aActionName );
-        return false;
-    }
-
-    return true;
-}
-
-
 bool aiWindowIsOrContains( wxWindow* aParent, wxWindow* aCandidate )
 {
     return aParent && aCandidate
@@ -765,12 +710,6 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                   m_lastNetnamesViewport = viewport;
               }
 
-              if( m_agentPanel && m_agentPanel->ShouldContinueNextActionIdlePulse() )
-              {
-                  m_agentPanel->PulseNextActionAgent( wxS( "pcb.active_tool_idle" ) );
-                  aEvent.RequestMore();
-              }
-
               // Do not forget to pass the Idle event to other clients:
               aEvent.Skip();
           } );
@@ -1170,24 +1109,15 @@ void PCB_EDIT_FRAME::refreshAiPcbSessionServices()
 
 void PCB_EDIT_FRAME::configureAiAgentPanelToolCalls()
 {
-    if( !m_agentPanel || !GetToolManager() )
+    if( !m_agentPanel )
         return;
 
-    TOOL_MANAGER* toolManager = GetToolManager();
-
     m_agentPanel->ConfigureActionToolCalls(
-            std::make_unique<AI_CALLBACK_ACTION_RUNNER>(
-                    [toolManager]( const wxString& aActionName, wxString& aError )
-                    {
-                        return runAiToolManagerAction( toolManager, aActionName, aError );
-                    } ),
-            { wxS( "common.Control.showAgentPanel" ) },
-            AI_ACTION_CATALOG::Build( toolManager->GetActionManager(),
-                                      AI_EDITOR_KIND::Pcb, 128 ),
             m_aiSessionApplyAdapter.get(),
             m_aiSessionPreviewService.get(),
             m_aiSessionShadowSeeder.get(),
-            m_aiSessionValidationService.get() );
+            m_aiSessionValidationService.get(),
+            m_aiSessionApplyAdapter.get() );
 }
 
 
@@ -2196,7 +2126,7 @@ void PCB_EDIT_FRAME::NotifyAiPanelSemanticStateChanged( const wxString& aReason 
             [this, reason = aReason]()
             {
                 if( m_agentPanel )
-                    m_agentPanel->PulseNextActionAgent( reason );
+                    m_agentPanel->HandleNextActionSemanticEvent( reason );
             } );
 }
 

@@ -10,7 +10,10 @@
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <memory>
+#include <fstream>
+#include <sstream>
 #include <string>
 #include <thread>
 #include <utility>
@@ -24,6 +27,51 @@
 
 namespace
 {
+static std::string readAiProviderSource()
+{
+    std::filesystem::path dir = std::filesystem::current_path();
+    const std::filesystem::path relative =
+            std::filesystem::path( "common" ) / "kisurf" / "ai" / "ai_provider.cpp";
+
+    for( int depth = 0; depth < 8; ++depth )
+    {
+        const std::filesystem::path path = dir / relative;
+        std::ifstream               in( path, std::ios::binary );
+
+        if( in.good() )
+        {
+            std::ostringstream buffer;
+            buffer << in.rdbuf();
+            return buffer.str();
+        }
+
+        if( !dir.has_parent_path() || dir.parent_path() == dir )
+            break;
+
+        dir = dir.parent_path();
+    }
+
+    BOOST_FAIL( "Unable to read source file: " << relative.string() );
+    return std::string();
+}
+
+
+static std::string sourceFunctionBody( const std::string& aSource,
+                                       const std::string& aFunctionName,
+                                       const std::string& aNextFunctionName )
+{
+    const size_t start = aSource.find( aFunctionName );
+    BOOST_REQUIRE_MESSAGE( start != std::string::npos,
+                           "Unable to find function: " << aFunctionName );
+
+    const size_t end = aSource.find( aNextFunctionName, start + aFunctionName.size() );
+    BOOST_REQUIRE_MESSAGE( end != std::string::npos,
+                           "Unable to find next function: " << aNextFunctionName );
+
+    return aSource.substr( start, end - start );
+}
+
+
 #ifdef _WIN32
 class LOOPBACK_SSE_SERVER
 {
@@ -539,7 +587,7 @@ BOOST_AUTO_TEST_CASE( StubProviderReturnsDeterministicChatResponse )
 }
 
 
-BOOST_AUTO_TEST_CASE( StubProviderMentionsContextWhenPresent )
+BOOST_AUTO_TEST_CASE( StubProviderDoesNotInlineEditorContextSnapshot )
 {
     AI_STUB_PROVIDER provider;
 
@@ -548,12 +596,15 @@ BOOST_AUTO_TEST_CASE( StubProviderMentionsContextWhenPresent )
     request.m_EditorKind = AI_EDITOR_KIND::Schematic;
     request.m_UserText = wxS( "inspect selected symbol" );
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Schematic;
+    request.m_ContextSnapshot.m_Summary = wxS( "INLINE_CONTEXT_NEEDLE" );
     request.m_ContextSnapshot.m_SelectedObjects.push_back(
             AI_OBJECT_REF( KIID(), SCH_SYMBOL_T, wxS( "U7" ) ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
-    BOOST_CHECK( response.m_Body.Contains( wxS( "selected objects: 1" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains( wxS( "INLINE_CONTEXT_NEEDLE" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains( wxS( "selected objects: 1" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "tool" ) ) );
 }
 
 
@@ -687,6 +738,9 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                         body["messages"].at( 0 )["content"].get<std::string>();
                 BOOST_CHECK( systemContent.find( "manual KiCad UI instructions" )
                              != std::string::npos );
+                BOOST_CHECK( systemContent.find(
+                                     "do not present manual KiCad UI steps as a substitute completion" )
+                             != std::string::npos );
                 BOOST_CHECK( systemContent.find( "atomic operation tool path" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "expected_arguments" )
@@ -714,6 +768,15 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                 BOOST_CHECK( systemContent.find( "geometry.area" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "pcb.move_items" )
+                             != std::string::npos );
+                BOOST_CHECK( systemContent.find( "preloaded_facts" )
+                             != std::string::npos );
+                BOOST_CHECK( systemContent.find( "copy the relevant observation" )
+                             != std::string::npos );
+                BOOST_CHECK_EQUAL(
+                        systemContent.find( "script can read raw board objects" ),
+                        std::string::npos );
+                BOOST_CHECK( systemContent.find( "capability facade" )
                              != std::string::npos );
                 const std::string content =
                         body["messages"].at( 1 )["content"].get<std::string>();
@@ -843,6 +906,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderHonorsRequiredToolCallRequest )
     request.m_RequestId = 17;
     request.m_UserText = wxS( "删除所有布线" );
     request.m_RequireToolCall = true;
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_query_items\","
+                 "\"description\":\"Query current-board items.\","
+                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                 "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -873,6 +941,26 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotCallNetworkWithoutKey )
 
     BOOST_CHECK_EQUAL( response.m_RequestId, 13 );
     BOOST_CHECK( response.m_Body.Contains( wxS( "Model Settings" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( OpenAiDefaultHttpHandlerUsesTotalTimeout )
+{
+    const std::string source = readAiProviderSource();
+    const std::string httpBody = sourceFunctionBody(
+            source,
+            "bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,",
+            "AI_PROVIDER_RESPONSE providerError(" );
+
+    const size_t connectTimeout = httpBody.find( "curl.SetConnectTimeout( 20 )" );
+    const size_t totalTimeout = httpBody.find( "curl.SetTimeout(" );
+    const size_t perform = httpBody.find( "curl.Perform()" );
+
+    BOOST_REQUIRE( connectTimeout != std::string::npos );
+    BOOST_REQUIRE( totalTimeout != std::string::npos );
+    BOOST_REQUIRE( perform != std::string::npos );
+    BOOST_CHECK_LT( connectTimeout, totalTimeout );
+    BOOST_CHECK_LT( totalTimeout, perform );
 }
 
 
@@ -1182,6 +1270,14 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesLarge502WithShrunkContext )
     request.m_UserText = wxS( "large request that may overflow upstream proxy" );
     request.m_MaxProviderInputChars = 50000;
 
+    AI_PROVIDER_INPUT_BLOCK largeBlock;
+    largeBlock.m_Id = wxS( "test.large_input" );
+    largeBlock.m_Kind = wxS( "chat_history" );
+    largeBlock.m_Source = wxS( "unit_test" );
+    largeBlock.m_Included = true;
+    largeBlock.m_Text.Append( wxS( 'z' ), 12000 );
+    request.m_ProviderInputBlocks.push_back( largeBlock );
+
     for( int i = 0; i < 80; ++i )
     {
         AI_ACTIVITY_RECORD activity;
@@ -1286,8 +1382,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
 
                 BOOST_CHECK( content.find( "Editor context is available on demand through tools" )
                              != std::string::npos );
-                BOOST_CHECK( content.find( "kisurf_get_workspace_view" )
+                BOOST_CHECK( content.find( "observation_read" )
                              != std::string::npos );
+                BOOST_CHECK( content.find( "kisurf_get_workspace_view" )
+                             == std::string::npos );
                 BOOST_CHECK( content.find( "activity-39" ) == std::string::npos );
                 BOOST_CHECK( content.find( "activity-00" ) == std::string::npos );
                 BOOST_CHECK( bodyText.find( "NEXT_ACTION_RAW_TOOL_RESULT_NEEDLE" )
@@ -1507,7 +1605,7 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsRecentActivityAndTracesOmissions
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderMessageCompilerIncludesOmittedInputSummary )
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsDefaultContextOmissionsOutOfUserMessage )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 88;
@@ -1547,19 +1645,58 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerIncludesOmittedInputSummary )
                     : messages.at( 1 )["content"].dump();
 
     BOOST_CHECK( userContent.find( "Omitted provider input blocks" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "editor.recent_activity" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "older_activity_omitted" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "visual.frame.pixels" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "visual_pixels_disabled" )
+                 == std::string::npos );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "editor.recent_activity" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "visual.frame.pixels" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesCallerOmittedInputBlocks )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 188;
+    request.m_UserText = wxS( "inspect bounded input" );
+
+    AI_PROVIDER_INPUT_BLOCK omitted;
+    omitted.m_Id = wxS( "chat.large_tool_result" );
+    omitted.m_Kind = wxS( "tool_result" );
+    omitted.m_Source = wxS( "chat_session" );
+    omitted.m_Included = false;
+    omitted.m_OmissionReason = wxS( "tool_result_budget" );
+    omitted.m_OriginalChars = 4096;
+    request.m_ProviderInputBlocks.push_back( omitted );
+
+    wxString messagesJson = AiCompileProviderMessagesJson(
+            request, wxS( "Default system prompt." ) );
+    nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
+
+    BOOST_REQUIRE_EQUAL( messages.size(), 2 );
+
+    const std::string userContent =
+            messages.at( 1 )["content"].is_string()
+                    ? messages.at( 1 )["content"].get<std::string>()
+                    : messages.at( 1 )["content"].dump();
+
+    BOOST_CHECK( userContent.find( "Omitted provider input blocks" )
+                 != std::string::npos );
+    BOOST_CHECK( userContent.find( "chat.large_tool_result" )
+                 != std::string::npos );
+    BOOST_CHECK( userContent.find( "tool_result_budget" )
                  != std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderMessageCompilerIncludesResponseContractAndToolCatalogBlocks )
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsProviderContractsOutOfUserMessage )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 89;
@@ -1586,20 +1723,22 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerIncludesResponseContractAndToolCata
                     : messages.at( 1 )["content"].dump();
 
     BOOST_CHECK( userContent.find( "Provider response contract" )
-                 != std::string::npos );
-    BOOST_CHECK( userContent.find( "json_schema" ) != std::string::npos );
-    BOOST_CHECK( userContent.find( "\"action\"" ) != std::string::npos );
+                 == std::string::npos );
+    BOOST_CHECK( userContent.find( "json_schema" ) == std::string::npos );
+    BOOST_CHECK( userContent.find( "\"action\"" ) == std::string::npos );
     BOOST_CHECK( userContent.find( "Provider callable tool catalog" )
-                 != std::string::npos );
-    BOOST_CHECK( userContent.find( "kisurf_test_tool" ) != std::string::npos );
+                 == std::string::npos );
+    BOOST_CHECK( userContent.find( "kisurf_test_tool" ) == std::string::npos );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
+    BOOST_CHECK_EQUAL( compiled.m_ResponseFormatJson, request.m_ResponseFormatJson );
+    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "provider.response_format" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "provider.tool_catalog" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "response_schema" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "tool_catalog" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "response_schema" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "tool_catalog" ) ) );
 }
 
 
@@ -1634,8 +1773,9 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsFixedContextBeforeLongChatHistor
             wxS( "Editor context is available on demand through tools" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "FIXED_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "FIXED_TOOL_NEEDLE" ) ) );
+    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
             wxS( "chat.recent_turns" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
@@ -1647,7 +1787,42 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsFixedContextBeforeLongChatHistor
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesLargeToolCatalogBlock )
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsConversationMessagesSeparate )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "continue routing" );
+    request.m_ConversationMessages.push_back(
+            { wxS( "user" ), wxS( "prior placement constraint" ) } );
+    request.m_ConversationMessages.push_back(
+            { wxS( "assistant" ), wxS( "acknowledged" ) } );
+
+    wxString messagesJson = AiCompileProviderMessagesJson(
+            request, wxS( "Default system prompt." ) );
+    nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
+
+    BOOST_REQUIRE_EQUAL( messages.size(), 4 );
+    BOOST_CHECK_EQUAL( messages.at( 0 )["role"].get<std::string>(), "system" );
+    BOOST_CHECK_EQUAL( messages.at( 1 )["role"].get<std::string>(), "user" );
+    BOOST_CHECK_EQUAL( messages.at( 1 )["content"].get<std::string>(),
+                       "prior placement constraint" );
+    BOOST_CHECK_EQUAL( messages.at( 2 )["role"].get<std::string>(), "assistant" );
+    BOOST_CHECK_EQUAL( messages.at( 2 )["content"].get<std::string>(),
+                       "acknowledged" );
+    BOOST_CHECK_EQUAL( messages.at( 3 )["role"].get<std::string>(), "user" );
+
+    const std::string currentUserContent =
+            messages.at( 3 )["content"].is_string()
+                    ? messages.at( 3 )["content"].get<std::string>()
+                    : messages.at( 3 )["content"].dump();
+
+    BOOST_CHECK( currentUserContent.find( "continue routing" )
+                 != std::string::npos );
+    BOOST_CHECK( currentUserContent.find( "prior placement constraint" )
+                 == std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeToolCatalogOutOfUserMessage )
 {
     nlohmann::json tools = nlohmann::json::array();
 
@@ -1696,13 +1871,12 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesLargeToolCatalogBlock )
                     : messages.at( 1 )["content"].dump();
 
     BOOST_CHECK( userContent.find( "Provider callable tool catalog summary" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "summarized_tool_catalog" )
-                 != std::string::npos );
-    BOOST_CHECK( userContent.find( "\"tool_count\":32" ) != std::string::npos );
+                 == std::string::npos );
+    BOOST_CHECK( userContent.find( "\"tool_count\":32" ) == std::string::npos );
     BOOST_CHECK( userContent.find( "kisurf_large_tool_31" )
-                 != std::string::npos );
-    BOOST_CHECK( userContent.find( "hash" ) != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "RAW_VERBOSE_TOOL_DESCRIPTION_NEEDLE_31" )
                  == std::string::npos );
     BOOST_CHECK( userContent.find( "RAW_VERBOSE_SCHEMA_NEEDLE_31" )
@@ -1710,12 +1884,12 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesLargeToolCatalogBlock )
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
     BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "provider.tool_catalog" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "summarized" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "provider.tool_catalog" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "summarized_tool_catalog" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesLargeResponseSchemaBlock )
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeResponseSchemaOutOfUserMessage )
 {
     nlohmann::json properties = nlohmann::json::object();
     nlohmann::json required = nlohmann::json::array();
@@ -1766,23 +1940,22 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesLargeResponseSchemaBlock 
                     : messages.at( 1 )["content"].dump();
 
     BOOST_CHECK( userContent.find( "Provider response contract summary" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "summarized_response_schema" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "large_next_action_review" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( userContent.find( "\"property_count\":32" )
-                 != std::string::npos );
-    BOOST_CHECK( userContent.find( "field_31" ) != std::string::npos );
-    BOOST_CHECK( userContent.find( "hash" ) != std::string::npos );
+                 == std::string::npos );
+    BOOST_CHECK( userContent.find( "field_31" ) == std::string::npos );
     BOOST_CHECK( userContent.find( "RAW_VERBOSE_RESPONSE_SCHEMA_NEEDLE_31" )
                  == std::string::npos );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
     BOOST_CHECK_EQUAL( compiled.m_ResponseFormatJson, request.m_ResponseFormatJson );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "provider.response_format" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "summarized_response_schema" ) ) );
 }
 
@@ -1820,6 +1993,66 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCompressesLargeToolResults )
     BOOST_CHECK( !compiled.m_ToolResults.front().m_ResultJson.Contains(
             wxS( "RAW_PAYLOAD_NEEDLE" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "tool_result" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesEnvelopeSummaryInLargeToolResults )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 85;
+    request.m_UserText = wxS( "continue after large edit result" );
+    request.m_MaxToolResultChars = 220;
+
+    nlohmann::json payload = {
+        { "payload", { { "large_blob", std::string( 4000, 'x' ) } } },
+        { "status", "success" },
+        { "execution_id", "exec-provider-large-1" },
+        { "attempt_id", 17 },
+        { "effect", "live_mutation" },
+        { "details", { { "modified_handles", { "H1", "H2" } } } },
+        { "diagnostics",
+          { { { "code", "VALUE_CLAMPED" },
+              { "message", "Width clamped to netclass minimum." } } } } };
+
+    AI_TOOL_CALL_RECORD result;
+    result.m_RequestId = 85;
+    result.m_ToolCallId = wxS( "call_large_envelope" );
+    result.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+    result.m_ArgumentsJson = wxS( "{\"kind\":\"pcb.move_items\"}" );
+    result.m_ResultJson = wxString::FromUTF8( payload.dump().c_str() );
+    result.m_Allowed = true;
+    result.m_Executed = true;
+    request.m_ToolResults.push_back( result );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
+    nlohmann::json compressed = nlohmann::json::parse(
+            compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
+
+    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
+                       "compressed_tool_result" );
+    BOOST_REQUIRE( compressed.contains( "semantic_summary" ) );
+    BOOST_CHECK_EQUAL(
+            compressed["semantic_summary"]["status"].get<std::string>(),
+            "success" );
+    BOOST_CHECK_EQUAL(
+            compressed["semantic_summary"]["execution_id"].get<std::string>(),
+            "exec-provider-large-1" );
+    BOOST_CHECK_EQUAL(
+            compressed["semantic_summary"]["attempt_id"].get<int>(), 17 );
+    BOOST_CHECK_EQUAL(
+            compressed["semantic_summary"]["effect"].get<std::string>(),
+            "live_mutation" );
+    BOOST_CHECK_EQUAL(
+            compressed["semantic_summary"]["details"]["modified_handles"]
+                    .at( 0 )
+                    .get<std::string>(),
+            "H1" );
+    BOOST_CHECK_EQUAL(
+            compressed["semantic_summary"]["diagnostics"].at( 0 )["code"]
+                    .get<std::string>(),
+            "VALUE_CLAMPED" );
 }
 
 
@@ -2250,7 +2483,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerAddsToolResultBoardStateProvenance 
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderDeclaresKiSurfTools )
+BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotInventDefaultKiSurfTools )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -2265,428 +2498,8 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDeclaresKiSurfTools )
 
                 nlohmann::json body = nlohmann::json::parse( aRequest.m_Body.ToStdString() );
 
-                BOOST_REQUIRE( body.contains( "tools" ) );
-                BOOST_REQUIRE( body["tools"].is_array() );
-                BOOST_REQUIRE_EQUAL( body["tools"].size(), 17 );
-
-                std::vector<std::string> toolNames;
-                nlohmann::json           toolByName;
-
-                for( const nlohmann::json& tool : body["tools"] )
-                {
-                    BOOST_CHECK_EQUAL( tool["type"].get<std::string>(), "function" );
-                    const std::string name = tool["function"]["name"].get<std::string>();
-                    BOOST_CHECK( name.find( '.' ) == std::string::npos );
-                    toolNames.push_back( name );
-                    toolByName[name] = tool;
-                }
-
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_run_action" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_check_action" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_get_context_snapshot" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_get_visual_frame" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_get_activity_timeline" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_get_workspace_view" )
-                             != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_invoke_semantic_ui_action" )
-                             != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_run_cell" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_run_atomic_operation" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_board_summary" )
-                             != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_items" ) != toolNames.end() );
-                const nlohmann::json& queryItemsParameters =
-                        toolByName["kisurf_query_items"]["function"]["parameters"];
-                BOOST_REQUIRE( queryItemsParameters["properties"].contains( "filter" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "type" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "net" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "layer" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "alias" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "selection" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "bbox" ) );
-                BOOST_CHECK( queryItemsParameters["properties"].contains( "handle" ) );
-                BOOST_CHECK( !queryItemsParameters["properties"].contains(
-                        "live_board" ) );
-                BOOST_CHECK( !queryItemsParameters["properties"].contains(
-                        "session_only" ) );
-                BOOST_CHECK_EQUAL( queryItemsParameters.dump().find( "session_only" ),
-                                   std::string::npos );
-                BOOST_CHECK_EQUAL( queryItemsParameters.dump().find( "session_id" ),
-                                   std::string::npos );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_item" ) != toolNames.end() );
-                const nlohmann::json& queryItemParameters =
-                        toolByName["kisurf_query_item"]["function"]["parameters"];
-                BOOST_REQUIRE( queryItemParameters["properties"].contains( "handle" ) );
-                BOOST_CHECK( queryHandleSchemaSupportsTypedReferences(
-                        queryItemParameters["properties"]["handle"] ) );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_unplaced_footprints" )
-                             != toolNames.end() );
-                BOOST_CHECK_EQUAL(
-                        toolByName["kisurf_query_unplaced_footprints"]["function"]
-                                ["parameters"]
-                                        .value( "type", std::string() ),
-                        "object" );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_selection" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_nets" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_layers" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_design_rules" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_viewport" ) != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_query_activity_timeline" )
-                             != toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_run_validation" ) != toolNames.end() );
-
-                for( const std::string& removedTool :
-                     { "kisurf_open_session",
-                       "kisurf_close_session",
-                       "kisurf_begin_step",
-                       "kisurf_end_step",
-                       "kisurf_checkpoint",
-                       "kisurf_rollback_to",
-                       "kisurf_cancel_session",
-                       "kisurf_reject_session",
-                       "kisurf_accept_session",
-                       "kisurf_observe_step",
-                       "kisurf_render_preview" } )
-                {
-                    BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                            removedTool )
-                                 == toolNames.end() );
-                }
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_preview_move_selected" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_preview_create_copper_zone" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_preview_route_to_anchor" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_preview_panel_fill_column" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "kisurf_preview_anchor_focus" )
-                             == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "pcb_create_track_segment" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "pcb_create_via" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "pcb_create_shape" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "pcb_create_zone" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "pcb_move_objects" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "pcb_fill_via_matrix" ) == toolNames.end() );
-                BOOST_CHECK( std::find( toolNames.begin(), toolNames.end(),
-                                        "script_run_operation_bundle" ) == toolNames.end() );
-                const nlohmann::json& runCellParameters =
-                        toolByName["kisurf_run_cell"]["function"]["parameters"];
-                const std::string runCellDescription =
-                        toolByName["kisurf_run_cell"]["function"]["description"]
-                                .get<std::string>();
-                BOOST_CHECK( runCellDescription.find( "pcb.create_via" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "pcb.create_track_segment" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "surface.apply_patch" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "apply_surface_patch_ops" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "surface_fill_row_op" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "surface_fill_column_op" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "surface_fill_range_op" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "surface_set_property_op" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "script_run_operation_bundle" )
-                             == std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "pcb_fill_via_matrix" )
-                             == std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "current board" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "session cell" )
-                             == std::string::npos );
-                BOOST_CHECK( runCellDescription.find( "cannot publish" )
-                             == std::string::npos );
-                BOOST_CHECK( runCellParameters["required"].dump().find( "cell_text" )
-                             != std::string::npos );
-                BOOST_CHECK( runCellParameters["properties"].contains( "cell_id" ) );
-                BOOST_CHECK( runCellParameters["properties"].contains(
-                                     "max_operation_count" ) );
-                BOOST_CHECK_EQUAL(
-                        runCellParameters["properties"]["max_operation_count"]["minimum"]
-                                .get<int>(),
-                        1 );
-                BOOST_CHECK_EQUAL(
-                        runCellParameters["properties"]["max_operation_count"]["maximum"]
-                                .get<int>(),
-                        256 );
-                BOOST_CHECK( !runCellParameters["additionalProperties"].get<bool>() );
-                BOOST_CHECK( runCellDescription.find( "max_operation_count" )
-                             != std::string::npos );
-                const nlohmann::json& atomicParameters =
-                        toolByName["kisurf_run_atomic_operation"]["function"]["parameters"];
-                const std::string atomicDescription =
-                        toolByName["kisurf_run_atomic_operation"]["function"]["description"]
-                                .get<std::string>();
-                BOOST_CHECK( atomicDescription.find( "typed KiSurf atomic operation" )
-                             != std::string::npos );
-                BOOST_CHECK( atomicDescription.find( "directly to the current board" )
-                             != std::string::npos );
-                BOOST_CHECK( atomicParameters["required"].dump().find( "kind" )
-                             != std::string::npos );
-                BOOST_CHECK( atomicParameters["required"].dump().find( "arguments" )
-                             != std::string::npos );
-                BOOST_CHECK( atomicParameters["properties"]["kind"]["enum"].dump().find(
-                                     "pcb.create_via" ) != std::string::npos );
-                BOOST_CHECK( atomicParameters["properties"]["kind"]["enum"].dump().find(
-                                     "surface.apply_patch" ) != std::string::npos );
-                BOOST_REQUIRE( atomicParameters.contains( "$defs" ) );
-                BOOST_REQUIRE( atomicParameters["$defs"].contains( "operation_contracts" ) );
-                BOOST_CHECK( atomicParameters.dump().find( "shadow-board" )
-                             == std::string::npos );
-                BOOST_CHECK( atomicParameters.dump().find( "session handles" )
-                             == std::string::npos );
-                BOOST_CHECK( atomicParameters.dump().find( "Session handle" )
-                             == std::string::npos );
-                BOOST_CHECK( atomicParameters.dump().find( "session_id" )
-                             == std::string::npos );
-                BOOST_CHECK( toolByName["kisurf_query_item"]["function"]
-                                     ["description"]
-                                             .get<std::string>()
-                                     .find( "shadow-board" )
-                             == std::string::npos );
-                const nlohmann::json& operationContracts =
-                        atomicParameters["$defs"]["operation_contracts"];
-                BOOST_REQUIRE( operationContracts.contains( "pcb.create_via" ) );
-                BOOST_REQUIRE( operationContracts.contains( "pcb.create_track_segment" ) );
-                BOOST_REQUIRE( operationContracts.contains( "pcb.move_items" ) );
-                BOOST_REQUIRE( operationContracts.contains( "surface.apply_patch" ) );
-                BOOST_CHECK( operationContracts["pcb.create_via"]["required"].dump().find(
-                                     "position" ) != std::string::npos );
-                BOOST_CHECK( operationContracts["pcb.create_via"]["properties"].contains(
-                        "layer_pair" ) );
-                const nlohmann::json& trackSegmentContract =
-                        operationContracts["pcb.create_track_segment"];
-                BOOST_CHECK( trackSegmentContract["properties"].contains( "width" ) );
-                BOOST_CHECK( trackSegmentContract["properties"].contains( "parallel_to" ) );
-                BOOST_CHECK( trackSegmentContract["properties"].contains( "offset" ) );
-                BOOST_REQUIRE( trackSegmentContract.contains( "anyOf" ) );
-                BOOST_CHECK( trackSegmentContract["anyOf"].dump().find( "start" )
-                             != std::string::npos );
-                BOOST_CHECK( trackSegmentContract["anyOf"].dump().find( "end" )
-                             != std::string::npos );
-                BOOST_CHECK( trackSegmentContract["anyOf"].dump().find( "parallel_to" )
-                             != std::string::npos );
-                BOOST_CHECK( trackSegmentContract["anyOf"].dump().find( "offset" )
-                             != std::string::npos );
-                BOOST_CHECK( operationContracts["pcb.move_items"]["properties"].contains(
-                        "target_positions" ) );
-                BOOST_REQUIRE( operationContracts.contains( "pcb.delete_items" ) );
-                BOOST_CHECK( operationContracts["pcb.delete_items"]["properties"].contains(
-                        "filter" ) );
-                BOOST_CHECK( operationContracts["pcb.delete_items"]["required"]
-                                     .dump()
-                                     .find( "handles" )
-                             == std::string::npos );
-                BOOST_REQUIRE( operationContracts.contains( "pcb.create_zone" ) );
-                BOOST_REQUIRE( operationContracts["pcb.create_zone"]["properties"]
-                                       .contains( "outline" ) );
-                const nlohmann::json& zoneOutlineContract =
-                        operationContracts["pcb.create_zone"]["properties"]["outline"];
-                BOOST_REQUIRE( zoneOutlineContract.contains( "properties" ) );
-                BOOST_REQUIRE( zoneOutlineContract["properties"].contains( "points" ) );
-                const nlohmann::json& zoneOutlinePointsContract =
-                        zoneOutlineContract["properties"]["points"];
-                BOOST_CHECK_EQUAL( zoneOutlinePointsContract.value( "minItems", 0 ), 3 );
-                BOOST_REQUIRE( zoneOutlinePointsContract.contains( "items" ) );
-                BOOST_CHECK( pointSchemaRequiresXY(
-                        zoneOutlinePointsContract["items"] ) );
-                BOOST_CHECK( pointSchemaSupportsModelFacingShortcuts(
-                        zoneOutlinePointsContract["items"] ) );
-                BOOST_CHECK( operationContracts["surface.apply_patch"]["required"]
-                                     .dump()
-                                     .find( "surface_id" )
-                             != std::string::npos );
-                BOOST_CHECK( operationContracts["surface.apply_patch"]["required"]
-                                     .dump()
-                                     .find( "patch" )
-                             != std::string::npos );
-                BOOST_CHECK( operationContracts["surface.apply_patch"]["properties"]
-                                     ["expected_surface_revision"].is_object() );
-                BOOST_CHECK( operationContracts["surface.apply_patch"]["properties"]
-                                     ["expected_schema_version"].is_object() );
-                BOOST_REQUIRE( operationContracts.contains(
-                        "pcb.update_item_geometry" ) );
-                const nlohmann::json& updateGeometryContract =
-                        operationContracts["pcb.update_item_geometry"];
-                BOOST_REQUIRE( updateGeometryContract["properties"].contains(
-                        "geometry_patch" ) );
-                const nlohmann::json& geometryPatchContract =
-                        updateGeometryContract["properties"]["geometry_patch"];
-                BOOST_REQUIRE( geometryPatchContract.contains( "properties" ) );
-                const nlohmann::json& geometryPatchProperties =
-                        geometryPatchContract["properties"];
-                BOOST_CHECK( geometryPatchProperties.contains( "start" ) );
-                BOOST_CHECK( geometryPatchProperties.contains( "end" ) );
-                BOOST_CHECK( geometryPatchProperties.contains( "center" ) );
-                BOOST_CHECK( geometryPatchProperties.contains( "mid" ) );
-                BOOST_CHECK( geometryPatchProperties.contains( "radius" ) );
-                BOOST_REQUIRE( geometryPatchProperties.contains( "points" ) );
-                BOOST_CHECK_EQUAL( geometryPatchProperties["points"].value(
-                                           "minItems", 0 ),
-                                   3 );
-                BOOST_REQUIRE( geometryPatchProperties["points"].contains(
-                        "items" ) );
-                BOOST_CHECK( pointSchemaRequiresXY(
-                        geometryPatchProperties["points"]["items"] ) );
-                BOOST_REQUIRE( operationContracts.contains(
-                        "pcb.set_item_properties" ) );
-                BOOST_REQUIRE( operationContracts["pcb.set_item_properties"]
-                                       ["properties"]
-                                               .contains( "typed_props" ) );
-                const nlohmann::json& typedPropsContract =
-                        operationContracts["pcb.set_item_properties"]["properties"]
-                                          ["typed_props"];
-                BOOST_REQUIRE( typedPropsContract.contains( "properties" ) );
-                for( const std::string& propName :
-                     { "diameter", "drill", "width", "fill", "clearance",
-                       "priority", "fill_mode", "reference", "value", "side",
-                       "orientation_degrees" } )
-                {
-                    BOOST_CHECK( typedPropsContract["properties"].contains(
-                            propName ) );
-                }
-                BOOST_CHECK_EQUAL( typedPropsContract["properties"]["fill"]["type"],
-                                   "boolean" );
-                BOOST_CHECK_EQUAL( typedPropsContract["properties"]["reference"]
-                                                     ["type"],
-                                   "string" );
-                BOOST_CHECK_EQUAL( typedPropsContract["properties"]["side"]["type"],
-                                   "string" );
-                BOOST_REQUIRE( typedPropsContract["properties"]["fill_mode"].contains(
-                        "enum" ) );
-                BOOST_CHECK( std::find(
-                                     typedPropsContract["properties"]["fill_mode"]
-                                                       ["enum"].begin(),
-                                     typedPropsContract["properties"]["fill_mode"]
-                                                       ["enum"].end(),
-                                     "hatch_pattern" )
-                             != typedPropsContract["properties"]["fill_mode"]
-                                                  ["enum"].end() );
-                BOOST_REQUIRE( operationContracts.contains( "pcb.refill_zones" ) );
-                BOOST_REQUIRE( operationContracts["pcb.refill_zones"]["properties"]
-                                       .contains( "affected_area" ) );
-                BOOST_CHECK( boxSchemaSupportsCanonicalForms(
-                        operationContracts["pcb.refill_zones"]["properties"]
-                                          ["affected_area"] ) );
-                BOOST_REQUIRE( operationContracts.contains(
-                        "pcb.rebuild_connectivity" ) );
-                BOOST_REQUIRE( operationContracts["pcb.rebuild_connectivity"]
-                                       ["properties"]
-                                               .contains( "scope" ) );
-                BOOST_CHECK( stringEnumContainsAll(
-                        operationContracts["pcb.rebuild_connectivity"]["properties"]
-                                          ["scope"],
-                        { "affected_area", "selection", "region" } ) );
-                BOOST_CHECK( std::find(
-                                     operationContracts["pcb.rebuild_connectivity"]
-                                                       ["properties"]["scope"]["enum"]
-                                                               .begin(),
-                                     operationContracts["pcb.rebuild_connectivity"]
-                                                       ["properties"]["scope"]["enum"]
-                                                               .end(),
-                                     "session" )
-                             == operationContracts["pcb.rebuild_connectivity"]
-                                                 ["properties"]["scope"]["enum"]
-                                                         .end() );
-                BOOST_REQUIRE( operationContracts.contains( "pcb.run_validation" ) );
-                BOOST_REQUIRE( operationContracts["pcb.run_validation"]["properties"]
-                                       .contains( "scope" ) );
-                BOOST_CHECK( stringEnumContainsAll(
-                        operationContracts["pcb.run_validation"]["properties"]["scope"],
-                        { "affected_area", "selection", "region" } ) );
-                BOOST_CHECK( std::find(
-                                     operationContracts["pcb.run_validation"]["properties"]
-                                                       ["scope"]["enum"]
-                                                               .begin(),
-                                     operationContracts["pcb.run_validation"]["properties"]
-                                                       ["scope"]["enum"]
-                                                               .end(),
-                                     "session" )
-                             == operationContracts["pcb.run_validation"]["properties"]
-                                                 ["scope"]["enum"]
-                                                         .end() );
-                BOOST_CHECK( stringEnumContainsAll(
-                        operationContracts["pcb.run_validation"]["properties"]["level"],
-                        { "geometry", "drc_lite", "full_drc" } ) );
-                BOOST_CHECK( !atomicParameters["additionalProperties"].get<bool>() );
-                const nlohmann::json& validationParameters =
-                        toolByName["kisurf_run_validation"]["function"]["parameters"];
-                BOOST_CHECK( validationSchemaDeclaresTypedObservationArgs(
-                        validationParameters ) );
-                const nlohmann::json& workspaceParameters =
-                        toolByName["kisurf_get_workspace_view"]["function"]["parameters"];
-                BOOST_CHECK( workspaceParameters["required"].empty() );
-                BOOST_CHECK( !workspaceParameters["additionalProperties"].get<bool>() );
-                BOOST_CHECK( workspaceParameters["properties"].contains( "views" ) );
-                BOOST_CHECK( workspaceParameters["properties"].contains( "context" ) );
-                BOOST_CHECK( workspaceParameters["properties"].contains( "visual" ) );
-                BOOST_CHECK( workspaceParameters["properties"].contains( "activity" ) );
-                const nlohmann::json& workspaceVisualParameters =
-                        workspaceParameters["properties"]["visual"];
-                BOOST_CHECK( workspaceVisualParameters["properties"].contains(
-                        "include_anchor_overlays" ) );
-                BOOST_CHECK( workspaceVisualParameters["properties"].contains(
-                        "max_anchor_overlays" ) );
-                BOOST_CHECK( workspaceVisualParameters["properties"].contains(
-                        "focus_layer" ) );
-                BOOST_CHECK( workspaceVisualParameters["properties"].contains(
-                        "focus_net" ) );
-                BOOST_CHECK( workspaceVisualParameters["properties"].contains(
-                        "dim_unfocused_layers" ) );
-                BOOST_CHECK( workspaceVisualParameters["properties"].contains(
-                        "highlight_anchor_ids" ) );
-                const nlohmann::json& uiActionParameters =
-                        toolByName["kisurf_invoke_semantic_ui_action"]["function"]
-                                  ["parameters"];
-                const std::string uiActionRequired =
-                        uiActionParameters["required"].dump();
-                BOOST_CHECK( uiActionRequired.find( "node_id" ) != std::string::npos );
-                BOOST_CHECK( uiActionRequired.find( "action" ) != std::string::npos );
-                BOOST_CHECK( !uiActionParameters["additionalProperties"].get<bool>() );
-                BOOST_CHECK( uiActionParameters["properties"].contains( "node_id" ) );
-                BOOST_CHECK( uiActionParameters["properties"].contains( "action" ) );
-                BOOST_CHECK( uiActionParameters["properties"].contains( "text" ) );
-                BOOST_CHECK( uiActionParameters["properties"].contains( "checked" ) );
-                BOOST_CHECK( !uiActionParameters["properties"].contains(
-                        "user_confirmed" ) );
+                BOOST_CHECK( !body.contains( "tools" ) );
+                BOOST_CHECK( !body.contains( "tool_choice" ) );
                 BOOST_REQUIRE( body.contains( "parallel_tool_calls" ) );
                 BOOST_CHECK( !body["parallel_tool_calls"].get<bool>() );
 
@@ -2726,6 +2539,19 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesRequestSpecificToolCatalog )
                 BOOST_REQUIRE_EQUAL( body["tools"].size(), 1 );
                 BOOST_CHECK_EQUAL( body["tools"].at( 0 )["function"]["name"].get<std::string>(),
                                    "kisurf_next_action_observe" );
+
+                BOOST_REQUIRE( body.contains( "messages" ) );
+                BOOST_REQUIRE( body["messages"].is_array() );
+                BOOST_REQUIRE_GE( body["messages"].size(), 2 );
+
+                const nlohmann::json& userMessage = body["messages"].at( 1 );
+                const std::string userContent =
+                        userMessage["content"].is_string()
+                                ? userMessage["content"].get<std::string>()
+                                : userMessage["content"].dump();
+
+                BOOST_CHECK( userContent.find( "kisurf_next_action_observe" )
+                             == std::string::npos );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body = wxS( "{\"choices\":[{\"message\":{\"content\":\"ready\"}}]}" );
@@ -2777,6 +2603,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRequestsAutomaticToolChoiceWhenToolsAreAvail
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 2401;
     request.m_UserText = wxS( "create a via preview" );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_run_cell\","
+                 "\"description\":\"Run a script.\","
+                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                 "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 

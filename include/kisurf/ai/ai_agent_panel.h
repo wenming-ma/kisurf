@@ -102,13 +102,11 @@ public:
     AI_SEMANTIC_UI_ACTION_RESULT InvokeSemanticUiAction(
             const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest );
     void ConfigureActionToolCalls(
-            std::unique_ptr<AI_ACTION_RUNNER> aRunner,
-            const std::vector<wxString>& aAllowlistedActions,
-            std::vector<AI_ACTION_DESCRIPTOR> aFallbackActions = {},
             AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter = nullptr,
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr,
             AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder = nullptr,
-            AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr );
+            AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr,
+            AI_TOOL_EXECUTION_BOUNDARY* aExecutionBoundary = nullptr );
     void ConfigureSuggestionReview( SUGGESTION_PREVIEW_HANDLER aPreviewHandler,
                                     SUGGESTION_ACCEPT_HANDLER aAcceptHandler,
                                     SUGGESTION_REJECT_HANDLER aRejectHandler =
@@ -120,8 +118,8 @@ public:
     bool HandlePreviewShortcut( int aKeyCode, bool aHasModifier = false,
                                 bool aFocusInsideAgentPanel = false );
     bool HandlePreviewPointer( bool aFocusInsideAgentPanel = false );
-    bool PulseNextActionAgent( const wxString& aReason = wxS( "semantic_tick" ) );
-    bool ShouldContinueNextActionIdlePulse() const;
+    bool HandleNextActionSemanticEvent(
+            const wxString& aReason = wxS( "semantic_event" ) );
 
 private:
     struct CHAT_SEND_STATE
@@ -138,9 +136,9 @@ private:
     void OnSend( wxCommandEvent& aEvent ) override;
     void OnStop( wxCommandEvent& aEvent ) override;
     void OnChatStartTimer( wxTimerEvent& aEvent );
-    void OnNextActionPulseTimer( wxTimerEvent& aEvent );
+    void OnNextActionSemanticTimer( wxTimerEvent& aEvent );
 
-    bool acceptActionPreviewSuggestion( uint64_t aSuggestionId );
+    AI_CONTEXT_SNAPSHOT baseContextSnapshot() const;
     AI_CONTEXT_SNAPSHOT contextSnapshotWithPanelState() const;
     void updateModeControls();
     void updateComposerStatus();
@@ -167,11 +165,11 @@ private:
     AI_EDITOR_KIND                            m_EditorKind;
     CONTEXT_PROVIDER                          m_ContextProvider;
     std::shared_ptr<AI_AGENT_PANEL_MODEL>     m_Model;
-    AI_TOOL_EXECUTION_POLICY                  m_ToolExecutionPolicy;
     AI_ACTIVITY_LOG                           m_ToolActivityLog;
-    std::unique_ptr<AI_ACTION_RUNNER>         m_ActionRunner;
     std::unique_ptr<AI_TOOL_CALL_HANDLER>     m_ToolCallHandler;
     std::unique_ptr<AI_TOOL_CALL_HANDLER>     m_RuntimeToolCallHandler;
+    std::unique_ptr<AI_TOOL_REGISTRY>         m_ToolRegistry;
+    std::unique_ptr<AI_TOOL_EXECUTOR>         m_ToolExecutor;
     std::unique_ptr<AI_SESSION_PREVIEW_SERVICE>
             m_MarshalledNextActionPreviewService;
     std::unique_ptr<AI_SESSION_VALIDATION_SERVICE>
@@ -194,7 +192,7 @@ private:
     std::shared_ptr<NEXT_ACTION_UPDATE_STATE> m_NextActionUpdateState;
     std::shared_ptr<CHAT_SEND_STATE>         m_ChatSendState;
     wxTimer                                  m_ChatStartTimer;
-    wxTimer                                  m_NextActionPulseTimer;
+    wxTimer                                  m_NextActionSemanticTimer;
     wxString                                 m_LastNextActionTickFingerprint;
     wxString                                 m_DeferredNextActionReason;
     bool                                     m_ChatSendInFlight = false;

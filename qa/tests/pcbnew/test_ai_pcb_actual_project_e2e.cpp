@@ -11,12 +11,22 @@
 #include <boost/test/unit_test.hpp>
 
 #include <kisurf/ai/ai_accept_applier.h>
+#include <kisurf/ai/ai_agent_panel_model.h>
 #include <kisurf/ai/ai_atomic_operation_executor.h>
 #include <kisurf/ai/ai_execution_session.h>
+#include <kisurf/ai/ai_preview_manager.h>
+#include <kisurf/ai/ai_provider.h>
+#include <kisurf/ai/ai_python_local_worker.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
+#include <kisurf/ai/ai_tool_execution.h>
+#include <kisurf_ai_pcb_object_resolver.h>
+#include <kisurf_ai_pcb_preview_adapter.h>
 #include <kisurf_ai_pcb_session_apply_adapter.h>
+#include <kisurf_ai_pcb_session_preview_service.h>
+#include <kisurf_ai_pcb_session_validation_service.h>
 #include <kisurf_ai_pcb_session_shadow_seeder.h>
+#include <kisurf_ai_pcb_suggestion_review.h>
 #include <pcbnew_utils/board_file_utils.h>
 
 #include <board.h>
@@ -25,9 +35,13 @@
 #include <pcb_track.h>
 #include <footprint.h>
 #include <tool/tool_manager.h>
+#include <view/view.h>
 
+#include <algorithm>
+#include <deque>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <utility>
 
 namespace
 {
@@ -141,6 +155,64 @@ public:
 };
 
 
+class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+{
+public:
+    explicit SCRIPTED_NEXT_ACTION_PROVIDER( std::deque<wxString> aBodies ) :
+            m_Bodies( std::move( aBodies ) )
+    {
+    }
+
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Title = wxS( "scripted next action" );
+
+        if( m_Bodies.empty() )
+        {
+            response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+            return response;
+        }
+
+        response.m_Body = m_Bodies.front();
+        m_Bodies.pop_front();
+        return response;
+    }
+
+    int                  m_CallCount = 0;
+    std::deque<wxString> m_Bodies;
+};
+
+
+class PASSING_NEXT_ACTION_VALIDATION_SERVICE : public AI_SESSION_VALIDATION_SERVICE
+{
+public:
+    AI_SESSION_VALIDATION_RESULT RunValidation(
+            const AI_EXECUTION_SESSION&,
+            const wxString& aArgumentsJson,
+            const wxString& ) override
+    {
+        ++m_RunCount;
+        m_LastArgumentsJson = aArgumentsJson;
+
+        AI_SESSION_VALIDATION_RESULT result;
+        result.m_ResultJson =
+                wxS( "{\"validation\":{\"status\":\"native_checked\","
+                     "\"level\":\"drc_lite\","
+                     "\"issue_count\":0,"
+                     "\"preview_state_exact\":true,"
+                     "\"accept_validation_sufficient\":true}}" );
+        return result;
+    }
+
+    int      m_RunCount = 0;
+    wxString m_LastArgumentsJson;
+};
+
+
 AI_ATOMIC_EXECUTION_RESULT executeJson( AI_EXECUTION_SESSION& aSession,
                                         AI_SESSION_OPERATION_KIND aKind,
                                         const nlohmann::json& aArgs )
@@ -185,6 +257,46 @@ AI_TOOL_CALL_RECORD liveToolCall( const wxString& aToolName,
     call.m_ToolName = aToolName;
     call.m_ArgumentsJson = wxString::FromUTF8( aArguments.dump().c_str() );
     return call;
+}
+
+
+AI_OBJECT_REF nextActionVisibleViaRef( int aX, int aY )
+{
+    wxString details;
+    details << wxS( "{\"kind\":\"via\",\"position\":{\"x\":" ) << aX
+            << wxS( ",\"y\":" ) << aY
+            << wxS( "},\"diameter\":600000,\"net_name\":\"GND\"}" );
+
+    return AI_OBJECT_REF( KIID(), PCB_VIA_T,
+                          wxString::Format( wxS( "via:%d,%d" ), aX, aY ),
+                          details );
+}
+
+
+AI_CONTEXT_SNAPSHOT actualProjectViaNextActionContext()
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_ProjectId = wxS( "demo-project" );
+    snapshot.m_DocumentId = wxS( "pic_programmer.kicad_pcb" );
+    snapshot.m_Version.m_DocumentRevision = 12;
+    snapshot.m_Version.m_ViewRevision = 5;
+    snapshot.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingVia;
+    snapshot.m_ToolState.m_ContextVersion = snapshot.m_Version;
+    snapshot.m_VisibleObjects.push_back( nextActionVisibleViaRef( 100, 50 ) );
+    snapshot.m_VisibleObjects.push_back( nextActionVisibleViaRef( 200, 50 ) );
+    snapshot.m_VisibleObjects.push_back( nextActionVisibleViaRef( 300, 50 ) );
+    return snapshot;
+}
+
+
+AI_ACTIVITY_RECORD actualProjectSuggestionActivity()
+{
+    AI_ACTIVITY_RECORD activity;
+    activity.m_Sequence = 1;
+    activity.m_ActionName = wxS( "kisurf.ai.nextAction" );
+    return activity;
 }
 
 
@@ -273,6 +385,77 @@ BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )
             nlohmann::json::parse( session.ShadowBoard().QueryBoardSummary().ToStdString() );
     BOOST_CHECK_EQUAL( summary["track_segments"].get<size_t>(), 370 );
     BOOST_CHECK_EQUAL( summary["vias"].get<size_t>(), 6 );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerNextActionProviderPreviewAndAcceptAddsVia )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+    BOOST_REQUIRE( board->FindNet( wxS( "GND" ) ) );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    KIGFX::VIEW view;
+    KISURF_AI_PCB_SESSION_PREVIEW_SERVICE previewService( *board, view );
+    PASSING_NEXT_ACTION_VALIDATION_SERVICE validationService;
+    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+
+    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { wxS( "{\"decision_kind\":\"attempt\","
+                   "\"opportunity_type\":\"placement\"}" ),
+              wxS( "{\"decision_kind\":\"publish\","
+                   "\"reason_code\":\"acceptable\","
+                   "\"review_basis\":{\"render_valid\":true,"
+                   "\"validation_passed\":true,"
+                   "\"budget_within_limits\":true,"
+                   "\"self_review_passed\":true}}" ) } );
+
+    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
+    model.ConfigureNextActionServices( &previewService, &validationService );
+    model.SetNextActionAgentEnabled( true );
+
+    AI_CONTEXT_SNAPSHOT context = actualProjectViaNextActionContext();
+    AI_ACTIVITY_RECORD activity = actualProjectSuggestionActivity();
+    const size_t initialViaCount = boardVias( *board ).size();
+
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
+                                                        wxS( "placing via" ) );
+
+    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 2 );
+    BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
+    BOOST_CHECK( model.CanAcceptSuggestion( suggestion->m_Id ) );
+    BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains( wxS( "preview_lease" ) ) );
+    BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains( wxS( "accept_token" ) ) );
+    BOOST_CHECK_GE( validationService.m_RunCount, 1 );
+
+    KISURF_AI_PCB_OBJECT_RESOLVER resolver( *board );
+    KISURF_AI_PCB_PREVIEW_ADAPTER previewAdapter( resolver, view );
+    AI_PREVIEW_MANAGER previewManager( previewAdapter );
+
+    BOOST_CHECK( model.PreviewSuggestion( suggestion->m_Id, previewManager ) );
+    BOOST_CHECK( !previewAdapter.PreviewedItems().empty() );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER replayAdapter( *board, toolManager );
+    AI_NEXT_ACTION_CONTEXT_VERSION currentContext =
+            AiNextActionContextVersionFromSnapshot( context, activity.m_Sequence );
+
+    BOOST_CHECK( AcceptAiPcbSuggestion( model, suggestion->m_Id,
+                                        replayAdapter, validationService,
+                                        currentContext ) );
+    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
+
+    std::optional<AI_SUGGESTION_RECORD> accepted =
+            model.FindSuggestion( suggestion->m_Id );
+    BOOST_REQUIRE( accepted.has_value() );
+    BOOST_CHECK( accepted->m_Status == AI_SUGGESTION_STATUS::Accepted );
 }
 
 
@@ -516,6 +699,12 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAn
     BOOST_CHECK_EQUAL( first["type"].get<std::string>(), "footprint" );
 
     const nlohmann::json& geometry = first["geometry"];
+    BOOST_REQUIRE( first.contains( "reference" ) );
+    BOOST_REQUIRE( first.contains( "value" ) );
+    BOOST_REQUIRE( first.contains( "fp_id" ) );
+    BOOST_CHECK( first["reference"].is_string() );
+    BOOST_CHECK( first["value"].is_string() );
+    BOOST_CHECK( first["fp_id"].is_string() );
     BOOST_REQUIRE( geometry.contains( "bbox" ) );
     BOOST_REQUIRE( geometry.contains( "size" ) );
     BOOST_REQUIRE( geometry.contains( "area" ) );
@@ -558,6 +747,118 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAn
                        originalPosition.x + delta.x );
     BOOST_CHECK_EQUAL( footprint->GetPosition().y,
                        originalPosition.y + delta.y );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerChatRunCellSortsAllFootprintsBySizeOnCurrentBoard )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+    BOOST_REQUIRE_GT( board->Footprints().size(), 3 );
+
+    std::vector<FOOTPRINT*> sortedFootprints;
+
+    for( FOOTPRINT* footprint : board->Footprints() )
+        sortedFootprints.push_back( footprint );
+
+    std::stable_sort( sortedFootprints.begin(), sortedFootprints.end(),
+                      []( FOOTPRINT* aLeft, FOOTPRINT* aRight )
+                      {
+                          const BOX2I leftBox = aLeft->GetBoundingBox( false );
+                          const BOX2I rightBox = aRight->GetBoundingBox( false );
+                          const long long leftArea =
+                                  static_cast<long long>( leftBox.GetWidth() )
+                                  * static_cast<long long>( leftBox.GetHeight() );
+                          const long long rightArea =
+                                  static_cast<long long>( rightBox.GetWidth() )
+                                  * static_cast<long long>( rightBox.GetHeight() );
+
+                          if( leftArea != rightArea )
+                              return leftArea < rightArea;
+
+                          return aLeft->GetReference() < aRight->GetReference();
+                      } );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    auto worker = std::make_unique<AI_PYTHON_LOCAL_WORKER>(
+            wxS( "python" ), AI_PYTHON_LOCAL_WORKER::DefaultSdkRootPath() );
+
+    BOOST_REQUIRE_MESSAGE( worker->IsConnected(),
+                           worker->SdkRootPath().ToStdString() );
+
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter,
+                                          nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG  activityLog( 32 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    const std::string cellText =
+            "payload = session.query_items(filter={'type': 'footprint', 'max_items': 1000})\n"
+            "items = payload['items']\n"
+            "ordered = sorted(items, key=lambda item: (item['geometry']['area'], "
+            "item.get('reference', '')))\n"
+            "handles = [item['handle'] for item in ordered]\n"
+            "targets = [\n"
+            "    {'x': 10000000 + index * 1500000, 'y': 7000000}\n"
+            "    for index, item in enumerate(ordered)\n"
+            "]\n"
+            "session.move_items(handles=handles, target_positions=targets)\n";
+
+    nlohmann::json args = {
+        { "cell_text", cellText },
+        { "cell_id", "pic-programmer-sort-footprints-by-size" },
+        { "queries",
+          nlohmann::json::array(
+                  { { { "kind", "query.items" },
+                      { "filter",
+                        { { "type", "footprint" }, { "max_items", 1000 } } } } } ) }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            liveToolRequestWithText(
+                    wxS( "将所有的封装按照大小从小到大的顺序排列" ) ),
+            liveToolCall( wxS( "kisurf_run_cell" ), args ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    for( size_t ii = 0; ii < sortedFootprints.size(); ++ii )
+    {
+        BOOST_CHECK_EQUAL( sortedFootprints[ii]->GetPosition().x,
+                           10000000 + static_cast<int>( ii ) * 1500000 );
+        BOOST_CHECK_EQUAL( sortedFootprints[ii]->GetPosition().y, 7000000 );
+    }
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_GT( envelope["execution_id"].get<uint64_t>(), 0 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["script_runtime_backend"]
+                               .get<std::string>(),
+                       "current_board_operation_loop" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<size_t>(),
+                       1 );
+    BOOST_REQUIRE_EQUAL( envelope["payload"]["preloaded_queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["preloaded_queries"][0]["returned_count"]
+                               .get<size_t>(),
+                       sortedFootprints.size() );
+    BOOST_CHECK( !envelope["payload"].contains( "session_journal" ) );
 }
 
 
@@ -888,13 +1189,18 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllQueriedTracks )
     AI_TOOL_INVOCATION_RESULT queryTracks = handler.HandleToolCall(
             request,
             liveToolCall( wxS( "kisurf_query_items" ),
-                          { { "filter", { { "type", "tracks" } } } } ) );
+                          { { "filter",
+                              { { "type", "tracks" },
+                                { "max_items", 1000 } } } } ) );
     BOOST_REQUIRE_MESSAGE( queryTracks.m_Allowed,
                            queryTracks.m_ResultJson.ToStdString() );
 
     nlohmann::json queryPayload = resultPayload( queryTracks );
+    BOOST_CHECK_EQUAL( queryPayload["total_count"].get<size_t>(),
+                       initialTrackCount );
     BOOST_REQUIRE_EQUAL( queryPayload["returned_count"].get<size_t>(),
                          initialTrackCount );
+    BOOST_CHECK( !queryPayload["truncated"].get<bool>() );
     BOOST_REQUIRE( queryPayload["items"].is_array() );
 
     nlohmann::json handles = nlohmann::json::array();
@@ -1157,13 +1463,18 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllRoutingObjects )
     AI_TOOL_INVOCATION_RESULT queryRouting = handler.HandleToolCall(
             request,
             liveToolCall( wxS( "kisurf_query_items" ),
-                          { { "filter", { { "type", "routing" } } } } ) );
+                          { { "filter",
+                              { { "type", "routing" },
+                                { "max_items", 1000 } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( queryRouting.m_Allowed,
                            queryRouting.m_ResultJson.ToStdString() );
     nlohmann::json routingPayload = resultPayload( queryRouting );
+    BOOST_CHECK_EQUAL( routingPayload["total_count"].get<size_t>(),
+                       initialRoutingCount );
     BOOST_CHECK_EQUAL( routingPayload["returned_count"].get<size_t>(),
                        initialRoutingCount );
+    BOOST_CHECK( !routingPayload["truncated"].get<bool>() );
 
     AI_TOOL_INVOCATION_RESULT deleteRouting = handler.HandleToolCall(
             request,
@@ -1255,8 +1566,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveDoesNotSeedShadowBoard )
     BOOST_REQUIRE_MESSAGE( queryRouting.m_Allowed,
                            queryRouting.m_ResultJson.ToStdString() );
     nlohmann::json routingPayload = resultPayload( queryRouting );
-    BOOST_CHECK_EQUAL( routingPayload["returned_count"].get<size_t>(),
+    BOOST_CHECK_EQUAL( routingPayload["total_count"].get<size_t>(),
                        initialRoutingCount );
+    BOOST_CHECK_EQUAL( routingPayload["returned_count"].get<size_t>(),
+                       std::min<size_t>( initialRoutingCount, 200 ) );
+    BOOST_CHECK_EQUAL(
+            routingPayload["truncated"].get<bool>(),
+            routingPayload["returned_count"].get<size_t>() < initialRoutingCount );
     BOOST_REQUIRE( routingPayload["items"].is_array() );
     BOOST_REQUIRE( !routingPayload["items"].empty() );
     BOOST_REQUIRE( routingPayload["items"][0]["handle"].contains( "uuid" ) );

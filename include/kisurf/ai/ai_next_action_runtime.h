@@ -15,6 +15,7 @@
 #include <kisurf/ai/ai_execution_session.h>
 #include <kisurf/ai/ai_preview_manager.h>
 #include <kisurf/ai/ai_provider.h>
+#include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_types.h>
 
 #include <chrono>
@@ -512,6 +513,50 @@ private:
     AI_SESSION_PREVIEW_SERVICE*    m_PreviewService = nullptr;
 };
 
+struct KICOMMON_API AI_NEXT_ACTION_TOOL_EXECUTION_BINDING
+{
+    const AI_NEXT_ACTION_TOOL_REGISTRY* m_Tools = nullptr;
+    const AI_OBSERVATION_PACKET*        m_Observation = nullptr;
+    AI_NEXT_ACTION_ATTEMPT_RECORD*      m_Attempt = nullptr;
+    AI_EXECUTION_SESSION*               m_AttemptSession = nullptr;
+};
+
+class KICOMMON_API AI_NEXT_ACTION_RUNTIME_TOOL : public AI_TOOL_BASE
+{
+public:
+    AI_NEXT_ACTION_RUNTIME_TOOL(
+            wxString aName,
+            wxString aDescription,
+            wxString aParametersSchemaJson,
+            AI_TOOL_EFFECT_CLASS aEffectClass,
+            const AI_NEXT_ACTION_TOOL_REGISTRY& aTools,
+            bool aAcceptsRawArguments = true );
+
+    wxString Name() const override;
+    wxString Description() const override;
+    wxString ParametersSchemaJson() const override;
+    wxString ResultSchemaJson() const override;
+    AI_TOOL_EFFECT_CLASS EffectClass() const override;
+    bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
+    bool AcceptsRawArguments() const override;
+
+    AI_TOOL_EXECUTION_OUTPUT Execute(
+            const AI_TOOL_EXECUTION_CONTEXT& aContext,
+            const nlohmann::json& aArguments ) override;
+
+private:
+    wxString                            m_Name;
+    wxString                            m_Description;
+    wxString                            m_ParametersSchemaJson;
+    AI_TOOL_EFFECT_CLASS                m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    const AI_NEXT_ACTION_TOOL_REGISTRY& m_Tools;
+    bool                                m_AcceptsRawArguments = false;
+};
+
+KICOMMON_API void RegisterNextActionRuntimeTools(
+        AI_TOOL_REGISTRY& aRegistry,
+        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools );
+
 class KICOMMON_API AI_NEXT_ACTION_RUNTIME
 {
 public:
@@ -572,7 +617,7 @@ private:
             AI_PROVIDER_REQUEST aRequest,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt );
-    void attachRetrievedMemory( AI_PROVIDER_REQUEST& aRequest ) const;
+    wxString callableToolCatalogJson() const;
     AI_NEXT_ACTION_ATTEMPT_RECORD buildAttempt(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,

@@ -1,5 +1,4 @@
 #include <kisurf/ai/ai_agent_panel.h>
-#include <kisurf/ai/ai_action_tool_call_handler.h>
 #include <kisurf/ai/ai_agent_panel_semantic.h>
 #include <kisurf/ai/ai_marshaled_tool_call_handler.h>
 #include <kisurf/ai/ai_model_config.h>
@@ -30,6 +29,29 @@
 namespace
 {
 constexpr int CHAT_START_DEFER_MS = 50;
+
+
+void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,
+                               AI_TOOL_CALL_HANDLER& aHandler,
+                               AI_ACTIVITY_LOG& aActivityLog,
+                               AI_EXECUTION_REVERT_SERVICE* aRevertService,
+                               AI_SEMANTIC_UI_TREE_PROVIDER aSemanticUiTreeProvider,
+                               AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker )
+{
+    aRegistry.Register( std::make_unique<AI_WORKSPACE_VIEW_TOOL>() );
+    aRegistry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( aActivityLog ) );
+
+    if( aRevertService )
+    {
+        aRegistry.Register( std::make_unique<AI_EXECUTION_REVERT_TOOL>(
+                aActivityLog, *aRevertService ) );
+    }
+
+    aRegistry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
+            std::move( aSemanticUiTreeProvider ),
+            std::move( aSemanticUiActionInvoker ) ) );
+    RegisterChatSessionRuntimeTools( aRegistry, aHandler );
+}
 
 
 wxString suggestionStatusText( AI_SUGGESTION_STATUS aStatus )
@@ -192,32 +214,6 @@ std::optional<nlohmann::json> parseEntryDetails( const wxString& aDetailsJson )
         return std::nullopt;
 
     return details;
-}
-
-
-std::optional<wxString> actionPreviewActionName( const AI_SUGGESTION_RECORD& aSuggestion )
-{
-    if( aSuggestion.m_ArgumentsJson.IsEmpty() )
-        return std::nullopt;
-
-    nlohmann::json args = nlohmann::json::parse(
-            toUtf8String( aSuggestion.m_ArgumentsJson ), nullptr, false );
-
-    if( args.is_discarded() || !args.is_object()
-        || !args.contains( "operation" ) || !args["operation"].is_string()
-        || args["operation"].get<std::string>() != "action_preview"
-        || !args.contains( "action" ) || !args["action"].is_string() )
-    {
-        return std::nullopt;
-    }
-
-    wxString action = fromUtf8String( args["action"].get<std::string>() );
-    action.Trim( true ).Trim( false );
-
-    if( action.IsEmpty() )
-        return std::nullopt;
-
-    return action;
 }
 
 
@@ -788,7 +784,18 @@ wxString AiAgentTranscriptHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
     html << wxS( "<html><body bgcolor=\"#ffffff\">" );
     html << wxS( "<font face=\"Segoe UI, Arial, sans-serif\" size=\"2\">" );
 
-    if( aMessages.empty() )
+    bool hasVisibleMessage = false;
+
+    for( const AI_AGENT_MESSAGE& message : aMessages )
+    {
+        if( message.m_Role != wxS( "tool_result" ) )
+        {
+            hasVisibleMessage = true;
+            break;
+        }
+    }
+
+    if( !hasVisibleMessage )
     {
         html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"8\">" )
              << wxS( "<tr><td bgcolor=\"#f7f7f7\">" )
@@ -799,6 +806,9 @@ wxString AiAgentTranscriptHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
 
     for( const AI_AGENT_MESSAGE& message : aMessages )
     {
+        if( message.m_Role == wxS( "tool_result" ) )
+            continue;
+
         const wxString label = transcriptRoleLabel( message.m_Role );
         const wxString color = transcriptCardColor( message.m_Role );
 
@@ -1127,12 +1137,12 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
         m_NextActionUpdateState( std::make_shared<NEXT_ACTION_UPDATE_STATE>() ),
         m_ChatSendState( std::make_shared<CHAT_SEND_STATE>() ),
         m_ChatStartTimer( this ),
-        m_NextActionPulseTimer( this )
+        m_NextActionSemanticTimer( this )
 {
     Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnChatStartTimer, this,
           m_ChatStartTimer.GetId() );
-    Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionPulseTimer, this,
-          m_NextActionPulseTimer.GetId() );
+    Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionSemanticTimer, this,
+          m_NextActionSemanticTimer.GetId() );
 
     m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 
@@ -1158,13 +1168,13 @@ AI_AGENT_PANEL::~AI_AGENT_PANEL()
     if( m_ChatStartTimer.IsRunning() )
         m_ChatStartTimer.Stop();
 
-    if( m_NextActionPulseTimer.IsRunning() )
-        m_NextActionPulseTimer.Stop();
+    if( m_NextActionSemanticTimer.IsRunning() )
+        m_NextActionSemanticTimer.Stop();
 
     Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnChatStartTimer, this,
             m_ChatStartTimer.GetId() );
-    Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionPulseTimer, this,
-            m_NextActionPulseTimer.GetId() );
+    Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionSemanticTimer, this,
+            m_NextActionSemanticTimer.GetId() );
 }
 
 
@@ -1213,7 +1223,22 @@ void AI_AGENT_PANEL::OnSend( wxCommandEvent& aEvent )
 void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
 {
     aEvent.Skip( false );
+
+    m_ChatStartTimer.Stop();
+
+    if( m_ChatSendState )
+        m_ChatSendState->m_Generation.fetch_add( 1 );
+
+    if( m_SessionToolCallHandler )
+        m_SessionToolCallHandler->CancelActiveSession( wxS( "chat.stop" ) );
+
     m_Model->CancelLastRequest();
+    m_ChatSendInFlight = false;
+    m_PendingUserText.clear();
+    m_StreamingAssistantText.clear();
+    m_DeferredChatText.clear();
+    m_DeferredChatGeneration = 0;
+    RefreshTranscript();
     RefreshLog();
     updateComposerStatus();
 }
@@ -1232,7 +1257,7 @@ void AI_AGENT_PANEL::OnChatStartTimer( wxTimerEvent& aEvent )
 }
 
 
-void AI_AGENT_PANEL::OnNextActionPulseTimer( wxTimerEvent& aEvent )
+void AI_AGENT_PANEL::OnNextActionSemanticTimer( wxTimerEvent& aEvent )
 {
     aEvent.Skip( false );
     wxString reason = m_DeferredNextActionReason;
@@ -1241,7 +1266,7 @@ void AI_AGENT_PANEL::OnNextActionPulseTimer( wxTimerEvent& aEvent )
     if( reason.IsEmpty() )
         reason = wxS( "agent.next_action.semantic_timer" );
 
-    PulseNextActionAgent( reason );
+    HandleNextActionSemanticEvent( reason );
 }
 
 
@@ -1358,8 +1383,16 @@ void AI_AGENT_PANEL::runPreparedChatRequest(
                         } );
             };
 
+    AI_RUNTIME_CANCEL_CHECK cancelCheck =
+            [aChatState, aGeneration]() -> bool
+            {
+                return !aChatState || !aChatState->m_Alive.load()
+                       || aChatState->m_Generation.load() != aGeneration;
+            };
+
     AI_PROVIDER_RESPONSE response =
-            aModel->ExecutePreparedChatRequest( aState, std::move( eventSink ) );
+            aModel->ExecutePreparedChatRequest( aState, std::move( eventSink ),
+                                                std::move( cancelCheck ) );
 
     if( wxTheApp )
     {
@@ -1374,11 +1407,14 @@ void AI_AGENT_PANEL::runPreparedChatRequest(
                             chatState
                             && chatState->m_Generation.load() == aGeneration;
 
+                    if( !panelAlive || !generationCurrent )
+                    {
+                        model->DiscardPreparedChatRequest( std::move( state ) );
+                        return;
+                    }
+
                     model->FinishPreparedChatRequest( std::move( state ),
                                                       std::move( response ) );
-
-                    if( !panelAlive || !generationCurrent )
-                        return;
 
                     m_ChatSendInFlight = false;
                     m_PendingUserText.clear();
@@ -1396,15 +1432,14 @@ void AI_AGENT_PANEL::runPreparedChatRequest(
 
 
 void AI_AGENT_PANEL::ConfigureActionToolCalls(
-        std::unique_ptr<AI_ACTION_RUNNER> aRunner,
-        const std::vector<wxString>& aAllowlistedActions,
-        std::vector<AI_ACTION_DESCRIPTOR> aFallbackActions,
         AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter,
         AI_SESSION_PREVIEW_SERVICE* aPreviewService,
         AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder,
-        AI_SESSION_VALIDATION_SERVICE* aValidationService )
+        AI_SESSION_VALIDATION_SERVICE* aValidationService,
+        AI_TOOL_EXECUTION_BOUNDARY* aExecutionBoundary )
 {
-    m_Model->SetToolCallHandler( nullptr );
+    m_Model->SetToolExecutor( nullptr );
+    m_Model->SetToolRegistry( nullptr, AI_AGENT_PROFILE_KIND::Chat );
     m_MarshalledNextActionPreviewService.reset();
     m_MarshalledNextActionValidationService.reset();
 
@@ -1460,47 +1495,23 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                 return AiNextActionContextVersionFromSnapshot(
                         snapshot, latestActivitySequence );
             } );
+    m_ToolExecutor.reset();
+    m_ToolRegistry.reset();
     m_RuntimeToolCallHandler.reset();
     m_ToolCallHandler.reset();
     m_SessionToolCallHandler = nullptr;
+    m_Model->SetToolSessionCancelHandler( {} );
     m_HasSessionPreviewService = aPreviewService != nullptr;
     m_HasSessionAcceptAdapter = aAcceptAdapter != nullptr;
     m_AcceptAdapter = aAcceptAdapter;
-    m_ActionRunner = std::move( aRunner );
-    m_ToolExecutionPolicy = AI_TOOL_EXECUTION_POLICY();
 
-    auto dispatcher = std::make_unique<AI_TOOL_CALL_DISPATCHER>();
     auto sessionHandler = std::make_unique<AI_SESSION_TOOL_CALL_HANDLER>(
             AI_PYTHON_LOCAL_WORKER::CreateDefault(), aAcceptAdapter,
             aPreviewService, aShadowBoardSeeder, aValidationService );
     sessionHandler->SetDirectLiveApplyAfterMutation( true );
     m_SessionToolCallHandler = sessionHandler.get();
-    dispatcher->AddHandler( std::move( sessionHandler ) );
-    dispatcher->AddHandler( std::make_unique<AI_SEMANTIC_TOOL_CALL_HANDLER>(
-            [this]()
-            {
-                return SemanticUiTree();
-            },
-            [this]( const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest )
-            {
-                return InvokeSemanticUiAction( aRequest );
-            } ) );
-    if( m_ActionRunner )
-    {
-        for( const wxString& actionName : aAllowlistedActions )
-            m_ToolExecutionPolicy.AllowAction( actionName );
 
-        auto actionHandler = std::make_unique<AI_ACTION_TOOL_CALL_HANDLER>(
-                m_ToolExecutionPolicy, *m_ActionRunner, m_ToolActivityLog,
-                [this]( AI_SUGGESTION_RECORD aSuggestion )
-                {
-                    return m_Model->AddSuggestion( std::move( aSuggestion ) );
-                } );
-        actionHandler->SetFallbackActions( std::move( aFallbackActions ) );
-        dispatcher->AddHandler( std::move( actionHandler ) );
-    }
-
-    m_ToolCallHandler = std::move( dispatcher );
+    m_ToolCallHandler = std::move( sessionHandler );
     m_RuntimeToolCallHandler =
             std::make_unique<AI_MARSHALLED_TOOL_CALL_HANDLER>(
                     *m_ToolCallHandler,
@@ -1518,7 +1529,31 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                     {
                         return wxThread::IsMain();
                     } );
-    m_Model->SetToolCallHandler( m_RuntimeToolCallHandler.get() );
+    m_ToolRegistry = std::make_unique<AI_TOOL_REGISTRY>();
+    AI_EXECUTION_REVERT_SERVICE* revertService =
+            dynamic_cast<AI_EXECUTION_REVERT_SERVICE*>( aExecutionBoundary );
+    registerChatRuntimeTools( *m_ToolRegistry, *m_RuntimeToolCallHandler,
+                              m_ToolActivityLog, revertService,
+                              [this]()
+                              {
+                                  return SemanticUiTree();
+                              },
+                              [this]( const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest )
+                              {
+                                  return InvokeSemanticUiAction( aRequest );
+                              } );
+    m_Model->RegisterMemorySearchTool( *m_ToolRegistry );
+    m_ToolExecutor = std::make_unique<AI_TOOL_EXECUTOR>(
+            *m_ToolRegistry, AI_AGENT_PROFILE_KIND::Chat, m_ToolActivityLog );
+    m_ToolExecutor->SetExecutionBoundary( aExecutionBoundary );
+    m_Model->SetToolRegistry( m_ToolRegistry.get(), AI_AGENT_PROFILE_KIND::Chat );
+    m_Model->SetToolExecutor( m_ToolExecutor.get() );
+    m_Model->SetToolSessionCancelHandler(
+            [this]( const wxString& aReason )
+            {
+                if( m_SessionToolCallHandler )
+                    m_SessionToolCallHandler->CancelActiveSession( aReason );
+            } );
 }
 
 
@@ -1543,8 +1578,8 @@ void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )
     if( m_NextActionAgentToggle && m_NextActionAgentToggle->GetValue() != aEnabled )
         m_NextActionAgentToggle->SetValue( aEnabled );
 
-    if( !aEnabled && m_NextActionPulseTimer.IsRunning() )
-        m_NextActionPulseTimer.Stop();
+    if( !aEnabled && m_NextActionSemanticTimer.IsRunning() )
+        m_NextActionSemanticTimer.Stop();
 
     if( aEnabled )
         scheduleNextActionSemanticTick( wxS( "agent.next_action.enabled" ) );
@@ -1620,7 +1655,7 @@ AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
 
     if( view.m_HasProviderRecovery )
     {
-        AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
+        AI_CONTEXT_SNAPSHOT snapshot = baseContextSnapshot();
         AI_PROVIDER_RECOVERY_PREFLIGHT_CONTEXT recoveryContext;
         recoveryContext.m_DocumentRevision = snapshot.m_Version.m_DocumentRevision;
 
@@ -1661,7 +1696,7 @@ AI_PANEL_STATE_RECORD AI_AGENT_PANEL::SemanticPanelStateRecord() const
 }
 
 
-AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::contextSnapshotWithPanelState() const
+AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::baseContextSnapshot() const
 {
     AI_CONTEXT_SNAPSHOT snapshot;
 
@@ -1670,6 +1705,14 @@ AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::contextSnapshotWithPanelState() const
 
     if( snapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
         snapshot.m_EditorKind = m_EditorKind;
+
+    return snapshot;
+}
+
+
+AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::contextSnapshotWithPanelState() const
+{
+    AI_CONTEXT_SNAPSHOT snapshot = baseContextSnapshot();
 
     AiUpsertPanelStateRecord( snapshot, SemanticPanelStateRecord() );
     return snapshot;
@@ -1832,50 +1875,12 @@ bool AI_AGENT_PANEL::PreviewLatestSuggestion()
 }
 
 
-bool AI_AGENT_PANEL::acceptActionPreviewSuggestion( uint64_t aSuggestionId )
-{
-    if( !m_ActionRunner )
-        return false;
-
-    if( !m_Model->CanAcceptSuggestion( aSuggestionId ) )
-        return false;
-
-    std::optional<AI_SUGGESTION_RECORD> suggestion =
-            m_Model->FindSuggestion( aSuggestionId );
-
-    if( !suggestion )
-        return false;
-
-    std::optional<wxString> actionName = actionPreviewActionName( *suggestion );
-
-    if( !actionName )
-        return false;
-
-    wxString error;
-
-    if( !m_ActionRunner->RunActionByName( *actionName, error ) )
-        return false;
-
-    return m_Model->MarkSuggestionAccepted( aSuggestionId );
-}
-
-
 bool AI_AGENT_PANEL::AcceptLatestSuggestion()
 {
     std::optional<uint64_t> suggestionId = m_Model->LatestActiveSuggestionId();
 
     if( !suggestionId )
         return false;
-
-    if( acceptActionPreviewSuggestion( *suggestionId ) )
-    {
-        m_LastNextActionTickFingerprint.Clear();
-        scheduleNextActionSemanticTick( wxS( "agent.next_action.accepted" ) );
-        RefreshSuggestions();
-        RefreshLog();
-        updateComposerStatus();
-        return true;
-    }
 
     if( !m_AcceptSuggestionHandler )
         return false;
@@ -1973,7 +1978,7 @@ bool AI_AGENT_PANEL::HandlePreviewPointer( bool aFocusInsideAgentPanel )
 }
 
 
-bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )
+bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
 {
     if( !NextActionAgentEnabled() || !m_ContextProvider
         || nextActionSuggestionUpdateInFlight() )
@@ -2038,22 +2043,6 @@ bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )
     RefreshLog();
     updateComposerStatus();
     return true;
-}
-
-
-bool AI_AGENT_PANEL::ShouldContinueNextActionIdlePulse() const
-{
-    if( !NextActionAgentEnabled() || !m_ContextProvider
-        || nextActionSuggestionUpdateInFlight()
-        || m_Model->LatestActiveSuggestionId().has_value() )
-    {
-        return false;
-    }
-
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-    return AiAgentSnapshotNeedsNextActionTick( snapshot )
-           && AiAgentShouldQueueNextActionTick( snapshot,
-                                                m_LastNextActionTickFingerprint );
 }
 
 
@@ -2283,7 +2272,7 @@ void AI_AGENT_PANEL::scheduleNextActionSemanticTick( const wxString& aReason )
     }
 
     m_DeferredNextActionReason = aReason;
-    m_NextActionPulseTimer.StartOnce( 200 );
+    m_NextActionSemanticTimer.StartOnce( 200 );
     updateComposerStatus();
 }
 

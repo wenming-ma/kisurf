@@ -2,213 +2,1562 @@
 
 #include <json_common.h>
 #include <kisurf/ai/ai_activity_log.h>
+#include <kisurf/ai/ai_local_text_memory.h>
+#include <kisurf/ai/ai_memory_store.h>
+#include <kisurf/ai/ai_provider.h>
+#include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_script_operation_runtime.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
+#include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_tool_execution.h>
 
+#include <algorithm>
 #include <vector>
 #include <wx/arrstr.h>
+#include <wx/filefn.h>
+#include <wx/filename.h>
 #include <wx/string.h>
 
-class FAKE_ACTION_RUNNER : public AI_ACTION_RUNNER
+namespace
+{
+wxString uniqueToolExecutionPath( const wxString& aSuffix )
+{
+    wxString base = wxFileName::CreateTempFileName( wxS( "kstool" ) );
+
+    if( wxFileExists( base ) )
+        wxRemoveFile( base );
+
+    wxFileName path( base );
+    path.SetName( path.GetName() + wxS( "-" ) + aSuffix );
+    path.SetExt( wxS( "jsonl" ) );
+
+    if( wxFileExists( path.GetFullPath() ) )
+        wxRemoveFile( path.GetFullPath() );
+
+    return path.GetFullPath();
+}
+}
+
+class FAKE_REGISTERED_TOOL : public AI_TOOL_BASE
 {
 public:
-    bool RunActionByName( const wxString& aActionName, wxString& aError ) override
+    FAKE_REGISTERED_TOOL( wxString aName, wxString aDescription,
+                          AI_TOOL_EFFECT_CLASS aEffectClass,
+                          wxString aResultPayloadJson ) :
+            m_Name( std::move( aName ) ),
+            m_Description( std::move( aDescription ) ),
+            m_EffectClass( aEffectClass ),
+            m_ResultPayloadJson( std::move( aResultPayloadJson ) )
     {
-        m_Calls.push_back( aActionName );
+    }
 
-        if( !m_ShouldSucceed )
+    wxString Name() const override
+    {
+        return m_Name;
+    }
+
+    wxString Description() const override
+    {
+        return m_Description;
+    }
+
+    wxString ParametersSchemaJson() const override
+    {
+        return wxS( "{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"string\"}}}" );
+    }
+
+    AI_TOOL_EFFECT_CLASS EffectClass() const override
+    {
+        return m_EffectClass;
+    }
+
+    wxString ResultSchemaJson() const override
+    {
+        return m_ResultSchemaJson;
+    }
+
+    wxString UseConstraints() const override
+    {
+        return m_UseConstraints;
+    }
+
+    wxString CapabilityFlagsJson() const override
+    {
+        return m_CapabilityFlagsJson;
+    }
+
+    wxString TargetRequirementsJson() const override
+    {
+        return m_TargetRequirementsJson;
+    }
+
+    wxString PolicyRequirementsJson() const override
+    {
+        return m_PolicyRequirementsJson;
+    }
+
+    wxString ObservabilityMetadataJson() const override
+    {
+        return m_ObservabilityMetadataJson;
+    }
+
+    bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override
+    {
+        return aProfile == AI_AGENT_PROFILE_KIND::Chat;
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override
+    {
+        m_Executed = true;
+        m_LastExecutionId = aContext.m_ExecutionId;
+        m_LastProfileContext = aContext.m_ProfileContext;
+        m_LastArguments = aArguments;
+
+        AI_TOOL_EXECUTION_OUTPUT output;
+        output.m_Succeeded = m_ShouldSucceed;
+        output.m_Status = m_ShouldSucceed ? wxString( wxS( "success" ) )
+                                          : wxString( wxS( "failed" ) );
+        output.m_Message = m_ShouldSucceed ? wxString( wxS( "registered tool executed" ) )
+                                           : wxString( wxS( "registered tool failed" ) );
+        output.m_ErrorCode = m_ShouldSucceed ? wxString() : wxString( wxS( "invalid_arguments" ) );
+        output.m_PayloadJson = m_ResultPayloadJson;
+        output.m_ModelVisibleResultJson = m_ModelVisibleResultJson;
+        output.m_StateChanged = m_StateChanged;
+        return output;
+    }
+
+    wxString             m_Name;
+    wxString             m_Description;
+    AI_TOOL_EFFECT_CLASS m_EffectClass;
+    wxString             m_ResultPayloadJson;
+    wxString             m_ModelVisibleResultJson;
+    wxString             m_ResultSchemaJson;
+    wxString             m_UseConstraints;
+    wxString             m_CapabilityFlagsJson;
+    wxString             m_TargetRequirementsJson;
+    wxString             m_PolicyRequirementsJson;
+    wxString             m_ObservabilityMetadataJson;
+    bool                 m_ShouldSucceed = true;
+    bool                 m_StateChanged = false;
+    bool                 m_Executed = false;
+    uint64_t             m_LastExecutionId = 0;
+    const void*          m_LastProfileContext = nullptr;
+    nlohmann::json       m_LastArguments;
+};
+
+
+class FAKE_HANDLER_TOOL_TARGET : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+        m_LastRequest = aRequest;
+        m_LastToolCall = aToolCall;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+        result.m_Allowed = m_Allow;
+        result.m_Executed = m_Execute;
+        result.m_ErrorCode = m_ErrorCode;
+        result.m_Message = m_Message;
+        result.m_ResultJson = m_ResultJson;
+        return result;
+    }
+
+    int                       m_CallCount = 0;
+    bool                      m_Allow = true;
+    bool                      m_Execute = true;
+    wxString                  m_ErrorCode;
+    wxString                  m_Message = wxS( "handler completed" );
+    wxString                  m_ResultJson = wxS( "{\"legacy\":\"payload\"}" );
+    AI_PROVIDER_REQUEST       m_LastRequest;
+    AI_TOOL_CALL_RECORD       m_LastToolCall;
+};
+
+
+class FAKE_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
+{
+public:
+    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                         const AI_TOOL_BASE& aTool, wxString& aError ) override
+    {
+        m_Events.push_back( wxS( "begin:" ) + aTool.Name() );
+        m_LastBeginExecutionId = aContext.m_ExecutionId;
+
+        if( !m_BeginSucceeds )
         {
-            aError = wxS( "runner failed" );
+            aError = wxS( "editor busy" );
             return false;
         }
 
         return true;
     }
 
-    bool                  m_ShouldSucceed = true;
-    std::vector<wxString> m_Calls;
+    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                          const AI_TOOL_BASE& aTool, wxString& aError ) override
+    {
+        m_Events.push_back( wxS( "commit:" ) + aTool.Name() );
+        m_LastCommitExecutionId = aContext.m_ExecutionId;
+
+        if( !m_CommitSucceeds )
+        {
+            aError = wxS( "commit failed" );
+            return false;
+        }
+
+        return true;
+    }
+
+    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                            const AI_TOOL_BASE& aTool ) override
+    {
+        m_Events.push_back( wxS( "rollback:" ) + aTool.Name() );
+        m_LastRollbackExecutionId = aContext.m_ExecutionId;
+    }
+
+    bool                  m_BeginSucceeds = true;
+    bool                  m_CommitSucceeds = true;
+    uint64_t              m_LastBeginExecutionId = 0;
+    uint64_t              m_LastCommitExecutionId = 0;
+    uint64_t              m_LastRollbackExecutionId = 0;
+    std::vector<wxString> m_Events;
 };
 
 
-static AI_ACTION_DESCRIPTOR actionDescriptor( const wxString& aName, AI_ACTION_SAFETY aSafety,
-                                              bool aEnabled = true )
+class FAKE_EXECUTION_REVERT_SERVICE : public AI_EXECUTION_REVERT_SERVICE
 {
-    AI_ACTION_DESCRIPTOR descriptor;
-    descriptor.m_Name = aName;
-    descriptor.m_FriendlyName = aName;
-    descriptor.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    descriptor.m_Safety = aSafety;
-    descriptor.m_Enabled = aEnabled;
-    return descriptor;
-}
+public:
+    AI_EXECUTION_REVERT_RESULT RevertExecution( uint64_t aExecutionId ) override
+    {
+        ++m_CallCount;
+        m_LastExecutionId = aExecutionId;
+
+        AI_EXECUTION_REVERT_RESULT result;
+        result.m_Ok = m_ShouldSucceed;
+        result.m_Status = m_ShouldSucceed ? wxString( wxS( "reverted" ) )
+                                          : wxString( wxS( "failed" ) );
+        result.m_ErrorCode = m_ShouldSucceed ? wxString()
+                                             : wxString( wxS( "execution_not_revertible" ) );
+        result.m_Message = m_ShouldSucceed
+                                   ? wxString( wxS( "execution reverted" ) )
+                                   : wxString( wxS( "execution is not the latest AI undo step" ) );
+        result.m_StateChanged = m_ShouldSucceed;
+        result.m_PayloadJson = wxString::Format(
+                wxS( "{\"service_execution_id\":%llu}" ),
+                static_cast<unsigned long long>( aExecutionId ) );
+        return result;
+    }
+
+    int      m_CallCount = 0;
+    uint64_t m_LastExecutionId = 0;
+    bool     m_ShouldSucceed = true;
+};
 
 
 BOOST_AUTO_TEST_SUITE( AiToolExecution )
 
 
-BOOST_AUTO_TEST_CASE( PolicyAllowsReadonlyActionWithoutAllowlist )
+BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresAtomicOperationEntries )
 {
-    AI_TOOL_EXECUTION_POLICY policy;
+    const nlohmann::json entries =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::AtomicOperationEntriesJson();
 
-    AI_TOOL_INVOCATION_REQUEST request;
-    request.m_Action =
-            actionDescriptor( wxS( "common.Control.showAgentPanel" ),
-                              AI_ACTION_SAFETY::ReadOnly );
+    BOOST_CHECK( std::find( entries.begin(), entries.end(), "pcb.create_via" )
+                 != entries.end() );
+    BOOST_CHECK( std::find( entries.begin(), entries.end(),
+                            "pcb.create_track_segment" )
+                 != entries.end() );
+    BOOST_CHECK( std::find( entries.begin(), entries.end(),
+                            "surface.apply_patch" )
+                 != entries.end() );
 
-    AI_TOOL_INVOCATION_RESULT result = policy.Evaluate( request );
+    const nlohmann::json contract =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::RuntimeContractJson(
+                    "current_board" );
 
-    BOOST_CHECK( result.m_Allowed );
-    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
+    BOOST_CHECK_EQUAL( contract.value( "backend", std::string() ),
+                       "current_board_operation_loop" );
+    BOOST_CHECK_EQUAL( contract.value( "execution_target", std::string() ),
+                       "current_board" );
+    BOOST_CHECK( !contract.value( "raw_board_access", true ) );
+    BOOST_CHECK( contract.value( "script_lowers_to_atomic_ops", false ) );
+    BOOST_CHECK_EQUAL( contract["atomic_operation_entries"].dump(),
+                       entries.dump() );
 }
 
 
-BOOST_AUTO_TEST_CASE( PolicyDeniesUnsafeActions )
+BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresOperationContracts )
 {
-    AI_TOOL_EXECUTION_POLICY policy;
-    policy.AllowAction( wxS( "common.Control.showAgentPanel" ) );
-    policy.AllowAction( wxS( "pcbnew.Edit.delete" ) );
+    const nlohmann::json contracts =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::OperationContractsJson();
 
-    AI_TOOL_INVOCATION_REQUEST unknown;
-    unknown.m_Action = AI_ACTION_DESCRIPTOR();
-    BOOST_CHECK_EQUAL( policy.Evaluate( unknown ).m_ErrorCode,
-                       wxString( wxS( "unknown_action" ) ) );
+    BOOST_REQUIRE( contracts.contains( "pcb.create_via" ) );
+    BOOST_REQUIRE( contracts.contains( "pcb.delete_items" ) );
+    BOOST_REQUIRE( contracts.contains( "pcb.move_items" ) );
+    BOOST_REQUIRE( contracts.contains( "surface.apply_patch" ) );
 
-    AI_TOOL_INVOCATION_REQUEST notAllowlisted;
-    notAllowlisted.m_Action =
-            actionDescriptor( wxS( "pcbnew.Interactive.dragPan" ),
-                              AI_ACTION_SAFETY::Interactive );
-    BOOST_CHECK_EQUAL( policy.Evaluate( notAllowlisted ).m_ErrorCode,
-                       wxString( wxS( "not_allowlisted" ) ) );
-
-    AI_TOOL_INVOCATION_REQUEST disabled;
-    disabled.m_Action =
-            actionDescriptor( wxS( "common.Control.showAgentPanel" ),
-                              AI_ACTION_SAFETY::ReadOnly, false );
-    BOOST_CHECK_EQUAL( policy.Evaluate( disabled ).m_ErrorCode,
-                       wxString( wxS( "disabled_action" ) ) );
-
-    AI_TOOL_INVOCATION_REQUEST modifying;
-    modifying.m_Action = actionDescriptor( wxS( "pcbnew.Place.move" ),
-                                           AI_ACTION_SAFETY::Modifying );
-    policy.AllowAction( modifying.m_Action.m_Name );
-    AI_TOOL_INVOCATION_RESULT modifyingResult = policy.Evaluate( modifying );
-    BOOST_CHECK_EQUAL( modifyingResult.m_ErrorCode,
-                       wxString( wxS( "modifying_action_not_available" ) ) );
-    BOOST_CHECK( modifyingResult.m_Message.Contains( wxS( "current-board atomic" ) ) );
-
-    AI_TOOL_INVOCATION_REQUEST destructive;
-    destructive.m_Action = actionDescriptor( wxS( "pcbnew.Edit.delete" ),
-                                             AI_ACTION_SAFETY::Destructive );
-    BOOST_CHECK_EQUAL( policy.Evaluate( destructive ).m_ErrorCode,
-                       wxString( wxS( "destructive_denied" ) ) );
+    BOOST_CHECK( contracts["pcb.create_via"]["required"].dump().find(
+                         "position" ) != std::string::npos );
+    BOOST_CHECK( contracts["pcb.delete_items"]["properties"].contains(
+            "filter" ) );
+    BOOST_CHECK( contracts["pcb.move_items"]["properties"].contains(
+            "target_positions" ) );
+    BOOST_CHECK( contracts["surface.apply_patch"]["required"].dump().find(
+                         "surface_id" ) != std::string::npos );
+    BOOST_CHECK( contracts["surface.apply_patch"]["properties"].contains(
+            "patch" ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ExecutorAuditsAndRunsOnlyAllowedCalls )
+BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJournal )
 {
-    AI_ACTIVITY_LOG          log( 16 );
-    AI_TOOL_EXECUTION_POLICY policy;
-    FAKE_ACTION_RUNNER       runner;
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 101;
+    options.m_BoardId = wxS( "pcb-main" );
+    options.m_BaseHash = wxS( "base-script-runtime" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
 
-    AI_TOOL_EXECUTOR executor( policy, runner, log );
+    nlohmann::json operations = nlohmann::json::array(
+            { { { "kind", "pcb.create_via" },
+                { "arguments",
+                  { { "alias", "script-via-0" },
+                    { "net", "GND" },
+                    { "position", { { "x", 1000000 }, { "y", 2000000 } } },
+                    { "diameter", 600000 },
+                    { "drill", 300000 },
+                    { "layer_pair", nlohmann::json::array( { "F.Cu", "B.Cu" } ) } } } } } );
 
-    AI_TOOL_INVOCATION_REQUEST request;
-    request.m_RequestId = 9;
-    request.m_ToolCallId = wxS( "call_9" );
-    request.m_Action =
-            actionDescriptor( wxS( "common.Control.showAgentPanel" ),
-                              AI_ACTION_SAFETY::ReadOnly );
+    AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+    planOptions.m_ToolName = wxS( "script_run_bounded_plan" );
+    planOptions.m_CheckpointName = wxS( "before_shared_script_plan" );
+    planOptions.m_StepLabel = wxS( "shared script plan" );
 
-    AI_TOOL_INVOCATION_RESULT result = executor.Invoke( request );
+    AI_SCRIPT_OPERATION_PLAN_RESULT result =
+            AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+                    session, operations, planOptions );
 
+    BOOST_REQUIRE( result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString() );
+    BOOST_CHECK_NE( result.m_CheckpointId, 0 );
+    BOOST_CHECK_NE( result.m_StepId, 0 );
+    BOOST_CHECK_EQUAL( result.m_MergedOperationCount, 1 );
+    BOOST_REQUIRE_EQUAL( result.m_LoweredOperations.size(), 1 );
+    BOOST_CHECK_EQUAL(
+            result.m_LoweredOperations[0].value( "status", std::string() ),
+            "operation_executed" );
+    BOOST_CHECK_EQUAL(
+            result.m_LoweredOperations[0].value( "kind", std::string() ),
+            "pcb.create_via" );
+    BOOST_CHECK( !result.m_RolledBackFailedPlan );
+    BOOST_CHECK( result.m_SessionJournal.contains( "operations" ) );
+    BOOST_REQUIRE_EQUAL( session.Journal().Operations().size(), 1 );
+    BOOST_CHECK( session.ResolveAlias( wxS( "script-via-0" ) ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeRollsBackFailedBoundedPlan )
+{
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 102;
+    options.m_BoardId = wxS( "pcb-main" );
+    options.m_BaseHash = wxS( "base-script-runtime" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+
+    nlohmann::json operations = nlohmann::json::array(
+            { { { "kind", "pcb.create_via" },
+                { "arguments",
+                  { { "alias", "rollback-via" },
+                    { "position", { { "x", 1000000 }, { "y", 2000000 } } },
+                    { "diameter", 600000 },
+                    { "drill", 300000 } } } },
+              { { "kind", "pcb.not_real" },
+                { "arguments", nlohmann::json::object() } } } );
+
+    AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+    planOptions.m_ToolName = wxS( "script_run_bounded_plan" );
+    planOptions.m_CheckpointName = wxS( "before_shared_script_plan" );
+    planOptions.m_StepLabel = wxS( "shared script plan" );
+
+    AI_SCRIPT_OPERATION_PLAN_RESULT result =
+            AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+                    session, operations, planOptions );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "unsupported_script_operation" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "unsupported operation" ) ) );
+    BOOST_CHECK( result.m_RolledBackFailedPlan );
+    BOOST_REQUIRE_EQUAL( result.m_LoweredOperations.size(), 2 );
+    BOOST_CHECK_EQUAL(
+            result.m_LoweredOperations[1].value( "status", std::string() ),
+            "unsupported_script_operation" );
+    BOOST_CHECK_EQUAL( session.Journal().Operations().size(), 0 );
+    BOOST_CHECK( !session.ResolveAlias( wxS( "rollback-via" ) ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryProjectsOnlyModelFacingToolFields )
+{
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "test.echo" ), wxS( "Echo a value." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"echoed\":true}" ) ) );
+
+    std::vector<AI_MODEL_TOOL_PROJECTION> chatTools =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::Chat );
+    std::vector<AI_MODEL_TOOL_PROJECTION> nextActionTools =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction );
+
+    BOOST_REQUIRE_EQUAL( chatTools.size(), 1 );
+    BOOST_CHECK_EQUAL( chatTools.front().m_Name, wxString( wxS( "test.echo" ) ) );
+    BOOST_CHECK_EQUAL( chatTools.front().m_Description,
+                       wxString( wxS( "Echo a value." ) ) );
+    BOOST_CHECK( chatTools.front().m_ParametersSchemaJson.Contains( wxS( "value" ) ) );
+    BOOST_CHECK( chatTools.front().m_CapabilityFlagsJson.IsEmpty() );
+    BOOST_CHECK( chatTools.front().m_TargetRequirementsJson.IsEmpty() );
+    BOOST_CHECK( chatTools.front().m_PolicyRequirementsJson.IsEmpty() );
+    BOOST_CHECK( chatTools.front().m_ObservabilityMetadataJson.IsEmpty() );
+    BOOST_CHECK( chatTools.front().m_RuntimeHandlerOpaqueId.IsEmpty() );
+
+    BOOST_CHECK( nextActionTools.empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryBuildsProviderToolCatalogFromProjection )
+{
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "test.echo" ), wxS( "Echo a value." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"echoed\":true}" ) );
+    tool->m_ResultSchemaJson =
+            wxS( "{\"type\":\"object\",\"required\":[\"status\"]}" );
+    tool->m_UseConstraints =
+            wxS( "Return factual results only; do not publish previews." );
+    tool->m_CapabilityFlagsJson =
+            wxS( "{\"raw_board_access\":false,\"direct_publish\":false}" );
+    tool->m_TargetRequirementsJson =
+            wxS( "{\"execution_target\":\"current_board\"}" );
+    tool->m_PolicyRequirementsJson =
+            wxS( "{\"profile\":\"chat\",\"requires_undo_boundary\":true}" );
+    tool->m_ObservabilityMetadataJson =
+            wxS( "{\"trace_kind\":\"tool_execution\",\"records_execution_id\":true}" );
+    registry.Register( std::move( tool ) );
+
+    wxString catalogJson =
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat );
+    nlohmann::json catalog = nlohmann::json::parse( catalogJson.ToStdString() );
+
+    BOOST_REQUIRE( catalog.is_array() );
+    BOOST_REQUIRE_EQUAL( catalog.size(), 1 );
+    BOOST_CHECK_EQUAL( catalog[0]["type"].get<std::string>(), "function" );
+    BOOST_CHECK_EQUAL( catalog[0]["function"]["name"].get<std::string>(),
+                       "test.echo" );
+    const std::string description =
+            catalog[0]["function"]["description"].get<std::string>();
+    BOOST_CHECK( description.find( "Echo a value." ) != std::string::npos );
+    BOOST_CHECK( description.find( "Effect class" ) != std::string::npos );
+    BOOST_CHECK( description.find( "live_mutation" ) != std::string::npos );
+    BOOST_CHECK( description.find( "Result schema" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"status\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "Use constraints" ) != std::string::npos );
+    BOOST_CHECK( description.find( "do not publish previews" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "Capability flags" ) != std::string::npos );
+    BOOST_CHECK( description.find( "raw_board_access" ) != std::string::npos );
+    BOOST_CHECK( description.find( "Target requirements" ) != std::string::npos );
+    BOOST_CHECK( description.find( "current_board" ) != std::string::npos );
+    BOOST_CHECK( description.find( "Policy requirements" ) != std::string::npos );
+    BOOST_CHECK( description.find( "requires_undo_boundary" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "Observability metadata" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "records_execution_id" )
+                 != std::string::npos );
+    BOOST_CHECK( catalog[0]["function"]["parameters"].contains( "properties" ) );
+    BOOST_CHECK( !catalog[0]["function"].contains( "runtime_handler" ) );
+    BOOST_CHECK( !catalog[0]["function"].contains( "permission_implementation" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ToolResultEnvelopeSerializesModelVisibleFacts )
+{
+    AI_TOOL_RESULT_ENVELOPE envelope;
+    envelope.m_ToolName = wxS( "pcb.create_via" );
+    envelope.m_Ok = true;
+    envelope.m_Status = wxS( "success" );
+    envelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
+    envelope.m_ExecutionId = 99;
+    envelope.m_Message = wxS( "created via" );
+    envelope.m_StateChanged = true;
+    envelope.m_PayloadJson = wxS( "{\"created_items\":[\"via-1\"]}" );
+
+    nlohmann::json payload = envelope.ToJson();
+
+    BOOST_CHECK_EQUAL( payload["tool"].get<std::string>(), "pcb.create_via" );
+    BOOST_CHECK( payload["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( payload["effect"].get<std::string>(), "live_mutation" );
+    BOOST_CHECK_EQUAL( payload["execution_id"].get<uint64_t>(), 99 );
+    BOOST_CHECK( payload["attempt_id"].is_null() );
+    BOOST_CHECK_EQUAL( payload["blocking_state"].get<std::string>(), "none" );
+    BOOST_CHECK( payload["state_changed"].get<bool>() );
+    BOOST_CHECK( payload["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( payload["payload"]["created_items"][0].get<std::string>(),
+                       "via-1" );
+    BOOST_CHECK( !envelope.ToJsonString().IsEmpty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorReturnsModelVisibleEnvelope )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "test.echo" ), wxS( "Echo a value." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"echoed\":\"yes\"}" ) );
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 42;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_echo" );
+    call.m_ToolName = wxS( "test.echo" );
+    call.m_ArgumentsJson = wxS( "{\"value\":\"hello\"}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( tool->m_Executed );
+    BOOST_CHECK_EQUAL( tool->m_LastArguments["value"].get<std::string>(), "hello" );
+    BOOST_CHECK_EQUAL( tool->m_LastExecutionId, 1 );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
-    BOOST_REQUIRE_EQUAL( runner.m_Calls.size(), 1 );
-    BOOST_CHECK_EQUAL( runner.m_Calls.front(),
-                       wxString( wxS( "common.Control.showAgentPanel" ) ) );
+    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.echo" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["echoed"].get<std::string>(), "yes" );
 
     std::vector<AI_ACTIVITY_RECORD> records = log.Records();
-    BOOST_REQUIRE_EQUAL( records.size(), 3 );
+    BOOST_REQUIRE_EQUAL( records.size(), 2 );
     BOOST_CHECK( records.at( 0 ).m_Kind == AI_ACTIVITY_KIND::ModelToolRequest );
-    BOOST_CHECK( records.at( 1 ).m_Kind == AI_ACTIVITY_KIND::PolicyDecision );
-    BOOST_CHECK( records.at( 2 ).m_Kind == AI_ACTIVITY_KIND::ToolResult );
+    BOOST_CHECK( records.at( 1 ).m_Kind == AI_ACTIVITY_KIND::ToolResult );
 }
 
 
-BOOST_AUTO_TEST_CASE( ExecutorDoesNotRunDeniedOrDryRunCalls )
+BOOST_AUTO_TEST_CASE( RegistryExecutorNormalizesLegacyModelVisibleToolResultJson )
 {
-    AI_ACTIVITY_LOG          log( 16 );
-    AI_TOOL_EXECUTION_POLICY policy;
-    FAKE_ACTION_RUNNER       runner;
-    AI_TOOL_EXECUTOR         executor( policy, runner, log );
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "test.legacy_raw_result" ), wxS( "Return a raw legacy result." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"ignored_payload\":\"yes\"}" ) );
+    tool->m_ModelVisibleResultJson =
+            wxS( "{\"status\":\"private_completed\",\"private_fact\":42}" );
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
 
-    AI_TOOL_INVOCATION_REQUEST denied;
-    denied.m_Action =
-            actionDescriptor( wxS( "common.Interactive.someTool" ),
-                              AI_ACTION_SAFETY::Interactive );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
 
-    AI_TOOL_INVOCATION_RESULT deniedResult = executor.Invoke( denied );
-    BOOST_CHECK( !deniedResult.m_Allowed );
-    BOOST_CHECK( !deniedResult.m_Executed );
-    BOOST_CHECK( runner.m_Calls.empty() );
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 4241;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
 
-    nlohmann::json deniedJson = nlohmann::json::parse( deniedResult.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( deniedJson["action"].get<std::string>(), "common.Interactive.someTool" );
-    BOOST_CHECK( !deniedJson["allowed"].get<bool>() );
-    BOOST_CHECK( !deniedJson["executed"].get<bool>() );
-    BOOST_CHECK_EQUAL( deniedJson["status"].get<std::string>(), "denied" );
-    BOOST_CHECK_EQUAL( deniedJson["error_code"].get<std::string>(), "not_allowlisted" );
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_legacy_raw_result" );
+    call.m_ToolName = wxS( "test.legacy_raw_result" );
+    call.m_ArgumentsJson = wxS( "{}" );
 
-    policy.AllowAction( wxS( "common.Control.showAgentPanel" ) );
-
-    AI_TOOL_INVOCATION_REQUEST dryRun;
-    dryRun.m_Action =
-            actionDescriptor( wxS( "common.Control.showAgentPanel" ),
-                              AI_ACTION_SAFETY::ReadOnly );
-    dryRun.m_DryRun = true;
-
-    AI_TOOL_INVOCATION_RESULT dryRunResult = executor.Invoke( dryRun );
-    BOOST_CHECK( dryRunResult.m_Allowed );
-    BOOST_CHECK( !dryRunResult.m_Executed );
-    BOOST_CHECK( runner.m_Calls.empty() );
-
-    nlohmann::json dryRunJson =
-            nlohmann::json::parse( dryRunResult.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( dryRunJson["action"].get<std::string>(),
-                       "common.Control.showAgentPanel" );
-    BOOST_CHECK( dryRunJson["allowed"].get<bool>() );
-    BOOST_CHECK( !dryRunJson["executed"].get<bool>() );
-    BOOST_CHECK( dryRunJson["dry_run"].get<bool>() );
-    BOOST_CHECK_EQUAL( dryRunJson["status"].get<std::string>(), "allowed" );
-    BOOST_CHECK_EQUAL( dryRunJson["message"].get<std::string>(), "Dry run allowed." );
-}
-
-
-BOOST_AUTO_TEST_CASE( ExecutorReturnsStructuredExecutedResultJson )
-{
-    AI_ACTIVITY_LOG          log( 16 );
-    AI_TOOL_EXECUTION_POLICY policy;
-    FAKE_ACTION_RUNNER       runner;
-    AI_TOOL_EXECUTOR         executor( policy, runner, log );
-
-    AI_TOOL_INVOCATION_REQUEST request;
-    request.m_Action =
-            actionDescriptor( wxS( "common.Control.showAgentPanel" ),
-                              AI_ACTION_SAFETY::ReadOnly );
-
-    AI_TOOL_INVOCATION_RESULT result = executor.Invoke( request );
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
 
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.legacy_raw_result" );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_REQUIRE( envelope["payload"].contains( "status" ) );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "private_completed" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["private_fact"].get<int>(), 42 );
+}
 
-    nlohmann::json resultJson = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( resultJson["action"].get<std::string>(),
-                       "common.Control.showAgentPanel" );
-    BOOST_CHECK( resultJson["allowed"].get<bool>() );
-    BOOST_CHECK( resultJson["executed"].get<bool>() );
-    BOOST_CHECK( !resultJson["dry_run"].get<bool>() );
-    BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "executed" );
-    BOOST_CHECK_EQUAL( resultJson["error_code"].get<std::string>(), "" );
-    BOOST_CHECK_EQUAL( resultJson["message"].get<std::string>(), "Action executed." );
+
+BOOST_AUTO_TEST_CASE( ExecutionInspectToolReturnsRecordedExecutionFacts )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "test.echo" ), wxS( "Echo a value." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"echoed\":\"yes\"}" ) ) );
+    registry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( log ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 4242;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD echoCall;
+    echoCall.m_RequestId = request.m_RequestId;
+    echoCall.m_ToolCallId = wxS( "call_echo" );
+    echoCall.m_ToolName = wxS( "test.echo" );
+    echoCall.m_ArgumentsJson = wxS( "{\"value\":\"hello\"}" );
+    AI_TOOL_INVOCATION_RESULT echoResult =
+            executor.HandleToolCall( request, echoCall );
+    nlohmann::json echoEnvelope =
+            nlohmann::json::parse( echoResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( echoEnvelope["execution_id"].get<uint64_t>(), 1 );
+
+    AI_TOOL_CALL_RECORD inspectCall;
+    inspectCall.m_RequestId = request.m_RequestId;
+    inspectCall.m_ToolCallId = wxS( "call_inspect" );
+    inspectCall.m_ToolName = wxS( "kisurf_inspect_execution" );
+    inspectCall.m_ArgumentsJson = wxS( "{\"execution_id\":1}" );
+
+    AI_TOOL_INVOCATION_RESULT inspectResult =
+            executor.HandleToolCall( request, inspectCall );
+    nlohmann::json envelope =
+            nlohmann::json::parse( inspectResult.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( inspectResult.m_Allowed );
+    BOOST_CHECK( inspectResult.m_Executed );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "kisurf_inspect_execution" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 2 );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_REQUIRE( envelope["payload"].contains( "inspected_execution" ) );
+
+    const nlohmann::json& inspected =
+            envelope["payload"]["inspected_execution"];
+    BOOST_CHECK_EQUAL( inspected["execution_id"].get<uint64_t>(), 1 );
+    BOOST_CHECK_EQUAL( inspected["tool"].get<std::string>(), "test.echo" );
+    BOOST_CHECK_EQUAL( inspected["tool_call_id"].get<std::string>(), "call_echo" );
+    BOOST_CHECK_EQUAL( inspected["request_id"].get<uint64_t>(), 4242 );
+    BOOST_CHECK_EQUAL( inspected["arguments"]["value"].get<std::string>(), "hello" );
+    BOOST_CHECK( inspected["result"]["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( inspected["result"]["payload"]["echoed"].get<std::string>(),
+                       "yes" );
+}
+
+
+BOOST_AUTO_TEST_CASE( ExecutionInspectToolReportsUnknownExecutionWithoutStateChange )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( log ) );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 4243;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_missing_execution" );
+    call.m_ToolName = wxS( "kisurf_inspect_execution" );
+    call.m_ArgumentsJson = wxS( "{\"execution_id\":99}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "execution_not_found" ) ) );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "execution_not_found" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ExecutionRevertToolCallsServiceForStateChangingExecution )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    auto mutationTool = std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "pcb.create_via" ), wxS( "Create a via." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"created\":[\"via-1\"]}" ) );
+    mutationTool->m_StateChanged = true;
+    registry.Register( std::move( mutationTool ) );
+
+    FAKE_EXECUTION_REVERT_SERVICE revertService;
+    registry.Register( std::make_unique<AI_EXECUTION_REVERT_TOOL>(
+            log, revertService ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 4244;
+
+    AI_TOOL_CALL_RECORD createCall;
+    createCall.m_RequestId = request.m_RequestId;
+    createCall.m_ToolCallId = wxS( "call_create" );
+    createCall.m_ToolName = wxS( "pcb.create_via" );
+    createCall.m_ArgumentsJson = wxS( "{}" );
+    AI_TOOL_INVOCATION_RESULT createResult =
+            executor.HandleToolCall( request, createCall );
+    nlohmann::json createEnvelope =
+            nlohmann::json::parse( createResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( createEnvelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_REQUIRE( createEnvelope["state_changed"].get<bool>() );
+
+    AI_TOOL_CALL_RECORD revertCall;
+    revertCall.m_RequestId = request.m_RequestId;
+    revertCall.m_ToolCallId = wxS( "call_revert" );
+    revertCall.m_ToolName = wxS( "kisurf_revert_execution" );
+    revertCall.m_ArgumentsJson = wxS( "{\"execution_id\":1}" );
+
+    AI_TOOL_INVOCATION_RESULT revertResult =
+            executor.HandleToolCall( request, revertCall );
+    nlohmann::json envelope =
+            nlohmann::json::parse( revertResult.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( revertResult.m_Allowed );
+    BOOST_CHECK( revertResult.m_Executed );
+    BOOST_CHECK_EQUAL( revertService.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( revertService.m_LastExecutionId, 1 );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "kisurf_revert_execution" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "runtime_only_promotion" );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["reverted_execution_id"].get<uint64_t>(),
+                       1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["service_result"]
+                               ["service_execution_id"].get<uint64_t>(),
+                       1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ExecutionRevertToolDoesNotCallServiceForReadOnlyExecution )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "test.echo" ), wxS( "Echo a value." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"echoed\":\"yes\"}" ) ) );
+
+    FAKE_EXECUTION_REVERT_SERVICE revertService;
+    registry.Register( std::make_unique<AI_EXECUTION_REVERT_TOOL>(
+            log, revertService ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 4245;
+
+    AI_TOOL_CALL_RECORD echoCall;
+    echoCall.m_RequestId = request.m_RequestId;
+    echoCall.m_ToolCallId = wxS( "call_echo" );
+    echoCall.m_ToolName = wxS( "test.echo" );
+    echoCall.m_ArgumentsJson = wxS( "{\"value\":\"hello\"}" );
+    AI_TOOL_INVOCATION_RESULT echoResult =
+            executor.HandleToolCall( request, echoCall );
+    nlohmann::json echoEnvelope =
+            nlohmann::json::parse( echoResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( echoEnvelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_REQUIRE( !echoEnvelope["state_changed"].get<bool>() );
+
+    AI_TOOL_CALL_RECORD revertCall;
+    revertCall.m_RequestId = request.m_RequestId;
+    revertCall.m_ToolCallId = wxS( "call_revert_readonly" );
+    revertCall.m_ToolName = wxS( "kisurf_revert_execution" );
+    revertCall.m_ArgumentsJson = wxS( "{\"execution_id\":1}" );
+
+    AI_TOOL_INVOCATION_RESULT revertResult =
+            executor.HandleToolCall( request, revertCall );
+    nlohmann::json envelope =
+            nlohmann::json::parse( revertResult.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( !revertResult.m_Allowed );
+    BOOST_CHECK( !revertResult.m_Executed );
+    BOOST_CHECK_EQUAL( revertService.m_CallCount, 0 );
+    BOOST_CHECK_EQUAL( revertResult.m_ErrorCode,
+                       wxString( wxS( "execution_not_revertible" ) ) );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorPassesProfileContextToRegisteredTool )
+{
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "next_action_tool" ), wxS( "Next Action tool." ),
+            AI_TOOL_EFFECT_CLASS::HiddenMutation, wxS( "{\"handled\":true}" ) );
+    FAKE_REGISTERED_TOOL* toolPtr = tool.get();
+    BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               executorLog );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 994;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_context" );
+    call.m_ToolName = wxS( "next_action_tool" );
+    call.m_ArgumentsJson = wxS( "{\"value\":\"unit\"}" );
+
+    const int profileContext = 42;
+    AI_TOOL_INVOCATION_RESULT result =
+            executor.HandleToolCall( request, call, &profileContext );
+
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK_EQUAL( toolPtr->m_LastProfileContext,
+                       static_cast<const void*>( &profileContext ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorFailureIsFactualAndDoesNotPrescribeRetry )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 43;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_missing" );
+    call.m_ToolName = wxS( "missing.tool" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "unknown_tool" ) ) );
+    BOOST_CHECK( !result.m_ResultJson.Lower().Contains( wxS( "retry" ) ) );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "unknown_tool" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope["blocking_state"].get<std::string>(),
+                       "unknown_tool" );
+    BOOST_CHECK( envelope.contains( "attempt_id" ) );
+    BOOST_CHECK( envelope["attempt_id"].is_null() );
+    BOOST_REQUIRE( envelope.contains( "diagnostics" ) );
+    BOOST_REQUIRE( envelope["diagnostics"].is_array() );
+    BOOST_REQUIRE_EQUAL( envelope["diagnostics"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["code"].get<std::string>(),
+                       "unknown_tool" );
+    BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["message"].get<std::string>(),
+                       "Tool is not registered." );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorFailureReportsNoStateChangeFacts )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "test.fail" ), wxS( "Fail with facts." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"field\":\"value\"}" ) );
+    tool->m_ShouldSucceed = false;
+    tool->m_StateChanged = false;
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 45;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call_fail" );
+    call.m_ToolName = wxS( "test.fail" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "invalid_arguments" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatLiveMutationInExecutionBoundary )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "pcb.create_via" ), wxS( "Create a via." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"created\":[\"via-1\"]}" ) );
+    tool->m_StateChanged = true;
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    FAKE_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 46;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call_create" );
+    call.m_ToolName = wxS( "pcb.create_via" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( result.m_Executed );
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:pcb.create_via" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1], wxString( wxS( "commit:pcb.create_via" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_LastBeginExecutionId, tool->m_LastExecutionId );
+    BOOST_CHECK_EQUAL( boundary.m_LastCommitExecutionId, tool->m_LastExecutionId );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "live_mutation" );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), tool->m_LastExecutionId );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBoundary )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET sessionTarget;
+    sessionTarget.m_ResultJson =
+            wxS( "{\"status\":\"cell_executed\","
+                 "\"applied_operation_count\":3,"
+                 "\"current_board_apply\":{\"status\":\"applied\","
+                 "\"applied_operation_count\":3}}" );
+    RegisterChatSessionRuntimeTools( registry, sessionTarget );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    FAKE_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 48;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call_script" );
+    call.m_ToolName = wxS( "kisurf_run_cell" );
+    call.m_ArgumentsJson =
+            wxS( "{\"cell_text\":\"session.create_via(...);"
+                 " session.create_via(...); session.create_via(...)\"}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( result.m_Executed );
+    BOOST_REQUIRE_EQUAL( sessionTarget.m_CallCount, 1 );
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0],
+                       wxString( wxS( "begin:kisurf_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1],
+                       wxString( wxS( "commit:kisurf_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_LastBeginExecutionId,
+                       boundary.m_LastCommitExecutionId );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "live_mutation" );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(),
+                       boundary.m_LastCommitExecutionId );
+    BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<int>(),
+                       3 );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorRollsBackChatLiveMutationBoundaryOnFailure )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "pcb.move_items" ), wxS( "Move items." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"invalid_field\":\"handles\"}" ) );
+    tool->m_ShouldSucceed = false;
+    tool->m_StateChanged = false;
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    FAKE_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 47;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call_move" );
+    call.m_ToolName = wxS( "pcb.move_items" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:pcb.move_items" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1], wxString( wxS( "rollback:pcb.move_items" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_LastRollbackExecutionId, tool->m_LastExecutionId );
+
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "invalid_arguments" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_REQUIRE( envelope.contains( "details" ) );
+    BOOST_REQUIRE( envelope["details"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["details"]["invalid_field"].get<std::string>(),
+                       "handles" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( SessionRuntimeToolsProjectAndDispatchThroughRegistryExecutor )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    handler.m_Message = wxS( "session tool completed" );
+    handler.m_ResultJson =
+            wxS( "{\"status\":\"board_summary_ready\",\"item_count\":3}" );
+
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    auto hasProjectedTool =
+            []( const std::vector<AI_MODEL_TOOL_PROJECTION>& aTools,
+                const wxString& aName )
+            {
+                return std::any_of(
+                        aTools.begin(), aTools.end(),
+                        [&]( const AI_MODEL_TOOL_PROJECTION& aTool )
+                        {
+                            return aTool.m_Name == aName
+                                   && aTool.m_RuntimeHandlerOpaqueId.IsEmpty();
+                        } );
+            };
+
+    std::vector<AI_MODEL_TOOL_PROJECTION> chatTools =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::Chat );
+    BOOST_CHECK( hasProjectedTool( chatTools, wxS( "kisurf_run_cell" ) ) );
+    BOOST_CHECK( hasProjectedTool( chatTools,
+                                   wxS( "kisurf_query_board_summary" ) ) );
+    BOOST_CHECK( registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction )
+                         .empty() );
+
+    const AI_TOOL_BASE* cellTool = registry.Find( wxS( "kisurf_run_cell" ) );
+    BOOST_REQUIRE( cellTool );
+    nlohmann::json cellSchema =
+            nlohmann::json::parse( cellTool->ParametersSchemaJson().ToStdString() );
+    BOOST_CHECK( std::find( cellSchema["required"].begin(),
+                            cellSchema["required"].end(), "cell_text" )
+                 != cellSchema["required"].end() );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 48;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_session_summary" );
+    call.m_ToolName = wxS( "kisurf_query_board_summary" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( handler.m_LastToolCall.m_ToolName,
+                       wxString( wxS( "kisurf_query_board_summary" ) ) );
+    BOOST_CHECK_EQUAL( handler.m_LastToolCall.m_ArgumentsJson,
+                       wxString( wxS( "{}" ) ) );
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "kisurf_query_board_summary" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "board_summary_ready" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["item_count"].get<int>(), 3 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesEnvelopeDetailsContract )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    const nlohmann::json* queryTool = nullptr;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() )
+            == "kisurf_query_board_summary" )
+        {
+            queryTool = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( queryTool );
+
+    const std::string description =
+            queryTool->value( "description", std::string() );
+    BOOST_CHECK( description.find( "Result schema:" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"details\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"diagnostics\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"execution_id\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"enum\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"success\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"blocked\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"invalid\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"conflict\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"no_state_change\"" ) != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( BuiltInToolProjectionUsesEnvelopeResultSchema )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_EXECUTION_REVERT_SERVICE revertService;
+
+    registry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( log ) );
+    registry.Register( std::make_unique<AI_EXECUTION_REVERT_TOOL>( log, revertService ) );
+    RegisterMemorySearchTool( registry, nullptr, nullptr );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    auto descriptionFor =
+            [&]( const std::string& aName ) -> std::string
+            {
+                for( const nlohmann::json& tool : catalog )
+                {
+                    if( tool["function"].value( "name", std::string() ) == aName )
+                        return tool["function"].value( "description", std::string() );
+                }
+
+                return std::string();
+            };
+
+    for( const std::string& toolName : { "kisurf_inspect_execution",
+                                         "kisurf_revert_execution",
+                                         "kisurf_search_memory" } )
+    {
+        const std::string description = descriptionFor( toolName );
+        BOOST_TEST_CONTEXT( toolName )
+        {
+            BOOST_CHECK( description.find( "Result schema:" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"details\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"diagnostics\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"execution_id\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"enum\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"success\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"blocked\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"invalid\"" ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"conflict\"" ) != std::string::npos );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 49;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_missing_cell_text" );
+    call.m_ToolName = wxS( "kisurf_run_cell" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "cell_text" ) ) );
+    BOOST_CHECK( !result.m_ResultJson.Lower().Contains( wxS( "retry" ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_cell" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "invalid_arguments" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+    BOOST_REQUIRE( envelope["details"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["details"]["missing_field"].get<std::string>(),
+                       "cell_text" );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["missing_field"].get<std::string>(),
+                       "cell_text" );
+    BOOST_REQUIRE( envelope["diagnostics"].is_array() );
+    BOOST_REQUIRE_EQUAL( envelope["diagnostics"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["code"].get<std::string>(),
+                       "invalid_arguments" );
+    BOOST_CHECK( envelope["diagnostics"][0]["message"].get<std::string>().find(
+                         "cell_text" ) != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    const nlohmann::json* runCell = nullptr;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() ) == "kisurf_run_cell" )
+        {
+            runCell = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( runCell );
+
+    const std::string description =
+            runCell->value( "description", std::string() );
+    BOOST_CHECK( description.find( "entry object is session" ) != std::string::npos );
+    BOOST_CHECK( description.find( "session.create_via" ) != std::string::npos );
+    BOOST_CHECK( description.find( "session.query_board_summary" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "current board" ) != std::string::npos );
+    BOOST_CHECK( description.find( "preloaded_facts" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "synchronously return matching facts" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "shadow board" ), std::string::npos );
+
+    const nlohmann::json& cellText =
+            ( *runCell )["parameters"]["properties"]["cell_text"];
+    const std::string cellTextDescription =
+            cellText.value( "description", std::string() );
+    BOOST_CHECK( cellTextDescription.find( "Python code" ) != std::string::npos );
+    BOOST_CHECK( cellTextDescription.find( "session" ) != std::string::npos );
+    BOOST_CHECK( cellTextDescription.find( "preloaded_facts" )
+                 != std::string::npos );
+    BOOST_REQUIRE( ( *runCell )["parameters"]["properties"].contains(
+            "preloaded_facts" ) );
+
+    BOOST_REQUIRE( ( *runCell )["parameters"].contains( "$defs" ) );
+    BOOST_REQUIRE( ( *runCell )["parameters"]["$defs"].contains(
+            "script_runtime_contract" ) );
+    BOOST_REQUIRE( ( *runCell )["parameters"]["$defs"].contains(
+            "python_sdk_contract" ) );
+
+    const nlohmann::json& scriptContract =
+            ( *runCell )["parameters"]["$defs"]["script_runtime_contract"];
+    BOOST_CHECK_EQUAL( scriptContract.value( "backend", std::string() ),
+                       "current_board_operation_loop" );
+    BOOST_CHECK_EQUAL( scriptContract.value( "execution_target", std::string() ),
+                       "current_board" );
+    BOOST_CHECK( !scriptContract.value( "raw_board_access", true ) );
+    BOOST_CHECK( scriptContract.value( "script_lowers_to_atomic_ops", false ) );
+    BOOST_REQUIRE( scriptContract.contains( "query_result_contract" ) );
+    BOOST_CHECK( scriptContract["query_result_contract"].value(
+            "synchronous_preloaded_facts", false ) );
+    BOOST_CHECK( !scriptContract["query_result_contract"].value(
+            "live_cxx_query_rpc", true ) );
+    BOOST_CHECK_EQUAL( scriptContract["query_result_contract"].value(
+                               "model_workflow", std::string() ),
+                       "copy relevant observation tool results into "
+                       "kisurf_run_cell.preloaded_facts when Python logic "
+                       "needs item facts" );
+    BOOST_REQUIRE( scriptContract["query_result_contract"].contains(
+            "accepted_preloaded_fact_shapes" ) );
+    BOOST_REQUIRE( scriptContract.contains( "atomic_operation_entries" ) );
+    BOOST_CHECK( std::find(
+                         scriptContract["atomic_operation_entries"].begin(),
+                         scriptContract["atomic_operation_entries"].end(),
+                         "pcb.create_via" )
+                  != scriptContract["atomic_operation_entries"].end() );
+    BOOST_CHECK( std::find(
+                          scriptContract["atomic_operation_entries"].begin(),
+                          scriptContract["atomic_operation_entries"].end(),
+                          "surface.apply_patch" )
+                  != scriptContract["atomic_operation_entries"].end() );
+
+    const nlohmann::json& sdkContract =
+            ( *runCell )["parameters"]["$defs"]["python_sdk_contract"];
+    BOOST_CHECK_EQUAL( sdkContract.value( "entry_object", std::string() ),
+                       "session" );
+    BOOST_CHECK_EQUAL( sdkContract.value( "execution_target", std::string() ),
+                       "current_board" );
+    BOOST_REQUIRE( sdkContract.contains( "method_details" ) );
+    BOOST_REQUIRE( sdkContract["method_details"].contains( "delete_items" ) );
+    BOOST_CHECK( sdkContract["method_details"]["delete_items"].value(
+            "supports_filter", false ) );
+    BOOST_CHECK( sdkContract["method_details"]["delete_items"]
+                         .value( "example", std::string() )
+                         .find( "filter={'type':'routing'}" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesJournalInternals )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        const std::string name =
+                tool["function"].value( "name", std::string() );
+        const std::string modelProjection = tool["function"].dump();
+
+        BOOST_TEST_CONTEXT( name )
+        {
+            BOOST_CHECK_EQUAL( modelProjection.find( "requires_journal" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "session_journal" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "attempt_session_journal" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "journal_policy" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "current-board operation log" ),
+                               std::string::npos );
+        }
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatAtomicOperationProjectionIncludesArgumentContracts )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    const nlohmann::json* atomicTool = nullptr;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() )
+            == "kisurf_run_atomic_operation" )
+        {
+            atomicTool = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( atomicTool );
+    BOOST_REQUIRE( ( *atomicTool )["parameters"].contains( "$defs" ) );
+    BOOST_REQUIRE( ( *atomicTool )["parameters"]["$defs"].contains(
+            "operation_contracts" ) );
+
+    const nlohmann::json& contracts =
+            ( *atomicTool )["parameters"]["$defs"]["operation_contracts"];
+    BOOST_REQUIRE( contracts.contains( "pcb.create_via" ) );
+    BOOST_REQUIRE( contracts.contains( "surface.apply_patch" ) );
+    BOOST_CHECK( contracts["pcb.create_via"]["required"].dump().find(
+                         "position" ) != std::string::npos );
+    BOOST_CHECK( contracts["surface.apply_patch"]["required"].dump().find(
+                         "surface_id" ) != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( MemorySearchToolReturnsDurableAndLocalTextResults )
+{
+    wxString path = uniqueToolExecutionPath( wxS( "memory-search-tool" ) );
+
+    AI_MEMORY_STORE memoryStore( path );
+    wxString        error;
+
+    AI_MEMORY_RECORD durable;
+    durable.m_Id = wxS( "durable-usb-rule" );
+    durable.m_ProjectId = wxS( "project-a" );
+    durable.m_DocumentId = wxS( "board-1" );
+    durable.m_AgentKind = wxS( "shared" );
+    durable.m_Type = wxS( "rule_memory" );
+    durable.m_Text = wxS( "USB_ESCAPE_RULE_NEEDLE keep DP and DM parallel near P1" );
+    durable.m_Source = wxS( "accepted_chat" );
+    durable.m_ProvenanceJson = wxS( "{\"kind\":\"accepted_edit\"}" );
+    durable.m_AcceptanceState = wxS( "accepted" );
+    durable.m_TrustLevel = 90;
+    durable.m_Sequence = 10;
+    BOOST_REQUIRE( memoryStore.Append( durable, error ) );
+
+    AI_MEMORY_RECORD wrongDocument = durable;
+    wrongDocument.m_Id = wxS( "wrong-document-rule" );
+    wrongDocument.m_DocumentId = wxS( "board-2" );
+    wrongDocument.m_Text = wxS( "WRONG_DOCUMENT_MEMORY_NEEDLE USB" );
+    wrongDocument.m_Sequence = 11;
+    BOOST_REQUIRE( memoryStore.Append( wrongDocument, error ) );
+
+    AI_MEMORY_RECORD lowTrust = durable;
+    lowTrust.m_Id = wxS( "low-trust-rule" );
+    lowTrust.m_Text = wxS( "LOW_TRUST_MEMORY_NEEDLE USB" );
+    lowTrust.m_TrustLevel = 20;
+    lowTrust.m_Sequence = 12;
+    BOOST_REQUIRE( memoryStore.Append( lowTrust, error ) );
+
+    AI_LOCAL_TEXT_MEMORY_INDEX index;
+    AI_LOCAL_TEXT_MEMORY_RECORD local;
+    local.m_Id = wxS( "local-usb-note" );
+    local.m_ProjectId = wxS( "project-a" );
+    local.m_DocumentId = wxS( "board-1" );
+    local.m_AgentKind = wxS( "shared" );
+    local.m_Type = wxS( "project_research" );
+    local.m_Text = wxS( "LOCAL_USB_NOTE_NEEDLE route USB with 45 degree escape" );
+    local.m_Source = wxS( "local_file" );
+    local.m_ProvenanceJson = wxS( "{\"kind\":\"local_text_file\"}" );
+    local.m_AcceptanceState = wxS( "accepted" );
+    local.m_TrustLevel = 80;
+    local.m_Sequence = 20;
+    index.AddRecord( local );
+
+    AI_LOCAL_TEXT_MEMORY_RECORD localLowTrust = local;
+    localLowTrust.m_Id = wxS( "local-low-trust" );
+    localLowTrust.m_Text = wxS( "LOCAL_LOW_TRUST_NEEDLE USB" );
+    localLowTrust.m_TrustLevel = 10;
+    localLowTrust.m_Sequence = 21;
+    index.AddRecord( localLowTrust );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterMemorySearchTool( registry, &memoryStore, &index );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+    BOOST_REQUIRE_EQUAL( catalog.size(), 1 );
+    BOOST_CHECK_EQUAL( catalog.front()["function"].value( "name", std::string() ),
+                       "kisurf_search_memory" );
+
+    AI_ACTIVITY_LOG  log( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 77;
+    request.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
+    request.m_ContextSnapshot.m_DocumentId = wxS( "board-1" );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_memory_search" );
+    call.m_ToolName = wxS( "kisurf_search_memory" );
+    call.m_ArgumentsJson =
+            wxS( "{\"query\":\"USB escape\",\"min_trust_level\":70,\"limit\":5}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
+    BOOST_CHECK( !result.m_ResultJson.Lower().Contains( wxS( "retry" ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "kisurf_search_memory" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+
+    const nlohmann::json& payload = envelope["payload"];
+    BOOST_REQUIRE( payload["durable_records"].is_array() );
+    BOOST_REQUIRE( payload["local_text_records"].is_array() );
+    BOOST_REQUIRE_EQUAL( payload["durable_records"].size(), 1 );
+    BOOST_REQUIRE_EQUAL( payload["local_text_records"].size(), 1 );
+    BOOST_CHECK_EQUAL( payload["durable_records"][0]["id"].get<std::string>(),
+                       "durable-usb-rule" );
+    BOOST_CHECK_EQUAL( payload["local_text_records"][0]["id"].get<std::string>(),
+                       "local-usb-note" );
+    BOOST_CHECK( payload.dump().find( "WRONG_DOCUMENT_MEMORY_NEEDLE" )
+                 == std::string::npos );
+    BOOST_CHECK( payload.dump().find( "LOW_TRUST_MEMORY_NEEDLE" )
+                 == std::string::npos );
+    BOOST_CHECK( payload.dump().find( "LOCAL_LOW_TRUST_NEEDLE" )
+                 == std::string::npos );
+
+    if( wxFileExists( path ) )
+        wxRemoveFile( path );
 }
 
 

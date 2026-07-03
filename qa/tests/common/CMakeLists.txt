@@ -35,6 +35,7 @@ set( QA_COMMON_SRCS
     test_ai_model_settings_dialog.cpp
     test_ai_provider.cpp
     test_ai_runtime.cpp
+    test_ai_agent_session_runtime.cpp
     test_ai_agent_panel_model.cpp
     test_ai_agent_panel.cpp
     test_ai_agent_panel_semantic.cpp
@@ -47,8 +48,6 @@ set( QA_COMMON_SRCS
     test_ai_artifact_store.cpp
     test_ai_agent_menu_discoverability.cpp
     test_ai_action_catalog.cpp
-    test_ai_action_tool_call_handler.cpp
-    test_ai_callback_action_runner.cpp
     test_ai_activity_log.cpp
     test_ai_editor_activity_recorder.cpp
     test_ai_context_index.cpp

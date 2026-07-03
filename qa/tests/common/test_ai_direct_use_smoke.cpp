@@ -152,7 +152,7 @@ AI_SUGGESTION_RECORD operationOnlyPanelFillSuggestion()
 BOOST_AUTO_TEST_SUITE( AiDirectUseSmoke )
 
 
-BOOST_AUTO_TEST_CASE( ProviderAdvertisesDirectUseToolSurface )
+BOOST_AUTO_TEST_CASE( ProviderDoesNotInventDirectUseToolSurface )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -167,47 +167,8 @@ BOOST_AUTO_TEST_CASE( ProviderAdvertisesDirectUseToolSurface )
                 wxUnusedVar( aError );
 
                 nlohmann::json body = nlohmann::json::parse( aRequest.m_Body.ToStdString() );
-                BOOST_REQUIRE( body.contains( "tools" ) );
-                BOOST_REQUIRE( body["tools"].is_array() );
-
-                std::vector<std::string> toolNames;
-
-                for( const nlohmann::json& tool : body["tools"] )
-                    toolNames.push_back( tool["function"]["name"].get<std::string>() );
-
-                const std::vector<std::string> requiredTools = {
-                    "kisurf_run_action",
-                    "kisurf_check_action",
-                    "kisurf_get_workspace_view",
-                    "kisurf_invoke_semantic_ui_action",
-                    "kisurf_run_cell",
-                    "kisurf_run_atomic_operation",
-                    "kisurf_query_board_summary",
-                    "kisurf_query_items",
-                    "kisurf_run_validation",
-                };
-
-                for( const std::string& requiredTool : requiredTools )
-                {
-                    BOOST_CHECK_MESSAGE(
-                            std::find( toolNames.begin(), toolNames.end(), requiredTool )
-                                    != toolNames.end(),
-                            "missing AI direct-use tool: " << requiredTool );
-                }
-
-                for( const std::string& removedTool :
-                     { "kisurf_open_session",
-                       "kisurf_checkpoint",
-                       "kisurf_rollback_to",
-                       "kisurf_render_preview",
-                       "kisurf_accept_session" } )
-                {
-                    BOOST_CHECK_MESSAGE(
-                            std::find( toolNames.begin(), toolNames.end(), removedTool )
-                                    == toolNames.end(),
-                            "Chat direct-use surface still exposes session tool: "
-                                    << removedTool );
-                }
+                BOOST_CHECK( !body.contains( "tools" ) );
+                BOOST_CHECK( !body.contains( "tool_choice" ) );
 
                 BOOST_REQUIRE( body.contains( "parallel_tool_calls" ) );
                 BOOST_CHECK( !body["parallel_tool_calls"].get<bool>() );
@@ -275,16 +236,13 @@ BOOST_AUTO_TEST_CASE( WorkspaceViewToolReturnsDirectUseStateBundle )
 }
 
 
-BOOST_AUTO_TEST_CASE( OperationOnlySuggestionIsPreviewableButNotAcceptable )
+BOOST_AUTO_TEST_CASE( OperationOnlySuggestionCannotBypassRuntimePublishGate )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( operationOnlyPanelFillSuggestion() );
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
-    BOOST_CHECK( !model.CanAcceptSuggestion( suggestion->m_Id ) );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 

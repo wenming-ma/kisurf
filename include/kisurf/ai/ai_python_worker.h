@@ -37,6 +37,7 @@ struct KICOMMON_API AI_PYTHON_CELL_REQUEST
     uint64_t m_Epoch = 0;
     wxString m_CellText;
     wxString m_CellId;
+    wxString m_PreloadedFactsJson = wxS( "{}" );
 };
 
 struct KICOMMON_API AI_PYTHON_CELL_RESULT

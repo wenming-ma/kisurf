@@ -6,6 +6,7 @@
 #include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_preview_manager.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
@@ -29,6 +30,64 @@
 namespace
 {
 wxString publishReview();
+
+
+std::string readNextActionRuntimeSource()
+{
+    wxFFile file( wxS( "common/kisurf/ai/ai_next_action_runtime.cpp" ),
+                  wxS( "rb" ) );
+    BOOST_REQUIRE( file.IsOpened() );
+
+    wxString contents;
+    BOOST_REQUIRE( file.ReadAll( &contents ) );
+    return contents.ToStdString();
+}
+
+
+std::string nextActionSourceFunctionBody( const std::string& aSource,
+                                          const std::string& aStart,
+                                          const std::string& aNextStart )
+{
+    const size_t start = aSource.find( aStart );
+    BOOST_REQUIRE_MESSAGE( start != std::string::npos,
+                           "Unable to find function: " << aStart );
+
+    const size_t next = aSource.find( aNextStart, start + aStart.size() );
+    BOOST_REQUIRE_MESSAGE( next != std::string::npos,
+                           "Unable to find next function: " << aNextStart );
+
+    return aSource.substr( start, next - start );
+}
+
+
+nlohmann::json toolResultPayloadJson( const AI_TOOL_CALL_RECORD& aRecord )
+{
+    nlohmann::json result = nlohmann::json::parse(
+            aRecord.m_ResultJson.ToStdString(), nullptr, false );
+
+    if( result.is_discarded() || !result.is_object() )
+        return nlohmann::json::object();
+
+    if( result.contains( "payload" ) && result["payload"].is_object()
+        && !result["payload"].empty() )
+    {
+        return result["payload"];
+    }
+
+    return result;
+}
+
+
+nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
+{
+    nlohmann::json result = nlohmann::json::parse(
+            aRecord.m_ResultJson.ToStdString(), nullptr, false );
+
+    if( result.is_discarded() || !result.is_object() )
+        return nlohmann::json::object();
+
+    return result;
+}
 
 
 wxString uniqueNextActionPromptTracePath( const wxString& aSuffix )
@@ -1747,10 +1806,10 @@ public:
 };
 
 
-class SURFACE_REPAIR_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SURFACE_APPLY_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
-    explicit SURFACE_REPAIR_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER(
+    explicit SURFACE_APPLY_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER(
             wxString aWritePolicy = wxString() ) :
             m_WritePolicy( std::move( aWritePolicy ) )
     {
@@ -1763,7 +1822,7 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "surface repair patch then render next action" );
+        response.m_Title = wxS( "surface apply patch then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
@@ -1776,7 +1835,7 @@ public:
                          "\"surface_id\":\"board_setup.clearance\","
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
-                         "\"reason_code\":\"surface_repair_patch_probe\"}" );
+                         "\"reason_code\":\"surface_apply_patch_probe\"}" );
             return response;
         }
 
@@ -1784,12 +1843,12 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need SurfacePatch repair facts." );
+                response.m_Body = wxS( "Need SurfacePatch edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_surface_repair" );
-                call.m_ToolName = wxS( "surface_repair_patch" );
+                call.m_ToolCallId = wxS( "call_surface_edit" );
+                call.m_ToolName = wxS( "surface_apply_patch" );
                 wxString writePolicyJson;
 
                 if( !m_WritePolicy.IsEmpty() )
@@ -1818,18 +1877,18 @@ public:
                              "\"column_id\":\"class\",\"value\":\"Power\"},"
                              "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
                              "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
-                             "\"alias\":\"surface_repair_fill_class\"}" );
+                             "\"alias\":\"surface_edit_fill_class\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need rendered surface repair facts." );
+                response.m_Body = wxS( "Need rendered surface edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_surface_repair" );
+                call.m_ToolCallId = wxS( "call_render_surface_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -1850,7 +1909,7 @@ public:
 };
 
 
-class PLACEMENT_REPAIR_VIA_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class PLACEMENT_CREATE_VIA_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1860,14 +1919,14 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "placement repair via then render next action" );
+        response.m_Title = wxS( "placement create via then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
-                                  "\"reason_code\":\"placement_repair_probe\"}" );
+                                  "\"reason_code\":\"placement_edit_probe\"}" );
             return response;
         }
 
@@ -1875,30 +1934,30 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need placement repair facts." );
+                response.m_Body = wxS( "Need placement edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_placement_repair" );
-                call.m_ToolName = wxS( "placement_repair_via" );
+                call.m_ToolCallId = wxS( "call_placement_edit" );
+                call.m_ToolName = wxS( "placement_create_via" );
                 call.m_ArgumentsJson =
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_repair_via_1\"}" );
+                             "\"alias\":\"placement_create_via_1\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need rendered placement repair facts." );
+                response.m_Body = wxS( "Need rendered placement edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_placement_repair" );
+                call.m_ToolCallId = wxS( "call_render_placement_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -1918,7 +1977,7 @@ public:
 };
 
 
-class PLACEMENT_REPAIR_MOVE_ITEMS_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class PLACEMENT_MOVE_ITEMS_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1928,14 +1987,14 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "placement repair move items then render next action" );
+        response.m_Title = wxS( "placement move items then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
-                                  "\"reason_code\":\"placement_move_repair_probe\"}" );
+                                  "\"reason_code\":\"placement_move_edit_probe\"}" );
             return response;
         }
 
@@ -1943,38 +2002,37 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need placement via before move repair." );
+                response.m_Body = wxS( "Need placement via before move edit." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_placement_repair_subject" );
-                call.m_ToolName = wxS( "placement_repair_via" );
+                call.m_ToolCallId = wxS( "call_placement_edit_subject" );
+                call.m_ToolName = wxS( "placement_create_via" );
                 call.m_ArgumentsJson =
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_repair_move_subject\"}" );
+                             "\"alias\":\"placement_edit_move_subject\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need move repair facts." );
+                response.m_Body = wxS( "Need move edit facts." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_placement_move_repair" );
-                call.m_ToolName = wxS( "placement_repair_move_items" );
+                call.m_ToolCallId = wxS( "call_placement_move_edit" );
+                call.m_ToolName = wxS( "placement_move_items" );
                 call.m_ArgumentsJson = wxString::Format(
                         wxS( "{\"handles\":[%s],"
                              "\"delta\":{\"x\":250000,\"y\":-100000},"
@@ -1986,11 +2044,11 @@ public:
 
             if( aRequest.m_ToolResults.size() == 2 )
             {
-                response.m_Body = wxS( "Need rendered move repair facts." );
+                response.m_Body = wxS( "Need rendered move edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_placement_move_repair" );
+                call.m_ToolCallId = wxS( "call_render_placement_move_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -2010,11 +2068,11 @@ public:
 };
 
 
-class PLACEMENT_REPAIR_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER :
+class PLACEMENT_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER :
         public AI_PROVIDER
 {
 public:
-    explicit PLACEMENT_REPAIR_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER(
+    explicit PLACEMENT_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER(
             std::vector<std::pair<int, int>> aDeltas =
                     { { 250000, -100000 } } ) :
             m_Deltas( std::move( aDeltas ) )
@@ -2029,7 +2087,7 @@ public:
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Title =
-                wxS( "placement repair move items validate publish next action" );
+                wxS( "placement move items validate publish next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
@@ -2050,38 +2108,37 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need placement via before move repair." );
+                response.m_Body = wxS( "Need placement via before move edit." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_placement_repair_subject" );
-                call.m_ToolName = wxS( "placement_repair_via" );
+                call.m_ToolCallId = wxS( "call_placement_edit_subject" );
+                call.m_ToolName = wxS( "placement_create_via" );
                 call.m_ArgumentsJson =
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_repair_move_subject\"}" );
+                             "\"alias\":\"placement_edit_move_subject\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need move repair facts." );
+                response.m_Body = wxS( "Need move edit facts." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_placement_move_repair" );
-                call.m_ToolName = wxS( "placement_repair_move_items" );
+                call.m_ToolCallId = wxS( "call_placement_move_edit" );
+                call.m_ToolName = wxS( "placement_move_items" );
                 const std::pair<int, int> delta =
                         m_Deltas.empty()
                                 ? std::make_pair( 250000, -100000 )
@@ -2099,11 +2156,11 @@ public:
 
             if( aRequest.m_ToolResults.size() == 2 )
             {
-                response.m_Body = wxS( "Need rendered move repair facts." );
+                response.m_Body = wxS( "Need rendered move edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_placement_move_repair" );
+                call.m_ToolCallId = wxS( "call_render_placement_move_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -2116,7 +2173,7 @@ public:
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_validate_placement_move_repair" );
+                call.m_ToolCallId = wxS( "call_validate_placement_move_edit" );
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{\"level\":\"drc_lite\"}" );
                 response.m_ToolCalls.push_back( call );
@@ -2139,7 +2196,7 @@ public:
 };
 
 
-class PLACEMENT_REPAIR_ORIENTATION_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class PLACEMENT_SET_ORIENTATION_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -2149,14 +2206,14 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "placement repair orientation then render next action" );
+        response.m_Title = wxS( "placement set orientation then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
-                                  "\"reason_code\":\"placement_orientation_repair_probe\"}" );
+                                  "\"reason_code\":\"placement_orientation_edit_probe\"}" );
             return response;
         }
 
@@ -2164,38 +2221,37 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need placement item before orientation repair." );
+                response.m_Body = wxS( "Need placement item before orientation edit." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_orientation_subject" );
-                call.m_ToolName = wxS( "placement_repair_via" );
+                call.m_ToolName = wxS( "placement_create_via" );
                 call.m_ArgumentsJson =
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_repair_orientation_subject\"}" );
+                             "\"alias\":\"placement_edit_orientation_subject\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need footprint orientation repair facts." );
+                response.m_Body = wxS( "Need footprint orientation edit facts." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_placement_orientation_repair" );
-                call.m_ToolName = wxS( "placement_repair_footprint_orientation" );
+                call.m_ToolCallId = wxS( "call_placement_orientation_edit" );
+                call.m_ToolName = wxS( "placement_set_footprint_orientation" );
                 call.m_ArgumentsJson = wxString::Format(
                         wxS( "{\"handles\":[%s],"
                              "\"target_orientation_degrees\":90,"
@@ -2208,11 +2264,11 @@ public:
 
             if( aRequest.m_ToolResults.size() == 2 )
             {
-                response.m_Body = wxS( "Need rendered orientation repair facts." );
+                response.m_Body = wxS( "Need rendered orientation edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_placement_orientation_repair" );
+                call.m_ToolCallId = wxS( "call_render_placement_orientation_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -2232,7 +2288,7 @@ public:
 };
 
 
-class ROUTING_REPAIR_SEGMENT_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class ROUTING_CREATE_SEGMENT_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -2242,7 +2298,7 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "routing repair segment then render next action" );
+        response.m_Title = wxS( "routing create segment then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
@@ -2251,7 +2307,7 @@ public:
                                   "\"selected_candidate_index\":0,"
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
-                                  "\"reason_code\":\"routing_repair_probe\"}" );
+                                  "\"reason_code\":\"routing_edit_probe\"}" );
             return response;
         }
 
@@ -2259,30 +2315,30 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need routing repair facts." );
+                response.m_Body = wxS( "Need routing edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_routing_repair" );
-                call.m_ToolName = wxS( "routing_repair_segment" );
+                call.m_ToolCallId = wxS( "call_routing_edit" );
+                call.m_ToolName = wxS( "routing_create_segment" );
                 call.m_ArgumentsJson =
                         wxS( "{\"start\":{\"x\":1000000,\"y\":1000000},"
                              "\"end\":{\"x\":2200000,\"y\":1000000},"
                              "\"layer\":\"F.Cu\","
                              "\"net\":\"GND\","
                              "\"width\":250000,"
-                             "\"alias\":\"routing_repair_segment_1\"}" );
+                             "\"alias\":\"routing_create_segment_1\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need rendered routing repair facts." );
+                response.m_Body = wxS( "Need rendered routing edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_routing_repair" );
+                call.m_ToolCallId = wxS( "call_render_routing_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -2302,7 +2358,7 @@ public:
 };
 
 
-class ROUTING_REPAIR_POLYLINE_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class ROUTING_CREATE_POLYLINE_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -2312,7 +2368,7 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "routing repair polyline then render next action" );
+        response.m_Title = wxS( "routing create polyline then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
@@ -2321,7 +2377,7 @@ public:
                                   "\"selected_candidate_index\":0,"
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
-                                  "\"reason_code\":\"routing_polyline_repair_probe\"}" );
+                                  "\"reason_code\":\"routing_polyline_edit_probe\"}" );
             return response;
         }
 
@@ -2329,12 +2385,12 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need routing polyline repair facts." );
+                response.m_Body = wxS( "Need routing polyline edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_routing_polyline_repair" );
-                call.m_ToolName = wxS( "routing_repair_polyline" );
+                call.m_ToolCallId = wxS( "call_routing_polyline_edit" );
+                call.m_ToolName = wxS( "routing_create_polyline" );
                 call.m_ArgumentsJson =
                         wxS( "{\"points\":[{\"x\":1000000,\"y\":1000000},"
                              "{\"x\":1500000,\"y\":1000000},"
@@ -2342,7 +2398,7 @@ public:
                              "\"layer\":\"F.Cu\","
                              "\"net\":\"GND\","
                              "\"width\":150000,"
-                             "\"alias\":\"routing_repair_polyline_1\"}" );
+                             "\"alias\":\"routing_create_polyline_1\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
@@ -2353,7 +2409,7 @@ public:
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_routing_polyline_repair" );
+                call.m_ToolCallId = wxS( "call_render_routing_polyline_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -2373,7 +2429,7 @@ public:
 };
 
 
-class ROUTING_REPAIR_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class ROUTING_CREATE_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -2383,7 +2439,7 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "routing repair bus segments then render next action" );
+        response.m_Title = wxS( "routing create bus segments then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
@@ -2391,7 +2447,7 @@ public:
                                   "\"opportunity_type\":\"routing\","
                                   "\"selected_candidate_index\":0,"
                                   "\"declared_layer\":\"F.Cu\","
-                                  "\"reason_code\":\"routing_bus_repair_probe\"}" );
+                                  "\"reason_code\":\"routing_bus_edit_probe\"}" );
             return response;
         }
 
@@ -2399,12 +2455,12 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need routing bus repair facts." );
+                response.m_Body = wxS( "Need routing bus edit facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_routing_bus_repair" );
-                call.m_ToolName = wxS( "routing_repair_bus_segments" );
+                call.m_ToolCallId = wxS( "call_routing_bus_edit" );
+                call.m_ToolName = wxS( "routing_create_bus_segments" );
                 call.m_ArgumentsJson =
                         wxS( "{\"segments\":["
                              "{\"start\":{\"x\":1000000,\"y\":1000000},"
@@ -2415,7 +2471,7 @@ public:
                              "\"net\":\"D1\"}],"
                              "\"layer\":\"F.Cu\","
                              "\"width\":150000,"
-                             "\"alias\":\"routing_bus_repair\"}" );
+                             "\"alias\":\"routing_bus_edit\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
@@ -2426,7 +2482,7 @@ public:
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_routing_bus_repair" );
+                call.m_ToolCallId = wxS( "call_render_routing_bus_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -2505,9 +2561,8 @@ public:
             {
                 response.m_Body = wxS( "Run the replacement path bounded script plan." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
@@ -2631,9 +2686,8 @@ public:
                 response.m_Body =
                         wxS( "Execute the candidate plan after the validation." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
@@ -2815,9 +2869,8 @@ public:
             {
                 response.m_Body = wxS( "Execute the hinted candidate plan." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
@@ -2836,9 +2889,8 @@ public:
             {
                 response.m_Body = wxS( "Rollback the hinted candidate plan." );
 
-                nlohmann::json scriptResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.at( 1 ).m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json scriptResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.at( 1 ) );
                 const uint64_t checkpointId =
                         scriptResult.value( "checkpoint_id", 0ULL );
 
@@ -2946,9 +2998,8 @@ public:
                 response.m_Body =
                         wxS( "Execute the candidate plan after the render." );
 
-                nlohmann::json subjectResult = nlohmann::json::parse(
-                        aRequest.m_ToolResults.front().m_ResultJson.ToStdString(),
-                        nullptr, false );
+                nlohmann::json subjectResult =
+                        toolResultPayloadJson( aRequest.m_ToolResults.front() );
                 nlohmann::json handle =
                         subjectResult["session_journal"]["operations"].back()
                                      ["created_handles"].front();
@@ -3154,7 +3205,7 @@ public:
 };
 
 
-class VALIDATION_GATE_REPAIR_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class VALIDATION_GATE_RECOVERY_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -3164,13 +3215,13 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "validation gate repair next action" );
+        response.m_Title = wxS( "validation gate recovery next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
-                                  "\"reason_code\":\"validation_gate_repair_probe\"}" );
+                                  "\"reason_code\":\"validation_gate_recovery_probe\"}" );
             return response;
         }
 
@@ -3195,7 +3246,7 @@ public:
             if( hasGateFeedback && !hasValidation )
             {
                 response.m_Body =
-                        wxS( "Gate feedback requires validation repair evidence." );
+                        wxS( "Gate feedback requires validation recovery evidence." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
@@ -3214,8 +3265,8 @@ public:
 
             response.m_Body =
                     wxS( "{\"decision_kind\":\"publish\","
-                         "\"reason_code\":\"validation_gate_is_repairable\","
-                         "\"repairable_gate_failures\":[\"validation_gate_failed\"],"
+                         "\"reason_code\":\"validation_gate_is_recoverable\","
+                         "\"recoverable_gate_failures\":[\"validation_gate_failed\"],"
                          "\"review_basis\":{\"render_valid\":true,"
                          "\"validation_passed\":true,"
                          "\"budget_within_limits\":true,"
@@ -3232,7 +3283,7 @@ public:
 };
 
 
-class RENDER_GATE_REPAIR_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class RENDER_GATE_RECOVERY_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -3242,13 +3293,13 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "render gate repair next action" );
+        response.m_Title = wxS( "render gate recovery next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
-                                  "\"reason_code\":\"render_gate_repair_probe\"}" );
+                                  "\"reason_code\":\"render_gate_recovery_probe\"}" );
             return response;
         }
 
@@ -3273,7 +3324,7 @@ public:
             if( hasGateFeedback && !hasRender )
             {
                 response.m_Body =
-                        wxS( "Gate feedback requires render repair evidence." );
+                        wxS( "Gate feedback requires render recovery evidence." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
@@ -3292,8 +3343,8 @@ public:
 
             response.m_Body =
                     wxS( "{\"decision_kind\":\"publish\","
-                         "\"reason_code\":\"render_gate_is_repairable\","
-                         "\"repairable_gate_failures\":[\"render_gate_failed\"],"
+                         "\"reason_code\":\"render_gate_is_recoverable\","
+                         "\"recoverable_gate_failures\":[\"render_gate_failed\"],"
                          "\"review_basis\":{\"render_valid\":true,"
                          "\"validation_passed\":true,"
                          "\"budget_within_limits\":true,"
@@ -3316,13 +3367,20 @@ bool previewGateFeedbackHasReason( const wxString& aFeedbackJson,
     nlohmann::json feedback = nlohmann::json::parse(
             aFeedbackJson.ToStdString(), nullptr, false );
 
-    if( feedback.is_discarded() || !feedback.is_object()
-        || !feedback.contains( "preview_gate_result" ) )
+    if( feedback.is_discarded() || !feedback.is_object() )
+        return false;
+
+    const nlohmann::json& payload =
+            feedback.contains( "payload" ) && feedback["payload"].is_object()
+                    ? feedback["payload"]
+                    : feedback;
+
+    if( !payload.contains( "preview_gate_result" ) )
     {
         return false;
     }
 
-    const nlohmann::json& gate = feedback["preview_gate_result"];
+    const nlohmann::json& gate = payload["preview_gate_result"];
 
     if( !gate.is_object() || !gate.contains( "reasons" )
         || !gate["reasons"].is_array() )
@@ -3445,7 +3503,7 @@ public:
 };
 
 
-class REPAIR_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class EDIT_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -3455,14 +3513,14 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "repair then render next action" );
+        response.m_Title = wxS( "edit then render next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
-                                  "\"reason_code\":\"repair_then_render_probe\"}" );
+                                  "\"reason_code\":\"edit_then_render_probe\"}" );
             return response;
         }
 
@@ -3470,29 +3528,29 @@ public:
         {
             if( aRequest.m_ToolResults.empty() )
             {
-                response.m_Body = wxS( "Need repair execution facts." );
+                response.m_Body = wxS( "Need edit execution facts." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_repair_plan" );
-                call.m_ToolName = wxS( "repair_apply_bounded_plan" );
+                call.m_ToolCallId = wxS( "call_edit_plan" );
+                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1700000,\"y\":2500000},"
                              "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"repair_via_1\"}}]},\"max_steps\":4}" );
+                             "\"alias\":\"edit_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
 
             if( aRequest.m_ToolResults.size() == 1 )
             {
-                response.m_Body = wxS( "Need render facts after the repair mutation." );
+                response.m_Body = wxS( "Need render facts after the edit mutation." );
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_after_repair" );
+                call.m_ToolCallId = wxS( "call_render_after_edit" );
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
@@ -4747,7 +4805,7 @@ BOOST_AUTO_TEST_CASE( SchedulerDebouncesSameSemanticSlot )
 }
 
 
-BOOST_AUTO_TEST_CASE( ToolCatalogDeclaresLayeredMutationToolsAndNoDirectPublish )
+BOOST_AUTO_TEST_CASE( ToolCatalogDeclaresCapabilityKindsAndNoDirectPublish )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY tools;
     const wxString catalog = tools.ToolCatalogJson();
@@ -4780,37 +4838,57 @@ BOOST_AUTO_TEST_CASE( ToolCatalogDeclaresLayeredMutationToolsAndNoDirectPublish 
             catalogTool( "atomic.run_operation" )->value( "namespace", std::string() ),
             "atomic" );
     BOOST_CHECK_EQUAL(
-            catalogTool( "atomic.run_operation" )->value( "layer", std::string() ),
+            catalogTool( "atomic.run_operation" )->value( "capability_kind", std::string() ),
             "atomic" );
     BOOST_CHECK_EQUAL(
             catalogTool( "atomic.run_operation" )->value( "role", std::string() ),
             "hidden_mutation" );
     BOOST_CHECK( !catalogTool( "atomic.run_operation" )->value( "can_publish", true ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"layer\":\"integrated\"" ) ) );
+    BOOST_CHECK( !catalog.Contains( wxS( "\"layer\":\"integrated\"" ) ) );
+    BOOST_CHECK( !catalog.Contains( wxS( "\"layer\":\"script\"" ) ) );
+    BOOST_CHECK( !catalog.Contains( wxS( "\"layer\":\"atomic\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"capability_kind\":\"wrapper\"" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "\"side_effect\":\"read_only\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"layer\":\"atomic\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"capability_kind\":\"atomic\"" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "\"side_effect\":\"shadow_mutation\"" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"script.run_bounded_plan\"" ) ) );
     BOOST_REQUIRE( catalogTool( "script.run_bounded_plan" ) );
     BOOST_CHECK_EQUAL(
             catalogTool( "script.run_bounded_plan" )->value( "namespace", std::string() ),
             "script" );
-    BOOST_CHECK( catalog.Contains( wxS( "\"layer\":\"script\"" ) ) );
+    BOOST_CHECK_EQUAL(
+            catalogTool( "script.run_bounded_plan" )
+                    ->value( "capability_kind", std::string() ),
+            "wrapper" );
+    BOOST_CHECK_EQUAL(
+            catalogTool( "script.run_bounded_plan" )
+                    ->value( "wrapper_subtype", std::string() ),
+            "script" );
+    BOOST_REQUIRE( catalogTool( "ops.apply_bounded_plan" ) );
+    BOOST_CHECK_EQUAL(
+            catalogTool( "ops.apply_bounded_plan" )
+                    ->value( "capability_kind", std::string() ),
+            "wrapper" );
+    BOOST_CHECK_EQUAL(
+            catalogTool( "ops.apply_bounded_plan" )
+                    ->value( "wrapper_subtype", std::string() ),
+            "edit" );
     BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"bounded_batch_composition\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"repair.apply_bounded_plan\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"bounded_repair\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"placement.repair_via\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"ops.apply_bounded_plan\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"bounded_edit\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"placement.create_via\"" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "empty string for NoNet" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"placement.repair_move_items\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"placement.move_items\"" ) ) );
     BOOST_CHECK( catalog.Contains(
-            wxS( "\"name\":\"placement.repair_footprint_orientation\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"placement_repair\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.repair_segment\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.repair_polyline\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.repair_bus_segments\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"routing_repair\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"surface.repair_patch\"" ) ) );
-    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"surface_repair\"" ) ) );
+            wxS( "\"name\":\"placement.set_footprint_orientation\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"placement_edit\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.create_segment\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.create_polyline\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"routing.create_bus_segments\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"routing_edit\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"name\":\"surface.apply_patch\"" ) ) );
+    BOOST_CHECK( catalog.Contains( wxS( "\"role\":\"surface_edit\"" ) ) );
+    BOOST_CHECK( !catalog.Lower().Contains( wxS( "repair" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "\"raw_board_access\":false" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( catalog.Contains( wxS( "\"publication_policy\"" ) ) );
@@ -4828,6 +4906,7 @@ BOOST_AUTO_TEST_CASE( ToolCatalogDeclaresLayeredMutationToolsAndNoDirectPublish 
             BOOST_CHECK( !entry.contains( "name" ) );
             BOOST_CHECK( !entry.contains( "namespace" ) );
             BOOST_CHECK( !entry.contains( "layer" ) );
+            BOOST_CHECK( !entry.contains( "capability_kind" ) );
         }
     }
     BOOST_CHECK( sawPublicationPolicy );
@@ -4860,22 +4939,24 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( !callableCatalog.Contains( wxS( "retryable" ) ) );
     BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "try again" ) ) );
     BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "retry" ) ) );
+    BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "repair" ) ) );
 
     bool sawScriptTool = false;
+    bool sawScriptRuntimeContract = false;
     bool sawVisualReferenceTool = false;
     bool sawVisualReferenceRequiredReference = false;
     bool sawVisualReferenceOptionalSidecarJson = false;
     bool sawAtomicRunTool = false;
     bool sawAtomicRunCreateViaKind = false;
     bool sawAtomicRunOperationContracts = false;
-    bool sawRepairTool = false;
-    bool sawPlacementRepairTool = false;
-    bool sawPlacementMoveRepairTool = false;
-    bool sawPlacementOrientationRepairTool = false;
-    bool sawRoutingRepairTool = false;
-    bool sawRoutingPolylineRepairTool = false;
-    bool sawRoutingBusRepairTool = false;
-    bool sawSurfaceRepairTool = false;
+    bool sawEditTool = false;
+    bool sawPlacementCreateViaTool = false;
+    bool sawPlacementMoveItemsTool = false;
+    bool sawPlacementSetOrientationTool = false;
+    bool sawRoutingCreateSegmentTool = false;
+    bool sawRoutingCreatePolylineTool = false;
+    bool sawRoutingCreateBusSegmentsTool = false;
+    bool sawSurfaceApplyPatchTool = false;
     bool sawScriptSurfacePatchKind = false;
     bool sawScriptShapePolygonContract = false;
     bool sawScriptGeometryPatchContract = false;
@@ -4883,32 +4964,32 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
     bool sawScriptTypedPropsContract = false;
     bool sawScriptAffectedAreaContract = false;
     bool sawScriptSurfacePatchFillOpsContract = false;
-    bool sawRepairSurfacePatchKind = false;
-    bool sawRepairAffectedAreaContract = false;
-    bool sawRepairSurfacePatchFillOpsContract = false;
+    bool sawEditSurfacePatchKind = false;
+    bool sawEditAffectedAreaContract = false;
+    bool sawEditSurfacePatchFillOpsContract = false;
     bool sawAtomicRunAffectedAreaContract = false;
     bool sawAtomicRunSurfacePatchFillOpsContract = false;
     bool sawScriptMaintenanceScopeContract = false;
-    bool sawRepairMaintenanceScopeContract = false;
+    bool sawEditMaintenanceScopeContract = false;
     bool sawAtomicRunMaintenanceScopeContract = false;
-    bool sawPlacementRepairRequiredPosition = false;
-    bool sawPlacementMoveRepairRequiredHandles = false;
-    bool sawPlacementOrientationRepairRequiredFacts = false;
-    bool sawRoutingRepairRequiredSegment = false;
-    bool sawRoutingPolylineRepairRequiredPoints = false;
-    bool sawRoutingBusRepairRequiredSegments = false;
-    bool sawSurfaceRepairRequiredPatch = false;
-    bool sawSurfaceRepairExpectedMetadata = false;
-    bool sawSurfaceRepairWritePolicy = false;
-    bool sawSurfaceRepairPatchFillOpsContract = false;
-    bool sawPlacementRepairPointSchema = false;
+    bool sawPlacementCreateRequiredPosition = false;
+    bool sawPlacementMoveRequiredHandles = false;
+    bool sawPlacementOrientationRequiredFacts = false;
+    bool sawRoutingCreateRequiredSegment = false;
+    bool sawRoutingCreatePolylineRequiredPoints = false;
+    bool sawRoutingCreateBusRequiredSegments = false;
+    bool sawSurfaceApplyRequiredPatch = false;
+    bool sawSurfaceApplyExpectedMetadata = false;
+    bool sawSurfaceApplyWritePolicy = false;
+    bool sawSurfaceApplyPatchFillOpsContract = false;
+    bool sawPlacementCreatePointSchema = false;
     bool sawPlacementMoveDeltaPointSchema = false;
-    bool sawRoutingRepairSegmentPointSchema = false;
+    bool sawRoutingCreateSegmentPointSchema = false;
     bool sawRoutingPolylinePointSchema = false;
     bool sawRoutingBusSegmentPointSchema = false;
     bool sawAtomicRunRelativePointExpressionContract = false;
     bool sawPlacementMoveHandleSchema = false;
-    bool sawPlacementOrientationRepairHandleSchema = false;
+    bool sawPlacementOrientationHandleSchema = false;
     bool sawRoutingNamespaceDescription = false;
     bool sawScriptNamespaceDescription = false;
     bool sawSurfaceNamespaceDescription = false;
@@ -5202,7 +5283,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
         const std::string description =
                 function.value( "description", std::string() );
 
-        if( functionName == "routing_repair_segment"
+        if( functionName == "routing_create_segment"
             && description.find( "namespace=routing" ) != std::string::npos )
         {
             sawRoutingNamespaceDescription = true;
@@ -5214,7 +5295,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
             sawScriptNamespaceDescription = true;
         }
 
-        if( functionName == "surface_repair_patch"
+        if( functionName == "surface_apply_patch"
             && description.find( "namespace=surface" ) != std::string::npos )
         {
             sawSurfaceNamespaceDescription = true;
@@ -5376,7 +5457,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
         }
 
         if( functionName == "script_run_bounded_plan"
-            || functionName == "repair_apply_bounded_plan" )
+            || functionName == "ops_apply_bounded_plan" )
         {
             const nlohmann::json& kindEnum =
                     function["parameters"]["properties"]["plan"]["properties"]
@@ -5392,8 +5473,8 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                     if( functionName == "script_run_bounded_plan" )
                         sawScriptSurfacePatchKind = true;
 
-                    if( functionName == "repair_apply_bounded_plan" )
-                        sawRepairSurfacePatchKind = true;
+                    if( functionName == "ops_apply_bounded_plan" )
+                        sawEditSurfacePatchKind = true;
                 }
             }
 
@@ -5431,10 +5512,10 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                     }
                 }
 
-                if( functionName == "repair_apply_bounded_plan" )
+                if( functionName == "ops_apply_bounded_plan" )
                 {
-                    sawRepairAffectedAreaContract = hasAffectedAreaContract;
-                    sawRepairMaintenanceScopeContract =
+                    sawEditAffectedAreaContract = hasAffectedAreaContract;
+                    sawEditMaintenanceScopeContract =
                             contractsDeclareMaintenanceScopes( contracts );
 
                     if( contracts.contains( "surface.apply_patch" )
@@ -5443,7 +5524,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                         && contracts["surface.apply_patch"]["properties"]
                                    .contains( "patch" ) )
                     {
-                        sawRepairSurfacePatchFillOpsContract =
+                        sawEditSurfacePatchFillOpsContract =
                                 surfacePatchSchemaDeclaresFillOps(
                                         contracts["surface.apply_patch"]
                                                  ["properties"]["patch"] );
@@ -5592,7 +5673,40 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
         }
 
         if( functionName == "script_run_bounded_plan" )
+        {
             sawScriptTool = true;
+
+            if( function["parameters"].contains( "$defs" )
+                && function["parameters"]["$defs"].contains(
+                           "script_runtime_contract" ) )
+            {
+                const nlohmann::json& contract =
+                        function["parameters"]["$defs"]
+                                ["script_runtime_contract"];
+
+                sawScriptRuntimeContract =
+                        contract.value( "backend", std::string() )
+                                == "shared_session_operation_lowering"
+                        && contract.value( "execution_target",
+                                           std::string() )
+                                == "hidden_attempt"
+                        && contract.value( "raw_board_access", true )
+                                == false
+                        && contract.value( "script_lowers_to_atomic_ops",
+                                           false )
+                        && contract.contains( "atomic_operation_entries" )
+                        && std::find(
+                                   contract["atomic_operation_entries"].begin(),
+                                   contract["atomic_operation_entries"].end(),
+                                   "pcb.create_via" )
+                                   != contract["atomic_operation_entries"].end()
+                        && std::find(
+                                   contract["atomic_operation_entries"].begin(),
+                                   contract["atomic_operation_entries"].end(),
+                                   "surface.apply_patch" )
+                                   != contract["atomic_operation_entries"].end();
+            }
+        }
 
         if( functionName == "observation_resolve_visual_reference" )
         {
@@ -5622,12 +5736,12 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
             }
         }
 
-        if( functionName == "repair_apply_bounded_plan" )
-            sawRepairTool = true;
+        if( functionName == "ops_apply_bounded_plan" )
+            sawEditTool = true;
 
-        if( functionName == "placement_repair_via" )
+        if( functionName == "placement_create_via" )
         {
-            sawPlacementRepairTool = true;
+            sawPlacementCreateViaTool = true;
 
             const nlohmann::json& required =
                     function["parameters"].contains( "required" )
@@ -5654,14 +5768,14 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawPlacementRepairRequiredPosition = hasPosition && hasNet;
-            sawPlacementRepairPointSchema = pointSchemaRequiresXY(
+            sawPlacementCreateRequiredPosition = hasPosition && hasNet;
+            sawPlacementCreatePointSchema = pointSchemaRequiresXY(
                     function["parameters"]["properties"]["position"] );
         }
 
-        if( functionName == "placement_repair_move_items" )
+        if( functionName == "placement_move_items" )
         {
-            sawPlacementMoveRepairTool = true;
+            sawPlacementMoveItemsTool = true;
 
             const nlohmann::json& required =
                     function["parameters"].contains( "required" )
@@ -5688,7 +5802,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawPlacementMoveRepairRequiredHandles = hasHandles && hasDelta;
+            sawPlacementMoveRequiredHandles = hasHandles && hasDelta;
             sawPlacementMoveHandleSchema =
                     function["parameters"]["properties"]["handles"]
                             .contains( "items" )
@@ -5699,9 +5813,9 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                     function["parameters"]["properties"]["delta"] );
         }
 
-        if( functionName == "placement_repair_footprint_orientation" )
+        if( functionName == "placement_set_footprint_orientation" )
         {
-            sawPlacementOrientationRepairTool = true;
+            sawPlacementSetOrientationTool = true;
 
             const nlohmann::json& required =
                     function["parameters"].contains( "required" )
@@ -5729,9 +5843,9 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawPlacementOrientationRepairRequiredFacts =
+            sawPlacementOrientationRequiredFacts =
                     hasHandles && hasTargetOrientation;
-            sawPlacementOrientationRepairHandleSchema =
+            sawPlacementOrientationHandleSchema =
                     function["parameters"]["properties"]["handles"]
                             .contains( "items" )
                     && handleSchemaRequiresHandleId(
@@ -5739,9 +5853,9 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                                     ["items"] );
         }
 
-        if( functionName == "routing_repair_segment" )
+        if( functionName == "routing_create_segment" )
         {
-            sawRoutingRepairTool = true;
+            sawRoutingCreateSegmentTool = true;
 
             const nlohmann::json& required =
                     function["parameters"].contains( "required" )
@@ -5775,17 +5889,17 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawRoutingRepairRequiredSegment = hasStart && hasEnd && hasLayer;
+            sawRoutingCreateRequiredSegment = hasStart && hasEnd && hasLayer;
             const nlohmann::json& properties =
                     function["parameters"]["properties"];
-            sawRoutingRepairSegmentPointSchema =
+            sawRoutingCreateSegmentPointSchema =
                     pointSchemaRequiresXY( properties["start"] )
                     && pointSchemaRequiresXY( properties["end"] );
         }
 
-        if( functionName == "routing_repair_polyline" )
+        if( functionName == "routing_create_polyline" )
         {
-            sawRoutingPolylineRepairTool = true;
+            sawRoutingCreatePolylineTool = true;
 
             const nlohmann::json& required =
                     function["parameters"].contains( "required" )
@@ -5819,14 +5933,14 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawRoutingPolylineRepairRequiredPoints = hasPoints && hasLayer && hasNet;
+            sawRoutingCreatePolylineRequiredPoints = hasPoints && hasLayer && hasNet;
             sawRoutingPolylinePointSchema = pointSchemaRequiresXY(
                     function["parameters"]["properties"]["points"]["items"] );
         }
 
-        if( functionName == "routing_repair_bus_segments" )
+        if( functionName == "routing_create_bus_segments" )
         {
-            sawRoutingBusRepairTool = true;
+            sawRoutingCreateBusSegmentsTool = true;
 
             const nlohmann::json& required =
                     function["parameters"].contains( "required" )
@@ -5846,7 +5960,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawRoutingBusRepairRequiredSegments = hasSegments;
+            sawRoutingCreateBusRequiredSegments = hasSegments;
             const nlohmann::json& segmentSchema =
                     function["parameters"]["properties"]["segments"]["items"];
             sawRoutingBusSegmentPointSchema =
@@ -5857,9 +5971,9 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                             segmentSchema["properties"]["end"] );
         }
 
-        if( functionName == "surface_repair_patch" )
+        if( functionName == "surface_apply_patch" )
         {
-            sawSurfaceRepairTool = true;
+            sawSurfaceApplyPatchTool = true;
 
             const nlohmann::json& properties =
                     function["parameters"].contains( "properties" )
@@ -5891,8 +6005,8 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            sawSurfaceRepairRequiredPatch = hasSurfaceId && hasPatch;
-            sawSurfaceRepairExpectedMetadata =
+            sawSurfaceApplyRequiredPatch = hasSurfaceId && hasPatch;
+            sawSurfaceApplyExpectedMetadata =
                     properties.contains( "expected_surface_revision" )
                     && properties.contains( "expected_schema_version" )
                     && properties.contains( "expected_selection_fingerprint" )
@@ -5909,12 +6023,12 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
                     if( value.is_string()
                         && value.get<std::string>() == "fill_empty_only" )
                     {
-                        sawSurfaceRepairWritePolicy = true;
+                        sawSurfaceApplyWritePolicy = true;
                     }
                 }
             }
 
-            sawSurfaceRepairPatchFillOpsContract =
+            sawSurfaceApplyPatchFillOpsContract =
                     properties.contains( "patch" )
                     && surfacePatchSchemaDeclaresFillOps(
                                properties["patch"] );
@@ -5923,20 +6037,21 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
     }
 
     BOOST_CHECK( sawScriptTool );
+    BOOST_CHECK( sawScriptRuntimeContract );
     BOOST_CHECK( sawVisualReferenceTool );
     BOOST_CHECK( sawVisualReferenceRequiredReference );
     BOOST_CHECK( sawVisualReferenceOptionalSidecarJson );
     BOOST_CHECK( sawAtomicRunTool );
     BOOST_CHECK( sawAtomicRunCreateViaKind );
     BOOST_CHECK( sawAtomicRunOperationContracts );
-    BOOST_CHECK( sawRepairTool );
-    BOOST_CHECK( sawPlacementRepairTool );
-    BOOST_CHECK( sawPlacementMoveRepairTool );
-    BOOST_CHECK( sawPlacementOrientationRepairTool );
-    BOOST_CHECK( sawRoutingRepairTool );
-    BOOST_CHECK( sawRoutingPolylineRepairTool );
-    BOOST_CHECK( sawRoutingBusRepairTool );
-    BOOST_CHECK( sawSurfaceRepairTool );
+    BOOST_CHECK( sawEditTool );
+    BOOST_CHECK( sawPlacementCreateViaTool );
+    BOOST_CHECK( sawPlacementMoveItemsTool );
+    BOOST_CHECK( sawPlacementSetOrientationTool );
+    BOOST_CHECK( sawRoutingCreateSegmentTool );
+    BOOST_CHECK( sawRoutingCreatePolylineTool );
+    BOOST_CHECK( sawRoutingCreateBusSegmentsTool );
+    BOOST_CHECK( sawSurfaceApplyPatchTool );
     BOOST_CHECK( sawScriptSurfacePatchKind );
     BOOST_CHECK( sawScriptShapePolygonContract );
     BOOST_CHECK( sawScriptGeometryPatchContract );
@@ -5944,37 +6059,37 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawScriptTypedPropsContract );
     BOOST_CHECK( sawScriptAffectedAreaContract );
     BOOST_CHECK( sawScriptSurfacePatchFillOpsContract );
-    BOOST_CHECK( sawRepairSurfacePatchKind );
-    BOOST_CHECK( sawRepairAffectedAreaContract );
-    BOOST_CHECK( sawRepairSurfacePatchFillOpsContract );
+    BOOST_CHECK( sawEditSurfacePatchKind );
+    BOOST_CHECK( sawEditAffectedAreaContract );
+    BOOST_CHECK( sawEditSurfacePatchFillOpsContract );
     BOOST_CHECK( sawAtomicRunAffectedAreaContract );
     BOOST_CHECK( sawAtomicRunSurfacePatchFillOpsContract );
     BOOST_CHECK( sawScriptMaintenanceScopeContract );
-    BOOST_CHECK( sawRepairMaintenanceScopeContract );
+    BOOST_CHECK( sawEditMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunRelativePointExpressionContract );
-    BOOST_CHECK( sawPlacementRepairRequiredPosition );
-    BOOST_CHECK( sawPlacementMoveRepairRequiredHandles );
-    BOOST_CHECK( sawPlacementOrientationRepairRequiredFacts );
-    BOOST_CHECK( sawRoutingRepairRequiredSegment );
-    BOOST_CHECK( sawRoutingPolylineRepairRequiredPoints );
-    BOOST_CHECK( sawRoutingBusRepairRequiredSegments );
-    BOOST_CHECK( sawPlacementRepairPointSchema );
+    BOOST_CHECK( sawPlacementCreateRequiredPosition );
+    BOOST_CHECK( sawPlacementMoveRequiredHandles );
+    BOOST_CHECK( sawPlacementOrientationRequiredFacts );
+    BOOST_CHECK( sawRoutingCreateRequiredSegment );
+    BOOST_CHECK( sawRoutingCreatePolylineRequiredPoints );
+    BOOST_CHECK( sawRoutingCreateBusRequiredSegments );
+    BOOST_CHECK( sawPlacementCreatePointSchema );
     BOOST_CHECK( sawPlacementMoveDeltaPointSchema );
-    BOOST_CHECK( sawRoutingRepairSegmentPointSchema );
+    BOOST_CHECK( sawRoutingCreateSegmentPointSchema );
     BOOST_CHECK( sawRoutingPolylinePointSchema );
     BOOST_CHECK( sawRoutingBusSegmentPointSchema );
     BOOST_CHECK( sawPlacementMoveHandleSchema );
-    BOOST_CHECK( sawPlacementOrientationRepairHandleSchema );
+    BOOST_CHECK( sawPlacementOrientationHandleSchema );
     BOOST_CHECK( sawRoutingNamespaceDescription );
     BOOST_CHECK( sawScriptNamespaceDescription );
     BOOST_CHECK( sawSurfaceNamespaceDescription );
     BOOST_CHECK( sawRenderHiddenAttemptTypedArgs );
     BOOST_CHECK( sawValidateHiddenAttemptTypedArgs );
-    BOOST_CHECK( sawSurfaceRepairRequiredPatch );
-    BOOST_CHECK( sawSurfaceRepairExpectedMetadata );
-    BOOST_CHECK( sawSurfaceRepairWritePolicy );
-    BOOST_CHECK( sawSurfaceRepairPatchFillOpsContract );
+    BOOST_CHECK( sawSurfaceApplyRequiredPatch );
+    BOOST_CHECK( sawSurfaceApplyExpectedMetadata );
+    BOOST_CHECK( sawSurfaceApplyWritePolicy );
+    BOOST_CHECK( sawSurfaceApplyPatchFillOpsContract );
     BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
             wxS( "publish_preview" ) ) );
     BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
@@ -5983,6 +6098,114 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogUsesProviderFunctionToolSchema )
             wxS( "generate_" ) ) );
     BOOST_CHECK( !tools.CallableToolCatalogJson().Contains(
             wxS( "_candidates" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ScriptRunBoundedPlanUsesSharedOperationContracts )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    nlohmann::json callable =
+            nlohmann::json::parse( tools.CallableToolCatalogJson().ToStdString() );
+
+    bool sawScriptTool = false;
+
+    for( const nlohmann::json& tool : callable )
+    {
+        BOOST_REQUIRE( tool.is_object() );
+        BOOST_REQUIRE( tool.contains( "function" ) );
+        BOOST_REQUIRE( tool["function"].is_object() );
+
+        const nlohmann::json& function = tool["function"];
+
+        if( function.value( "name", std::string() ) != "script_run_bounded_plan" )
+            continue;
+
+        sawScriptTool = true;
+        BOOST_REQUIRE( function.contains( "parameters" ) );
+        BOOST_REQUIRE( function["parameters"].contains( "$defs" ) );
+        BOOST_REQUIRE( function["parameters"]["$defs"].contains(
+                "operation_contracts" ) );
+        BOOST_REQUIRE( function["parameters"]["$defs"].contains(
+                "python_sdk_contract" ) );
+
+        BOOST_CHECK_EQUAL(
+                function["parameters"]["$defs"]["operation_contracts"].dump(),
+                KISURF_AI_SCRIPT_TOOL_CONTRACT::OperationContractsJson().dump() );
+
+        const nlohmann::json& sdkContract =
+                function["parameters"]["$defs"]["python_sdk_contract"];
+        BOOST_CHECK_EQUAL( sdkContract.value( "entry_object", std::string() ),
+                           "session" );
+        BOOST_CHECK_EQUAL( sdkContract.value( "execution_target", std::string() ),
+                           "hidden_attempt" );
+        BOOST_REQUIRE( sdkContract.contains( "method_details" ) );
+        BOOST_REQUIRE( sdkContract["method_details"].contains( "delete_items" ) );
+        BOOST_CHECK( sdkContract["method_details"]["delete_items"].value(
+                "supports_filter", false ) );
+        BOOST_CHECK( sdkContract["method_details"]["delete_items"]
+                             .value( "example", std::string() )
+                             .find( "filter={'type':'routing'}" )
+                     != std::string::npos );
+    }
+
+    BOOST_CHECK( sawScriptTool );
+}
+
+
+BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    const nlohmann::json callable =
+            nlohmann::json::parse( tools.CallableToolCatalogJson().ToStdString() );
+
+    std::set<std::string> callableNames;
+
+    for( const nlohmann::json& tool : callable )
+    {
+        BOOST_REQUIRE( tool.is_object() );
+        BOOST_REQUIRE( tool.contains( "function" ) );
+        BOOST_REQUIRE( tool["function"].is_object() );
+        BOOST_REQUIRE( tool["function"].contains( "name" ) );
+        BOOST_REQUIRE( tool["function"]["name"].is_string() );
+        callableNames.insert( tool["function"]["name"].get<std::string>() );
+    }
+
+    const std::set<std::string> handlerNames = {
+        "observation_read",
+        "observation_resolve_visual_reference",
+        "shadow_apply_candidate",
+        "atomic_run_operation",
+        "render_hidden_attempt",
+        "validate_hidden_attempt",
+        "rollback_attempt",
+        "placement_create_via",
+        "placement_move_items",
+        "placement_set_footprint_orientation",
+        "routing_create_segment",
+        "routing_create_polyline",
+        "routing_create_bus_segments",
+        "surface_apply_patch",
+        "ops_apply_bounded_plan",
+        "script_run_bounded_plan"
+    };
+
+    std::vector<std::string> missingHandlers;
+
+    for( const std::string& name : callableNames )
+        if( handlerNames.find( name ) == handlerNames.end() )
+            missingHandlers.push_back( name );
+
+    BOOST_CHECK_MESSAGE(
+            missingHandlers.empty(),
+            "Provider-callable Next Action tools must have runtime handler "
+            "branches, missing: "
+                    << nlohmann::json( missingHandlers ).dump() );
+
+    const std::string runtimeSource = readNextActionRuntimeSource();
+    BOOST_CHECK_EQUAL( runtimeSource.find( "unsupported_tool_in_runtime_loop" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( runtimeSource.find( "not yet executable" ),
+                       std::string::npos );
 }
 
 
@@ -6024,6 +6247,220 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsLegacyCandidateGenerationToolsAtCallBoundary
         BOOST_CHECK_EQUAL( result.m_ErrorCode,
                            wxString( wxS( "unknown_tool" ) ) );
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeToolLoopUsesSharedAgentCore )
+{
+    const std::string runtimeSource = readNextActionRuntimeSource();
+    const std::string loopBody = nextActionSourceFunctionBody(
+            runtimeSource,
+            "AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(",
+            "uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(" );
+
+    BOOST_CHECK( loopBody.find( "AI_AGENT_CORE" ) != std::string::npos );
+    BOOST_CHECK( loopBody.find( "core.Run(" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( loopBody.find( "m_Provider->Generate" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsCanExecuteThroughUnifiedExecutor )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+
+    BOOST_CHECK( registry.Find( wxS( "observation_read" ) ) != nullptr );
+    BOOST_CHECK( registry.ProjectToolCatalogJson(
+                         AI_AGENT_PROFILE_KIND::NextAction )
+                         .Contains( wxS( "observation_read" ) ) );
+
+    const nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
+    std::string observationDescription;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() ) == "observation_read" )
+        {
+            observationDescription =
+                    tool["function"].value( "description", std::string() );
+            break;
+        }
+    }
+
+    BOOST_CHECK( observationDescription.find( "Result schema:" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"details\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"diagnostics\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"execution_id\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"enum\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"success\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"blocked\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"invalid\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"conflict\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"no_state_change\"" ) != std::string::npos );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 531;
+    AI_OBSERVATION_PACKET observation;
+    observation.m_Id = 17;
+
+    AI_NEXT_ACTION_TOOL_EXECUTION_BINDING binding;
+    binding.m_Tools = &nextActionTools;
+    binding.m_Observation = &observation;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_observe" );
+    call.m_ToolName = wxS( "observation_read" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result =
+            executor.HandleToolCall( request, call, &binding );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+
+    const nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "observation_read" );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["tool"].get<std::string>(),
+                       "observation.read" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "observed" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["observation"]["observation_packet_id"]
+                               .get<uint64_t>(),
+                       17 );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
+{
+    auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { wxS( "{\"decision_kind\":\"abandon\","
+                   "\"reason_code\":\"catalog_probe\"}" ) } );
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
+
+    const AI_PROVIDER_REQUEST& request = provider->m_Requests.front();
+    BOOST_CHECK_EQUAL( static_cast<int>( request.m_RequestKind ),
+                       static_cast<int>(
+                               AI_PROVIDER_REQUEST_KIND::NextActionDecision ) );
+    BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+            wxS( "observation_read" ) ) );
+    BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+            wxS( "script_run_bounded_plan" ) ) );
+    BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
+            wxS( "observation.read" ) ) );
+    BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
+            wxS( "script.run_bounded_plan" ) ) );
+
+    BOOST_CHECK( !request.m_UserText.Contains(
+            wxS( "\"internal_tool_catalog\"" ) ) );
+    BOOST_CHECK( !request.m_UserText.Contains(
+            wxS( "\"observation.read\"" ) ) );
+    BOOST_CHECK( !request.m_UserText.Contains(
+            wxS( "\"script.run_bounded_plan\"" ) ) );
+    BOOST_CHECK( request.m_UserText.Contains(
+            wxS( "\"callable_tool_names\"" ) ) );
+    BOOST_CHECK( request.m_UserText.Contains(
+            wxS( "\"observation_read\"" ) ) );
+    BOOST_CHECK( request.m_UserText.Contains(
+            wxS( "\"script_run_bounded_plan\"" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsValidateSchemaThroughUnifiedExecutor )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 532;
+    AI_OBSERVATION_PACKET observation;
+    observation.m_Id = 18;
+
+    AI_NEXT_ACTION_TOOL_EXECUTION_BINDING binding;
+    binding.m_Tools = &nextActionTools;
+    binding.m_Observation = &observation;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_bad_rollback" );
+    call.m_ToolName = wxS( "rollback_attempt" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result =
+            executor.HandleToolCall( request, call, &binding );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+
+    const nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "rollback_attempt" );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "invalid_arguments" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "no_state_change" );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionStableRuntimeToolsValidateBeforeContextBinding )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 533;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_bad_atomic" );
+    call.m_ToolName = wxS( "atomic_run_operation" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( !result.m_Message.Contains(
+            wxS( "bound observation context" ) ) );
+
+    const nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "atomic_run_operation" );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "invalid_arguments" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "no_state_change" );
 }
 
 
@@ -6494,7 +6931,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
                     ["suggested_tool_call"]["name"].get<std::string>(),
-            "placement.repair_via" );
+            "placement.create_via" );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
                     ["suggested_tool_call"]["arguments"]["position"]["x"]
@@ -6563,7 +7000,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_summary"]["top_suggested_tool_call"]
                     ["name"].get<std::string>(),
-            "placement.repair_via" );
+            "placement.create_via" );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_summary"]["top_candidate_obstacle_count"]
                     .get<int>(),
@@ -7076,7 +7513,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
                     ["suggested_tool_call"]["name"].get<std::string>(),
-            "routing.repair_segment" );
+            "routing.create_segment" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
                     ["suggested_tool_call"]["arguments"]["current_position"]["x"]
@@ -7320,7 +7757,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
                     ["suggested_tool_call"]["name"].get<std::string>(),
-            "routing.repair_segment" );
+            "routing.create_segment" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
                     ["suggested_tool_call"]["arguments"]["current_position"]["x"]
@@ -7673,13 +8110,19 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "_candidates" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
+            wxS( "atomic_run_operation" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "atomic.run_operation" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "context_access" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "minimal_prompt_tools_on_demand" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "kisurf_get_workspace_view" ) ) );
+            wxS( "\"workspace_observation_tool\":\"observation_read\"" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
+            wxS( "\"parameterized_observation\":false" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_ToolCatalogJson.Contains(
+            wxS( "\"name\":\"observation_read\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"context_snapshot\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
@@ -7699,6 +8142,8 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     BOOST_CHECK( !provider->m_Requests.at( 1 ).m_ToolCatalogJson.Contains(
             wxS( "publish.preview" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
+            wxS( "validate_hidden_attempt" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 1 ).m_UserText.Contains(
             wxS( "validate.hidden_attempt" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
             wxS( "\"hidden_mutation_requires_fresh_render\":true" ) ) );
@@ -7898,10 +8343,20 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 1 ).m_ToolResults.size(), 1 );
 
-    nlohmann::json rawToolResult = nlohmann::json::parse(
+    nlohmann::json rawEnvelope = nlohmann::json::parse(
             provider->m_Requests.at( 1 ).m_ToolResults.front().m_ResultJson.ToStdString() );
+    nlohmann::json rawToolResult = toolResultPayloadJson(
+            provider->m_Requests.at( 1 ).m_ToolResults.front() );
+    BOOST_CHECK( rawEnvelope.contains( "execution_id" ) );
+    BOOST_CHECK_EQUAL( rawEnvelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( rawEnvelope["error_code"].get<std::string>(), "unknown_tool" );
+    BOOST_CHECK_EQUAL( rawEnvelope["blocking_state"].get<std::string>(),
+                       "unknown_tool" );
+    BOOST_REQUIRE( rawEnvelope["diagnostics"].is_array() );
+    BOOST_CHECK_EQUAL( rawEnvelope["diagnostics"].front()["code"].get<std::string>(),
+                       "unknown_tool" );
     BOOST_CHECK( !rawToolResult.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( rawToolResult["status"].get<std::string>(),
+    BOOST_CHECK_EQUAL( rawToolResult["error_code"].get<std::string>(),
                        "unknown_tool" );
 
     wxString error;
@@ -7962,8 +8417,8 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 1 );
 
-    nlohmann::json rawToolResult = nlohmann::json::parse(
-            provider->m_Requests.back().m_ToolResults.front().m_ResultJson.ToStdString() );
+    nlohmann::json rawToolResult =
+            toolResultPayloadJson( provider->m_Requests.back().m_ToolResults.front() );
     BOOST_CHECK( !rawToolResult.contains( "artifact_ref" ) );
     BOOST_CHECK_EQUAL( rawToolResult["status"].get<std::string>(),
                        "script_plan_executed" );
@@ -8160,8 +8615,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesValidationToolResultAsValidationReportArtif
             if( result.m_ToolName != wxS( "validate_hidden_attempt" ) )
                 continue;
 
-            nlohmann::json parsed = nlohmann::json::parse(
-                    result.m_ResultJson.ToStdString(), nullptr, false );
+            nlohmann::json parsed = toolResultPayloadJson( result );
 
             if( parsed.is_discarded() || !parsed.is_object()
                 || !parsed.contains( "artifact_ref" ) )
@@ -9683,6 +10137,19 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesProviderToolCallsBeforeDecisionAndReview )
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_ToolResults.front().m_ResultJson.Contains(
             wxS( "\"minimal_prompt_tools_on_demand\"" ) ) );
 
+    nlohmann::json observationToolEnvelope = nlohmann::json::parse(
+            provider->m_Requests.at( 1 ).m_ToolResults.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( observationToolEnvelope["tool"].get<std::string>(),
+                       "observation_read" );
+    BOOST_CHECK( observationToolEnvelope.value( "ok", false ) );
+    BOOST_CHECK( observationToolEnvelope.contains( "execution_id" ) );
+    BOOST_CHECK( observationToolEnvelope.contains( "attempt_id" ) );
+    BOOST_CHECK( observationToolEnvelope.contains( "blocking_state" ) );
+    BOOST_REQUIRE( observationToolEnvelope.contains( "diagnostics" ) );
+    BOOST_CHECK( observationToolEnvelope["diagnostics"].is_array() );
+    BOOST_REQUIRE( observationToolEnvelope.contains( "payload" ) );
+    BOOST_CHECK( observationToolEnvelope["payload"].contains( "observation" ) );
+
     BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
     BOOST_CHECK( provider->m_Requests.at( 3 ).m_RequestKind
@@ -9697,6 +10164,19 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesProviderToolCallsBeforeDecisionAndReview )
             wxS( "\"validate.hidden_attempt\"" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 3 ).m_ToolResults.front().m_ResultJson.Contains(
             wxS( "\"service_connected\":true" ) ) );
+
+    nlohmann::json validationToolEnvelope = nlohmann::json::parse(
+            provider->m_Requests.at( 3 ).m_ToolResults.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( validationToolEnvelope["tool"].get<std::string>(),
+                       "validate_hidden_attempt" );
+    BOOST_CHECK( validationToolEnvelope.value( "ok", false ) );
+    BOOST_REQUIRE( validationToolEnvelope["attempt_id"].is_number_unsigned() );
+    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+    BOOST_CHECK_EQUAL( validationToolEnvelope["attempt_id"].get<uint64_t>(),
+                       runtime.Attempts().front().m_Id );
+    BOOST_REQUIRE( validationToolEnvelope.contains( "payload" ) );
+    BOOST_CHECK( validationToolEnvelope["payload"].contains(
+            "attempt_session_journal" ) );
 
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(
             wxS( "\"provider_tool_results\"" ) ) );
@@ -10057,6 +10537,48 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsFailureFactForToolRoundBudgetExhaustion )
     BOOST_CHECK( toolResults.Contains( wxS( "\"executed\":false" ) ) );
     BOOST_CHECK( toolResults.Contains(
             wxS( "Next Action tool round budget was exhausted before this tool call could run." ) ) );
+
+    nlohmann::json toolTrace =
+            nlohmann::json::parse( toolResults.ToStdString() );
+    BOOST_REQUIRE( toolTrace.is_array() );
+
+    const nlohmann::json* overBudgetRecord = nullptr;
+
+    for( const nlohmann::json& record : toolTrace )
+    {
+        if( record.value( "tool_call_id", std::string() )
+            == "call_observation_13" )
+        {
+            overBudgetRecord = &record;
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( overBudgetRecord );
+    BOOST_REQUIRE( overBudgetRecord->contains( "result" ) );
+
+    const nlohmann::json& envelope = ( *overBudgetRecord )["result"];
+    BOOST_REQUIRE( envelope.is_object() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "observation_read" );
+    BOOST_CHECK_EQUAL( envelope["ok"].get<bool>(), false );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "blocked" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "tool_round_budget_exceeded" );
+    BOOST_CHECK_EQUAL( envelope["blocking_state"].get<std::string>(),
+                       "tool_round_budget_exceeded" );
+    BOOST_REQUIRE( envelope["diagnostics"].is_array() );
+    BOOST_REQUIRE_EQUAL( envelope["diagnostics"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["code"].get<std::string>(),
+                       "tool_round_budget_exceeded" );
+    BOOST_REQUIRE( envelope["details"].is_object() );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "tool_round_budget_exceeded" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["completed_tool_rounds"].get<size_t>(),
+                       envelope["payload"]["max_tool_rounds"].get<size_t>() );
 }
 
 
@@ -10558,8 +11080,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesSurfacePatchPreviewFacts )
             wxS( "\"table_id\":\"clearance.rules\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"patch_operation_count\":2" ) ) );
-    nlohmann::json renderPayload =
-            nlohmann::json::parse( renderResult.m_ResultJson.ToStdString() );
+    nlohmann::json renderPayload = toolResultPayloadJson( renderResult );
     const nlohmann::json& preview =
             renderPayload["surface_patch_previews"].front();
     BOOST_REQUIRE( preview.contains( "expected_surface_revision" ) );
@@ -10671,8 +11192,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExpandsSurfacePatchFillOps )
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
 
-    nlohmann::json renderPayload =
-            nlohmann::json::parse( renderResult.m_ResultJson.ToStdString() );
+    nlohmann::json renderPayload = toolResultPayloadJson( renderResult );
     BOOST_REQUIRE( renderPayload.contains( "surface_patch_previews" ) );
     const nlohmann::json& preview =
             renderPayload["surface_patch_previews"].front();
@@ -10819,8 +11339,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesValueAwareSurfacePatchDiff )
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
 
-    nlohmann::json renderPayload =
-            nlohmann::json::parse( renderResult.m_ResultJson.ToStdString() );
+    nlohmann::json renderPayload = toolResultPayloadJson( renderResult );
     BOOST_REQUIRE( renderPayload.contains( "surface_patch_previews" ) );
     BOOST_REQUIRE_EQUAL( renderPayload["surface_patch_previews"].size(), 2 );
 
@@ -10854,9 +11373,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesValueAwareSurfacePatchDiff )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeSurfaceRepairPatchToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchToolLowersAndFeedsRender )
 {
-    auto* provider = new SURFACE_REPAIR_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    auto* provider = new SURFACE_APPLY_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -10876,41 +11395,41 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceRepairPatchToolLowersAndFeedsRender )
             toolResultsWithoutPreviewGateFeedback( publishRequest );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult =
+    const AI_TOOL_CALL_RECORD& editResult =
             toolResults.at( 0 );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolCallId,
-                       wxString( wxS( "call_surface_repair" ) ) );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolName,
-                       wxString( wxS( "surface_repair_patch" ) ) );
-    BOOST_CHECK( repairResult.m_Allowed );
-    BOOST_CHECK( repairResult.m_Executed );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"surface.repair_patch\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
+                       wxString( wxS( "call_surface_edit" ) ) );
+    BOOST_CHECK_EQUAL( editResult.m_ToolName,
+                       wxString( wxS( "surface_apply_patch" ) ) );
+    BOOST_CHECK( editResult.m_Allowed );
+    BOOST_CHECK( editResult.m_Executed );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"tool\":\"surface.apply_patch\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"surface.apply_patch\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"surface_repair_fill_class\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"surface_edit_fill_class\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"expected_surface_revision\":17" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"expected_schema_version\":\"net-class-v1\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"expected_selection_fingerprint\":\"cell:row.power:class\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"expected_overlap_set\":[\"row.power\",\"row.gpio\"]" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"write_policy\":\"fill_empty_only\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"surface.repair_patch\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"merged_from_tool\":\"surface.apply_patch\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
-                       wxString( wxS( "call_render_surface_repair" ) ) );
+                       wxString( wxS( "call_render_surface_edit" ) ) );
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
@@ -10918,18 +11437,18 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceRepairPatchToolLowersAndFeedsRender )
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"surface_patch_preview\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"surface_repair_fill_class\"" ) ) );
+            wxS( "\"surface_edit_fill_class\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"write_policy\":\"fill_empty_only\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"surface.repair_patch\"" ) ) );
+            wxS( "\"merged_from_tool\":\"surface.apply_patch\"" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeSurfaceRepairPatchPreservesExplicitWritePolicy )
+BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchPreservesExplicitWritePolicy )
 {
     auto* provider =
-            new SURFACE_REPAIR_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER(
+            new SURFACE_APPLY_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER(
                     wxS( "allow_overwrite" ) );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -10947,10 +11466,10 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceRepairPatchPreservesExplicitWritePolicy )
             toolResultsWithoutPreviewGateFeedback( provider->m_Requests.back() );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult = toolResults.at( 0 );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    const AI_TOOL_CALL_RECORD& editResult = toolResults.at( 0 );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"write_policy\":\"allow_overwrite\"" ) ) );
-    BOOST_CHECK( !repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( !editResult.m_ResultJson.Contains(
             wxS( "\"write_policy\":\"fill_empty_only\"" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult = toolResults.at( 1 );
@@ -10961,9 +11480,9 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceRepairPatchPreservesExplicitWritePolicy )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimePlacementRepairViaToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimePlacementCreateViaToolLowersAndFeedsRender )
 {
-    auto* provider = new PLACEMENT_REPAIR_VIA_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    auto* provider = new PLACEMENT_CREATE_VIA_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -10981,43 +11500,43 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairViaToolLowersAndFeedsRender )
             toolResultsWithoutPreviewGateFeedback( publishRequest );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult =
+    const AI_TOOL_CALL_RECORD& editResult =
             toolResults.at( 0 );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolCallId,
-                       wxString( wxS( "call_placement_repair" ) ) );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolName,
-                       wxString( wxS( "placement_repair_via" ) ) );
-    BOOST_CHECK( repairResult.m_Allowed );
-    BOOST_CHECK( repairResult.m_Executed );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"placement.repair_via\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
+                       wxString( wxS( "call_placement_edit" ) ) );
+    BOOST_CHECK_EQUAL( editResult.m_ToolName,
+                       wxString( wxS( "placement_create_via" ) ) );
+    BOOST_CHECK( editResult.m_Allowed );
+    BOOST_CHECK( editResult.m_Executed );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"tool\":\"placement.create_via\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_via\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"placement_repair_via_1\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.repair_via\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"placement_create_via_1\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"merged_from_tool\":\"placement.create_via\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
-                       wxString( wxS( "call_render_placement_repair" ) ) );
+                       wxString( wxS( "call_render_placement_edit" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"placement_repair_via_1\"" ) ) );
+            wxS( "\"placement_create_via_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.repair_via\"" ) ) );
+            wxS( "\"merged_from_tool\":\"placement.create_via\"" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimePlacementRepairMoveItemsToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimePlacementMoveItemsToolLowersAndFeedsRender )
 {
-    auto* provider = new PLACEMENT_REPAIR_MOVE_ITEMS_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    auto* provider = new PLACEMENT_MOVE_ITEMS_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11040,19 +11559,19 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairMoveItemsToolLowersAndFeedsRender )
     const AI_TOOL_CALL_RECORD& moveResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( moveResult.m_ToolCallId,
-                       wxString( wxS( "call_placement_move_repair" ) ) );
+                       wxString( wxS( "call_placement_move_edit" ) ) );
     BOOST_CHECK_EQUAL( moveResult.m_ToolName,
-                       wxString( wxS( "placement_repair_move_items" ) ) );
+                       wxString( wxS( "placement_move_items" ) ) );
     BOOST_CHECK( moveResult.m_Allowed );
     BOOST_CHECK( moveResult.m_Executed );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"placement.repair_move_items\"" ) ) );
+            wxS( "\"tool\":\"placement.move_items\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.move_items\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
             wxS( "\"placement_move_delta\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.repair_move_items\"" ) ) );
+            wxS( "\"merged_from_tool\":\"placement.move_items\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
@@ -11061,13 +11580,13 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairMoveItemsToolLowersAndFeedsRender )
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 2 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
-                       wxString( wxS( "call_render_placement_move_repair" ) ) );
+                       wxString( wxS( "call_render_placement_move_edit" ) ) );
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"placement_repair_move_subject\"" ) ) );
+            wxS( "\"placement_edit_move_subject\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.move_items\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
@@ -11077,10 +11596,10 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairMoveItemsToolLowersAndFeedsRender )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementRepairAttemptJournal )
+BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementEditAttemptJournal )
 {
     auto* provider =
-            new PLACEMENT_REPAIR_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER();
+            new PLACEMENT_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11101,7 +11620,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementRepairAttemptJournal )
     {
         if( editObject.m_DetailsJson.Contains( wxS( "\"kind\":\"pcb.move_items\"" ) )
             && editObject.m_DetailsJson.Contains(
-                    wxS( "\"merged_from_tool\":\"placement.repair_move_items\"" ) )
+                    wxS( "\"merged_from_tool\":\"placement.move_items\"" ) )
             && editObject.m_DetailsJson.Contains(
                     wxS( "\"alias\":\"placement_move_delta\"" ) ) )
         {
@@ -11124,7 +11643,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementRepairAttemptJournal )
         if( appliedObject.m_DetailsJson.Contains(
                     wxS( "\"kind\":\"pcb.move_items\"" ) )
             && appliedObject.m_DetailsJson.Contains(
-                    wxS( "\"merged_from_tool\":\"placement.repair_move_items\"" ) ) )
+                    wxS( "\"merged_from_tool\":\"placement.move_items\"" ) ) )
         {
             appliedMoveEdit = true;
         }
@@ -11134,10 +11653,10 @@ BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementRepairAttemptJournal )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimePreviewUsesFinalPlacementRepairAttemptJournal )
+BOOST_AUTO_TEST_CASE( RuntimePreviewUsesFinalPlacementEditAttemptJournal )
 {
     auto* provider =
-            new PLACEMENT_REPAIR_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER();
+            new PLACEMENT_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11160,7 +11679,7 @@ BOOST_AUTO_TEST_CASE( RuntimePreviewUsesFinalPlacementRepairAttemptJournal )
     {
         if( object.m_DetailsJson.Contains( wxS( "\"kind\":\"pcb.move_items\"" ) )
             && object.m_DetailsJson.Contains(
-                    wxS( "\"merged_from_tool\":\"placement.repair_move_items\"" ) ) )
+                    wxS( "\"merged_from_tool\":\"placement.move_items\"" ) ) )
         {
             previewedMoveEdit = true;
         }
@@ -11170,10 +11689,10 @@ BOOST_AUTO_TEST_CASE( RuntimePreviewUsesFinalPlacementRepairAttemptJournal )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRejectedPlacementRepairFingerprintUsesFinalJournal )
+BOOST_AUTO_TEST_CASE( RuntimeRejectedPlacementEditFingerprintUsesFinalJournal )
 {
     auto* provider =
-            new PLACEMENT_REPAIR_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER(
+            new PLACEMENT_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER(
                     { { 250000, -100000 }, { 500000, -100000 } } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -11200,10 +11719,10 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectedPlacementRepairFingerprintUsesFinalJournal 
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRejectedIdenticalPlacementRepairFingerprintStaysSilent )
+BOOST_AUTO_TEST_CASE( RuntimeRejectedIdenticalPlacementEditFingerprintStaysSilent )
 {
     auto* provider =
-            new PLACEMENT_REPAIR_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER(
+            new PLACEMENT_MOVE_ITEMS_VALIDATE_PUBLISH_NEXT_ACTION_PROVIDER(
                     { { 250000, -100000 }, { 250000, -100000 } } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -11231,10 +11750,10 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectedIdenticalPlacementRepairFingerprintStaysSil
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimePlacementRepairFootprintOrientationToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimePlacementSetFootprintOrientationToolLowersAndFeedsRender )
 {
     auto* provider =
-            new PLACEMENT_REPAIR_ORIENTATION_THEN_RENDER_NEXT_ACTION_PROVIDER();
+            new PLACEMENT_SET_ORIENTATION_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11257,14 +11776,14 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairFootprintOrientationToolLowersAndFee
     const AI_TOOL_CALL_RECORD& orientationResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( orientationResult.m_ToolCallId,
-                       wxString( wxS( "call_placement_orientation_repair" ) ) );
+                       wxString( wxS( "call_placement_orientation_edit" ) ) );
     BOOST_CHECK_EQUAL(
             orientationResult.m_ToolName,
-            wxString( wxS( "placement_repair_footprint_orientation" ) ) );
+            wxString( wxS( "placement_set_footprint_orientation" ) ) );
     BOOST_CHECK( orientationResult.m_Allowed );
     BOOST_CHECK( orientationResult.m_Executed );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"placement.repair_footprint_orientation\"" ) ) );
+            wxS( "\"tool\":\"placement.set_footprint_orientation\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.set_item_properties\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
@@ -11274,7 +11793,7 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairFootprintOrientationToolLowersAndFee
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
             wxS( "\"placement_orientation_90\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.repair_footprint_orientation\"" ) ) );
+            wxS( "\"merged_from_tool\":\"placement.set_footprint_orientation\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
@@ -11284,13 +11803,13 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairFootprintOrientationToolLowersAndFee
             toolResults.at( 2 );
     BOOST_CHECK_EQUAL(
             renderResult.m_ToolCallId,
-            wxString( wxS( "call_render_placement_orientation_repair" ) ) );
+            wxString( wxS( "call_render_placement_orientation_edit" ) ) );
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"placement_repair_orientation_subject\"" ) ) );
+            wxS( "\"placement_edit_orientation_subject\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.set_item_properties\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
@@ -11298,9 +11817,9 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementRepairFootprintOrientationToolLowersAndFee
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRoutingRepairSegmentToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateSegmentToolLowersAndFeedsRender )
 {
-    auto* provider = new ROUTING_REPAIR_SEGMENT_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    auto* provider = new ROUTING_CREATE_SEGMENT_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11318,43 +11837,43 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingRepairSegmentToolLowersAndFeedsRender )
             toolResultsWithoutPreviewGateFeedback( publishRequest );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult =
+    const AI_TOOL_CALL_RECORD& editResult =
             toolResults.at( 0 );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolCallId,
-                       wxString( wxS( "call_routing_repair" ) ) );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolName,
-                       wxString( wxS( "routing_repair_segment" ) ) );
-    BOOST_CHECK( repairResult.m_Allowed );
-    BOOST_CHECK( repairResult.m_Executed );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"routing.repair_segment\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
+                       wxString( wxS( "call_routing_edit" ) ) );
+    BOOST_CHECK_EQUAL( editResult.m_ToolName,
+                       wxString( wxS( "routing_create_segment" ) ) );
+    BOOST_CHECK( editResult.m_Allowed );
+    BOOST_CHECK( editResult.m_Executed );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"tool\":\"routing.create_segment\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_segment\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"routing_repair_segment_1\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.repair_segment\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"routing_create_segment_1\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"merged_from_tool\":\"routing.create_segment\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
-                       wxString( wxS( "call_render_routing_repair" ) ) );
+                       wxString( wxS( "call_render_routing_edit" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_repair_segment_1\"" ) ) );
+            wxS( "\"routing_create_segment_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.repair_segment\"" ) ) );
+            wxS( "\"merged_from_tool\":\"routing.create_segment\"" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRoutingRepairPolylineToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimeRoutingCreatePolylineToolLowersAndFeedsRender )
 {
-    auto* provider = new ROUTING_REPAIR_POLYLINE_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    auto* provider = new ROUTING_CREATE_POLYLINE_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11374,50 +11893,50 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingRepairPolylineToolLowersAndFeedsRender )
             toolResultsWithoutPreviewGateFeedback( publishRequest );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult =
+    const AI_TOOL_CALL_RECORD& editResult =
             toolResults.at( 0 );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolCallId,
-                       wxString( wxS( "call_routing_polyline_repair" ) ) );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolName,
-                       wxString( wxS( "routing_repair_polyline" ) ) );
-    BOOST_CHECK( repairResult.m_Allowed );
-    BOOST_CHECK( repairResult.m_Executed );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"routing.repair_polyline\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
+                       wxString( wxS( "call_routing_polyline_edit" ) ) );
+    BOOST_CHECK_EQUAL( editResult.m_ToolName,
+                       wxString( wxS( "routing_create_polyline" ) ) );
+    BOOST_CHECK( editResult.m_Allowed );
+    BOOST_CHECK( editResult.m_Executed );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"tool\":\"routing.create_polyline\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_polyline\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"routing_repair_polyline_1:segment:0\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"routing_repair_polyline_1:segment:1\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.repair_polyline\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"routing_create_polyline_1:segment:0\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"routing_create_polyline_1:segment:1\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"merged_from_tool\":\"routing.create_polyline\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
-                       wxString( wxS( "call_render_routing_polyline_repair" ) ) );
+                       wxString( wxS( "call_render_routing_polyline_edit" ) ) );
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_repair_polyline_1:segment:0\"" ) ) );
+            wxS( "\"routing_create_polyline_1:segment:0\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_repair_polyline_1:segment:1\"" ) ) );
+            wxS( "\"routing_create_polyline_1:segment:1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_segment\"" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRoutingRepairBusSegmentsToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateBusSegmentsToolLowersAndFeedsRender )
 {
     auto* provider =
-            new ROUTING_REPAIR_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER();
+            new ROUTING_CREATE_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -11437,45 +11956,45 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingRepairBusSegmentsToolLowersAndFeedsRender )
             toolResultsWithoutPreviewGateFeedback( publishRequest );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult =
+    const AI_TOOL_CALL_RECORD& editResult =
             toolResults.at( 0 );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolCallId,
-                       wxString( wxS( "call_routing_bus_repair" ) ) );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolName,
-                       wxString( wxS( "routing_repair_bus_segments" ) ) );
-    BOOST_CHECK( repairResult.m_Allowed );
-    BOOST_CHECK( repairResult.m_Executed );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"routing.repair_bus_segments\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
+                       wxString( wxS( "call_routing_bus_edit" ) ) );
+    BOOST_CHECK_EQUAL( editResult.m_ToolName,
+                       wxString( wxS( "routing_create_bus_segments" ) ) );
+    BOOST_CHECK( editResult.m_Allowed );
+    BOOST_CHECK( editResult.m_Executed );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"tool\":\"routing.create_bus_segments\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"operation_count\":2" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_segment\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains( wxS( "\"net\":\"D0\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains( wxS( "\"net\":\"D1\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"routing_bus_repair:lane:0\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"routing_bus_repair:lane:1\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.repair_bus_segments\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains( wxS( "\"net\":\"D0\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains( wxS( "\"net\":\"D1\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"routing_bus_edit:lane:0\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"routing_bus_edit:lane:1\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"merged_from_tool\":\"routing.create_bus_segments\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
-                       wxString( wxS( "call_render_routing_bus_repair" ) ) );
+                       wxString( wxS( "call_render_routing_bus_edit" ) ) );
     BOOST_CHECK_EQUAL( renderResult.m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_bus_repair:lane:0\"" ) ) );
+            wxS( "\"routing_bus_edit:lane:0\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_bus_repair:lane:1\"" ) ) );
+            wxS( "\"routing_bus_edit:lane:1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_segment\"" ) ) );
 }
@@ -11813,7 +12332,7 @@ BOOST_AUTO_TEST_CASE( RuntimeHiddenAttemptExecutesAtomicOperationIntoShadowJourn
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRepairsMalformedReviewBeforeAbandoningActiveToolPreview )
+BOOST_AUTO_TEST_CASE( RuntimeCoercesMalformedReviewBeforeAbandoningActiveToolPreview )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"attempt\","
@@ -11832,14 +12351,45 @@ BOOST_AUTO_TEST_CASE( RuntimeRepairsMalformedReviewBeforeAbandoningActiveToolPre
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
 
-    const AI_PROVIDER_REQUEST& repairRequest = provider->m_Requests.back();
-    BOOST_CHECK( repairRequest.m_RequestKind
+    const AI_PROVIDER_REQUEST& recoveryRequest = provider->m_Requests.back();
+    BOOST_CHECK( recoveryRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_REQUIRE_GE( repairRequest.m_ToolResults.size(), 1 );
-    BOOST_CHECK_EQUAL( repairRequest.m_ToolResults.back().m_ToolName,
+    BOOST_REQUIRE_GE( recoveryRequest.m_ToolResults.size(), 1 );
+    BOOST_CHECK_EQUAL( recoveryRequest.m_ToolResults.back().m_ToolName,
                        wxString( wxS( "review_schema_feedback" ) ) );
-    BOOST_CHECK( repairRequest.m_ToolResults.back().m_ResultJson.Contains(
+    BOOST_CHECK( recoveryRequest.m_ToolResults.back().m_ResultJson.Contains(
             wxS( "invalid_review_schema" ) ) );
+
+    const AI_TOOL_CALL_RECORD& feedback = recoveryRequest.m_ToolResults.back();
+    const nlohmann::json envelope = toolResultEnvelopeJson( feedback );
+    BOOST_REQUIRE( envelope.is_object() );
+    BOOST_CHECK_EQUAL( envelope.value( "tool", std::string() ),
+                       "review_schema_feedback" );
+    BOOST_CHECK( envelope.contains( "ok" ) );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope.value( "status", std::string() ), "invalid" );
+    BOOST_CHECK_EQUAL( envelope.value( "effect", std::string() ),
+                       "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope.value( "error_code", std::string() ),
+                       "invalid_review_schema" );
+    BOOST_CHECK_EQUAL( envelope.value( "blocking_state", std::string() ),
+                       "invalid_review_schema" );
+
+    const nlohmann::json payload = toolResultPayloadJson( feedback );
+    BOOST_REQUIRE( payload.is_object() );
+    BOOST_CHECK_EQUAL( payload.value( "status", std::string() ),
+                       "invalid_review_schema" );
+    BOOST_CHECK( payload.contains( "required_fields" ) );
+    BOOST_CHECK( payload.contains( "required_review_basis" ) );
+    BOOST_CHECK( payload.contains( "original_review_excerpt" ) );
+
+    BOOST_CHECK( !feedback.m_Message.Contains( wxS( "return" ) ) );
+    BOOST_CHECK( !feedback.m_Message.Contains( wxS( "publish" ) ) );
+    BOOST_CHECK( !feedback.m_Message.Contains( wxS( "retry" ) ) );
+
+    const std::string payloadText = payload.dump();
+    BOOST_CHECK_EQUAL( payloadText.find( "To publish" ), std::string::npos );
+    BOOST_CHECK_EQUAL( payloadText.find( "return " ), std::string::npos );
     BOOST_CHECK( runtime.CanPreview( suggestion->m_Id ) );
 }
 
@@ -12260,6 +12810,8 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewTurnReceivesPriorAttemptFeedbackAfterRollback
     BOOST_CHECK( secondReviewRequest.m_UserText.Contains(
             wxS( "\"rollback\"" ) ) );
     BOOST_CHECK( secondReviewRequest.m_UserText.Contains(
+            wxS( "\"rollback_attempt\"" ) ) );
+    BOOST_CHECK( !secondReviewRequest.m_UserText.Contains(
             wxS( "\"rollback.attempt\"" ) ) );
     BOOST_CHECK( secondReviewRequest.m_UserText.Contains(
             wxS( "\"previous_review_decision\"" ) ) );
@@ -12292,6 +12844,8 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
+            wxS( "\"merged_from_tool\":\"script_run_bounded_plan\"" ) ) );
+    BOOST_CHECK( !retryReviewRequest.m_UserText.Contains(
             wxS( "\"merged_from_tool\":\"script.run_bounded_plan\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
@@ -12419,6 +12973,36 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
                        wxString( wxS( "preview_gate_feedback" ) ) );
     BOOST_CHECK( publishRequest.m_ToolResults.at( 2 ).m_ResultJson.Contains(
             wxS( "validation_freshness_failed" ) ) );
+
+    const AI_TOOL_CALL_RECORD& gateFeedback =
+            publishRequest.m_ToolResults.at( 2 );
+    const nlohmann::json gateEnvelope = toolResultEnvelopeJson( gateFeedback );
+    BOOST_REQUIRE( gateEnvelope.is_object() );
+    BOOST_CHECK_EQUAL( gateEnvelope.value( "tool", std::string() ),
+                       "preview_gate_feedback" );
+    BOOST_CHECK( gateEnvelope.contains( "ok" ) );
+    BOOST_CHECK( !gateEnvelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( gateEnvelope.value( "status", std::string() ),
+                       "blocked" );
+    BOOST_CHECK_EQUAL( gateEnvelope.value( "effect", std::string() ),
+                       "no_state_change" );
+    BOOST_CHECK_EQUAL( gateEnvelope.value( "error_code", std::string() ),
+                       "preview_gate_rejected" );
+    BOOST_CHECK_EQUAL( gateEnvelope.value( "blocking_state", std::string() ),
+                       "preview_gate_rejected" );
+    BOOST_CHECK( !gateFeedback.m_Message.Contains( wxS( "continue" ) ) );
+    BOOST_CHECK( !gateFeedback.m_Message.Contains( wxS( "retry" ) ) );
+
+    const nlohmann::json gatePayload = toolResultPayloadJson( gateFeedback );
+    BOOST_REQUIRE( gatePayload.is_object() );
+    BOOST_CHECK_EQUAL( gatePayload.value( "status", std::string() ),
+                       "preview_gate_rejected" );
+    BOOST_CHECK( gatePayload.contains( "preview_gate_result" ) );
+    BOOST_CHECK( gatePayload.contains( "publish_decision" ) );
+    BOOST_CHECK( gatePayload.value( "publish_allowed", true ) == false );
+    BOOST_CHECK( previewGateFeedbackHasReason(
+            gateFeedback.m_ResultJson, "validation_freshness_failed" ) );
+
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 3 ).m_ToolName,
                        wxString( wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
@@ -12434,9 +13018,9 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeFeedsRepairableValidationGateFailureBackIntoReviewLoop )
+BOOST_AUTO_TEST_CASE( RuntimeFeedsRecoverableValidationGateFailureBackIntoReviewLoop )
 {
-    auto* provider = new VALIDATION_GATE_REPAIR_NEXT_ACTION_PROVIDER();
+    auto* provider = new VALIDATION_GATE_RECOVERY_NEXT_ACTION_PROVIDER();
 
     FIRST_BLOCKING_THEN_PASSING_SESSION_VALIDATION_SERVICE validationService;
     PASSING_SESSION_PREVIEW_SERVICE                        previewService;
@@ -12475,9 +13059,9 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsRepairableValidationGateFailureBackIntoReviewL
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeFeedsRepairableRenderGateFailureBackIntoReviewLoop )
+BOOST_AUTO_TEST_CASE( RuntimeFeedsRecoverableRenderGateFailureBackIntoReviewLoop )
 {
-    auto* provider = new RENDER_GATE_REPAIR_NEXT_ACTION_PROVIDER();
+    auto* provider = new RENDER_GATE_RECOVERY_NEXT_ACTION_PROVIDER();
 
     PASSING_SESSION_VALIDATION_SERVICE                 validationService;
     FIRST_FAILING_THEN_PASSING_SESSION_PREVIEW_SERVICE previewService;
@@ -12567,9 +13151,9 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsSequentialPreviewGateFailuresBackIntoReviewLoo
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRepairToolWritesActiveFrameAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimeEditToolWritesActiveFrameAndFeedsRender )
 {
-    auto* provider = new REPAIR_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    auto* provider = new EDIT_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -12589,19 +13173,19 @@ BOOST_AUTO_TEST_CASE( RuntimeRepairToolWritesActiveFrameAndFeedsRender )
             toolResultsWithoutPreviewGateFeedback( publishRequest );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
 
-    const AI_TOOL_CALL_RECORD& repairResult =
+    const AI_TOOL_CALL_RECORD& editResult =
             toolResults.at( 0 );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolCallId,
-                       wxString( wxS( "call_repair_plan" ) ) );
-    BOOST_CHECK_EQUAL( repairResult.m_ToolName,
-                       wxString( wxS( "repair_apply_bounded_plan" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"repair.apply_bounded_plan\"" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
+                       wxString( wxS( "call_edit_plan" ) ) );
+    BOOST_CHECK_EQUAL( editResult.m_ToolName,
+                       wxString( wxS( "ops_apply_bounded_plan" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
+            wxS( "\"tool\":\"ops.apply_bounded_plan\"" ) ) );
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"active_attempt_frame\":true" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
-    BOOST_CHECK( repairResult.m_ResultJson.Contains(
+    BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
@@ -12610,19 +13194,19 @@ BOOST_AUTO_TEST_CASE( RuntimeRepairToolWritesActiveFrameAndFeedsRender )
             wxS( "\"tool\":\"render.hidden_attempt\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"repair_via_1\"" ) ) );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"edit_via_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"repair.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool_call_id\":\"call_repair_plan\"" ) ) );
+            wxS( "\"merged_from_tool_call_id\":\"call_edit_plan\"" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     const wxString& journal = runtime.Attempts().front().m_JournalJson;
-    BOOST_CHECK( journal.Contains( wxS( "\"repair_via_1\"" ) ) );
+    BOOST_CHECK( journal.Contains( wxS( "\"edit_via_1\"" ) ) );
     BOOST_CHECK( journal.Contains(
-            wxS( "\"merged_from_tool\":\"repair.apply_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"ops.apply_bounded_plan\"" ) ) );
     BOOST_CHECK( journal.Contains(
-            wxS( "\"merged_from_tool_call_id\":\"call_repair_plan\"" ) ) );
+            wxS( "\"merged_from_tool_call_id\":\"call_edit_plan\"" ) ) );
 }
 
 
@@ -14089,6 +14673,51 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotRepublishRejectedRuntimeFingerprint )
     BOOST_REQUIRE_EQUAL( runtime.Suggestions().size(), 1 );
     BOOST_CHECK( runtime.Suggestions().front().m_Status
                  == AI_SUGGESTION_STATUS::Rejected );
+    BOOST_CHECK( !runtime.LatestActiveSuggestionId().has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRejectsNonRuntimePublishedPreviewObjects )
+{
+    AI_NEXT_ACTION_RUNTIME runtime{
+        std::make_unique<SCRIPTED_NEXT_ACTION_PROVIDER>(
+                std::deque<wxString>{ wxS( "{\"decision_kind\":\"abandon\"}" ) } )
+    };
+
+    AI_SUGGESTION_RECORD suggestion;
+    suggestion.m_Kind = AI_SUGGESTION_KIND::Preview;
+    suggestion.m_Status = AI_SUGGESTION_STATUS::Pending;
+    suggestion.m_Title = wxS( "legacy preview object" );
+    suggestion.m_PreviewObjects.push_back( viaRef( 1000, 2000 ) );
+
+    std::optional<AI_SUGGESTION_RECORD> stored =
+            runtime.AddPublishedSuggestion( suggestion );
+
+    BOOST_CHECK( !stored.has_value() );
+    BOOST_CHECK( runtime.Suggestions().empty() );
+    BOOST_CHECK( !runtime.LatestActiveSuggestionId().has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRejectsRuntimePreviewObjectsWithoutPublishEnvelope )
+{
+    AI_NEXT_ACTION_RUNTIME runtime{
+        std::make_unique<SCRIPTED_NEXT_ACTION_PROVIDER>(
+                std::deque<wxString>{ wxS( "{\"decision_kind\":\"abandon\"}" ) } )
+    };
+
+    AI_SUGGESTION_RECORD suggestion;
+    suggestion.m_Kind = AI_SUGGESTION_KIND::Preview;
+    suggestion.m_Status = AI_SUGGESTION_STATUS::Pending;
+    suggestion.m_Title = wxS( "runtime marker without lease" );
+    suggestion.m_RuntimeProvenanceJson = wxS( "{\"runtime\":\"next_action\"}" );
+    suggestion.m_PreviewObjects.push_back( viaRef( 1000, 2000 ) );
+
+    std::optional<AI_SUGGESTION_RECORD> stored =
+            runtime.AddPublishedSuggestion( suggestion );
+
+    BOOST_CHECK( !stored.has_value() );
+    BOOST_CHECK( runtime.Suggestions().empty() );
     BOOST_CHECK( !runtime.LatestActiveSuggestionId().has_value() );
 }
 

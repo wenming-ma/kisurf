@@ -5,11 +5,13 @@
 #include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_chat_session_store.h>
 #include <kisurf/ai/ai_local_text_memory.h>
+#include <kisurf/ai/ai_marshaled_tool_call_handler.h>
 #include <kisurf/ai/ai_next_action_session_store.h>
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <algorithm>
 #include <memory>
@@ -153,6 +155,49 @@ public:
 };
 
 
+class PANEL_MODEL_REGISTERED_TOOL : public AI_TOOL_BASE
+{
+public:
+    explicit PANEL_MODEL_REGISTERED_TOOL( wxString aName ) :
+            m_Name( std::move( aName ) )
+    {
+    }
+
+    wxString Name() const override
+    {
+        return m_Name;
+    }
+
+    wxString Description() const override
+    {
+        return wxS( "Panel model registered test tool." );
+    }
+
+    wxString ParametersSchemaJson() const override
+    {
+        return wxS( "{\"type\":\"object\",\"properties\":{\"value\":{\"type\":\"string\"}}}" );
+    }
+
+    AI_TOOL_EFFECT_CLASS EffectClass() const override
+    {
+        return AI_TOOL_EFFECT_CLASS::ReadOnly;
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT&,
+                                      const nlohmann::json& ) override
+    {
+        AI_TOOL_EXECUTION_OUTPUT output;
+        output.m_Succeeded = true;
+        output.m_Message = wxS( "ok" );
+        output.m_PayloadJson = wxS( "{}" );
+        return output;
+    }
+
+private:
+    wxString m_Name;
+};
+
+
 class TOOL_CALL_AI_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -285,6 +330,46 @@ public:
         }
 
         response.m_Body = wxS( "Placed the via." );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
+class LIVE_MUTATION_THEN_PROVIDER_TIMEOUT_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Title = wxS( "chat live mutation timeout" );
+
+        if( !aRequest.m_ToolResults.empty() )
+        {
+            response.m_Title = wxS( "AI Provider Error" );
+            response.m_Body =
+                    wxS( "AI provider network error: Timeout was reached" );
+            return response;
+        }
+
+        response.m_Body = wxS( "Creating a via directly on the board." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId = wxS( "call_live_create_via" );
+        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ArgumentsJson =
+                wxS( "{\"kind\":\"pcb.create_via\","
+                     "\"arguments\":{\"alias\":\"chat-live-via\","
+                     "\"position\":{\"x\":10,\"y\":10},"
+                     "\"net\":\"GND\",\"diameter\":0.6,\"drill\":0.3}}" );
+        response.m_ToolCalls.push_back( call );
         return response;
     }
 
@@ -454,6 +539,32 @@ public:
 };
 
 
+class LIVE_MUTATION_PANEL_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall( const AI_PROVIDER_REQUEST& aRequest,
+                                              const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+        result.m_Allowed = true;
+        result.m_Executed = true;
+        result.m_Message = wxS( "Applied directly to the current board" );
+        result.m_ResultJson =
+                wxS( "{\"status\":\"success\","
+                     "\"board_mutated\":true,"
+                     "\"created_handles\":[\"via:chat-live-via\"]}" );
+        return result;
+    }
+
+    int m_CallCount = 0;
+};
+
+
 class RECORDING_PANEL_RECOVERY_ACCEPT_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER
 {
 public:
@@ -515,6 +626,127 @@ public:
     }
 
     wxString m_LastResultJson;
+};
+
+
+class PANEL_HANDLER_ADAPTER_TOOL : public AI_TOOL_BASE
+{
+public:
+    PANEL_HANDLER_ADAPTER_TOOL( wxString aName, AI_TOOL_CALL_HANDLER& aHandler ) :
+            m_Name( std::move( aName ) ),
+            m_Handler( aHandler )
+    {
+    }
+
+    wxString Name() const override
+    {
+        return m_Name;
+    }
+
+    wxString Description() const override
+    {
+        return wxS( "Test-only registry adapter for a fake panel tool handler." );
+    }
+
+    wxString ParametersSchemaJson() const override
+    {
+        return wxS( "{\"type\":\"object\",\"additionalProperties\":true}" );
+    }
+
+    AI_TOOL_EFFECT_CLASS EffectClass() const override
+    {
+        if( m_Name.StartsWith( wxS( "kisurf_query_" ) ) )
+            return AI_TOOL_EFFECT_CLASS::ReadOnly;
+
+        if( m_Name == wxS( "kisurf_run_atomic_operation" )
+            || m_Name == wxS( "kisurf_run_cell" )
+            || m_Name == wxS( "script_run_bounded_plan" ) )
+        {
+            return AI_TOOL_EFFECT_CLASS::LiveMutation;
+        }
+
+        return AI_TOOL_EFFECT_CLASS::ReadOnly;
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override
+    {
+        AI_TOOL_CALL_RECORD call = aContext.m_ToolCall;
+        call.m_ArgumentsJson = wxString::FromUTF8( aArguments.dump().c_str() );
+
+        AI_TOOL_INVOCATION_RESULT handled =
+                m_Handler.HandleToolCall( aContext.m_Request, call );
+
+        AI_TOOL_EXECUTION_OUTPUT output;
+        output.m_Allowed = handled.m_Allowed;
+        output.m_Succeeded = handled.m_Allowed && handled.m_ErrorCode.IsEmpty();
+        output.m_Message = handled.m_Message;
+        output.m_ErrorCode = handled.m_ErrorCode;
+        output.m_PayloadJson = handled.m_ResultJson;
+
+        nlohmann::json payload = nlohmann::json::parse(
+                handled.m_ResultJson.ToStdString(), nullptr, false );
+
+        if( payload.is_object() )
+        {
+            if( payload.contains( "status" ) && payload["status"].is_string() )
+            {
+                output.m_Status =
+                        wxString::FromUTF8(
+                                payload["status"].get_ref<const std::string&>().c_str() );
+            }
+
+            if( payload.contains( "board_mutated" )
+                && payload["board_mutated"].is_boolean() )
+            {
+                output.m_StateChanged = payload["board_mutated"].get<bool>();
+            }
+        }
+
+        return output;
+    }
+
+private:
+    wxString              m_Name;
+    AI_TOOL_CALL_HANDLER& m_Handler;
+};
+
+
+class PANEL_HANDLER_TOOL_FIXTURE
+{
+public:
+    explicit PANEL_HANDLER_TOOL_FIXTURE(
+            AI_TOOL_CALL_HANDLER& aHandler,
+            std::vector<wxString> aNames = {
+                    wxS( "kisurf_run_action" ),
+                    wxS( "kisurf_query_items" ),
+                    wxS( "kisurf_query_board_summary" ),
+                    wxS( "kisurf_run_atomic_operation" ),
+                    wxS( "kisurf_run_cell" ),
+                    wxS( "script_run_bounded_plan" ) } ) :
+            m_Log( 64 )
+    {
+        for( const wxString& name : aNames )
+        {
+            BOOST_REQUIRE( m_Registry.Register(
+                    std::make_unique<PANEL_HANDLER_ADAPTER_TOOL>(
+                            name, aHandler ) ) );
+        }
+
+        m_Executor = std::make_unique<AI_TOOL_EXECUTOR>(
+                m_Registry, AI_AGENT_PROFILE_KIND::Chat, m_Log );
+    }
+
+    void Install( AI_AGENT_PANEL_MODEL& aModel )
+    {
+        aModel.SetToolRegistry( &m_Registry, AI_AGENT_PROFILE_KIND::Chat );
+        aModel.SetToolExecutor( m_Executor.get() );
+    }
+
+private:
+    AI_TOOL_REGISTRY                  m_Registry;
+    AI_ACTIVITY_LOG                   m_Log;
+    std::unique_ptr<AI_TOOL_EXECUTOR> m_Executor;
 };
 
 
@@ -1098,13 +1330,42 @@ AI_NEXT_ACTION_CONTEXT_VERSION nextActionContextForSuggestion(
 }
 
 
+wxString runtimePreviewProvenanceForSuggestion( const AI_SUGGESTION_RECORD& aSuggestion )
+{
+    nlohmann::json provenance = nlohmann::json::object();
+    provenance["runtime"] = "next_action";
+    provenance["preview_lease"] =
+            { { "lease_id", 10 },
+              { "suggestion_id", 0 },
+              { "owner_namespace", "nextaction" },
+              { "active", true } };
+    provenance["accept_token"] =
+            { { "preview_id", 0 },
+              { "lease_id", 10 },
+              { "owner_namespace", "nextaction" },
+              { "attempt_id", 1 },
+              { "dependency_fingerprint", "test-dependency" },
+              { "touched_object_set_fingerprint", "test-touched" },
+              { "context_version",
+                { { "document_revision",
+                    aSuggestion.m_ContextVersion.m_DocumentRevision },
+                  { "selection_revision",
+                    aSuggestion.m_ContextVersion.m_SelectionRevision },
+                  { "view_revision",
+                    aSuggestion.m_ContextVersion.m_ViewRevision } } } };
+
+    return wxString::FromUTF8( provenance.dump().c_str() );
+}
+
+
 AI_SUGGESTION_RECORD makeModelSuggestion( const wxString& aTitle = wxS( "Review U1.1" ) )
 {
     AI_SUGGESTION_RECORD suggestion;
     suggestion.m_Title = aTitle;
     suggestion.m_Body = wxS( "Preview before edit." );
+    suggestion.m_ContextVersion = makeSuggestionContext().m_Version;
     suggestion.m_PreviewObjects.push_back( AI_OBJECT_REF( KIID(), PCB_PAD_T, wxS( "U1.1" ) ) );
-    suggestion.m_EditObjects.push_back( AI_OBJECT_REF( KIID(), PCB_PAD_T, wxS( "U1.1" ) ) );
+    suggestion.m_RuntimeProvenanceJson = runtimePreviewProvenanceForSuggestion( suggestion );
     return suggestion;
 }
 
@@ -1238,6 +1499,87 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestAllowsLongEnoughToolLoopForCrud )
 }
 
 
+BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesRegistryToolProjection )
+{
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<PANEL_MODEL_REGISTERED_TOOL>(
+            wxS( "test.panel_tool" ) ) );
+    model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
+
+    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
+            wxS( "use the projected tool" ), AI_EDITOR_KIND::Pcb,
+            AI_CONTEXT_SNAPSHOT() );
+
+    BOOST_CHECK( state.m_Request.m_DisableDefaultTools );
+    BOOST_CHECK( !state.m_Request.m_ToolCatalogJson.IsEmpty() );
+
+    nlohmann::json catalog =
+            nlohmann::json::parse( state.m_Request.m_ToolCatalogJson.ToStdString() );
+    BOOST_REQUIRE( catalog.is_array() );
+    BOOST_REQUIRE_EQUAL( catalog.size(), 1 );
+    BOOST_CHECK_EQUAL( catalog[0]["function"]["name"].get<std::string>(),
+                       "test.panel_tool" );
+    const std::string description =
+            catalog[0]["function"]["description"].get<std::string>();
+    BOOST_CHECK( description.find( "Panel model registered test tool." )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "Effect class" ) != std::string::npos );
+    BOOST_CHECK( description.find( "read_only" ) != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunCellPythonSdkContract )
+{
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+
+    FAKE_PANEL_TOOL_CALL_HANDLER handler;
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+    model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
+
+    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
+            wxS( "创建一个 3x3 via 阵列" ), AI_EDITOR_KIND::Pcb,
+            AI_CONTEXT_SNAPSHOT() );
+
+    nlohmann::json catalog =
+            nlohmann::json::parse( state.m_Request.m_ToolCatalogJson.ToStdString() );
+
+    const nlohmann::json* runCell = nullptr;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() ) == "kisurf_run_cell" )
+        {
+            runCell = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( runCell );
+
+    const std::string description =
+            runCell->value( "description", std::string() );
+    BOOST_CHECK( description.find( "current board" ) != std::string::npos );
+    BOOST_CHECK( description.find( "entry object is session" ) != std::string::npos );
+    BOOST_CHECK( description.find( "session.create_via" ) != std::string::npos );
+    BOOST_CHECK( description.find( "session.query_board_summary" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "preloaded_facts" ) != std::string::npos );
+
+    const std::string cellTextDescription =
+            ( *runCell )["parameters"]["properties"]["cell_text"]
+                    .value( "description", std::string() );
+    BOOST_CHECK( cellTextDescription.find( "Python code" ) != std::string::npos );
+    BOOST_CHECK( cellTextDescription.find( "session" ) != std::string::npos );
+    BOOST_REQUIRE( ( *runCell )["parameters"]["properties"].contains(
+            "preloaded_facts" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( PreparedChatRequestRequiresToolForConcreteBoardWork )
 {
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
@@ -1255,6 +1597,13 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestRequiresToolForConcreteBoardWork )
             wxS( "当前板子有多少过孔" ), AI_EDITOR_KIND::Pcb, snapshot );
 
     BOOST_CHECK( countState.m_Request.m_RequireToolCall );
+
+    AI_CHAT_REQUEST_STATE arrangeFootprintsState =
+            model.PrepareUserTextRequest(
+                    wxS( "将所有的封装按照大小从小到大的顺序排列" ),
+                    AI_EDITOR_KIND::Pcb, snapshot );
+
+    BOOST_CHECK( arrangeFootprintsState.m_Request.m_RequireToolCall );
 }
 
 
@@ -1273,7 +1622,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotRequireToolForCapabilityChat )
 }
 
 
-BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotDuplicateCurrentUserInRecentTurns )
+BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotDuplicateCurrentUserInProviderMessages )
 {
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
     AI_AGENT_PANEL_MODEL model( std::move( provider ) );
@@ -1290,19 +1639,16 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotDuplicateCurrentUserInRecentTurn
     BOOST_CHECK_EQUAL( model.Messages().back().m_Role, wxString( wxS( "user" ) ) );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Text, wxString( wxS( "current task" ) ) );
 
-    bool sawRecentTurns = false;
+    BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 2 );
+    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Role,
+                       wxString( wxS( "user" ) ) );
+    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Content,
+                       wxString( wxS( "prior constraint" ) ) );
+    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 1 ).m_Role,
+                       wxString( wxS( "assistant" ) ) );
 
     for( const AI_PROVIDER_INPUT_BLOCK& block : state.m_Request.m_ProviderInputBlocks )
-    {
-        if( block.m_Id != wxS( "chat.recent_turns" ) )
-            continue;
-
-        sawRecentTurns = true;
-        BOOST_CHECK( block.m_Text.Contains( wxS( "prior constraint" ) ) );
-        BOOST_CHECK( !block.m_Text.Contains( wxS( "current task" ) ) );
-    }
-
-    BOOST_CHECK( sawRecentTurns );
+        BOOST_CHECK( block.m_Id != wxS( "chat.recent_turns" ) );
 }
 
 
@@ -1328,20 +1674,11 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReusesImmediatelyRecordedUserMessage )
     BOOST_CHECK_EQUAL( model.Messages().front().m_Text,
                        wxString( wxS( "delete all selected tracks" ) ) );
 
-    bool sawRecentTurns = false;
+    BOOST_CHECK( state.m_Request.m_ConversationMessages.empty() );
 
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          state.m_Request.m_ProviderInputBlocks )
-    {
-        if( block.m_Id != wxS( "chat.recent_turns" ) )
-            continue;
-
-        sawRecentTurns = true;
-        BOOST_CHECK( !block.m_Text.Contains(
-                wxS( "delete all selected tracks" ) ) );
-    }
-
-    BOOST_CHECK( !sawRecentTurns );
+        BOOST_CHECK( block.m_Id != wxS( "chat.recent_turns" ) );
 }
 
 
@@ -1361,23 +1698,52 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelContextBudgetBeforeP
 
     BOOST_CHECK_EQUAL( state.m_Request.m_MaxProviderInputChars, 80000 );
 
-    bool sawRecentTurns = false;
+    BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 2 );
+    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Content,
+                       wxString( wxS( "remember this placement constraint" ) ) );
+}
 
-    for( const AI_PROVIDER_INPUT_BLOCK& block : state.m_Request.m_ProviderInputBlocks )
-    {
-        if( block.m_Id != wxS( "chat.recent_turns" ) )
-            continue;
 
-        sawRecentTurns = true;
-        nlohmann::json metadata =
-                nlohmann::json::parse( block.m_MetadataJson.ToStdString() );
-        BOOST_CHECK_EQUAL( metadata["max_provider_input_chars"].get<size_t>(),
-                           80000 );
-        BOOST_CHECK_EQUAL( metadata["max_projected_chars"].get<size_t>(),
-                           72000 );
-    }
+BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget )
+{
+    AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
+    model.SetModelContextLengthChars( 100000 );
 
-    BOOST_CHECK( sawRecentTurns );
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    model.SendUserText( wxS( "FIRST_CONTEXT_NEEDLE remember GND clearance" ),
+                        AI_EDITOR_KIND::Pcb, snapshot );
+    model.SendUserText( wxS( "SECOND_CONTEXT_NEEDLE remember USB pair length" ),
+                        AI_EDITOR_KIND::Pcb, snapshot );
+
+    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
+            wxS( "THIRD_CONTEXT_NEEDLE continue with both constraints" ),
+            AI_EDITOR_KIND::Pcb, snapshot );
+
+    BOOST_CHECK_EQUAL( state.m_Request.m_MaxProviderInputChars, 80000 );
+    BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 4 );
+    BOOST_CHECK( std::any_of(
+            state.m_Request.m_ConversationMessages.begin(),
+            state.m_Request.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "FIRST_CONTEXT_NEEDLE" ) );
+            } ) );
+    BOOST_CHECK( std::any_of(
+            state.m_Request.m_ConversationMessages.begin(),
+            state.m_Request.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "SECOND_CONTEXT_NEEDLE" ) );
+            } ) );
+    BOOST_CHECK( std::none_of(
+            state.m_Request.m_ConversationMessages.begin(),
+            state.m_Request.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "THIRD_CONTEXT_NEEDLE" ) );
+            } ) );
 }
 
 
@@ -1386,7 +1752,8 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestStreamsRuntimeProgressEvents )
     auto* provider = new RUNTIME_ACTIVITY_CAPTURE_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -1421,7 +1788,11 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestStreamsRuntimeProgressEvents )
                        static_cast<int>( AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse ) );
 
     model.FinishPreparedChatRequest( std::move( state ), response );
-    BOOST_REQUIRE_EQUAL( model.Messages().size(), 2 );
+    BOOST_REQUIRE_EQUAL( model.Messages().size(), 3 );
+    BOOST_CHECK_EQUAL( model.Messages().at( 1 ).m_Role,
+                       wxString( wxS( "tool_result" ) ) );
+    BOOST_CHECK( model.Messages().at( 1 ).m_Text.Contains(
+            wxS( "call_panel" ) ) );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Text,
                        wxString( wxS( "Tool result received." ) ) );
 }
@@ -1513,7 +1884,13 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionBoundary )
 {
     AI_AGENT_PANEL_MODEL        model( std::make_unique<AI_STUB_PROVIDER>() );
     AI_SESSION_TOOL_CALL_HANDLER handler;
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
+    model.SetToolSessionCancelHandler(
+            [&]( const wxString& aReason )
+            {
+                handler.CancelActiveSession( aReason );
+            } );
 
     BOOST_REQUIRE( handler.HandleToolCall(
             sessionRequestWithContext(),
@@ -1537,6 +1914,55 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionBoundary )
 }
 
 
+BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionThroughRuntimeCancelHook )
+{
+    AI_AGENT_PANEL_MODEL        model( std::make_unique<AI_STUB_PROVIDER>() );
+    AI_SESSION_TOOL_CALL_HANDLER handler;
+    AI_MARSHALLED_TOOL_CALL_HANDLER marshalledHandler(
+            handler,
+            []( std::function<void()> aTask )
+            {
+                aTask();
+            },
+            []()
+            {
+                return true;
+            } );
+
+    PANEL_HANDLER_TOOL_FIXTURE tools( marshalledHandler );
+    tools.Install( model );
+
+    BOOST_REQUIRE( handler.HandleToolCall(
+            sessionRequestWithContext(),
+            sessionToolCall( wxS( "kisurf_open_session" ), wxS( "{}" ) ) )
+                           .m_Allowed );
+    BOOST_REQUIRE( handler.HandleToolCall(
+            sessionRequestWithContext(),
+            sessionToolCall( wxS( "kisurf_run_atomic_operation" ),
+                             wxS( "{\"kind\":\"pcb.create_via\","
+                                  "\"arguments\":{\"alias\":\"new-chat-via\","
+                                  "\"position\":{\"x\":25,\"y\":50}}}" ) ) )
+                           .m_Allowed );
+
+    BOOST_REQUIRE( handler.ActiveSession() );
+    BOOST_REQUIRE( handler.HasPendingSessionPreview() );
+
+    bool cancelHookCalled = false;
+    model.SetToolSessionCancelHandler(
+            [&]( const wxString& aReason )
+            {
+                cancelHookCalled = true;
+                handler.CancelActiveSession( aReason );
+            } );
+
+    model.StartNewChat();
+
+    BOOST_CHECK( cancelHookCalled );
+    BOOST_CHECK( !handler.ActiveSession() );
+    BOOST_CHECK( !handler.HasPendingSessionPreview() );
+}
+
+
 BOOST_AUTO_TEST_CASE( SendUserTextDoesNotAutoAcceptCompletedChatExecutionSession )
 {
     auto* provider = new SESSION_MUTATION_CHAT_PROVIDER();
@@ -1544,7 +1970,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotAutoAcceptCompletedChatExecutionSession
 
     RECORDING_PANEL_RECOVERY_ACCEPT_ADAPTER acceptAdapter;
     AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &acceptAdapter );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -1575,7 +2002,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotAutoAcceptCompletedChatExecutionSession
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextIncludesCurrentSessionRecentTurns )
+BOOST_AUTO_TEST_CASE( SendUserTextIncludesCurrentSessionConversationMessages )
 {
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -1585,16 +2012,26 @@ BOOST_AUTO_TEST_CASE( SendUserTextIncludesCurrentSessionRecentTurns )
 
     model.SendUserText( wxS( "what did I just tell you?" ), AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "Previous chat turns" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "USB_DP needs 0.20mm clearance" ) ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "USB_DP needs 0.20mm clearance" ) );
+            } ) );
 
     model.StartNewChat();
     model.SendUserText( wxS( "new unrelated task" ), AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "USB_DP needs 0.20mm clearance" ) ) );
+    BOOST_CHECK( std::none_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "USB_DP needs 0.20mm clearance" ) );
+            } ) );
 }
 
 
@@ -1840,7 +2277,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionStoreWritesToolCallsInCurrentSessionJsonFile )
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextIncludesRecentToolCallSummary )
+BOOST_AUTO_TEST_CASE( SendUserTextPersistsToolResultsAsConversationMessages )
 {
     AI_AGENT_PANEL_MODEL model(
             std::make_unique<TWO_ROUND_TOOL_CALL_AI_PROVIDER>() );
@@ -1852,16 +2289,33 @@ BOOST_AUTO_TEST_CASE( SendUserTextIncludesRecentToolCallSummary )
 
     model.SendUserText( wxS( "what tools did you just use?" ), AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "Previous chat tool calls" ) ) );
-    BOOST_CHECK( capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "call_panel_1" ) ) );
-    BOOST_CHECK( capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "call_panel_2" ) ) );
-    BOOST_CHECK( capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "kisurf_run_action" ) ) );
-    BOOST_CHECK( capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "no_tool_handler" ) ) );
+
+    for( const AI_PROVIDER_INPUT_BLOCK& block :
+         capturingProvider->m_LastRequest.m_ProviderInputBlocks )
+    {
+        BOOST_CHECK( block.m_Id != wxS( "chat.recent_tool_calls" ) );
+    }
+
+    const auto hasConversationNeedle =
+            [&]( const wxString& aNeedle )
+            {
+                return std::any_of(
+                        capturingProvider->m_LastRequest.m_ConversationMessages.begin(),
+                        capturingProvider->m_LastRequest.m_ConversationMessages.end(),
+                        [&]( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+                        {
+                            return aMessage.m_Content.Contains( aNeedle );
+                        } );
+            };
+
+    BOOST_CHECK( hasConversationNeedle( wxS( "tool_result" ) ) );
+    BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_1" ) ) );
+    BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_2" ) ) );
+    BOOST_CHECK( hasConversationNeedle( wxS( "kisurf_run_action" ) ) );
+    BOOST_CHECK( hasConversationNeedle( wxS( "common.Control.showAgentPanel" ) ) );
+    BOOST_CHECK( hasConversationNeedle( wxS( "no_tool_handler" ) ) );
 }
 
 
@@ -1894,14 +2348,22 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsRecentChatTurnsWhenHistoryExceedsProjecti
     model.SendUserText( wxS( "continue from the earlier constraints" ),
                         AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "Previous chat turns" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "RECENT_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "EARLIEST_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
-            wxS( "\"older_message_count\":" ) ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "RECENT_CONTEXT_NEEDLE" ) );
+            } ) );
+    BOOST_CHECK( std::none_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "EARLIEST_CONTEXT_NEEDLE" ) );
+            } ) );
 }
 
 
@@ -1938,14 +2400,24 @@ BOOST_AUTO_TEST_CASE( SendUserTextOmitsOversizedOlderTurnsInsteadOfTruncatingRec
             wxS( "LONG_CONTEXT_HEAD" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "LONG_CONTEXT_TAIL_SHOULD_NOT_BE_SENT" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "short recent turn 0" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "short recent turn 1" ) ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "short recent turn 0" ) );
+            } ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "short recent turn 1" ) );
+            } ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "[truncated chat turn]" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
-            wxS( "\"older_message_count\":" ) ) );
 }
 
 
@@ -1962,12 +2434,22 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsPriorTurnsUntilChatProjectionBudgetIsReac
     model.SendUserText( wxS( "RECENT_CONTEXT_NEEDLE" ), AI_EDITOR_KIND::Pcb );
     model.SendUserText( wxS( "current request" ), AI_EDITOR_KIND::Pcb );
 
-    const wxString compiled = provider->m_LastRequest.m_CompiledUserMessageText;
-    BOOST_CHECK( compiled.Contains(
-            wxS( "LONG_CONTEXT_TAIL_WITHIN_CHAT_BUDGET" ) ) );
-    BOOST_CHECK( compiled.Contains( wxS( "RECENT_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !compiled.Contains(
-            wxS( "[omitted chat messages due to context budget" ) ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "LONG_CONTEXT_TAIL_WITHIN_CHAT_BUDGET" ) );
+            } ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "RECENT_CONTEXT_NEEDLE" ) );
+            } ) );
 }
 
 
@@ -2027,7 +2509,7 @@ BOOST_AUTO_TEST_CASE( PanelModelUsesDefaultArtifactStorePath )
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextRetrievesDurableMemoryForCurrentDocument )
+BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectDurableMemoryByDefault )
 {
     wxString path = uniquePanelPromptTracePath( wxS( "memory_retrieval" ) );
 
@@ -2064,6 +2546,9 @@ BOOST_AUTO_TEST_CASE( SendUserTextRetrievesDurableMemoryForCurrentDocument )
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     model.SetMemoryStore( &memoryStore );
+    AI_TOOL_REGISTRY registry;
+    model.RegisterMemorySearchTool( registry );
+    model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2072,12 +2557,13 @@ BOOST_AUTO_TEST_CASE( SendUserTextRetrievesDurableMemoryForCurrentDocument )
 
     model.SendUserText( wxS( "route USB pair" ), AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
+    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "USB differential pair clearance" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
+    BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
             wxS( "rule-usb" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
-            wxS( "design_rules" ) ) );
+    BOOST_CHECK( provider->m_LastRequest.m_ToolCatalogJson.Contains(
+            wxS( "kisurf_search_memory" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "WRONG_DOCUMENT_NEEDLE" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
@@ -2088,7 +2574,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextRetrievesDurableMemoryForCurrentDocument )
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextRetrievesLocalTextMemoryForCurrentDocument )
+BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectLocalTextMemoryByDefault )
 {
     AI_LOCAL_TEXT_MEMORY_INDEX index;
 
@@ -2125,6 +2611,9 @@ BOOST_AUTO_TEST_CASE( SendUserTextRetrievesLocalTextMemoryForCurrentDocument )
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     model.SetLocalTextMemoryIndex( &index );
+    AI_TOOL_REGISTRY registry;
+    model.RegisterMemorySearchTool( registry );
+    model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2135,12 +2624,13 @@ BOOST_AUTO_TEST_CASE( SendUserTextRetrievesLocalTextMemoryForCurrentDocument )
     model.SendUserText( wxS( "route USB DP DM escape" ), AI_EDITOR_KIND::Pcb,
                         snapshot );
 
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
+    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "LOCAL_TEXT_RETRIEVAL_NEEDLE" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
+    BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
             wxS( "local-file:usb-routing" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
-            wxS( "local_text_file" ) ) );
+    BOOST_CHECK( provider->m_LastRequest.m_ToolCatalogJson.Contains(
+            wxS( "kisurf_search_memory" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "LOCAL_TEXT_WRONG_DOCUMENT_NEEDLE" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
@@ -2148,7 +2638,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextRetrievesLocalTextMemoryForCurrentDocument )
 }
 
 
-BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsDefaultLocalTextRetrieval )
+BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsSearchMemoryToolButNotProviderContext )
 {
     wxString root = wxFileName::CreateTempFileName( wxS( "kisurf_panel_research" ) );
     wxRemoveFile( root );
@@ -2161,6 +2651,9 @@ BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsDefaultLocalTextRetrieval )
 
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    AI_TOOL_REGISTRY registry;
+    model.RegisterMemorySearchTool( registry );
+    model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
 
     wxString error;
     BOOST_REQUIRE( model.LoadLocalTextResearchDirectory(
@@ -2177,59 +2670,15 @@ BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsDefaultLocalTextRetrieval )
     model.SendUserText( wxS( "route USB breakout" ), AI_EDITOR_KIND::Pcb,
                         snapshot );
 
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
+    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "PANEL_RESEARCH_FOLDER_NEEDLE" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
+    BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
             wxS( "research_folder" ) ) );
+    BOOST_CHECK( provider->m_LastRequest.m_ToolCatalogJson.Contains(
+            wxS( "kisurf_search_memory" ) ) );
 
     wxFileName::Rmdir( root, wxPATH_RMDIR_RECURSIVE );
-}
-
-
-BOOST_AUTO_TEST_CASE( ConfiguredResearchFolderReloadsBeforeChatRequest )
-{
-    wxString root = wxFileName::CreateTempFileName(
-            wxS( "kisurf_panel_research_reload" ) );
-    wxRemoveFile( root );
-    BOOST_REQUIRE( wxFileName::Mkdir( root ) );
-
-    wxFileName firstFile( root, wxS( "initial.md" ) );
-    writePanelTextFile( firstFile.GetFullPath(),
-                        wxS( "PANEL_RESEARCH_INITIAL_NEEDLE route USB pair." ) );
-
-    auto* provider = new CAPTURING_AI_PROVIDER();
-    AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
-    model.SetLocalTextResearchDirectory( root );
-
-    AI_CONTEXT_SNAPSHOT snapshot;
-    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    snapshot.m_ProjectId = wxS( "project-a" );
-    snapshot.m_DocumentId = wxS( "board-1" );
-
-    model.SendUserText( wxS( "route USB pair" ), AI_EDITOR_KIND::Pcb, snapshot );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "PANEL_RESEARCH_INITIAL_NEEDLE" ) ) );
-
-    wxFileName secondFile( root, wxS( "updated.md" ) );
-    writePanelTextFile( secondFile.GetFullPath(),
-                        wxS( "PANEL_RESEARCH_AUTO_RELOAD_NEEDLE keep skew low." ) );
-
-    model.SendUserText( wxS( "keep USB skew low" ), AI_EDITOR_KIND::Pcb, snapshot );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "PANEL_RESEARCH_AUTO_RELOAD_NEEDLE" ) ) );
-
-    wxFileName::Rmdir( root, wxPATH_RMDIR_RECURSIVE );
-}
-
-
-BOOST_AUTO_TEST_CASE( PanelModelExposesConfiguredResearchDirectoryForAsyncNextActionWorker )
-{
-    AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
-
-    model.SetLocalTextResearchDirectory( wxS( "  C:/tmp/kisurf-research  " ) );
-
-    BOOST_CHECK_EQUAL( model.LocalTextResearchDirectory(),
-                       wxString( wxS( "C:/tmp/kisurf-research" ) ) );
 }
 
 
@@ -2241,7 +2690,8 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
     AI_ARTIFACT_STORE artifactStore( path );
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     LARGE_PANEL_TOOL_CALL_HANDLER handler;
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
     model.SetArtifactStore( &artifactStore );
 
     AI_CONTEXT_SNAPSHOT snapshot;
@@ -2273,7 +2723,14 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
                                               archivedPayload, error ) );
-    BOOST_CHECK_EQUAL( archivedPayload, handler.m_LastResultJson );
+    nlohmann::json archivedEnvelope =
+            nlohmann::json::parse( archivedPayload.ToStdString() );
+    BOOST_CHECK( archivedEnvelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( archivedEnvelope["tool"].get<std::string>(),
+                       "kisurf_run_cell" );
+    BOOST_CHECK_EQUAL( archivedEnvelope["payload"]["stdout"].get<std::string>(),
+                       nlohmann::json::parse(
+                               handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );
 
     wxRemoveFile( path );
     wxRemoveFile( artifacts.front().m_BlobPath );
@@ -2289,7 +2746,8 @@ BOOST_AUTO_TEST_CASE( PanelModelExposesLatestChatProviderRecoveryPolicy )
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2335,7 +2793,8 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsChatProviderRecoveryResumePacket )
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2388,7 +2847,8 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsChatProviderRecoveryResumePlan )
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2445,7 +2905,8 @@ BOOST_AUTO_TEST_CASE( PanelModelPreflightsChatProviderRecoveryAgainstDocumentRev
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2505,7 +2966,8 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsChatProviderRecoveryReplayRequest )
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2558,7 +3020,8 @@ BOOST_AUTO_TEST_CASE( PanelModelBuildsAutomaticChatProviderRecoveryEpisode )
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2621,7 +3084,8 @@ BOOST_AUTO_TEST_CASE( PanelModelAutomaticProviderRecoveryEpisodeBlocksStaleConte
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2679,7 +3143,8 @@ BOOST_AUTO_TEST_CASE( PanelModelExecutesReviewedChatProviderRecoveryReplayReques
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -3074,7 +3539,7 @@ BOOST_AUTO_TEST_CASE( NextActionActiveToolStateChangeCreatesProviderConversation
 }
 
 
-BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesDurableMemoryForCurrentDocument )
+BOOST_AUTO_TEST_CASE( NextActionRuntimeDoesNotInjectDurableMemoryByDefault )
 {
     wxString path = uniquePanelPromptTracePath( wxS( "next_action_memory" ) );
 
@@ -3141,14 +3606,14 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesDurableMemoryForCurrentDocument 
 
     for( const AI_PROVIDER_REQUEST& request : nextActionProvider->m_Requests )
     {
-        BOOST_REQUIRE_EQUAL( request.m_RetrievedMemoryBlocks.size(), 1 );
-        BOOST_CHECK_EQUAL( request.m_RetrievedMemoryBlocks.front().m_Id,
-                           wxString( wxS( "memory.next-action-rule" ) ) );
-        BOOST_CHECK( request.m_RetrievedMemoryBlocks.front().m_Text.Contains(
+        BOOST_CHECK( request.m_RetrievedMemoryBlocks.empty() );
+        BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+                wxS( "kisurf_search_memory" ) ) );
+        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
                 wxS( "NEXT_ACTION_MEMORY_NEEDLE" ) ) );
-        BOOST_CHECK( !request.m_RetrievedMemoryBlocks.front().m_Text.Contains(
+        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
                 wxS( "NEXT_ACTION_WRONG_DOCUMENT_NEEDLE" ) ) );
-        BOOST_CHECK( !request.m_RetrievedMemoryBlocks.front().m_Text.Contains(
+        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
                 wxS( "NEXT_ACTION_LOW_TRUST_NEEDLE" ) ) );
     }
 
@@ -3157,7 +3622,7 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesDurableMemoryForCurrentDocument 
 }
 
 
-BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesLocalTextMemoryForCurrentDocument )
+BOOST_AUTO_TEST_CASE( NextActionRuntimeDoesNotInjectLocalTextMemoryByDefault )
 {
     AI_LOCAL_TEXT_MEMORY_INDEX index;
 
@@ -3226,26 +3691,15 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeRetrievesLocalTextMemoryForCurrentDocumen
 
     for( const AI_PROVIDER_REQUEST& request : nextActionProvider->m_Requests )
     {
-        bool sawLocalText = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : request.m_RetrievedMemoryBlocks )
-        {
-            if( block.m_Id == wxS( "local.artifact:next-action-via-rule" ) )
-            {
-                sawLocalText = true;
-                BOOST_CHECK( block.m_Text.Contains(
-                        wxS( "NEXT_ACTION_LOCAL_TEXT_NEEDLE" ) ) );
-                BOOST_CHECK( block.m_MetadataJson.Contains(
-                        wxS( "artifact_summary" ) ) );
-            }
-
-            BOOST_CHECK( !block.m_Text.Contains(
-                    wxS( "NEXT_ACTION_LOCAL_WRONG_DOCUMENT_NEEDLE" ) ) );
-            BOOST_CHECK( !block.m_Text.Contains(
-                    wxS( "NEXT_ACTION_LOCAL_BOARD_CONTEXT_ONLY_NEEDLE" ) ) );
-        }
-
-        BOOST_CHECK( sawLocalText );
+        BOOST_CHECK( request.m_RetrievedMemoryBlocks.empty() );
+        BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+                wxS( "kisurf_search_memory" ) ) );
+        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+                wxS( "NEXT_ACTION_LOCAL_TEXT_NEEDLE" ) ) );
+        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+                wxS( "NEXT_ACTION_LOCAL_WRONG_DOCUMENT_NEEDLE" ) ) );
+        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+                wxS( "NEXT_ACTION_LOCAL_BOARD_CONTEXT_ONLY_NEEDLE" ) ) );
     }
 }
 
@@ -3856,21 +4310,13 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeAcceptUsesFullDependencyContext )
 }
 
 
-BOOST_AUTO_TEST_CASE( ModelCanMarkActionPreviewSuggestionAccepted )
+BOOST_AUTO_TEST_CASE( ActionPreviewSuggestionCannotBypassRuntimePublishGate )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( makeActionPreviewSuggestion() );
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    BOOST_CHECK( !model.CanAcceptSuggestion( suggestion->m_Id ) );
-    BOOST_CHECK( model.MarkSuggestionAccepted( suggestion->m_Id ) );
-
-    std::optional<AI_SUGGESTION_RECORD> updated =
-            model.FindSuggestion( suggestion->m_Id );
-    BOOST_REQUIRE( updated.has_value() );
-    BOOST_CHECK( updated->m_Status == AI_SUGGESTION_STATUS::Accepted );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -3986,7 +4432,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextUsesInstalledToolCallHandler )
     AI_AGENT_PANEL_MODEL model( std::make_unique<TOOL_CALL_AI_PROVIDER>() );
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
 
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_PROVIDER_RESPONSE response = model.SendUserText( wxS( "show agent" ), AI_EDITOR_KIND::Pcb );
 
@@ -3994,8 +4441,98 @@ BOOST_AUTO_TEST_CASE( SendUserTextUsesInstalledToolCallHandler )
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK( response.m_ToolCalls.front().m_Allowed );
     BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ResultJson,
-                       wxString( wxS( "{\"status\":\"panel-executed\"}" ) ) );
+    nlohmann::json envelope = nlohmann::json::parse(
+            response.m_ToolCalls.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "panel-executed" );
+}
+
+
+BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProviderFollowupTimeouts )
+{
+    auto* provider = new LIVE_MUTATION_THEN_PROVIDER_TIMEOUT_PROVIDER();
+    AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    LIVE_MUTATION_PANEL_TOOL_CALL_HANDLER handler;
+
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
+
+    AI_PROVIDER_RESPONSE response =
+            model.SendUserText( wxS( "create a via" ), AI_EDITOR_KIND::Pcb );
+
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+
+    nlohmann::json envelope = nlohmann::json::parse(
+            response.m_ToolCalls.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "live_mutation" );
+
+    BOOST_CHECK( response.m_Body.Contains(
+            wxS( "Tool execution completed" ) ) );
+    BOOST_CHECK( response.m_Body.Contains(
+            wxS( "provider follow-up failed" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "re-run" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains(
+            wxS( "AI provider network error" ) ) );
+
+    BOOST_REQUIRE( !model.Messages().empty() );
+    BOOST_CHECK_EQUAL( model.Messages().back().m_Role,
+                       wxString( wxS( "assistant" ) ) );
+    BOOST_CHECK( model.Messages().back().m_Text.Contains(
+            wxS( "Tool execution completed" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProviderErrorEscapesRuntime )
+{
+    AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
+    AI_CHAT_REQUEST_STATE state =
+            model.PrepareUserTextRequest( wxS( "create a via" ),
+                                          AI_EDITOR_KIND::Pcb,
+                                          AI_CONTEXT_SNAPSHOT() );
+
+    AI_PROVIDER_RESPONSE response;
+    response.m_RequestId = 77;
+    response.m_Title = wxS( "AI Provider Error" );
+    response.m_Body = wxS( "A provider network error: Timeout was reached" );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = 77;
+    call.m_ToolCallId = wxS( "call-live" );
+    call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+    call.m_Allowed = true;
+    call.m_Executed = true;
+    call.m_ResultJson =
+            wxS( "{\"ok\":true,\"status\":\"success\","
+                 "\"effect\":\"live_mutation\","
+                 "\"state_changed\":true,"
+                 "\"execution_id\":123}" );
+    response.m_ToolCalls.push_back( call );
+
+    AI_PROVIDER_RESPONSE finished =
+            model.FinishPreparedChatRequest( std::move( state ),
+                                             std::move( response ) );
+
+    BOOST_CHECK( finished.m_Body.Contains(
+            wxS( "Tool execution completed" ) ) );
+    BOOST_CHECK( finished.m_Body.Contains(
+            wxS( "provider follow-up failed" ) ) );
+    BOOST_CHECK( !finished.m_Body.Lower().Contains( wxS( "retry" ) ) );
+    BOOST_CHECK( !finished.m_Body.Lower().Contains( wxS( "re-run" ) ) );
+    BOOST_CHECK( !finished.m_Body.Contains(
+            wxS( "Timeout was reached" ) ) );
+
+    BOOST_REQUIRE( !model.Messages().empty() );
+    BOOST_CHECK_EQUAL( model.Messages().back().m_Role,
+                       wxString( wxS( "assistant" ) ) );
+    BOOST_CHECK( model.Messages().back().m_Text.Contains(
+            wxS( "Tool execution completed" ) ) );
 }
 
 
@@ -4005,7 +4542,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextContinuesMultiRoundToolCalls )
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
 
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_PROVIDER_RESPONSE response =
             model.SendUserText( wxS( "preview a via" ), AI_EDITOR_KIND::Pcb );
@@ -4022,13 +4560,14 @@ BOOST_AUTO_TEST_CASE( SendUserTextContinuesMultiRoundToolCalls )
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextContinuationKeepsCurrentChatHistoryBlocks )
+BOOST_AUTO_TEST_CASE( SendUserTextContinuationKeepsCurrentChatConversationMessages )
 {
     auto* provider = new ONE_TOOL_THEN_CAPTURE_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
 
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     model.SendUserText( wxS( "remember that preferred color is blue" ),
                         AI_EDITOR_KIND::Pcb );
@@ -4041,19 +4580,14 @@ BOOST_AUTO_TEST_CASE( SendUserTextContinuationKeepsCurrentChatHistoryBlocks )
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 3 );
     BOOST_CHECK_EQUAL( provider->m_Requests.at( 2 ).m_ToolResults.size(), 1 );
 
-    bool sawRecentTurns = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "chat.recent_turns" )
-            && block.m_Text.Contains( wxS( "remember that preferred color is blue" ) ) )
-        {
-            sawRecentTurns = true;
-        }
-    }
-
-    BOOST_CHECK( sawRecentTurns );
+    BOOST_CHECK( std::any_of(
+            provider->m_Requests.at( 2 ).m_ConversationMessages.begin(),
+            provider->m_Requests.at( 2 ).m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "remember that preferred color is blue" ) );
+            } ) );
 }
 
 
@@ -4063,7 +4597,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotRunToolCallsWhileNextActionOwnsDocument
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
 
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
     AI_NEXT_ACTION_CONTEXT_VERSION ownershipContext =
@@ -4098,7 +4633,8 @@ BOOST_AUTO_TEST_CASE( ObservabilityEntriesExposeRuntimeTraceAndActivity )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<TOOL_CALL_AI_PROVIDER>() );
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     model.SendUserText( wxS( "show agent" ), AI_EDITOR_KIND::Pcb );
 
@@ -4137,7 +4673,8 @@ BOOST_AUTO_TEST_CASE( ObservabilityEntriesExposeProviderRecoveryNotice )
     };
     RECOVERABLE_PANEL_TOOL_CALL_HANDLER handler;
     model.SetArtifactStore( &artifactStore );
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -4254,7 +4791,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextIncludesPriorRuntimeActivity )
     auto* provider = new RUNTIME_ACTIVITY_CAPTURE_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_PANEL_TOOL_CALL_HANDLER handler;
-    model.SetToolCallHandler( &handler );
+    PANEL_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( model );
 
     model.SendUserText( wxS( "show agent" ), AI_EDITOR_KIND::Pcb );
     model.SendUserText( wxS( "what happened?" ), AI_EDITOR_KIND::Pcb );
@@ -4314,7 +4852,7 @@ BOOST_AUTO_TEST_CASE( ActivityRecordsShareSequenceAcrossUserAndRuntimeRecords )
 }
 
 
-BOOST_AUTO_TEST_CASE( AddSuggestionStoresToolGeneratedSuggestion )
+BOOST_AUTO_TEST_CASE( AddSuggestionRejectsToolGeneratedOperationSuggestion )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
@@ -4330,12 +4868,9 @@ BOOST_AUTO_TEST_CASE( AddSuggestionStoresToolGeneratedSuggestion )
     std::optional<AI_SUGGESTION_RECORD> stored =
             model.AddSuggestion( std::move( suggestion ) );
 
-    BOOST_REQUIRE( stored.has_value() );
-    BOOST_CHECK_EQUAL( stored->m_Id, 1 );
-    BOOST_CHECK_EQUAL( model.LatestActiveSuggestionId().value_or( 0 ), 1 );
-    BOOST_REQUIRE_EQUAL( model.Suggestions().size(), 1 );
-    BOOST_CHECK_EQUAL( model.Suggestions().front().m_Title,
-                       wxString( wxS( "Preview moving selection" ) ) );
+    BOOST_CHECK( !stored.has_value() );
+    BOOST_CHECK( !model.LatestActiveSuggestionId().has_value() );
+    BOOST_CHECK( model.Suggestions().empty() );
 }
 
 
@@ -4383,55 +4918,23 @@ BOOST_AUTO_TEST_CASE( SuggestionLifecycleUsesRuntimeSuggestionStore )
 }
 
 
-BOOST_AUTO_TEST_CASE( OperationOnlySuggestionExposesPreviewOnlyCapability )
+BOOST_AUTO_TEST_CASE( OperationOnlySuggestionCannotBypassRuntimePublishGate )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( makePanelFillOperationSuggestion() );
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
-    BOOST_CHECK( !model.CanAcceptSuggestion( suggestion->m_Id ) );
-
-    FAKE_PREVIEW_ADAPTER previewAdapter;
-    AI_PREVIEW_MANAGER   preview( previewAdapter );
-    BOOST_CHECK( model.PreviewSuggestion( suggestion->m_Id, preview ) );
-    BOOST_CHECK_EQUAL( previewAdapter.m_BeginId, suggestion->m_Id );
-    BOOST_CHECK( previewAdapter.m_Shown.empty() );
-    BOOST_REQUIRE_EQUAL( previewAdapter.m_Operations.size(), 1 );
-    BOOST_CHECK( previewAdapter.m_Operations.front().IsPanelFillColumnPreview() );
-    BOOST_CHECK( model.FindSuggestion( suggestion->m_Id )->m_Status
-                 == AI_SUGGESTION_STATUS::Previewing );
-
-    FAKE_EDIT_ADAPTER editAdapter;
-    AI_EDIT_SESSION   edit( editAdapter );
-    BOOST_CHECK( !model.AcceptSuggestion( suggestion->m_Id, edit,
-                                          nextActionContextForSuggestion( *suggestion ) ) );
-    BOOST_CHECK( editAdapter.m_Applied.empty() );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
-BOOST_AUTO_TEST_CASE( AnchorFocusSuggestionExposesPreviewOnlyCapability )
+BOOST_AUTO_TEST_CASE( AnchorFocusSuggestionCannotBypassRuntimePublishGate )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.AddSuggestion( makeAnchorFocusOperationSuggestion() );
-    BOOST_REQUIRE( suggestion.has_value() );
-
-    BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
-    BOOST_CHECK( !model.CanAcceptSuggestion( suggestion->m_Id ) );
-
-    FAKE_PREVIEW_ADAPTER previewAdapter;
-    AI_PREVIEW_MANAGER   preview( previewAdapter );
-    BOOST_CHECK( model.PreviewSuggestion( suggestion->m_Id, preview ) );
-    BOOST_CHECK_EQUAL( previewAdapter.m_BeginId, suggestion->m_Id );
-    BOOST_CHECK( previewAdapter.m_Shown.empty() );
-    BOOST_REQUIRE_EQUAL( previewAdapter.m_Operations.size(), 1 );
-    BOOST_CHECK( previewAdapter.m_Operations.front().IsAnchorFocusPreview() );
-    BOOST_CHECK_EQUAL( previewAdapter.m_Operations.front().m_AnchorId,
-                       wxString( wxS( "tool.routing.orthogonal.horizontal" ) ) );
+    BOOST_CHECK( !suggestion.has_value() );
 }
 
 
@@ -4453,11 +4956,9 @@ BOOST_AUTO_TEST_CASE( LatestActiveSuggestionReturnsNewestPendingOrPreviewingReco
     BOOST_CHECK_EQUAL( *model.LatestActiveSuggestionId(), second->m_Id );
 
     BOOST_CHECK( model.RejectSuggestion( second->m_Id ) );
-    BOOST_REQUIRE( model.LatestActiveSuggestionId().has_value() );
-    BOOST_CHECK_EQUAL( *model.LatestActiveSuggestionId(), first->m_Id );
-
-    BOOST_CHECK( model.RejectSuggestion( first->m_Id ) );
     BOOST_CHECK( !model.LatestActiveSuggestionId().has_value() );
+    BOOST_CHECK( model.FindSuggestion( first->m_Id )->m_Status
+                 == AI_SUGGESTION_STATUS::Superseded );
 }
 
 

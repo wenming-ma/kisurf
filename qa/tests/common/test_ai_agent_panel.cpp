@@ -34,6 +34,20 @@ static std::string readAiAgentPanelSource()
 }
 
 
+static std::string readAiSessionToolCallHandlerSource()
+{
+    const std::string path = std::string( QA_SRC_ROOT )
+                             + "/common/kisurf/ai/ai_session_tool_call_handler.cpp";
+    std::ifstream     in( path, std::ios::binary );
+
+    BOOST_REQUIRE_MESSAGE( in.good(), "Unable to read source file: " << path );
+
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+
 static std::string sourceFunctionBody( const std::string& aSource,
                                        const std::string& aFunctionName,
                                        const std::string& aNextFunctionName )
@@ -240,6 +254,25 @@ BOOST_AUTO_TEST_CASE( AgentPanelTranscriptHtmlEscapesMessageText )
 }
 
 
+BOOST_AUTO_TEST_CASE( AgentPanelTranscriptHtmlSkipsInternalToolResultMessages )
+{
+    std::vector<AI_AGENT_MESSAGE> messages;
+
+    messages.push_back( { wxS( "user" ), wxS( "create a via" ) } );
+    messages.push_back( {
+            wxS( "tool_result" ),
+            wxS( "Tool result:\n{\"result_preview\":\"RAW_TOOL_JSON_NEEDLE\"}" ) } );
+    messages.push_back( { wxS( "assistant" ), wxS( "Created the via." ) } );
+
+    wxString html = AiAgentTranscriptHtml( messages );
+
+    BOOST_CHECK( html.Contains( wxS( "create a via" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "Created the via." ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "Tool result" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "RAW_TOOL_JSON_NEEDLE" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelStreamingTextShowsToolProgressAfterTextDelta )
 {
     AI_RUNTIME_STREAM_EVENT textDelta;
@@ -374,10 +407,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesActionToolCallConfigurationSurface )
 
     BOOST_CHECK( ( std::is_invocable_v<
             decltype( &AI_AGENT_PANEL::ConfigureActionToolCalls ),
-            AI_AGENT_PANEL*, std::unique_ptr<AI_ACTION_RUNNER>,
-            const std::vector<wxString>&, std::vector<AI_ACTION_DESCRIPTOR>,
-            AI_ACCEPT_APPLY_ADAPTER*, AI_SESSION_PREVIEW_SERVICE*,
-            AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*> ) );
+            AI_AGENT_PANEL*, AI_ACCEPT_APPLY_ADAPTER*, AI_SESSION_PREVIEW_SERVICE*,
+            AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*,
+            AI_TOOL_EXECUTION_BOUNDARY*> ) );
 }
 
 
@@ -434,13 +466,17 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTimerIsOneShotSemanticDebounce )
             source, "void AI_AGENT_PANEL::scheduleNextActionSemanticTick(",
             "void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(" );
 
-    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start( 1500 )" ),
+    BOOST_CHECK_EQUAL( source.find( "m_NextActionPulseTimer" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start(" ),
-                       std::string::npos );
-    BOOST_CHECK( scheduleBody.find( "m_NextActionPulseTimer.StartOnce( 200 )" )
+    BOOST_CHECK( source.find( "m_NextActionSemanticTimer" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( scheduleBody.find( "m_NextActionPulseTimer.Start( 750 )" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "Start( 1500 )" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionSemanticTimer.Start(" ),
+                       std::string::npos );
+    BOOST_CHECK( scheduleBody.find( "m_NextActionSemanticTimer.StartOnce( 200 )" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( scheduleBody.find( "m_NextActionSemanticTimer.Start( 750 )" ),
                        std::string::npos );
 }
 
@@ -827,6 +863,196 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
 }
 
 
+BOOST_AUTO_TEST_CASE( AgentPanelInstallsRegistryExecutorForRuntimeTools )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string configureBody = sourceFunctionBody(
+            source,
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
+            "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
+
+    BOOST_CHECK( configureBody.find( "std::make_unique<AI_TOOL_REGISTRY>" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find( "std::make_unique<AI_TOOL_EXECUTOR>" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find( "m_ToolExecutor->SetExecutionBoundary( aExecutionBoundary )" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find( "m_Model->SetToolExecutor( m_ToolExecutor.get() )" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelRegistersRuntimeToolsWithParameterSchemas )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string sessionToolSource = readAiSessionToolCallHandlerSource();
+    const std::string registerBody = sourceFunctionBody(
+            source,
+            "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
+            "wxString suggestionStatusText(" );
+
+    BOOST_CHECK( sessionToolSource.find( "expectedSessionArgumentsJson( const wxString& aToolName )" )
+                 != std::string::npos );
+    BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"cell_text\" } )" )
+                 != std::string::npos );
+    BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"kind\", \"arguments\" } )" )
+                 != std::string::npos );
+    BOOST_CHECK( sessionToolSource.find( "AI_SESSION_RUNTIME_TOOL" )
+                 != std::string::npos );
+    BOOST_CHECK( registerBody.find( "RegisterChatSessionRuntimeTools" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotExposeBroadEditorActionTools )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string registerBody = sourceFunctionBody(
+            source,
+            "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
+            "wxString suggestionStatusText(" );
+
+    BOOST_CHECK_EQUAL( registerBody.find( "std::make_unique<AI_EDITOR_ACTION_TOOL>" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find( "AI_EDITOR_ACTION_TOOL_MODE::Run" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find( "AI_EDITOR_ACTION_TOOL_MODE::Check" ),
+                       std::string::npos );
+    BOOST_CHECK( registerBody.find( "std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find(
+                               "registerHandlerBackedTool(\n"
+                               "                aRegistry, aHandler, wxS( \"kisurf_run_action\" )" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find(
+                               "registerHandlerBackedTool(\n"
+                               "                aRegistry, aHandler, wxS( \"kisurf_check_action\" )" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelRegistersSemanticToolsAsNativeToolClasses )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string registerBody = sourceFunctionBody(
+            source,
+            "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
+            "wxString suggestionStatusText(" );
+
+    BOOST_CHECK( registerBody.find( "std::make_unique<AI_WORKSPACE_VIEW_TOOL>" )
+                 != std::string::npos );
+    BOOST_CHECK( registerBody.find( "std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find(
+                               "registerHandlerBackedTool(\n"
+                               "            aRegistry, aHandler, wxS( \"kisurf_get_workspace_view\" )" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find(
+                               "registerHandlerBackedTool(\n"
+                               "            aRegistry, aHandler, wxS( \"kisurf_invoke_semantic_ui_action\" )" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelRegistersExecutionInspectionTool )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string registerBody = sourceFunctionBody(
+            source,
+            "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
+            "wxString suggestionStatusText(" );
+    const std::string configureBody = sourceFunctionBody(
+            source,
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
+            "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
+
+    BOOST_CHECK( registerBody.find( "std::make_unique<AI_EXECUTION_INSPECT_TOOL>" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find( "m_ToolActivityLog" ) != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelRegistersExecutionRevertToolWhenServiceExists )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string registerBody = sourceFunctionBody(
+            source,
+            "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
+            "wxString suggestionStatusText(" );
+    const std::string configureBody = sourceFunctionBody(
+            source,
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
+            "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
+
+    BOOST_CHECK( registerBody.find( "std::make_unique<AI_EXECUTION_REVERT_TOOL>" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find(
+                         "dynamic_cast<AI_EXECUTION_REVERT_SERVICE*>( aExecutionBoundary )" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelRegistersSessionToolsAsNativeToolClasses )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string registerBody = sourceFunctionBody(
+            source,
+            "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
+            "wxString suggestionStatusText(" );
+
+    BOOST_CHECK( registerBody.find( "RegisterChatSessionRuntimeTools" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find( "AI_HANDLER_BACKED_TOOL" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( registerBody.find( "registerHandlerBackedTool" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRouteActionToolsThroughLegacyHandler )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string configureBody = sourceFunctionBody(
+            source,
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
+            "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
+
+    BOOST_CHECK_EQUAL( configureBody.find( "AI_ACTION_TOOL_CALL_HANDLER" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "actionHandler->SetFallbackActions" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "dispatcher->AddHandler( std::move( actionHandler ) )" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRouteSessionToolsThroughLegacyDispatcher )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string configureBody = sourceFunctionBody(
+            source,
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
+            "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
+
+    BOOST_CHECK_EQUAL( configureBody.find(
+                               "std::make_unique<AI_TOOL_CALL_DISPATCHER>" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "dispatcher->AddHandler" ),
+                       std::string::npos );
+    BOOST_CHECK( configureBody.find(
+                         "std::make_unique<AI_SESSION_TOOL_CALL_HANDLER>" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find( "m_ToolCallHandler = std::move( sessionHandler )" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find( "*m_ToolCallHandler" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "m_Model->SetToolCallHandler" ),
+                       std::string::npos );
+    BOOST_CHECK( configureBody.find( "m_Model->SetToolExecutor" )
+                 != std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelSemanticStatusReflectsNextActionWorkInFlight )
 {
     const std::string source = readAiAgentPanelSource();
@@ -837,6 +1063,18 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticStatusReflectsNextActionWorkInFlight )
     BOOST_CHECK( semanticBody.find(
             "status.m_NextActionAgentBusy = nextActionSuggestionUpdateInFlight()" )
                  != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelSemanticUiTreeDoesNotRequestPanelStateSnapshot )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string semanticBody = sourceFunctionBody(
+            source, "AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const",
+            "AI_PANEL_STATE_RECORD AI_AGENT_PANEL::SemanticPanelStateRecord() const" );
+
+    BOOST_CHECK_EQUAL( semanticBody.find( "contextSnapshotWithPanelState()" ),
+                       std::string::npos );
 }
 
 
@@ -866,9 +1104,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionAgentIsSemanticEventDriven )
             source, "void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )",
             "void AI_AGENT_PANEL::updateModeControls()" );
 
-    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start( 1500" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "Start( 1500" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionPulseTimer.Start(" ),
+    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionSemanticTimer.Start(" ),
                        std::string::npos );
     BOOST_CHECK( recordBody.find( "scheduleNextActionSemanticTick" )
                  != std::string::npos );
@@ -882,36 +1120,40 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionAgentIsSemanticEventDriven )
     BOOST_CHECK( scheduleBody.find( "StartOnce" ) != std::string::npos );
     BOOST_CHECK_EQUAL( scheduleBody.find( "Start( 1500" ), std::string::npos );
     BOOST_CHECK_EQUAL( scheduleBody.find( "empty_retry" ), std::string::npos );
-    BOOST_CHECK( source.find( "ShouldContinueNextActionIdlePulse" )
+    BOOST_CHECK_EQUAL( source.find( "ShouldContinueNextActionIdlePulse" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "PulseNextActionAgent" ),
+                       std::string::npos );
+    BOOST_CHECK( source.find( "HandleNextActionSemanticEvent" )
                  != std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelSemanticPulseQueuesRuntimeUpdate )
+BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventQueuesRuntimeUpdate )
 {
     const std::string source = readAiAgentPanelSource();
-    const std::string pulseBody = sourceFunctionBody(
-            source, "bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )",
+    const std::string eventBody = sourceFunctionBody(
+            source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
             "void AI_AGENT_PANEL::RefreshTranscript()" );
 
-    BOOST_CHECK( pulseBody.find( "queueNextActionSuggestionUpdate" )
+    BOOST_CHECK( eventBody.find( "queueNextActionSuggestionUpdate" )
                  != std::string::npos );
-    BOOST_CHECK( pulseBody.find( "m_Model->RecordActivity" )
+    BOOST_CHECK( eventBody.find( "m_Model->RecordActivity" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( pulseBody.find( "\n    RecordActivity( std::move( record ) );" ),
+    BOOST_CHECK_EQUAL( eventBody.find( "\n    RecordActivity( std::move( record ) );" ),
                        std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelSemanticPulseExpiresStaleSuggestionBeforeActiveGate )
+BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventExpiresStaleSuggestionBeforeActiveGate )
 {
     const std::string source = readAiAgentPanelSource();
-    const std::string pulseBody = sourceFunctionBody(
-            source, "bool AI_AGENT_PANEL::PulseNextActionAgent( const wxString& aReason )",
+    const std::string eventBody = sourceFunctionBody(
+            source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
             "void AI_AGENT_PANEL::RefreshTranscript()" );
 
-    const size_t expirePos = pulseBody.find( "m_Model->ExpireSuggestions" );
-    const size_t activeGatePos = pulseBody.find( "LatestActiveSuggestionId" );
+    const size_t expirePos = eventBody.find( "m_Model->ExpireSuggestions" );
+    const size_t activeGatePos = eventBody.find( "LatestActiveSuggestionId" );
 
     BOOST_REQUIRE( expirePos != std::string::npos );
     BOOST_REQUIRE( activeGatePos != std::string::npos );
@@ -952,6 +1194,51 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotAutoAcceptPendingChatSessionWhenResponseF
     BOOST_CHECK( finishBody.find(
             "model->FinishPreparedChatRequest( std::move( state )," )
                  != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelStopInvalidatesInFlightChatGeneration )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string stopBody = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )",
+            "void AI_AGENT_PANEL::OnChatStartTimer(" );
+
+    BOOST_CHECK( stopBody.find( "m_ChatStartTimer.Stop()" ) != std::string::npos );
+    BOOST_CHECK( stopBody.find( "m_ChatSendState->m_Generation.fetch_add( 1 )" )
+                 != std::string::npos );
+    BOOST_CHECK( stopBody.find( "m_ChatSendInFlight = false" )
+                 != std::string::npos );
+    BOOST_CHECK( stopBody.find( "m_PendingUserText.clear()" )
+                 != std::string::npos );
+    BOOST_CHECK( stopBody.find( "m_StreamingAssistantText.clear()" )
+                 != std::string::npos );
+    BOOST_CHECK( stopBody.find( "m_DeferredChatText.clear()" )
+                 != std::string::npos );
+    BOOST_CHECK( stopBody.find( "m_Model->CancelLastRequest()" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelDropsStaleChatThreadResultWithoutRecordingMessages )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string finishBody = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::runPreparedChatRequest(",
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(" );
+
+    const size_t staleGate = finishBody.find(
+            "if( !panelAlive || !generationCurrent )" );
+    const size_t discard = finishBody.find(
+            "model->DiscardPreparedChatRequest( std::move( state )" );
+    const size_t finish = finishBody.find(
+            "model->FinishPreparedChatRequest( std::move( state )," );
+
+    BOOST_REQUIRE( staleGate != std::string::npos );
+    BOOST_REQUIRE( discard != std::string::npos );
+    BOOST_REQUIRE( finish != std::string::npos );
+    BOOST_CHECK_LT( staleGate, finish );
+    BOOST_CHECK_LT( discard, finish );
 }
 
 

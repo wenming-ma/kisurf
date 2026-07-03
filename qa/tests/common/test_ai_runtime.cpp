@@ -5,13 +5,18 @@
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <condition_variable>
 #include <algorithm>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <sstream>
+#include <string>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <wx/filefn.h>
@@ -20,6 +25,65 @@
 
 namespace
 {
+std::string readAiRuntimeSource()
+{
+    wxFileName sourceFile( wxString::FromUTF8( __FILE__ ) );
+    sourceFile.RemoveLastDir(); // common
+    sourceFile.RemoveLastDir(); // tests
+    sourceFile.RemoveLastDir(); // qa
+    sourceFile.AppendDir( wxS( "common" ) );
+    sourceFile.AppendDir( wxS( "kisurf" ) );
+    sourceFile.AppendDir( wxS( "ai" ) );
+    sourceFile.SetFullName( wxS( "ai_runtime.cpp" ) );
+
+    const std::string path = sourceFile.GetFullPath().ToStdString();
+    std::ifstream     in( path, std::ios::binary );
+
+    BOOST_REQUIRE_MESSAGE( in.good(), "Unable to read source file: " << path );
+
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+
+std::string readRepoRelativeFile( const wxString& aPath )
+{
+    wxFileName sourceFile( wxString::FromUTF8( __FILE__ ) );
+    sourceFile.RemoveLastDir(); // common
+    sourceFile.RemoveLastDir(); // tests
+    sourceFile.RemoveLastDir(); // qa
+
+    wxFileName file( sourceFile.GetPath(), wxEmptyString );
+    file.Assign( sourceFile.GetPathWithSep() + aPath );
+
+    const std::string path = file.GetFullPath().ToStdString();
+    std::ifstream     in( path, std::ios::binary );
+
+    BOOST_REQUIRE_MESSAGE( in.good(), "Unable to read source file: " << path );
+
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+
+std::string runtimeSourceFunctionBody( const std::string& aSource,
+                                       const std::string& aFunctionName,
+                                       const std::string& aNextFunctionName )
+{
+    const size_t start = aSource.find( aFunctionName );
+    BOOST_REQUIRE_MESSAGE( start != std::string::npos,
+                           "Unable to find function: " << aFunctionName );
+
+    const size_t end = aSource.find( aNextFunctionName, start + aFunctionName.size() );
+    BOOST_REQUIRE_MESSAGE( end != std::string::npos,
+                           "Unable to find next function: " << aNextFunctionName );
+
+    return aSource.substr( start, end - start );
+}
+
+
 wxString uniqueRuntimePromptTracePath( const wxString& aSuffix )
 {
     wxString base = wxFileName::CreateTempFileName( wxS( "kst" ) );
@@ -55,6 +119,28 @@ wxString uniqueRuntimeArtifactManifestPath( const wxString& aSuffix )
         wxRemoveFile( path.GetFullPath() );
 
     return path.GetFullPath();
+}
+
+
+wxString singleFunctionToolCatalogJson( const char* aName )
+{
+    nlohmann::json parameters = {
+        { "type", "object" },
+        { "properties", nlohmann::json::object() },
+        { "additionalProperties", true }
+    };
+
+    nlohmann::json tool = {
+        { "type", "function" },
+        { "function",
+          { { "name", aName },
+            { "description", "Unit-test tool." },
+            { "parameters", std::move( parameters ) } } }
+    };
+
+    nlohmann::json catalog = nlohmann::json::array( { std::move( tool ) } );
+
+    return wxString::FromUTF8( catalog.dump().c_str() );
 }
 
 
@@ -419,6 +505,179 @@ public:
 };
 
 
+class RUNTIME_REGISTERED_TOOL : public AI_TOOL_BASE
+{
+public:
+    explicit RUNTIME_REGISTERED_TOOL( wxString aName ) :
+            m_Name( std::move( aName ) )
+    {
+    }
+
+    wxString Name() const override
+    {
+        return m_Name;
+    }
+
+    wxString Description() const override
+    {
+        return wxS( "Runtime registered test tool." );
+    }
+
+    wxString ParametersSchemaJson() const override
+    {
+        return wxS( "{\"type\":\"object\"}" );
+    }
+
+    AI_TOOL_EFFECT_CLASS EffectClass() const override
+    {
+        return m_EffectClass;
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override
+    {
+        ++m_CallCount;
+        m_LastExecutionId = aContext.m_ExecutionId;
+        m_LastArguments = aArguments;
+
+        AI_TOOL_EXECUTION_OUTPUT output;
+        output.m_Succeeded = true;
+        output.m_Status = wxS( "success" );
+        output.m_Message = wxS( "runtime executor tool executed" );
+        output.m_PayloadJson = wxS( "{\"source\":\"registry\"}" );
+        output.m_StateChanged = m_StateChanged;
+        return output;
+    }
+
+    wxString       m_Name;
+    int            m_CallCount = 0;
+    uint64_t       m_LastExecutionId = 0;
+    nlohmann::json m_LastArguments;
+    AI_TOOL_EFFECT_CLASS m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    bool                 m_StateChanged = false;
+};
+
+
+class RUNTIME_HANDLER_ADAPTER_TOOL : public AI_TOOL_BASE
+{
+public:
+    RUNTIME_HANDLER_ADAPTER_TOOL( wxString aName, AI_TOOL_CALL_HANDLER& aHandler ) :
+            m_Name( std::move( aName ) ),
+            m_Handler( aHandler )
+    {
+    }
+
+    wxString Name() const override
+    {
+        return m_Name;
+    }
+
+    wxString Description() const override
+    {
+        return wxS( "Test-only registry adapter for a fake tool handler." );
+    }
+
+    wxString ParametersSchemaJson() const override
+    {
+        return wxS( "{\"type\":\"object\",\"additionalProperties\":true}" );
+    }
+
+    AI_TOOL_EFFECT_CLASS EffectClass() const override
+    {
+        if( m_Name.StartsWith( wxS( "kisurf_query_" ) ) )
+            return AI_TOOL_EFFECT_CLASS::ReadOnly;
+
+        if( m_Name == wxS( "kisurf_run_atomic_operation" )
+            || m_Name == wxS( "kisurf_run_cell" )
+            || m_Name == wxS( "script_run_bounded_plan" ) )
+        {
+            return AI_TOOL_EFFECT_CLASS::LiveMutation;
+        }
+
+        return AI_TOOL_EFFECT_CLASS::ReadOnly;
+    }
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override
+    {
+        AI_TOOL_CALL_RECORD call = aContext.m_ToolCall;
+        call.m_ArgumentsJson = wxString::FromUTF8( aArguments.dump().c_str() );
+
+        AI_TOOL_INVOCATION_RESULT handled =
+                m_Handler.HandleToolCall( aContext.m_Request, call );
+
+        AI_TOOL_EXECUTION_OUTPUT output;
+        output.m_Allowed = handled.m_Allowed;
+        output.m_Succeeded = handled.m_Allowed && handled.m_ErrorCode.IsEmpty();
+        output.m_Message = handled.m_Message;
+        output.m_ErrorCode = handled.m_ErrorCode;
+        output.m_PayloadJson = handled.m_ResultJson;
+
+        nlohmann::json payload = nlohmann::json::parse(
+                handled.m_ResultJson.ToStdString(), nullptr, false );
+
+        if( payload.is_object() )
+        {
+            if( payload.contains( "status" ) && payload["status"].is_string() )
+            {
+                output.m_Status =
+                        wxString::FromUTF8(
+                                payload["status"].get_ref<const std::string&>().c_str() );
+            }
+
+            if( payload.contains( "board_mutated" )
+                && payload["board_mutated"].is_boolean() )
+            {
+                output.m_StateChanged = payload["board_mutated"].get<bool>();
+            }
+        }
+
+        return output;
+    }
+
+private:
+    wxString              m_Name;
+    AI_TOOL_CALL_HANDLER& m_Handler;
+};
+
+
+class RUNTIME_HANDLER_TOOL_FIXTURE
+{
+public:
+    explicit RUNTIME_HANDLER_TOOL_FIXTURE(
+            AI_TOOL_CALL_HANDLER& aHandler,
+            std::vector<wxString> aNames = {
+                    wxS( "kisurf_run_action" ),
+                    wxS( "kisurf_query_items" ),
+                    wxS( "kisurf_query_board_summary" ),
+                    wxS( "kisurf_run_atomic_operation" ),
+                    wxS( "kisurf_run_cell" ),
+                    wxS( "script_run_bounded_plan" ) } ) :
+            m_Log( 64 )
+    {
+        for( const wxString& name : aNames )
+        {
+            BOOST_REQUIRE( m_Registry.Register(
+                    std::make_unique<RUNTIME_HANDLER_ADAPTER_TOOL>(
+                            name, aHandler ) ) );
+        }
+
+        m_Executor = std::make_unique<AI_TOOL_EXECUTOR>(
+                m_Registry, AI_AGENT_PROFILE_KIND::Chat, m_Log );
+    }
+
+    void Install( AI_RUNTIME& aRuntime )
+    {
+        aRuntime.SetToolExecutor( m_Executor.get() );
+    }
+
+private:
+    AI_TOOL_REGISTRY                  m_Registry;
+    AI_ACTIVITY_LOG                   m_Log;
+    std::unique_ptr<AI_TOOL_EXECUTOR> m_Executor;
+};
+
+
 class FAKE_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE
 {
 public:
@@ -749,6 +1008,45 @@ public:
         call.m_ToolName = wxS( "kisurf_run_action" );
         call.m_ArgumentsJson =
                 wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" );
+        response.m_ToolCalls.push_back( call );
+        return response;
+    }
+
+    int m_CallCount = 0;
+};
+
+
+class CONTINUATION_PROVIDER_ERROR_AFTER_LIVE_MUTATION : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Kind = AI_SUGGESTION_KIND::Chat;
+
+        if( !aRequest.m_ToolResults.empty() )
+        {
+            response.m_Title = wxS( "AI Provider Error" );
+            response.m_Body =
+                    wxS( "AI provider network error: Timeout was reached" );
+            return response;
+        }
+
+        response.m_Title = wxS( "Continuation Provider" );
+        response.m_Body = wxS( "Tool call requested before provider failure." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId = wxS( "call_live_mutation_before_failure" );
+        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ArgumentsJson =
+                wxS( "{\"kind\":\"pcb.create_via\","
+                     "\"arguments\":{\"position\":{\"x\":10000000,\"y\":10000000},"
+                     "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
+                     "\"alias\":\"gui-smoke-via-1\"}}" );
         response.m_ToolCalls.push_back( call );
         return response;
     }
@@ -1180,9 +1478,416 @@ public:
 
     int m_CallCount = 0;
 };
+
+
+class BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Kind = AI_SUGGESTION_KIND::Chat;
+        response.m_Title = wxS( "Board Mutation Provider" );
+
+        bool mutationRequired = false;
+
+        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
+        {
+            if( block.m_Id == wxS( "runtime.mutation_required.retry" ) )
+            {
+                mutationRequired = true;
+                break;
+            }
+        }
+
+        bool sawMutation = false;
+
+        for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
+        {
+            if( toolResult.m_ToolName == wxS( "kisurf_run_atomic_operation" )
+                && toolResult.m_Executed )
+            {
+                sawMutation = true;
+                break;
+            }
+        }
+
+        if( sawMutation )
+        {
+            response.m_Body = wxS( "Deleted the routing items." );
+            return response;
+        }
+
+        if( mutationRequired )
+        {
+            response.m_Body = wxS( "Deleting routing items." );
+
+            AI_TOOL_CALL_RECORD call;
+            call.m_RequestId = aRequest.m_RequestId;
+            call.m_ToolCallId = wxS( "call_delete_routing" );
+            call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+            call.m_ArgumentsJson =
+                    wxS( "{\"kind\":\"pcb.delete_items\","
+                         "\"arguments\":{\"filter\":{\"type\":\"routing\"}}}" );
+            response.m_ToolCalls.push_back( call );
+            return response;
+        }
+
+        if( !aRequest.m_ToolResults.empty() )
+        {
+            response.m_Body =
+                    wxS( "I found 376 routing items, but I have not changed the board." );
+            return response;
+        }
+
+        response.m_Body = wxS( "Querying routing items." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId = wxS( "call_query_routing_for_delete" );
+        call.m_ToolName = wxS( "kisurf_query_items" );
+        call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"routing\"}}" );
+        response.m_ToolCalls.push_back( call );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
+class QUERY_THEN_MUTATION_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall( const AI_PROVIDER_REQUEST& aRequest,
+                                              const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+        result.m_Allowed = true;
+
+        if( aToolCall.m_ToolName == wxS( "kisurf_run_atomic_operation" ) )
+        {
+            ++m_MutationCallCount;
+            result.m_Executed = true;
+            result.m_Message = wxS( "Current-board atomic operation applied." );
+            result.m_ResultJson =
+                    wxS( "{\"status\":\"operation\",\"kind\":\"pcb.delete_items\","
+                         "\"board_mutated\":true,\"deleted_count\":376}" );
+            return result;
+        }
+
+        result.m_Executed = false;
+        result.m_Message = wxS( "Current board items returned." );
+        result.m_ResultJson =
+                wxS( "{\"status\":\"items\",\"total_count\":376,"
+                     "\"returned_count\":376,\"filter\":{\"type\":\"routing\"},"
+                     "\"items\":[{\"handle\":{\"id\":1},\"type\":\"track_segment\"}],"
+                     "\"board_mutated\":false}" );
+        return result;
+    }
+
+    int m_CallCount = 0;
+    int m_MutationCallCount = 0;
+};
+
+
+class MUTATION_FAILURE_THEN_MANUAL_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Kind = AI_SUGGESTION_KIND::Chat;
+        response.m_Title = wxS( "Mutation Failure Manual Provider" );
+
+        if( !aRequest.m_ToolResults.empty() )
+        {
+            response.m_Body =
+                    wxS( "Use the KiCad array dialog manually to create the vias." );
+            return response;
+        }
+
+        response.m_Body = wxS( "Creating vias." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId = wxS( "call_create_via_array" );
+        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ArgumentsJson =
+                wxS( "{\"kind\":\"pcb.create_via\","
+                     "\"arguments\":{\"position\":[100,100],\"net\":\"GND\"}}" );
+        response.m_ToolCalls.push_back( call );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
+class FAILED_MUTATION_STATUS_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall( const AI_PROVIDER_REQUEST& aRequest,
+                                              const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+        result.m_Allowed = true;
+        result.m_Executed = true;
+        result.m_Message = wxS( "Python runtime failed before applying the mutation." );
+        result.m_ResultJson =
+                wxS( "{\"status\":\"failed\","
+                     "\"error_code\":\"python_internal_error\","
+                     "\"message\":\"Python runtime failed before applying the mutation.\","
+                     "\"board_mutated\":false}" );
+        return result;
+    }
+
+    int m_CallCount = 0;
+};
+
+
+class FAILED_MUTATION_ENVELOPE_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall( const AI_PROVIDER_REQUEST& aRequest,
+                                              const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+        result.m_Allowed = true;
+        result.m_Executed = true;
+        result.m_Message = wxS( "Mutation failed but only the envelope reports failure." );
+        result.m_ResultJson =
+                wxS( "{\"tool\":\"kisurf_run_atomic_operation\","
+                     "\"ok\":false,"
+                     "\"status\":\"failed\","
+                     "\"effect\":\"no_state_change\","
+                     "\"execution_id\":7,"
+                     "\"error_code\":\"\","
+                     "\"message\":\"Mutation failed before applying changes.\","
+                     "\"payload\":{\"attempted\":true}}" );
+        return result;
+    }
+
+    int m_CallCount = 0;
+};
 } // namespace
 
 BOOST_AUTO_TEST_SUITE( AiNativeRuntime )
+
+
+BOOST_AUTO_TEST_CASE( RuntimeSubmitDelegatesProviderToolLoopToSharedAgentCore )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string submitBody = runtimeSourceFunctionBody(
+            source,
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,",
+            "bool AI_RUNTIME::Cancel" );
+
+    BOOST_CHECK( source.find( "AI_AGENT_CORE::Run(" ) != std::string::npos );
+    BOOST_CHECK( submitBody.find( "AI_AGENT_CORE core" ) != std::string::npos );
+    BOOST_CHECK( submitBody.find( "core.Run(" ) != std::string::npos );
+    BOOST_CHECK( submitBody.find( "m_TraceRecords.push_back( run.m_TraceRecord )" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCoreDelegatesChatGroundingPolicy )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string runtimeHeader = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_runtime.h" ) );
+    const std::string coreContextBody = runtimeSourceFunctionBody(
+            runtimeHeader,
+            "struct KICOMMON_API AI_AGENT_CORE_CONTEXT",
+            "struct KICOMMON_API AI_AGENT_CORE_RESULT" );
+    const std::string submitBody = runtimeSourceFunctionBody(
+            source,
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,",
+            "bool AI_RUNTIME::Cancel" );
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+
+    BOOST_CHECK( coreContextBody.find( "AI_AGENT_PROFILE_POLICY*" )
+                 != std::string::npos );
+    BOOST_CHECK( submitBody.find( "AI_CHAT_PROFILE_POLICY chatPolicy" )
+                 != std::string::npos );
+    BOOST_CHECK( submitBody.find( "context.m_ProfilePolicy = &chatPolicy" )
+                 != std::string::npos );
+    BOOST_CHECK( coreBody.find( "AI_AGENT_PROFILE_POLICY* profilePolicy" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "AI_CHAT_PROFILE_POLICY chatPolicy" ),
+                       std::string::npos );
+    BOOST_CHECK( coreBody.find( "profilePolicy->NeedsToolRetry" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "chatRequestNeedsAtLeastOneToolCall" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "boardCountAnswerNeedsSummary" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "routingAbsenceNeedsVerification" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "toolGroundingConflictDetected" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "guardPostToolBoardStateAnswer" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCoreUsesContextAgentKindForArtifacts )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string runtimeHeader = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_runtime.h" ) );
+    const std::string coreContextBody = runtimeSourceFunctionBody(
+            runtimeHeader,
+            "struct KICOMMON_API AI_AGENT_CORE_CONTEXT",
+            "struct KICOMMON_API AI_AGENT_CORE_RESULT" );
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+
+    BOOST_CHECK( coreContextBody.find( "wxString" ) != std::string::npos );
+    BOOST_CHECK( coreContextBody.find( "m_AgentKind" ) != std::string::npos );
+    BOOST_CHECK( coreBody.find( "aContext.m_AgentKind" ) != std::string::npos );
+    BOOST_CHECK_EQUAL(
+            coreBody.find(
+                    "archiveVisualObservationForProviderInput( artifactStore, aRequest, wxS( \"chat\" ) )" ),
+            std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCoreOnlyDependsOnToolExecutor )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string runtimeHeader = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_runtime.h" ) );
+    const std::string coreContextBody = runtimeSourceFunctionBody(
+            runtimeHeader,
+            "struct KICOMMON_API AI_AGENT_CORE_CONTEXT",
+            "struct KICOMMON_API AI_AGENT_CORE_RESULT" );
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+
+    BOOST_CHECK( coreContextBody.find( "AI_TOOL_EXECUTOR*" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( coreContextBody.find( "AI_TOOL_CALL_HANDLER*" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "AI_TOOL_CALL_HANDLER*" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "handler->HandleToolCall" ),
+                       std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCorePassesWorkflowProfileContextToExecutor )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string runtimeHeader = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_runtime.h" ) );
+    const std::string coreContextBody = runtimeSourceFunctionBody(
+            runtimeHeader,
+            "struct KICOMMON_API AI_AGENT_CORE_CONTEXT",
+            "struct KICOMMON_API AI_AGENT_CORE_RESULT" );
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+
+    BOOST_CHECK( coreContextBody.find( "m_ToolProfileContext" )
+                 != std::string::npos );
+    BOOST_CHECK( coreBody.find( "executor->HandleToolCall( providerRequest, toolCall" )
+                 != std::string::npos );
+    BOOST_CHECK( coreBody.find( "aContext.m_ToolProfileContext" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCoreAllowsWorkflowToolResultHooks )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string runtimeHeader = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_runtime.h" ) );
+    const std::string coreContextBody = runtimeSourceFunctionBody(
+            runtimeHeader,
+            "struct KICOMMON_API AI_AGENT_CORE_CONTEXT",
+            "struct KICOMMON_API AI_AGENT_CORE_RESULT" );
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+
+    BOOST_CHECK( coreContextBody.find( "AI_AGENT_CORE_TOOL_RESULT_HOOK" )
+                 != std::string::npos );
+    BOOST_CHECK( coreContextBody.find( "m_AfterToolResult" )
+                 != std::string::npos );
+    BOOST_CHECK( coreContextBody.find( "AI_AGENT_CORE_TOOL_ROUND_HOOK" )
+                 != std::string::npos );
+    BOOST_CHECK( coreContextBody.find( "m_AfterToolRound" )
+                 != std::string::npos );
+    BOOST_CHECK( coreBody.find( "aContext.m_AfterToolResult" )
+                 != std::string::npos );
+    BOOST_CHECK( coreBody.find( "aContext.m_AfterToolRound" )
+                 != std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCoreCarriesInitialToolResults )
+{
+    CONTINUATION_TOOL_CALL_PROVIDER provider;
+    AI_ACTIVITY_LOG                 log( 16 );
+    AI_AGENT_CORE                   core;
+
+    AI_TOOL_CALL_RECORD previous;
+    previous.m_RequestId = 42;
+    previous.m_ToolCallId = wxS( "seed_call" );
+    previous.m_ToolName = wxS( "kisurf_previous_tool" );
+    previous.m_ResultJson = wxS( "{\"status\":\"seeded\"}" );
+    previous.m_Executed = true;
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 42;
+    request.m_ToolResults.push_back( previous );
+
+    AI_AGENT_CORE_CONTEXT context;
+    context.m_ActivityLog = &log;
+
+    AI_AGENT_CORE_RESULT result = core.Run( provider, request, context );
+
+    BOOST_CHECK_EQUAL( provider.m_CallCount, 1 );
+    BOOST_REQUIRE_EQUAL( result.m_Response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK( result.m_Response.m_ToolCalls.front().m_ToolCallId
+                 == wxS( "seed_call" ) );
+    BOOST_CHECK( result.m_Response.m_ToolCalls.front().m_ResultJson
+                 == wxS( "{\"status\":\"seeded\"}" ) );
+}
 
 
 BOOST_AUTO_TEST_CASE( MarshalledToolCallHandlerRunsDirectlyOnTargetThread )
@@ -1392,7 +2097,8 @@ BOOST_AUTO_TEST_CASE( RuntimeStreamEventSinkReportsRequestToolAndFinalEvents )
     auto* provider = new CONTINUATION_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     std::vector<AI_RUNTIME_STREAM_EVENT> events;
     runtime.SetStreamEventSink(
@@ -1447,17 +2153,106 @@ BOOST_AUTO_TEST_CASE( RuntimeStreamEventSinkReportsRequestToolAndFinalEvents )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredToolExecutor )
+{
+    auto* provider = new CONTINUATION_TOOL_CALL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>( wxS( "kisurf_run_action" ) );
+    RUNTIME_REGISTERED_TOOL* toolPtr = tool.get();
+    BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               executorLog );
+    runtime.SetToolExecutor( &executor );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "clear selection" );
+    request.m_MaxToolRounds = 2;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "Tool result received." ) ) );
+    BOOST_CHECK_EQUAL( toolPtr->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( toolPtr->m_LastExecutionId, 1 );
+    BOOST_CHECK_EQUAL( toolPtr->m_LastArguments["action"].get<std::string>(),
+                       "pcbnew.InteractiveSelectionTool.selectionClear" );
+
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
+
+    nlohmann::json result = nlohmann::json::parse(
+            response.m_ToolCalls.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( result["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( result["payload"]["source"].get<std::string>(), "registry" );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiveMutation )
+{
+    auto* provider = new CONTINUATION_PROVIDER_ERROR_AFTER_LIVE_MUTATION();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>(
+            wxS( "kisurf_run_atomic_operation" ) );
+    RUNTIME_REGISTERED_TOOL* toolPtr = tool.get();
+    toolPtr->m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
+    toolPtr->m_StateChanged = true;
+    BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
+
+    AI_ACTIVITY_LOG  executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               executorLog );
+    runtime.SetToolExecutor( &executor );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "create a smoke-test via" );
+    request.m_MaxToolRounds = 2;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( toolPtr->m_CallCount, 1 );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
+
+    nlohmann::json envelope = nlohmann::json::parse(
+            response.m_ToolCalls.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "live_mutation" );
+    BOOST_CHECK_GT( envelope["execution_id"].get<uint64_t>(), 0 );
+
+    BOOST_CHECK( response.m_Body.Contains( wxS( "Tool execution completed" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "provider follow-up failed" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "re-run" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains(
+            wxS( "AI provider network error: Timeout was reached" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "post_side_effect_ambiguity" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "do_not_blindly_reexecute_tools" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeRetriesChatBoardEditWhenProviderSkipsRequiredTools )
 {
     auto* provider = new BOARD_EDIT_GUESS_THEN_TOOL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "删除所有的布线" );
+    request.m_UserText = wxS( "检查所有的布线" );
     request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
@@ -1498,7 +2293,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConcreteBoardAnswerWhenRequiredToolIsMissing 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "删除所有的布线" );
+    request.m_UserText = wxS( "检查当前是否没有布线" );
     request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
@@ -1510,7 +2305,33 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConcreteBoardAnswerWhenRequiredToolIsMissing 
                        wxString( wxS( "Required tool call missing" ) ) );
     BOOST_CHECK( response.m_Body.Contains(
             wxS( "provider did not return a required KiSurf tool call" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !response.m_Body.Contains( wxS( "no tracks" ) ) );
+    BOOST_CHECK( response.m_ToolCalls.empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRequiresToolBeforeAnsweringChineseFootprintArrangementRequest )
+{
+    auto* provider = new BOARD_EDIT_ALWAYS_GUESS_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "将所有的封装按照大小从小到大排列" );
+    request.m_MaxToolRounds = 2;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
+    BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequireToolCall );
+    BOOST_CHECK_EQUAL( response.m_Title,
+                       wxString( wxS( "Required tool call missing" ) ) );
+    BOOST_CHECK( response.m_Body.Contains(
+            wxS( "provider did not return a required KiSurf tool call" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( response.m_ToolCalls.empty() );
 }
 
@@ -1520,12 +2341,13 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPostToolBoardStateContradiction )
     auto* provider = new BOARD_EDIT_QUERY_THEN_CONTRADICT_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ROUTING_ITEMS_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "删除所有的布线" );
+    request.m_UserText = wxS( "检查当前是否没有布线" );
     request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
@@ -1563,12 +2385,13 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresSummaryBeforeAcceptingZeroRoutingClaim )
     auto* provider = new BOARD_EDIT_WRONG_FILTER_THEN_VERIFY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ZERO_THEN_SUMMARY_ROUTING_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "删除所有的布线" );
+    request.m_UserText = wxS( "检查当前是否没有布线" );
     request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
@@ -1600,12 +2423,160 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresSummaryBeforeAcceptingZeroRoutingClaim )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationRequest )
+{
+    auto* provider = new BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    QUERY_THEN_MUTATION_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "删除所有的布线" );
+    request.m_MaxToolRounds = 4;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "Deleted the routing items." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_query_items" ) ) );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
+    BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequireToolCall );
+
+    bool sawMutationRequired = false;
+
+    for( const AI_PROVIDER_INPUT_BLOCK& block :
+         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
+    {
+        if( block.m_Id == wxS( "runtime.mutation_required.retry" ) )
+        {
+            sawMutationRequired = true;
+            BOOST_CHECK( block.m_Text.Contains( wxS( "mutation" ) ) );
+            BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_run_atomic_operation" ) ) );
+        }
+    }
+
+    BOOST_CHECK( sawMutationRequired );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolForChineseFootprintArrangementRequest )
+{
+    auto* provider = new BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    QUERY_THEN_MUTATION_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "将所有的封装按照大小从小到大排列" );
+    request.m_MaxToolRounds = 4;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "Deleted the routing items." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_query_items" ) ) );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
+    BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequireToolCall );
+
+    bool sawMutationRequired = false;
+
+    for( const AI_PROVIDER_INPUT_BLOCK& block :
+         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
+    {
+        if( block.m_Id == wxS( "runtime.mutation_required.retry" ) )
+            sawMutationRequired = true;
+    }
+
+    BOOST_CHECK( sawMutationRequired );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackAfterFailedMutationTool )
+{
+    auto* provider = new MUTATION_FAILURE_THEN_MANUAL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    FAILED_MUTATION_STATUS_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "创建一个 via 的 3x3 阵列" );
+    request.m_MaxToolRounds = 2;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_REQUIRE_GE( provider->m_CallCount, 2 );
+    BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 1 ).m_ToolResults.size(), 1 );
+    BOOST_CHECK_EQUAL( response.m_Title,
+                       wxString( wxS( "Required mutation tool missing" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "factual tool result" ) ) );
+    BOOST_CHECK( response.m_Body.Contains(
+            wxS( "No successful mutation-capable KiSurf tool execution" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "model must call" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackWhenEnvelopeTopLevelFails )
+{
+    auto* provider = new MUTATION_FAILURE_THEN_MANUAL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    FAILED_MUTATION_ENVELOPE_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "创建一个 via 的 3x3 阵列" );
+    request.m_MaxToolRounds = 1;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Title,
+                       wxString( wxS( "Required mutation tool missing" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "factual tool result" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeRequiresBoardSummaryForTrackViaCountQuestions )
 {
     auto* provider = new BOARD_COUNT_QUERY_ITEMS_THEN_SUMMARY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ROUTING_ITEMS_THEN_SUMMARY_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
@@ -1649,7 +2620,8 @@ BOOST_AUTO_TEST_CASE( RuntimeGroundsFuzzyTrackViaCountAnswerInSummaryFields )
     provider->m_ReturnFuzzyAfterSummary = true;
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ROUTING_ITEMS_THEN_SUMMARY_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
@@ -1682,7 +2654,8 @@ BOOST_AUTO_TEST_CASE( RuntimeGroundsContradictoryTrackViaCountAnswerInSummaryFie
     provider->m_ReturnZeroAfterSummary = true;
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ROUTING_ITEMS_THEN_SUMMARY_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
@@ -1863,6 +2836,8 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "activity-39" ) ) );
     BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+            wxS( "observation_read" ) ) );
+    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "kisurf_get_workspace_view" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK( provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(
@@ -1932,11 +2907,13 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsToolCallActivityWithoutHandler )
     BOOST_CHECK( response.m_ToolCalls.front().m_Message.Contains( wxS( "No tool handler" ) ) );
     nlohmann::json resultJson =
             nlohmann::json::parse( response.m_ToolCalls.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( resultJson["action"].get<std::string>(), "kisurf_run_action" );
-    BOOST_CHECK( !resultJson["allowed"].get<bool>() );
-    BOOST_CHECK( !resultJson["executed"].get<bool>() );
-    BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "denied" );
+    BOOST_CHECK_EQUAL( resultJson["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK( !resultJson["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "blocked" );
+    BOOST_CHECK_EQUAL( resultJson["effect"].get<std::string>(), "no_state_change" );
     BOOST_CHECK_EQUAL( resultJson["error_code"].get<std::string>(), "no_tool_handler" );
+    BOOST_CHECK( !resultJson["state_changed"].get<bool>() );
+    BOOST_CHECK( !resultJson["board_changed"].get<bool>() );
     BOOST_REQUIRE_EQUAL( records.size(), 2 );
     BOOST_CHECK( records.front().m_Kind == AI_ACTIVITY_KIND::ModelToolRequest );
     BOOST_CHECK_EQUAL( records.front().m_ToolCallId, wxString( wxS( "call_runtime" ) ) );
@@ -1953,7 +2930,8 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesAfterHandledToolResults )
     auto* provider = new CONTINUATION_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use a tool" );
@@ -1965,8 +2943,12 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesAfterHandledToolResults )
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "Tool result received." ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ResultJson,
-                       wxString( wxS( "{\"status\":\"executed\"}" ) ) );
+    nlohmann::json envelope = nlohmann::json::parse(
+            response.m_ToolCalls.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "executed" );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK_EQUAL( provider->m_LastRequest.m_ToolResults.front().m_ToolCallId,
                        wxString( wxS( "call_runtime" ) ) );
@@ -1977,17 +2959,54 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesAfterHandledToolResults )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeCancelPredicateStopsAfterCompletedToolRound )
+{
+    auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    FAKE_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "run a cancellable tool loop" );
+    request.m_ToolCatalogJson = singleFunctionToolCatalogJson( "kisurf_run_action" );
+    request.m_MaxToolRounds = 4;
+
+    bool cancel = false;
+    AI_PROVIDER_RESPONSE response = runtime.Submit(
+            request,
+            [&]( const AI_RUNTIME_STREAM_EVENT& aEvent )
+            {
+                if( aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished )
+                    cancel = true;
+            },
+            [&cancel]() { return cancel; } );
+
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "Request cancelled." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
+    BOOST_REQUIRE_EQUAL( runtime.TraceRecords().size(), 1 );
+    BOOST_CHECK( runtime.TraceRecords().front().m_Cancelled );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeExecutesStrictTextualToolCallFallback )
 {
     auto provider = std::make_unique<TEXTUAL_TOOL_CALL_PROVIDER>();
     TEXTUAL_TOOL_CALL_PROVIDER* providerPtr = provider.get();
     AI_RUNTIME runtime( std::move( provider ) );
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "create a via preview" );
     request.m_MaxToolRounds = 2;
+    request.m_DisableDefaultTools = true;
+    request.m_ToolCatalogJson =
+            singleFunctionToolCatalogJson( "kisurf_run_atomic_operation" );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2005,17 +3024,44 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesStrictTextualToolCallFallback )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallWithoutCatalog )
+{
+    auto provider = std::make_unique<TEXTUAL_TOOL_CALL_PROVIDER>();
+    TEXTUAL_TOOL_CALL_PROVIDER* providerPtr = provider.get();
+    AI_RUNTIME runtime( std::move( provider ) );
+    FAKE_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "create a via preview" );
+    request.m_MaxToolRounds = 2;
+    request.m_DisableDefaultTools = true;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
+    BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 1 );
+    BOOST_CHECK( response.m_ToolCalls.empty() );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "kisurf_run_atomic_operation" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeExecutesColonTextualToolCallFallbackWithoutNestedArguments )
 {
     auto provider = std::make_unique<COLON_TEXTUAL_TOOL_CALL_PROVIDER>();
     COLON_TEXTUAL_TOOL_CALL_PROVIDER* providerPtr = provider.get();
     AI_RUNTIME runtime( std::move( provider ) );
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "create a via preview" );
     request.m_MaxToolRounds = 2;
+    request.m_DisableDefaultTools = true;
+    request.m_ToolCatalogJson =
+            singleFunctionToolCatalogJson( "kisurf_run_atomic_operation" );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2045,7 +3091,8 @@ BOOST_AUTO_TEST_CASE( RuntimeNormalizesNestedAtomicToolCallArguments )
     NESTED_ATOMIC_TOOL_CALL_PROVIDER* providerPtr = provider.get();
     AI_RUNTIME runtime( std::move( provider ) );
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "create a via preview" );
@@ -2074,7 +3121,8 @@ BOOST_AUTO_TEST_CASE( RuntimeForcesFinalAnswerWhenToolBudgetIsExhausted )
     auto* provider = new TOOL_BUDGET_FINALIZATION_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "keep using tools until finalization is required" );
@@ -2106,7 +3154,8 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesPromptTraceForToolContinuationRequest )
     AI_PROMPT_TRACE_STORE traceStore( path );
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
     runtime.SetPromptTraceStore( &traceStore );
 
     AI_PROVIDER_REQUEST request;
@@ -2136,7 +3185,8 @@ BOOST_AUTO_TEST_CASE( RuntimeMarksProviderFailureAfterExecutedToolAsAmbiguous )
     AI_PROMPT_TRACE_STORE traceStore( path );
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
     runtime.SetPromptTraceStore( &traceStore );
 
     AI_PROVIDER_REQUEST request;
@@ -2172,7 +3222,8 @@ BOOST_AUTO_TEST_CASE( RuntimeProviderFailureAfterExecutedToolRecordsRecoveryBasi
     auto* provider = new CONTINUATION_ERROR_AFTER_TOOL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_SESSION_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "run recoverable session tool then provider fails" );
@@ -2217,7 +3268,8 @@ BOOST_AUTO_TEST_CASE( RuntimeProviderFailureAfterExecutedToolArchivesRecoveryArt
     AI_ARTIFACT_STORE artifactStore( manifestPath );
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     RECOVERABLE_SESSION_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
     runtime.SetArtifactStore( &artifactStore );
 
     AI_PROVIDER_REQUEST request;
@@ -2268,7 +3320,8 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeToolResultsBeforeContinuation )
     AI_ARTIFACT_STORE artifactStore( manifestPath );
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     LARGE_RESULT_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
     runtime.SetArtifactStore( &artifactStore );
 
     AI_PROVIDER_REQUEST request;
@@ -2302,7 +3355,12 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeToolResultsBeforeContinuation )
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
                                               archivedPayload, error ) );
-    BOOST_CHECK_EQUAL( archivedPayload, handler.m_LastResultJson );
+    nlohmann::json archivedEnvelope =
+            nlohmann::json::parse( archivedPayload.ToStdString() );
+    BOOST_CHECK( archivedEnvelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( archivedEnvelope["payload"]["stdout"].get<std::string>(),
+                       nlohmann::json::parse(
+                               handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );
 
     wxRemoveFile( manifestPath );
     wxRemoveFile( artifacts.front().m_BlobPath );
@@ -2317,7 +3375,8 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
     AI_ARTIFACT_STORE artifactStore( manifestPath );
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     LARGE_RESULT_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
     runtime.SetArtifactStore( &artifactStore );
 
     AI_PROVIDER_REQUEST request;
@@ -2352,7 +3411,14 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
                                               archivedPayload, error ) );
-    BOOST_CHECK_EQUAL( archivedPayload, handler.m_LastResultJson );
+    nlohmann::json archivedEnvelope =
+            nlohmann::json::parse( archivedPayload.ToStdString() );
+    BOOST_CHECK( archivedEnvelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( archivedEnvelope["tool"].get<std::string>(),
+                       "kisurf_run_cell" );
+    BOOST_CHECK_EQUAL( archivedEnvelope["payload"]["stdout"].get<std::string>(),
+                       nlohmann::json::parse(
+                               handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );
 
     wxRemoveFile( manifestPath );
     wxRemoveFile( artifacts.front().m_BlobPath );
@@ -2469,7 +3535,8 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesUntilMaxToolRounds )
     auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use tools until done" );
@@ -2496,7 +3563,8 @@ BOOST_AUTO_TEST_CASE( RuntimeStopsRepeatedFailedToolRetryWithNewToolCallIds )
     auto* provider = new DUPLICATE_MUTATION_RETRY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     DUPLICATE_MUTATION_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "create one via only once" );
@@ -2517,7 +3585,8 @@ BOOST_AUTO_TEST_CASE( RuntimeCopiesHandlerResultToToolCallRecord )
 {
     AI_RUNTIME             runtime( std::make_unique<TOOL_CALL_PROVIDER>() );
     FAKE_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use a tool" );
@@ -2531,8 +3600,11 @@ BOOST_AUTO_TEST_CASE( RuntimeCopiesHandlerResultToToolCallRecord )
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK( response.m_ToolCalls.front().m_Allowed );
     BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ResultJson,
-                       wxString( wxS( "{\"status\":\"executed\"}" ) ) );
+    nlohmann::json envelope = nlohmann::json::parse(
+            response.m_ToolCalls.front().m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "executed" );
     BOOST_REQUIRE_EQUAL( records.size(), 2 );
     BOOST_CHECK( records.front().m_Kind == AI_ACTIVITY_KIND::ModelToolRequest );
     BOOST_CHECK( records.back().m_Kind == AI_ACTIVITY_KIND::ToolResult );
@@ -2544,7 +3616,8 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsPythonWorkerEventsAsActivity )
 {
     AI_RUNTIME runtime( std::make_unique<PYTHON_EVENT_TOOL_CALL_PROVIDER>() );
     PYTHON_EVENT_TOOL_CALL_HANDLER handler;
-    runtime.SetToolCallHandler( &handler );
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "route this with a script" );

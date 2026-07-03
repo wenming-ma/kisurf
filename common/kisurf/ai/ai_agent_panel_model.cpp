@@ -93,6 +93,8 @@ bool chatRequestShouldStartWithToolCall( const wxString& aText,
               wxS( "绘制" ), wxS( "布线" ), wxS( "走线" ), wxS( "过孔" ),
               wxS( "铺铜" ), wxS( "检查" ), wxS( "查询" ), wxS( "多少" ),
               wxS( "几个" ), wxS( "数量" ), wxS( "板子" ), wxS( "当前板" ),
+              wxS( "封装" ), wxS( "元件" ), wxS( "器件" ), wxS( "排列" ),
+              wxS( "排序" ), wxS( "按大小" ), wxS( "对齐" ),
               wxS( "delete" ), wxS( "remove" ), wxS( "clear" ),
               wxS( "create" ), wxS( "add" ), wxS( "place" ),
               wxS( "move" ), wxS( "modify" ), wxS( "change" ),
@@ -101,185 +103,10 @@ bool chatRequestShouldStartWithToolCall( const wxString& aText,
               wxS( "via" ), wxS( "vias" ), wxS( "zone" ), wxS( "fill" ),
               wxS( "drc" ), wxS( "check" ), wxS( "inspect" ),
               wxS( "count" ), wxS( "how many" ), wxS( "query" ),
-              wxS( "list" ), wxS( "current board" ), wxS( "pcb" ) } );
-}
-
-
-size_t chatRecentTurnsTextBudget( size_t aMaxProviderInputChars )
-{
-    constexpr size_t MIN_RECENT_TURNS_TEXT_BUDGET = 16000;
-    constexpr size_t FIXED_CONTEXT_RESERVE_CHARS = 8000;
-
-    if( aMaxProviderInputChars <= FIXED_CONTEXT_RESERVE_CHARS )
-        return MIN_RECENT_TURNS_TEXT_BUDGET;
-
-    return std::max( MIN_RECENT_TURNS_TEXT_BUDGET,
-                     aMaxProviderInputChars - FIXED_CONTEXT_RESERVE_CHARS );
-}
-
-
-AI_PROVIDER_INPUT_BLOCK recentChatTurnsBlock(
-        const std::vector<AI_AGENT_MESSAGE>& aMessages,
-        size_t aMaxProviderInputChars )
-{
-    const size_t recentTurnsTextBudget =
-            chatRecentTurnsTextBudget( aMaxProviderInputChars );
-
-    AI_PROVIDER_INPUT_BLOCK block;
-
-    if( aMessages.empty() )
-        return block;
-
-    const wxString header = wxS( "Previous chat turns (current chat only):" );
-    size_t         originalChars = 0;
-    size_t         sentMessageChars = 0;
-    size_t         projectedChars = header.length();
-    size_t         omittedMessageCount = 0;
-    std::vector<size_t> includedMessageIndexes;
-
-    for( const AI_AGENT_MESSAGE& message : aMessages )
-        originalChars += message.m_Text.length();
-
-    for( size_t offset = 0; offset < aMessages.size(); ++offset )
-    {
-        const size_t            index = aMessages.size() - 1 - offset;
-        const AI_AGENT_MESSAGE& message = aMessages[index];
-        const size_t            entryChars =
-                1 + message.m_Role.length() + 2 + message.m_Text.length();
-
-        if( projectedChars + entryChars > recentTurnsTextBudget )
-        {
-            ++omittedMessageCount;
-            continue;
-        }
-
-        includedMessageIndexes.push_back( index );
-        projectedChars += entryChars;
-        sentMessageChars += message.m_Text.length();
-    }
-
-    wxString text;
-    text << header;
-
-    if( omittedMessageCount > 0 )
-    {
-        text << wxS( "\n[omitted chat messages due to context budget: " )
-             << static_cast<unsigned long long>( omittedMessageCount )
-             << wxS( "]" );
-    }
-
-    for( auto it = includedMessageIndexes.rbegin();
-         it != includedMessageIndexes.rend(); ++it )
-    {
-        const AI_AGENT_MESSAGE& message = aMessages[*it];
-        text << wxS( "\n" ) << message.m_Role << wxS( ": " )
-             << message.m_Text;
-    }
-
-    nlohmann::json metadata = {
-        { "message_count", aMessages.size() },
-        { "sent_message_count", includedMessageIndexes.size() },
-        { "older_message_count", omittedMessageCount },
-        { "omitted_message_count", omittedMessageCount },
-        { "truncated_chat_turn_count", 0 },
-        { "original_message_chars", originalChars },
-        { "sent_message_chars", sentMessageChars },
-        { "max_projected_chars", recentTurnsTextBudget },
-        { "max_provider_input_chars", aMaxProviderInputChars },
-        { "compression_policy",
-          "recent_complete_messages_at_model_context_threshold" }
-    };
-
-    block.m_Id = wxS( "chat.recent_turns" );
-    block.m_Kind = wxS( "chat_recent_turns" );
-    block.m_Source = wxS( "chat_session" );
-    block.m_Text = text;
-    block.m_OriginalChars = originalChars;
-    block.m_SentChars = text.length();
-    block.m_MetadataJson = fromUtf8String( metadata.dump() );
-    return block;
-}
-
-
-AI_PROVIDER_INPUT_BLOCK recentChatToolCallsBlock(
-        const std::vector<AI_TRACE_RECORD>& aTraceRecords,
-        uint64_t aConversationId )
-{
-    constexpr size_t CHAT_RECENT_TOOL_CALL_LIMIT = 12;
-
-    std::vector<const AI_TOOL_CALL_RECORD*> toolCalls;
-
-    for( const AI_TRACE_RECORD& trace : aTraceRecords )
-    {
-        if( trace.m_Request.m_ConversationId != aConversationId )
-            continue;
-
-        for( const AI_TOOL_CALL_RECORD& toolCall : trace.m_Response.m_ToolCalls )
-            toolCalls.push_back( &toolCall );
-    }
-
-    AI_PROVIDER_INPUT_BLOCK block;
-
-    if( toolCalls.empty() )
-        return block;
-
-    const size_t start = toolCalls.size() > CHAT_RECENT_TOOL_CALL_LIMIT
-                         ? toolCalls.size() - CHAT_RECENT_TOOL_CALL_LIMIT : 0;
-    nlohmann::json calls = nlohmann::json::array();
-
-    for( size_t ii = start; ii < toolCalls.size(); ++ii )
-    {
-        const AI_TOOL_CALL_RECORD& toolCall = *toolCalls[ii];
-
-        calls.push_back( {
-                { "request_id", toolCall.m_RequestId },
-                { "tool_call_id", toUtf8String( toolCall.m_ToolCallId ) },
-                { "tool_name", toUtf8String( toolCall.m_ToolName ) },
-                { "allowed", toolCall.m_Allowed },
-                { "executed", toolCall.m_Executed },
-                { "error_code", toUtf8String( toolCall.m_ErrorCode ) },
-                { "message", toUtf8String( toolCall.m_Message ) },
-                { "arguments_chars", toolCall.m_ArgumentsJson.length() },
-                { "result_chars", toolCall.m_ResultJson.length() } } );
-    }
-
-    nlohmann::json payload = {
-        { "schema",
-          { { "name", "kisurf.ai.chat_recent_tool_calls" },
-            { "version", 1 } } },
-        { "conversation_id", aConversationId },
-        { "original_tool_call_count", toolCalls.size() },
-        { "sent_tool_call_count", toolCalls.size() - start },
-        { "tool_calls", std::move( calls ) } };
-
-    wxString text;
-    text << wxS( "Previous chat tool calls (current chat only, compact):\n" )
-         << fromUtf8String( payload.dump() );
-
-    block.m_Id = wxS( "chat.recent_tool_calls" );
-    block.m_Kind = wxS( "chat_recent_tool_calls" );
-    block.m_Source = wxS( "chat_session" );
-    block.m_Text = text;
-    block.m_OriginalChars = text.length();
-    block.m_MetadataJson = wxString::Format(
-            wxS( "{\"conversation_id\":%llu,\"original_tool_call_count\":%llu,"
-                 "\"sent_tool_call_count\":%llu}" ),
-            static_cast<unsigned long long>( aConversationId ),
-            static_cast<unsigned long long>( toolCalls.size() ),
-            static_cast<unsigned long long>( toolCalls.size() - start ) );
-    return block;
-}
-
-
-wxString chatTranscriptSummary( const std::vector<AI_AGENT_MESSAGE>& aMessages )
-{
-    for( const AI_AGENT_MESSAGE& message : aMessages )
-    {
-        if( message.m_Role == wxS( "user" ) && !message.m_Text.IsEmpty() )
-            return message.m_Text.Left( 160 );
-    }
-
-    return wxS( "Archived chat transcript." );
+              wxS( "list" ), wxS( "current board" ), wxS( "pcb" ),
+              wxS( "footprint" ), wxS( "footprints" ), wxS( "component" ),
+              wxS( "components" ), wxS( "arrange" ), wxS( "sort" ),
+              wxS( "order" ), wxS( "align" ) } );
 }
 
 
@@ -300,6 +127,98 @@ nlohmann::json parseJsonObjectOrString( const wxString& aText )
     }
 
     return nlohmann::json{ { "raw", toUtf8String( aText ) } };
+}
+
+
+nlohmann::json modelVisiblePayloadOrSelf( const nlohmann::json& aResult )
+{
+    if( aResult.is_object() && aResult.contains( "payload" )
+        && aResult["payload"].is_object() )
+    {
+        return aResult["payload"];
+    }
+
+    return aResult;
+}
+
+
+bool toolCallResultIndicatesLiveBoardChange( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    if( !aToolCall.m_Executed )
+        return false;
+
+    nlohmann::json result = nlohmann::json::parse(
+            toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    if( !result.is_object() )
+        return false;
+
+    if( result.contains( "state_changed" ) && result["state_changed"].is_boolean()
+        && result["state_changed"].get<bool>() )
+    {
+        return true;
+    }
+
+    if( result.contains( "board_changed" ) && result["board_changed"].is_boolean()
+        && result["board_changed"].get<bool>() )
+    {
+        return true;
+    }
+
+    if( result.contains( "effect" ) && result["effect"].is_string()
+        && result["effect"].get<std::string>() == "live_mutation" )
+    {
+        return true;
+    }
+
+    nlohmann::json payload = modelVisiblePayloadOrSelf( result );
+
+    return payload.is_object() && payload.contains( "board_mutated" )
+           && payload["board_mutated"].is_boolean()
+           && payload["board_mutated"].get<bool>();
+}
+
+
+bool hasLiveBoardChangingToolCall( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
+{
+    return std::any_of( aToolCalls.begin(), aToolCalls.end(),
+                        toolCallResultIndicatesLiveBoardChange );
+}
+
+
+bool providerResponseLooksFailed( const AI_PROVIDER_RESPONSE& aResponse )
+{
+    nlohmann::json trace = nlohmann::json::parse(
+            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
+
+    if( trace.is_object() && trace.contains( "status" )
+        && trace["status"].is_string()
+        && trace["status"].get<std::string>() == "provider_error" )
+    {
+        return true;
+    }
+
+    return textContainsAny(
+            aResponse.m_Title + wxS( "\n" ) + aResponse.m_Body,
+            { wxS( "provider network error" ), wxS( "provider error" ),
+              wxS( "timeout was reached" ), wxS( "http 502" ),
+              wxS( "bad gateway" ) } );
+}
+
+
+void preserveLiveToolCompletionForProviderFailure(
+        AI_PROVIDER_RESPONSE& aResponse )
+{
+    if( !providerResponseLooksFailed( aResponse )
+        || !hasLiveBoardChangingToolCall( aResponse.m_ToolCalls ) )
+    {
+        return;
+    }
+
+    aResponse.m_Title = wxS( "KiSurf Runtime" );
+    aResponse.m_Body =
+            wxS( "Tool execution completed, but the provider follow-up failed. "
+                 "The board-changing result is recorded in the log." );
 }
 
 
@@ -456,21 +375,24 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     AI_CHAT_REQUEST_STATE state;
     bool currentUserMessageAlreadyRecorded = false;
 
-    if( !m_Messages.empty() )
+    const std::vector<AI_AGENT_MESSAGE>& messages =
+            m_ChatSessionRuntime.Messages();
+
+    if( !messages.empty() )
     {
-        const AI_AGENT_MESSAGE& lastMessage = m_Messages.back();
+        const AI_AGENT_MESSAGE& lastMessage = messages.back();
         currentUserMessageAlreadyRecorded =
                 lastMessage.m_Role == wxS( "user" )
                 && lastMessage.m_Text == aText;
     }
 
-    std::vector<AI_AGENT_MESSAGE> priorMessages = m_Messages;
+    std::vector<AI_AGENT_MESSAGE> priorMessages = messages;
 
     if( currentUserMessageAlreadyRecorded )
         priorMessages.pop_back();
 
     AI_PROVIDER_REQUEST request;
-    request.m_ConversationId = m_ActiveChatSessionId;
+    request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     request.m_EditorKind = aEditorKind;
     request.m_ContextSnapshot = std::move( aContextSnapshot );
     request.m_MaxProviderInputChars = m_ProviderInputBudgetChars;
@@ -483,8 +405,6 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     if( !currentUserMessageAlreadyRecorded )
         RecordUserMessageForActiveChat( aText );
 
-    refreshLocalTextResearchDirectory( request.m_ContextSnapshot );
-
     std::vector<AI_ACTIVITY_RECORD> activity = ActivityRecords();
 
     for( const AI_ACTIVITY_RECORD& record : activity )
@@ -496,63 +416,19 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     request.m_ContextVersion = request.m_ContextSnapshot.m_Version;
     request.m_UserText = aText;
     request.m_MaxToolRounds = 12;
+    if( m_ToolRegistry )
+    {
+        request.m_ToolCatalogJson =
+                m_ToolRegistry->ProjectToolCatalogJson( m_ToolRegistryProfile );
+        request.m_DisableDefaultTools = true;
+    }
+
     request.m_RequireToolCall =
             chatRequestShouldStartWithToolCall( aText, aEditorKind );
 
-    AI_PROVIDER_INPUT_BLOCK recentTurns =
-            recentChatTurnsBlock( priorMessages,
-                                  request.m_MaxProviderInputChars );
-
-    if( !recentTurns.m_Id.IsEmpty() )
-        request.m_ProviderInputBlocks.push_back( std::move( recentTurns ) );
-
-    AI_PROVIDER_INPUT_BLOCK recentToolCalls =
-            recentChatToolCallsBlock( m_Runtime.TraceRecords(),
-                                      m_ActiveChatSessionId );
-
-    if( !recentToolCalls.m_Id.IsEmpty() )
-        request.m_ProviderInputBlocks.push_back( std::move( recentToolCalls ) );
-
-    if( m_MemoryStore && !request.m_ContextSnapshot.m_ProjectId.IsEmpty()
-        && !request.m_ContextSnapshot.m_DocumentId.IsEmpty() )
-    {
-        AI_MEMORY_QUERY query;
-        query.m_ProjectId = request.m_ContextSnapshot.m_ProjectId;
-        query.m_DocumentId = request.m_ContextSnapshot.m_DocumentId;
-        query.m_AcceptanceState = wxS( "accepted" );
-        query.m_MinTrustLevel = 70;
-        query.m_Limit = request.m_MaxRetrievedMemoryRecords;
-
-        wxString error;
-        std::vector<AI_MEMORY_RECORD> records = m_MemoryStore->Query( query, error );
-
-        if( error.IsEmpty() )
-        {
-            for( const AI_MEMORY_RECORD& record : records )
-                request.m_RetrievedMemoryBlocks.push_back(
-                        AiMemoryRecordToProviderInputBlock( record ) );
-        }
-    }
-
-    if( m_LocalTextMemoryIndex && !request.m_ContextSnapshot.m_ProjectId.IsEmpty()
-        && !request.m_ContextSnapshot.m_DocumentId.IsEmpty()
-        && request.m_RetrievedMemoryBlocks.size() < request.m_MaxRetrievedMemoryRecords )
-    {
-        AI_LOCAL_TEXT_MEMORY_QUERY query;
-        query.m_Text = aText;
-        query.m_ProjectId = request.m_ContextSnapshot.m_ProjectId;
-        query.m_DocumentId = request.m_ContextSnapshot.m_DocumentId;
-
-        const size_t remaining =
-                request.m_MaxRetrievedMemoryRecords - request.m_RetrievedMemoryBlocks.size();
-
-        for( const AI_LOCAL_TEXT_MEMORY_RESULT& result :
-             m_LocalTextMemoryIndex->Search( query, remaining ) )
-        {
-            request.m_RetrievedMemoryBlocks.push_back(
-                    AiLocalTextMemoryResultToProviderInputBlock( result ) );
-        }
-    }
+    request.m_ConversationMessages =
+            AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
+                    priorMessages, request.m_MaxProviderInputChars );
 
     AI_NEXT_ACTION_CONTEXT_VERSION ownershipContext;
     ownershipContext.m_ContextVersion = request.m_ContextVersion;
@@ -583,18 +459,9 @@ bool AI_AGENT_PANEL_MODEL::RecordUserMessageForActiveChat( const wxString& aText
     if( !CanSend( aText ) )
         return false;
 
-    if( !m_Messages.empty() )
-    {
-        const AI_AGENT_MESSAGE& lastMessage = m_Messages.back();
+    if( !m_ChatSessionRuntime.RecordUserMessage( aText ) )
+        return false;
 
-        if( lastMessage.m_Role == wxS( "user" )
-            && lastMessage.m_Text == aText )
-        {
-            return false;
-        }
-    }
-
-    m_Messages.push_back( { wxS( "user" ), aText } );
     persistActiveChatSession();
     return true;
 }
@@ -618,6 +485,19 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::ExecutePreparedChatRequest(
 }
 
 
+AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::ExecutePreparedChatRequest(
+        const AI_CHAT_REQUEST_STATE& aState,
+        AI_RUNTIME_STREAM_EVENT_SINK aEventSink,
+        AI_RUNTIME_CANCEL_CHECK aCancelCheck )
+{
+    if( aState.m_PreflightCompleted )
+        return aState.m_PreflightResponse;
+
+    return m_Runtime.Submit( aState.m_Request, std::move( aEventSink ),
+                             std::move( aCancelCheck ) );
+}
+
+
 AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
         AI_CHAT_REQUEST_STATE aState, AI_PROVIDER_RESPONSE aResponse )
 {
@@ -627,10 +507,20 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
     if( aState.m_DocumentWriteOwned )
         ReleaseDocumentWriteOwnership( wxS( "chat" ), aState.m_OwnershipContext );
 
-    m_Messages.push_back( { wxS( "assistant" ), aResponse.m_Body } );
+    preserveLiveToolCompletionForProviderFailure( aResponse );
+
+    m_ChatSessionRuntime.RecordToolResultMessages( aResponse.m_ToolCalls );
+    m_ChatSessionRuntime.RecordAssistantMessage( aResponse.m_Body );
     persistActiveChatSession();
 
     return aResponse;
+}
+
+
+void AI_AGENT_PANEL_MODEL::DiscardPreparedChatRequest( AI_CHAT_REQUEST_STATE aState )
+{
+    if( aState.m_DocumentWriteOwned )
+        ReleaseDocumentWriteOwnership( wxS( "chat" ), aState.m_OwnershipContext );
 }
 
 
@@ -663,31 +553,15 @@ bool AI_AGENT_PANEL_MODEL::LastRequestCancelled() const
 
 void AI_AGENT_PANEL_MODEL::StartNewChat()
 {
-    if( m_ArtifactStore && !m_Messages.empty() )
+    const std::vector<AI_AGENT_MESSAGE>& existingMessages =
+            m_ChatSessionRuntime.Messages();
+    const uint64_t activeConversationId =
+            m_ChatSessionRuntime.ActiveConversationId();
+
+    if( m_ArtifactStore && !existingMessages.empty() )
     {
-        nlohmann::json messages = nlohmann::json::array();
-
-        for( const AI_AGENT_MESSAGE& message : m_Messages )
-        {
-            messages.push_back( {
-                    { "role", toUtf8String( message.m_Role ) },
-                    { "text", toUtf8String( message.m_Text ) } } );
-        }
-
-        const wxString summaryText = chatTranscriptSummary( m_Messages );
-
-        nlohmann::json payload = {
-            { "schema", { { "name", "kisurf.ai.chat_transcript" },
-                          { "version", 1 } } },
-            { "conversation_id", m_ActiveChatSessionId },
-            { "message_count", m_Messages.size() },
-            { "summary", toUtf8String( summaryText ) },
-            { "messages", std::move( messages ) } };
-
-        nlohmann::json metadata = {
-            { "conversation_id", m_ActiveChatSessionId },
-            { "message_count", m_Messages.size() },
-            { "summary_chars", summaryText.length() } };
+        const AI_CHAT_TRANSCRIPT_ARCHIVE archive =
+                m_ChatSessionRuntime.BuildTranscriptArchive();
 
         AI_ARTIFACT_RECORD record;
         record.m_Kind = wxS( "chat_transcript" );
@@ -699,26 +573,27 @@ void AI_AGENT_PANEL_MODEL::StartNewChat()
         record.m_RetentionClass = wxS( "session_archive" );
         record.m_Summary = wxString::Format(
                 wxS( "Archived chat session %llu with %llu messages" ),
-                static_cast<unsigned long long>( m_ActiveChatSessionId ),
-                static_cast<unsigned long long>( m_Messages.size() ) );
-        record.m_MetadataJson = fromUtf8String( metadata.dump() );
+                static_cast<unsigned long long>( archive.m_ConversationId ),
+                static_cast<unsigned long long>( archive.m_MessageCount ) );
+        record.m_MetadataJson = archive.m_MetadataJson;
 
         wxString error;
-        m_ArtifactStore->StorePayload( record, fromUtf8String( payload.dump() ),
-                                       error );
+        m_ArtifactStore->StorePayload( record, archive.m_PayloadJson, error );
     }
 
-    if( auto* sessionHandler = dynamic_cast<AI_SESSION_TOOL_CALL_HANDLER*>( m_ToolCallHandler ) )
-        sessionHandler->CancelActiveSession( wxS( "chat.new" ) );
+    if( m_ToolSessionCancelHandler )
+        m_ToolSessionCancelHandler( wxS( "chat.new" ) );
 
     if( m_NextActionRuntime )
         m_NextActionRuntime->ExpireActive();
 
-    m_Messages.clear();
-    m_ActiveChatSessionId =
+    const uint64_t nextConversationId =
             m_ChatSessionStore
-                    ? m_ChatSessionStore->NextConversationId( m_ActiveChatSessionId + 1 )
-                    : m_ActiveChatSessionId + 1;
+                    ? m_ChatSessionStore->NextConversationId(
+                            activeConversationId + 1 )
+                    : activeConversationId + 1;
+
+    m_ChatSessionRuntime.StartNewConversation( nextConversationId );
     m_LastChatProjectId.Clear();
     m_LastChatDocumentId.Clear();
 
@@ -774,13 +649,6 @@ void AI_AGENT_PANEL_MODEL::SetLocalTextMemoryIndex( AI_LOCAL_TEXT_MEMORY_INDEX* 
 }
 
 
-void AI_AGENT_PANEL_MODEL::SetLocalTextResearchDirectory( const wxString& aDirectory )
-{
-    m_LocalTextResearchDirectory = aDirectory;
-    m_LocalTextResearchDirectory.Trim( true ).Trim( false );
-}
-
-
 bool AI_AGENT_PANEL_MODEL::LoadLocalTextResearchDirectory(
         const wxString& aDirectory,
         const wxString& aProjectId,
@@ -802,24 +670,6 @@ bool AI_AGENT_PANEL_MODEL::LoadLocalTextResearchDirectory(
             m_LocalTextMemoryIndex->Records().size() + 1 );
 
     return m_LocalTextMemoryIndex->LoadTextDirectory( aDirectory, options, aError );
-}
-
-
-void AI_AGENT_PANEL_MODEL::refreshLocalTextResearchDirectory(
-        const AI_CONTEXT_SNAPSHOT& aContextSnapshot )
-{
-    if( m_LocalTextResearchDirectory.IsEmpty()
-        || aContextSnapshot.m_ProjectId.IsEmpty()
-        || aContextSnapshot.m_DocumentId.IsEmpty() )
-    {
-        return;
-    }
-
-    wxString error;
-    LoadLocalTextResearchDirectory( m_LocalTextResearchDirectory,
-                                    aContextSnapshot.m_ProjectId,
-                                    aContextSnapshot.m_DocumentId,
-                                    error );
 }
 
 
@@ -851,9 +701,9 @@ void AI_AGENT_PANEL_MODEL::SetChatSessionStore( AI_CHAT_SESSION_STORE* aStore )
 {
     m_ChatSessionStore = aStore ? aStore : m_DefaultChatSessionStore.get();
 
-    if( m_ChatSessionStore && m_Messages.empty() )
-        m_ActiveChatSessionId =
-                m_ChatSessionStore->NextConversationId();
+    if( m_ChatSessionStore && m_ChatSessionRuntime.Empty() )
+        m_ChatSessionRuntime.SetActiveConversationId(
+                m_ChatSessionStore->NextConversationId() );
 }
 
 
@@ -884,16 +734,19 @@ const wxString& AI_AGENT_PANEL_MODEL::NextActionSessionStoreDirectory() const
 
 void AI_AGENT_PANEL_MODEL::persistActiveChatSession()
 {
-    if( !m_ChatSessionStore || m_Messages.empty() )
+    const std::vector<AI_AGENT_MESSAGE>& messages =
+            m_ChatSessionRuntime.Messages();
+
+    if( !m_ChatSessionStore || messages.empty() )
         return;
 
     AI_CHAT_SESSION_RECORD record;
-    record.m_ConversationId = m_ActiveChatSessionId;
+    record.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     record.m_ProjectId = m_LastChatProjectId;
     record.m_DocumentId = m_LastChatDocumentId;
-    record.m_Messages.reserve( m_Messages.size() );
+    record.m_Messages.reserve( messages.size() );
 
-    for( const AI_AGENT_MESSAGE& message : m_Messages )
+    for( const AI_AGENT_MESSAGE& message : messages )
     {
         AI_CHAT_SESSION_MESSAGE_RECORD stored;
         stored.m_Role = message.m_Role;
@@ -903,8 +756,11 @@ void AI_AGENT_PANEL_MODEL::persistActiveChatSession()
 
     for( const AI_TRACE_RECORD& trace : m_Runtime.TraceRecords() )
     {
-        if( trace.m_Request.m_ConversationId != m_ActiveChatSessionId )
+        if( trace.m_Request.m_ConversationId
+            != m_ChatSessionRuntime.ActiveConversationId() )
+        {
             continue;
+        }
 
         for( const AI_TOOL_CALL_RECORD& toolCall : trace.m_Response.m_ToolCalls )
             record.m_ToolCalls.push_back( toolCall );
@@ -1153,8 +1009,8 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
 
 void AI_AGENT_PANEL_MODEL::SetModelContextLengthChars( size_t aContextLengthChars )
 {
-    m_ProviderInputBudgetChars =
-            AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength( aContextLengthChars );
+    m_ChatSessionRuntime.SetModelContextLengthChars( aContextLengthChars );
+    m_ProviderInputBudgetChars = m_ChatSessionRuntime.ProviderInputBudgetChars();
 }
 
 
@@ -1261,10 +1117,31 @@ void AI_AGENT_PANEL_MODEL::ReloadDefaultProviders()
 }
 
 
-void AI_AGENT_PANEL_MODEL::SetToolCallHandler( AI_TOOL_CALL_HANDLER* aHandler )
+void AI_AGENT_PANEL_MODEL::SetToolExecutor( AI_TOOL_EXECUTOR* aExecutor )
 {
-    m_ToolCallHandler = aHandler;
-    m_Runtime.SetToolCallHandler( aHandler );
+    m_Runtime.SetToolExecutor( aExecutor );
+}
+
+
+void AI_AGENT_PANEL_MODEL::SetToolSessionCancelHandler(
+        std::function<void( const wxString& )> aCancelHandler )
+{
+    m_ToolSessionCancelHandler = std::move( aCancelHandler );
+}
+
+
+void AI_AGENT_PANEL_MODEL::SetToolRegistry( const AI_TOOL_REGISTRY* aRegistry,
+                                            AI_AGENT_PROFILE_KIND aProfile )
+{
+    m_ToolRegistry = aRegistry;
+    m_ToolRegistryProfile = aProfile;
+}
+
+
+void AI_AGENT_PANEL_MODEL::RegisterMemorySearchTool(
+        AI_TOOL_REGISTRY& aRegistry ) const
+{
+    ::RegisterMemorySearchTool( aRegistry, m_MemoryStore, m_LocalTextMemoryIndex );
 }
 
 
@@ -1390,8 +1267,6 @@ AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
 
     if( !m_NextActionRuntime )
         return std::nullopt;
-
-    refreshLocalTextResearchDirectory( aContextSnapshot );
 
     m_LastNextActionProjectId = aContextSnapshot.m_ProjectId;
     m_LastNextActionDocumentId = aContextSnapshot.m_DocumentId;

@@ -1,15 +1,100 @@
 # AI Native Research Results
 
-This folder contains cross-cutting AI Native research results plus the master
-system synthesis, architecture, and implementation roadmap document. That
-master document covers the whole AI-native editor substrate: Chat Agent, Next
-Action Agent, session runtime, layered tools, scripts, provider message
-assembly, memory, artifacts, multimodal observation, validation, preview,
-accept/reject governance, observability, and implementation sequencing.
+This folder contains cross-cutting AI Native research results plus the concise
+system architecture document. The architecture document defines stable system
+layers and ownership boundaries. Detailed runtime flows and implementation
+sequencing live in separate supporting documents.
 
-Current AI Native system synthesis, architecture, and implementation roadmap:
+Implementation authority:
+
+- `Long-Term Agent Runtime Architecture for KiSurf.md`
+
+This is the implementation-facing source of truth for Agent Core, the C++
+tool base-class model, tool registry/projection/executor, execution runtime,
+message-list context, and in-process KiCad editor integration.
+
+Concise system architecture overview:
 
 - `kisurf-ai-native-system-synthesis-architecture-and-implementation-roadmap.md`
+
+This document is the short cross-system overview. It follows the same
+Pi-inspired loop principle, but it is not the detailed implementation
+contract. Agent Core handles provider turns, message flow, and tool-call
+dispatch; KiSurf tools live in a C++ registry and are projected to the model
+only as minimal callable contracts: names, descriptions, parameter schemas,
+effect/result semantics, capability flags, target/policy requirements,
+observability metadata, and short usage constraints. Runtime handlers, UI
+renderers, permissions implementation, raw KiCad pointers, undo/journal
+internals, and target binding details stay inside C++.
+
+Detailed implementation roadmap and absorbed research notes:
+
+- `kisurf-ai-native-detailed-implementation-roadmap.md`
+
+The roadmap has been normalized to the same tool architecture language:
+model-facing capabilities are categorized as atomic capabilities and wrapper
+capabilities; script / batch execution is a wrapper subtype; execution runtime
+and policy are a first-class runtime plane rather than another tool layer.
+
+Detailed Agent runtime contract:
+
+- `Long-Term Agent Runtime Architecture for KiSurf.md`
+
+Future implementation work should follow this document instead of adding more
+ad-hoc tool handlers or raw board scripting paths.
+It also records the current context rule: durable memory and local text memory
+are not automatically injected into every provider request. They are accessed
+through model-facing tools such as `kisurf_search_memory`, and the returned
+facts enter later turns as tool results.
+
+It has also absorbed the core conclusions from
+`In-Process Tool Architecture for an AI-Native KiCad Editor.md`: KiSurf should
+be treated as a native in-process editor runtime with model-facing tool
+projection, a first-class execution runtime / policy plane, a stable atomic
+operation kernel, and native KiCad editor services underneath. Atomic and
+wrapper tools are still useful categories, but execution context, undo,
+rollback, busy-state arbitration, preview/accept, execution ids, and profile
+filtering are runtime responsibilities rather than ordinary wrapper tools.
+The absorbed implementation constraints include KiCad-native commit / undo
+grouping, busy-state command gating, stable-handle typed capabilities instead
+of raw board pointers, script execution through a capability facade, and
+Next Action promote-or-replay acceptance semantics.
+The normalized architecture also fixes the tool-granularity rule from that
+report: atomic operations are medium-grain editor capabilities, not raw field
+setters, and wrapper tools are reserved for control flow, human-facing
+workflow, or reusable cross-operation capability. Ordinary compositions should
+go through script / recipe / bounded-plan execution, which still lowers through
+the same executor, execution context, operation log, and result envelope.
+The atomic capability vocabulary is reviewed by capability family, not by an
+open-ended list of named combinations: query / observation, mutation,
+validation, and rendering must all be covered through stable handles, explicit
+scopes, typed patches, and script composition.
+The current implementation notes also require any remaining legacy handler
+catalog, including Chat direct-live catalog helpers, to be sanitized as a
+model projection rather than exposed as runtime internals: journal, accept-gate,
+publish-gate, shadow/session-only, handler, and target-binding fields stay out
+of the model-facing surface.
+This sanitization is field/contract aware: it must not rewrite Python SDK
+identifiers such as `session`, `session.create_via(...)`, or
+`session.query_items(...)` in provider-facing schemas or tool failure payloads.
+The current observation contract is also bounded by default: model-facing board
+item queries such as `kisurf_query_items` return compact counts plus a bounded
+item slice, with explicit truncation metadata and offset-based paging instead
+of dumping full board contents into provider context.
+The Long-Term architecture document also tracks source-spike status before
+full migration. The current MVP has landed a speculative `AI_EXECUTION_SESSION`
+boundary for Next Action hidden attempts, plus unified commit / undo grouping,
+shared script capability facade work, and factual tool-result envelope work.
+Replay determinism, KiCad busy-state arbitration, routing / zone-fill cache
+behavior, and large-board speculative performance remain explicit verification
+items. GUI smoke has been run against the real `pic_programmer` demo board:
+local `pcbnew` opened a `pic_programmer — PCB Editor` window, showed the real
+PCB layout, showed the Agent panel, accepted Chat input, enabled `Send` after
+typing, did not show Chat Show / Accept / Reject buttons, and remained
+responsive after toggling `Next Action Agent` on for 6 seconds without a new
+KiSurf DLL / system-error / fatal-error dialog. Full provider-driven preview /
+Accept GUI end-to-end and real GUI shortcut Accept remain explicit manual smoke
+items.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
@@ -17,3 +102,39 @@ system, not only one agent or one narrow subsystem:
 - `ai-native-provider-input-and-runtime-substrate-research.md`
 - `ai-native-provider-input-and-runtime-substrate-research-2.md`
 - `ai-native-multimodal-provider-input-assembly-research.md`
+
+Authority order for implementation:
+
+1. `Long-Term Agent Runtime Architecture for KiSurf.md`
+2. `kisurf-ai-native-system-synthesis-architecture-and-implementation-roadmap.md`
+3. `kisurf-ai-native-detailed-implementation-roadmap.md`
+4. Raw research reports in this folder
+
+Raw research reports are evidence inputs, not direct implementation specs. If
+an older report describes tools as only two layers, suggests raw board scripting,
+or frames KiSurf like an external plugin/IPC integration, follow the
+Long-Term architecture instead: C++ tool registry/projection/executor,
+runtime-owned execution context, capability-facade scripting, and on-demand
+scoped observation.
+
+For the in-process tool architecture research specifically, the normalized
+contract is the admission checklist in the Long-Term architecture document:
+provider-callable tools must execute through the native C++ runtime boundary,
+use stable handles or explicit scopes, be profile-filtered through registry
+projection, respect KiCad busy-state and undo/journal boundaries, and return a
+factual `AI_TOOL_RESULT_ENVELOPE`. Any convenient helper that cannot satisfy
+that checklist remains an internal helper, not a model-facing tool.
+The same document also contains the normalized native-editor evidence section:
+KiCad tool/action APIs, commit/undo semantics, command-acceptance gates,
+stable IDs, KIGFX/DRC/connectivity services, and CAD preview/transaction
+patterns are implementation constraints for KiSurf, not model-facing context
+payloads or optional helper behavior.
+
+Absorbed raw inputs currently include:
+
+- `In-Process Tool Architecture for an AI-Native KiCad Editor.md`
+
+Do not implement directly from the raw report text when it conflicts with the
+architecture documents above. The raw report is retained as research evidence;
+the implementation contract is the normalized Long-Term architecture plus the
+system synthesis document.
