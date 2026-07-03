@@ -6272,9 +6272,15 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsCanExecuteThroughUnifiedExecutor )
     RegisterNextActionRuntimeTools( registry, nextActionTools );
 
     BOOST_CHECK( registry.Find( wxS( "observation_read" ) ) != nullptr );
+    BOOST_CHECK( registry.Find(
+                         wxS( "routing_generate_segment_candidates" ) )
+                 == nullptr );
     BOOST_CHECK( registry.ProjectToolCatalogJson(
                          AI_AGENT_PROFILE_KIND::NextAction )
                          .Contains( wxS( "observation_read" ) ) );
+    BOOST_CHECK( !registry.ProjectToolCatalogJson(
+                          AI_AGENT_PROFILE_KIND::NextAction )
+                          .Contains( wxS( "routing_generate_segment_candidates" ) ) );
 
     const nlohmann::json catalog = nlohmann::json::parse(
             registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
@@ -13623,9 +13629,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsLegacyCandidateToolBeforeArgumentParsing )
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
                        wxString( wxS( "unknown_tool" ) ) );
-    BOOST_CHECK( result.m_Message.Contains( wxS( "Unknown Next Action runtime tool" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "Tool is not registered." ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"unknown_tool\"" ) ) );
+            wxS( "\"error_code\":\"unknown_tool\"" ) ) );
 }
 
 

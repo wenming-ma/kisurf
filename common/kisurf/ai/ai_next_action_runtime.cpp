@@ -13146,39 +13146,6 @@ void RegisterNextActionRuntimeTools(
 }
 
 
-void registerRejectedNextActionLegacyToolAdapters(
-        AI_TOOL_REGISTRY& aRegistry,
-        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
-{
-    const nlohmann::json parameters =
-            { { "type", "object" }, { "additionalProperties", true } };
-
-    const std::vector<const char*> legacyNames = {
-        "placement_generate_via_pattern_candidates",
-        "placement_generate_footprint_transform_candidates",
-        "placement_generate_footprint_orientation_candidates",
-        "routing_generate_segment_candidates",
-        "routing_generate_parallel_segment_candidates",
-        "routing_generate_bus_segment_candidates",
-        "routing_generate_replace_path_candidates",
-        "routing_generate_constraint_aware_reroute_candidates",
-        "surface_generate_fill_candidates"
-    };
-
-    for( const char* name : legacyNames )
-    {
-        if( aRegistry.Find( fromUtf8String( name ) ) )
-            continue;
-
-        aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
-                fromUtf8String( name ),
-                wxS( "Rejected legacy Next Action tool name." ),
-                fromUtf8String( parameters.dump() ),
-                AI_TOOL_EFFECT_CLASS::ReadOnly, aTools, true ) );
-    }
-}
-
-
 wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
 {
     nlohmann::json tools = nlohmann::json::array(
@@ -16519,7 +16486,6 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
     RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
                               m_LocalTextMemoryIndex );
-    registerRejectedNextActionLegacyToolAdapters( executorRegistry, m_Tools );
     AI_ACTIVITY_LOG  executorLog( 256 );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
