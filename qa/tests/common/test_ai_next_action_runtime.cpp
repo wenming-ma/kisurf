@@ -13328,7 +13328,9 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( !retryReviewRequest.m_UserText.Contains(
-            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
+            wxS( "\"merged_from_tool\":\"script_run_bounded_plan\"" ) ) );
+    BOOST_CHECK( !retryReviewRequest.m_UserText.Contains(
+            wxS( "\"merged_from_tool\":\"script.run_bounded_plan\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
 }

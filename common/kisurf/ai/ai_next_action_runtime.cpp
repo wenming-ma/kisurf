@@ -13981,6 +13981,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         nlohmann::json args;
         wxString       argumentError;
+        std::optional<std::string> wrapperAlias;
 
         if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
                                               argumentError ) )
@@ -14052,6 +14053,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         nlohmann::json args;
         wxString       argumentError;
+        std::optional<std::string> wrapperAlias;
 
         if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
                                               argumentError ) )
@@ -14205,6 +14207,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             else if( isPlacementMoveItemsTool( toolName ) )
             {
                 operationKind = "pcb.move_items";
+                wrapperAlias = stringField( args, "alias" );
                 malformed = !args.contains( "handles" )
                              || !args["handles"].is_array()
                              || args["handles"].empty()
@@ -14212,6 +14215,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args["delta"].is_object();
                 malformedMessage =
                         wxS( "placement.move_items requires handles and delta." );
+
+                if( !malformed )
+                    args.erase( "alias" );
             }
             else if( isPlacementSetFootprintOrientationTool( toolName ) )
             {
@@ -14434,6 +14440,29 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 planResult.m_MergedOperationCount;
         const std::string toolCallId = toUtf8String( aToolCall.m_ToolCallId );
 
+        auto annotateWrapperAlias =
+                [&]( nlohmann::json& aOperation )
+                {
+                    if( !wrapperAlias || boundedPlanToolName != "placement.move_items"
+                        || !aOperation.is_object()
+                        || aOperation.value( "kind", std::string() )
+                                   != "pcb.move_items" )
+                    {
+                        return;
+                    }
+
+                    aOperation["alias"] = *wrapperAlias;
+
+                    if( aOperation.contains( "arguments" )
+                        && aOperation["arguments"].is_object() )
+                    {
+                        aOperation["arguments"]["alias"] = *wrapperAlias;
+                    }
+                };
+
+        for( nlohmann::json& operation : lowered )
+            annotateWrapperAlias( operation );
+
         if( usingActiveAttemptFrame )
         {
             if( journal.contains( "operations" )
@@ -14450,6 +14479,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     if( operationId <= operationCountBefore )
                         continue;
 
+                    annotateWrapperAlias( operation );
                     operation["merged_from_tool"] = boundedPlanToolName;
                     operation["merged_from_tool_call_id"] = toolCallId;
                 }
@@ -14494,13 +14524,18 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
             if( !failed || !rolledBackFailedPlan )
             {
-                keptBatches.push_back(
+                nlohmann::json batch =
                         { { "tool", boundedPlanToolName },
                           { "tool_call_id", toolCallId },
                           { "operation_count", mergedOperationCount },
                           { "script_step_id", stepId },
                           { "checkpoint_id", checkpointId },
-                          { "active_attempt_frame", true } } );
+                          { "active_attempt_frame", true } };
+
+                if( wrapperAlias )
+                    batch["alias"] = *wrapperAlias;
+
+                keptBatches.push_back( std::move( batch ) );
             }
 
             if( !keptBatches.empty() )
