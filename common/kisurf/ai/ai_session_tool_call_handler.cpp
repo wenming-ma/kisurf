@@ -2103,6 +2103,26 @@ bool queryItemsArgumentsAreCanonical( const nlohmann::json& aArguments,
         return false;
     }
 
+    if( aArguments.contains( "filter" ) )
+    {
+        static const std::set<std::string> validFilterKeys = {
+            "type", "net", "layer", "alias", "handle",
+            "selection", "bbox", "max_items", "offset"
+        };
+
+        for( const auto& [key, value] : aArguments["filter"].items() )
+        {
+            if( validFilterKeys.count( key ) )
+                continue;
+
+            aError = wxString::Format(
+                    wxS( "kisurf_query_items filter does not accept '%s'; "
+                         "use only the current filter schema." ),
+                    wxString::FromUTF8( key.c_str() ) );
+            return false;
+        }
+    }
+
     for( const auto& [key, value] : aArguments.items() )
     {
         if( key == "filter" )
@@ -2119,48 +2139,27 @@ bool queryItemsArgumentsAreCanonical( const nlohmann::json& aArguments,
 }
 
 
-bool boolFieldRequested( const nlohmann::json& aObject, const char* aName )
+bool noArgumentToolArgumentsAreCanonical( const wxString& aToolName,
+                                          const nlohmann::json& aArguments,
+                                          wxString& aError )
 {
-    return aObject.is_object() && aObject.contains( aName )
-           && aObject[aName].is_boolean() && aObject[aName].get<bool>();
-}
-
-
-bool sessionOnlyRequested( const nlohmann::json& aArguments )
-{
-    if( boolFieldRequested( aArguments, "session_only" ) )
+    if( aArguments.empty() )
         return true;
 
-    if( aArguments.is_object() && aArguments.contains( "filter" )
-        && aArguments["filter"].is_object() )
-    {
-        return boolFieldRequested( aArguments["filter"], "session_only" );
-    }
-
+    aError = wxString::Format( wxS( "%s does not accept arguments." ),
+                               aToolName );
     return false;
 }
 
 
-bool chatDirectBoundaryArgumentRequested( const nlohmann::json& aArguments )
+bool noArgumentSessionTool( const wxString& aToolName )
 {
-    if( boolFieldRequested( aArguments, "session_only" )
-        || boolFieldRequested( aArguments, "live_board" )
-        || boolFieldRequested( aArguments, "live_board_seed" ) )
-    {
-        return true;
-    }
-
-    if( aArguments.is_object() && aArguments.contains( "filter" )
-        && aArguments["filter"].is_object() )
-    {
-        const nlohmann::json& filter = aArguments["filter"];
-
-        return boolFieldRequested( filter, "session_only" )
-               || boolFieldRequested( filter, "live_board" )
-               || boolFieldRequested( filter, "live_board_seed" );
-    }
-
-    return false;
+    return aToolName == wxS( "kisurf_query_board_summary" )
+           || aToolName == wxS( "kisurf_query_nets" )
+           || aToolName == wxS( "kisurf_query_layers" )
+           || aToolName == wxS( "kisurf_query_design_rules" )
+           || aToolName == wxS( "kisurf_query_viewport" )
+           || aToolName == wxS( "kisurf_query_activity_timeline" );
 }
 
 
@@ -2319,21 +2318,6 @@ AI_TOOL_INVOCATION_RESULT blockedChatDirectDuplicateMutation(
 }
 
 
-bool liveBoardSeedRequested( const nlohmann::json& aArguments )
-{
-    if( sessionOnlyRequested( aArguments ) )
-        return false;
-
-    if( boolFieldRequested( aArguments, "live_board" )
-        || boolFieldRequested( aArguments, "live_board_seed" ) )
-    {
-        return true;
-    }
-
-    return true;
-}
-
-
 bool sessionOperationNeedsShadowSeed( AI_SESSION_OPERATION_KIND aKind,
                                       const nlohmann::json* aArguments = nullptr )
 {
@@ -2345,7 +2329,7 @@ bool sessionOperationNeedsShadowSeed( AI_SESSION_OPERATION_KIND aKind,
     case AI_SESSION_OPERATION_KIND::QuerySelection:
     case AI_SESSION_OPERATION_KIND::QueryNets:
     case AI_SESSION_OPERATION_KIND::QueryLayers:
-        return aArguments && liveBoardSeedRequested( *aArguments );
+        return aArguments != nullptr;
 
     case AI_SESSION_OPERATION_KIND::MoveItems:
     case AI_SESSION_OPERATION_KIND::DeleteItems:
@@ -2363,11 +2347,8 @@ bool sessionOperationNeedsShadowSeed( AI_SESSION_OPERATION_KIND aKind,
 
 
 bool directLiveObservationRefreshRequested( const wxString& aToolName,
-                                            const nlohmann::json& aArguments )
+                                            const nlohmann::json& )
 {
-    if( sessionOnlyRequested( aArguments ) )
-        return false;
-
     if( aToolName == wxS( "kisurf_query_board_summary" )
         || aToolName == wxS( "kisurf_query_items" )
         || aToolName == wxS( "kisurf_query_unplaced_footprints" )
@@ -4929,21 +4910,24 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                               wxS( "Tool call arguments must be an object." ) );
     }
 
-    if( m_DirectLiveApplyAfterMutation
-        && chatDirectBoundaryArgumentRequested( arguments ) )
-    {
-        return deniedChatDirectResult(
-                aRequest, aToolCall, wxS( "chat_direct_boundary_argument" ),
-                wxS( "Chat current-board tools do not accept session/live-board "
-                     "boundary arguments. The current board is implicit." ) );
-    }
-
     if( aToolCall.m_ToolName == wxS( "kisurf_query_items" ) )
     {
         wxString canonicalArgumentsError;
 
         if( !queryItemsArgumentsAreCanonical( arguments,
                                               canonicalArgumentsError ) )
+        {
+            return deniedForMode( wxS( "malformed_arguments" ),
+                                  canonicalArgumentsError );
+        }
+    }
+    else if( noArgumentSessionTool( aToolCall.m_ToolName ) )
+    {
+        wxString canonicalArgumentsError;
+
+        if( !noArgumentToolArgumentsAreCanonical( aToolCall.m_ToolName,
+                                                  arguments,
+                                                  canonicalArgumentsError ) )
         {
             return deniedForMode( wxS( "malformed_arguments" ),
                                   canonicalArgumentsError );
@@ -6531,8 +6515,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         wxString seedErrorCode;
         wxString seedMessage;
 
-        if( liveBoardSeedRequested( arguments )
-            && !ensureShadowBoardSeeded( aRequest, seedErrorCode, seedMessage ) )
+        if( !ensureShadowBoardSeeded( aRequest, seedErrorCode, seedMessage ) )
         {
             return deniedForMode( seedErrorCode, seedMessage );
         }

@@ -1315,7 +1315,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectContextObservationToolsDoNotOpenSession )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionBoundaryArguments )
+BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsOldBoundaryArgumentsAsMalformed )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;
     handler.SetDirectLiveApplyAfterMutation( true );
@@ -1339,7 +1339,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionBoundaryArguments )
         BOOST_CHECK_MESSAGE( !result.m_Allowed,
                              "Chat direct unexpectedly allowed " << call.m_ToolName );
         BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                           wxString( wxS( "chat_direct_boundary_argument" ) ) );
+                           wxString( wxS( "malformed_arguments" ) ) );
         BOOST_CHECK( !handler.ActiveSession() );
 
         nlohmann::json payload =
@@ -1365,7 +1365,9 @@ BOOST_AUTO_TEST_CASE( QueryItemsRejectsTopLevelFilterArguments )
         toolCall( wxS( "kisurf_query_items" ), wxS( "{\"type\":\"via\"}" ) ),
         toolCall( wxS( "kisurf_query_items" ), wxS( "{\"net\":\"GND\"}" ) ),
         toolCall( wxS( "kisurf_query_items" ),
-                  wxS( "{\"filter\":{\"type\":\"via\"},\"max_items\":1}" ) )
+                  wxS( "{\"filter\":{\"type\":\"via\"},\"max_items\":1}" ) ),
+        toolCall( wxS( "kisurf_query_items" ),
+                  wxS( "{\"filter\":{\"type\":\"routing\",\"session_only\":true}}" ) )
     };
 
     for( const AI_TOOL_CALL_RECORD& call : calls )
@@ -1768,7 +1770,7 @@ BOOST_AUTO_TEST_CASE( HandlerReportsPendingSessionAfterAtomicMutation )
 }
 
 
-BOOST_AUTO_TEST_CASE( SessionQueriesDefaultToCurrentBoardUnlessSessionOnly )
+BOOST_AUTO_TEST_CASE( SessionQueriesDefaultToCurrentBoardWithoutSessionOnlySwitch )
 {
     RECORDING_SESSION_SHADOW_BOARD_SEEDER seeder;
     RECORDING_SESSION_VALIDATION_SERVICE validationService;
@@ -1804,10 +1806,14 @@ BOOST_AUTO_TEST_CASE( SessionQueriesDefaultToCurrentBoardUnlessSessionOnly )
 
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 1 );
 
-    BOOST_REQUIRE( handler.HandleToolCall(
+    AI_TOOL_INVOCATION_RESULT oldSessionOnly = handler.HandleToolCall(
             requestWithContext(),
             toolCall( wxS( "kisurf_query_items" ),
-                      wxS( "{\"filter\":{\"session_only\":true}}" ) ) ).m_Allowed );
+                      wxS( "{\"filter\":{\"session_only\":true}}" ) ) );
+
+    BOOST_CHECK( !oldSessionOnly.m_Allowed );
+    BOOST_CHECK_EQUAL( oldSessionOnly.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
 
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 1 );
 
