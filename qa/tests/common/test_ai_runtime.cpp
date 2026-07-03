@@ -158,7 +158,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_runtime" );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.runtime_tool" );
         call.m_ArgumentsJson =
                 wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" );
         response.m_ToolCalls.push_back( call );
@@ -192,7 +192,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_runtime" );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.runtime_tool" );
         call.m_ArgumentsJson =
                 wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" );
         response.m_ToolCalls.push_back( call );
@@ -425,7 +425,7 @@ public:
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxString::Format( wxS( "call_round_%llu" ),
                                               static_cast<unsigned long long>( round ) );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.runtime_tool" );
         call.m_ArgumentsJson =
                 wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" );
         response.m_ToolCalls.push_back( call );
@@ -462,7 +462,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxString::Format( wxS( "call_budget_%d" ), m_CallCount );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.runtime_tool" );
         call.m_ArgumentsJson =
                 wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" );
         response.m_ToolCalls.push_back( call );
@@ -647,7 +647,7 @@ public:
     explicit RUNTIME_HANDLER_TOOL_FIXTURE(
             AI_TOOL_CALL_HANDLER& aHandler,
             std::vector<wxString> aNames = {
-                    wxS( "kisurf_run_action" ),
+                    wxS( "test.runtime_tool" ),
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
                     wxS( "kisurf_run_atomic_operation" ),
@@ -1005,7 +1005,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_before_failure" );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.runtime_tool" );
         call.m_ArgumentsJson =
                 wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" );
         response.m_ToolCalls.push_back( call );
@@ -1929,7 +1929,7 @@ BOOST_AUTO_TEST_CASE( MarshalledToolCallHandlerRunsDirectlyOnTargetThread )
 
     AI_TOOL_CALL_RECORD call;
     call.m_ToolCallId = wxS( "call_direct" );
-    call.m_ToolName = wxS( "kisurf_run_action" );
+    call.m_ToolName = wxS( "test.runtime_tool" );
     call.m_ArgumentsJson = wxS( "{}" );
 
     AI_TOOL_INVOCATION_RESULT result =
@@ -1966,7 +1966,7 @@ BOOST_AUTO_TEST_CASE( MarshalledToolCallHandlerQueuesAndWaitsOffTargetThread )
 
     AI_TOOL_CALL_RECORD call;
     call.m_ToolCallId = wxS( "call_queued" );
-    call.m_ToolName = wxS( "kisurf_run_action" );
+    call.m_ToolName = wxS( "test.runtime_tool" );
     call.m_ArgumentsJson = wxS( "{}" );
 
     std::optional<AI_TOOL_INVOCATION_RESULT> result;
@@ -2152,8 +2152,8 @@ BOOST_AUTO_TEST_CASE( RuntimeStreamEventSinkReportsRequestToolAndFinalEvents )
 
     BOOST_REQUIRE( toolStarted != events.end() );
     BOOST_CHECK_EQUAL( toolStarted->m_ToolCall.m_ToolName,
-                       wxString( wxS( "kisurf_run_action" ) ) );
-    BOOST_CHECK( toolStarted->m_Message.Contains( wxS( "kisurf_run_action" ) ) );
+                       wxString( wxS( "test.runtime_tool" ) ) );
+    BOOST_CHECK( toolStarted->m_Message.Contains( wxS( "test.runtime_tool" ) ) );
 
     const auto toolFinished = std::find_if(
             events.begin(), events.end(),
@@ -2180,7 +2180,7 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredToolExecutor )
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
 
     AI_TOOL_REGISTRY registry;
-    auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>( wxS( "kisurf_run_action" ) );
+    auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>( wxS( "test.runtime_tool" ) );
     RUNTIME_REGISTERED_TOOL* toolPtr = tool.get();
     BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
 
@@ -2207,7 +2207,7 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredToolExecutor )
 
     nlohmann::json result = nlohmann::json::parse(
             response.m_ToolCalls.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( result["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( result["tool"].get<std::string>(), "test.runtime_tool" );
     BOOST_CHECK_EQUAL( result["payload"]["source"].get<std::string>(), "registry" );
 }
 
@@ -2928,7 +2928,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsToolCallActivityWithoutHandler )
     BOOST_CHECK( response.m_ToolCalls.front().m_Message.Contains( wxS( "No tool handler" ) ) );
     nlohmann::json resultJson =
             nlohmann::json::parse( response.m_ToolCalls.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( resultJson["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( resultJson["tool"].get<std::string>(), "test.runtime_tool" );
     BOOST_CHECK( !resultJson["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( resultJson["status"].get<std::string>(), "blocked" );
     BOOST_CHECK_EQUAL( resultJson["effect"].get<std::string>(), "no_state_change" );
@@ -2967,7 +2967,7 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesAfterHandledToolResults )
     nlohmann::json envelope = nlohmann::json::parse(
             response.m_ToolCalls.front().m_ResultJson.ToStdString() );
     BOOST_CHECK( envelope["ok"].get<bool>() );
-    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.runtime_tool" );
     BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
                        "executed" );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
@@ -2990,7 +2990,7 @@ BOOST_AUTO_TEST_CASE( RuntimeCancelPredicateStopsAfterCompletedToolRound )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "run a cancellable tool loop" );
-    request.m_ToolCatalogJson = singleFunctionToolCatalogJson( "kisurf_run_action" );
+    request.m_ToolCatalogJson = singleFunctionToolCatalogJson( "test.runtime_tool" );
     request.m_MaxToolRounds = 4;
 
     bool cancel = false;
