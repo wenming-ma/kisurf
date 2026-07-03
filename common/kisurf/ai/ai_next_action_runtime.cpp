@@ -14109,6 +14109,46 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "message", toUtf8String( argumentError ) } } );
         }
 
+        if( toolName == "kisurf_run_script" && args.contains( "script" ) )
+        {
+            if( !args["script"].is_string()
+                || args["script"].get_ref<const std::string&>().empty() )
+            {
+                return makeResult(
+                        false, false, wxS( "malformed_arguments" ),
+                        wxS( "kisurf_run_script requires non-empty script." ),
+                        { { "tool", boundedPlanToolName },
+                          { "status", "malformed_arguments" },
+                          { "expected_argument", "script" } } );
+            }
+
+            if( args.contains( "language" )
+                && ( !args["language"].is_string()
+                     || args["language"].get_ref<const std::string&>() != "python" ) )
+            {
+                return makeResult(
+                        false, false, wxS( "malformed_arguments" ),
+                        wxS( "kisurf_run_script language must be python." ),
+                        { { "tool", boundedPlanToolName },
+                          { "status", "malformed_arguments" },
+                          { "expected_language", "python" } } );
+            }
+
+            return makeResult(
+                    false, false, wxS( "python_worker_unavailable" ),
+                    wxS( "Next Action kisurf_run_script requires a shared Python "
+                         "script execution backend before it can run a script." ),
+                    { { "tool", boundedPlanToolName },
+                      { "status", "python_worker_unavailable" },
+                      { "script_argument_recognized", true },
+                      { "execution_target", "hidden_attempt" },
+                      { "raw_board_access", false },
+                      { "direct_publish", false },
+                      { "mutation_applied", false },
+                      { "checkpoint_first", false },
+                      { "journal_first", false } } );
+        }
+
         if( isAtomicRunOperationTool( toolName ) )
         {
             if( !args.contains( "kind" ) || !args["kind"].is_string()

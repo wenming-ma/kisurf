@@ -6757,6 +6757,51 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsLegacyCandidateGenerationToolsAtCallBoundary
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeRecognizesRunScriptAsPythonScriptContract )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY registry;
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 532;
+
+    AI_OBSERVATION_PACKET observation;
+
+    AI_NEXT_ACTION_ATTEMPT_RECORD attempt;
+    attempt.m_Id = 91;
+    attempt.m_HiddenSessionId = 901;
+    attempt.m_JournalJson = wxS( "{\"operations\":[],\"shadow_items\":[]}" );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = attempt.m_HiddenSessionId;
+    options.m_BoardId = wxS( "next-action-hidden-script-test" );
+    options.m_BaseHash = wxS( "base-next-action-script-test" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_python_script" );
+    call.m_ToolName = wxS( "kisurf_run_script" );
+    call.m_ArgumentsJson =
+            wxS( "{\"script\":\"session.create_via(position={'x':1,'y':2}, "
+                 "net='GND', diameter=600000, drill=300000)\","
+                 "\"language\":\"python\"}" );
+
+    AI_TOOL_INVOCATION_RESULT result =
+            registry.HandleToolCall( request, call, observation, &attempt,
+                                     &session );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "python_worker_unavailable" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"tool\":\"kisurf_run_script\"" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"status\":\"python_worker_unavailable\"" ) ) );
+    BOOST_CHECK( !result.m_ResultJson.Contains( wxS( "plan.operations" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeToolLoopUsesSharedAgentCore )
 {
     const std::string runtimeSource = readNextActionRuntimeSource();
