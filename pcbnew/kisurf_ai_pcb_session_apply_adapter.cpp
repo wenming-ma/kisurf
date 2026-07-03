@@ -2061,6 +2061,43 @@ void appendDirectReference( BOARD& aBoard, const nlohmann::json& aValue,
 }
 
 
+bool directArgsContainAnyKey( const nlohmann::json& aArgs,
+                              std::initializer_list<const char*> aKeys,
+                              wxString& aFirstKey )
+{
+    for( const char* key : aKeys )
+    {
+        if( aArgs.contains( key ) )
+        {
+            aFirstKey = wxString::FromUTF8( key );
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+void appendDirectHandlesArray( BOARD& aBoard, const nlohmann::json& aHandles,
+                               std::vector<BOARD_ITEM*>& aItems )
+{
+    auto appendUnique = [&]( BOARD_ITEM* aItem )
+    {
+        if( aItem && std::find( aItems.begin(), aItems.end(), aItem ) == aItems.end() )
+            aItems.push_back( aItem );
+    };
+
+    if( !aHandles.is_array() )
+        return;
+
+    for( const nlohmann::json& entry : aHandles )
+    {
+        if( std::optional<BOARD_ITEM*> item = resolveDirectHandle( aBoard, entry ) )
+            appendUnique( *item );
+    }
+}
+
+
 std::vector<BOARD_ITEM*> resolveDirectOperationItems( BOARD& aBoard,
                                                       const nlohmann::json& aArgs )
 {
@@ -2372,13 +2409,7 @@ bool resolveDirectOperationPointExpressionsInPlace( BOARD& aBoard,
                && resolveSelectedDirectPointField( aBoard, aArgs, "points", aError );
 
     case AI_SESSION_OPERATION_KIND::MoveItems:
-        return resolveSelectedDirectPointField( aBoard, aArgs, "position", aError )
-               && resolveSelectedDirectPointField( aBoard, aArgs, "target_position", aError )
-               && resolveSelectedDirectPointField( aBoard, aArgs, "target", aError )
-               && resolveSelectedDirectPointField( aBoard, aArgs, "target_point", aError )
-               && resolveSelectedDirectPointField( aBoard, aArgs, "destination", aError )
-               && resolveSelectedDirectPointField( aBoard, aArgs, "to", aError )
-               && resolveSelectedDirectPointField( aBoard, aArgs, "move_to", aError )
+        return resolveSelectedDirectPointField( aBoard, aArgs, "delta", aError )
                && resolveSelectedDirectPointField( aBoard, aArgs, "target_positions", aError );
 
     case AI_SESSION_OPERATION_KIND::UpdateItemGeometry:
@@ -2395,12 +2426,6 @@ std::optional<VECTOR2I> directDeltaFromArgs( const nlohmann::json& aArgs )
     if( aArgs.contains( "delta" ) )
         return pointFromJson( aArgs["delta"] );
 
-    if( aArgs.contains( "delta_x" ) && aArgs.contains( "delta_y" ) )
-        return pointFromJson( { { "x", aArgs["delta_x"] }, { "y", aArgs["delta_y"] } } );
-
-    if( aArgs.contains( "dx" ) && aArgs.contains( "dy" ) )
-        return pointFromJson( { { "x", aArgs["dx"] }, { "y", aArgs["dy"] } } );
-
     return std::nullopt;
 }
 
@@ -2410,83 +2435,10 @@ std::optional<VECTOR2I> directTargetForItem( const nlohmann::json& aArgs,
                                              const BOARD_ITEM& aItem,
                                              size_t aIndex, size_t aCount )
 {
-    auto entryTarget = [&]( const nlohmann::json& aEntry ) -> std::optional<VECTOR2I>
-    {
-        if( !aEntry.is_object() )
-            return std::nullopt;
-
-        for( const char* key : { "target_position", "position", "target",
-                                 "target_point", "destination", "to", "move_to" } )
-        {
-            if( aEntry.contains( key ) )
-                return pointFromJson( aEntry[key] );
-        }
-
+    if( !aArgs.contains( "target_positions" ) )
         return std::nullopt;
-    };
 
-    auto entryMatchesItem = [&]( const nlohmann::json& aEntry ) -> bool
-    {
-        if( std::optional<BOARD_ITEM*> item = resolveDirectHandle( aBoard, aEntry ) )
-        {
-            return *item == &aItem;
-        }
-
-        if( !aEntry.is_object() )
-            return false;
-
-        for( const char* key : { "handle", "item", "ref", "reference" } )
-        {
-            if( aEntry.contains( key ) )
-            {
-                if( std::optional<BOARD_ITEM*> item =
-                            resolveDirectHandle( aBoard, aEntry[key] ) )
-                {
-                    return *item == &aItem;
-                }
-            }
-        }
-
-        return false;
-    };
-
-    if( aArgs.contains( "items" ) )
-    {
-        const nlohmann::json& modelItems = aArgs["items"];
-
-        if( modelItems.is_array() )
-        {
-            for( const nlohmann::json& entry : modelItems )
-            {
-                if( entryMatchesItem( entry ) )
-                {
-                    if( std::optional<VECTOR2I> target = entryTarget( entry ) )
-                        return target;
-                }
-            }
-        }
-        else if( entryMatchesItem( modelItems ) )
-        {
-            if( std::optional<VECTOR2I> target = entryTarget( modelItems ) )
-                return target;
-        }
-    }
-
-    const nlohmann::json* targetPositions = nullptr;
-
-    for( const char* key : { "target_positions", "target_position", "position",
-                             "target", "target_point", "destination", "to",
-                             "move_to" } )
-    {
-        if( aArgs.contains( key ) )
-        {
-            targetPositions = &aArgs[key];
-            break;
-        }
-    }
-
-    if( !targetPositions )
-        return std::nullopt;
+    const nlohmann::json* targetPositions = &aArgs["target_positions"];
 
     if( std::optional<VECTOR2I> point = pointFromJson( *targetPositions ) )
         return point;
@@ -3625,7 +3577,31 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
     case AI_SESSION_OPERATION_KIND::MoveItems:
     {
-        std::vector<BOARD_ITEM*> items = resolveDirectOperationItems( board, args );
+        wxString forbiddenKey;
+
+        if( directArgsContainAnyKey(
+                    args,
+                    { "handle", "item", "items", "alias", "position", "target",
+                      "target_point", "target_position", "destination", "to",
+                      "move_to", "delta_x", "delta_y", "dx", "dy", "deltaX",
+                      "deltaY", "x", "y", "filter" },
+                    forbiddenKey ) )
+        {
+            return fail(
+                    wxS( "invalid_arguments" ),
+                    wxString::Format(
+                            wxS( "MoveItems does not accept '%s'; use handles[] plus delta or target_positions." ),
+                            forbiddenKey ) );
+        }
+
+        if( !args.contains( "handles" ) || !args["handles"].is_array() )
+        {
+            return fail( wxS( "invalid_arguments" ),
+                         wxS( "MoveItems requires handles[] plus delta or target_positions." ) );
+        }
+
+        std::vector<BOARD_ITEM*> items;
+        appendDirectHandlesArray( board, args["handles"], items );
 
         if( items.empty() )
             return fail( wxS( "invalid_handle" ),
@@ -3645,7 +3621,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
                 if( !target )
                     return fail( wxS( "invalid_arguments" ),
-                                 wxS( "MoveItems requires delta or target position." ) );
+                                 wxS( "MoveItems requires delta or target_positions." ) );
 
                 targets.push_back( *target );
             }
@@ -3674,7 +3650,41 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
     case AI_SESSION_OPERATION_KIND::DeleteItems:
     {
-        std::vector<BOARD_ITEM*> items = resolveDirectOperationItems( board, args );
+        wxString forbiddenKey;
+
+        if( directArgsContainAnyKey( args, { "handle", "item", "items", "alias" },
+                                     forbiddenKey ) )
+        {
+            return fail(
+                    wxS( "invalid_arguments" ),
+                    wxString::Format(
+                            wxS( "DeleteItems does not accept '%s'; use handles[] or filter." ),
+                            forbiddenKey ) );
+        }
+
+        std::vector<BOARD_ITEM*> items;
+
+        if( args.contains( "handles" ) )
+        {
+            if( !args["handles"].is_array() )
+            {
+                return fail( wxS( "invalid_arguments" ),
+                             wxS( "DeleteItems handles must be an array." ) );
+            }
+
+            appendDirectHandlesArray( board, args["handles"], items );
+        }
+
+        if( args.contains( "filter" ) && args["filter"].is_object() )
+        {
+            std::vector<BOARD_ITEM*> filtered = queryDirectBoardItems( board, args["filter"] );
+
+            for( BOARD_ITEM* item : filtered )
+            {
+                if( item && std::find( items.begin(), items.end(), item ) == items.end() )
+                    items.push_back( item );
+            }
+        }
 
         if( items.empty() )
             return fail( wxS( "invalid_handle" ),

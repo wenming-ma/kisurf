@@ -2270,6 +2270,65 @@ std::optional<AI_TOOL_INVOCATION_RESULT> blockedChatDirectDestructiveOperation(
 }
 
 
+std::optional<wxString> chatDirectCanonicalOperationArgumentError(
+        AI_SESSION_OPERATION_KIND aKind, const nlohmann::json& aArgs )
+{
+    auto firstForbidden =
+            [&]( std::initializer_list<const char*> aKeys ) -> std::optional<wxString>
+            {
+                for( const char* key : aKeys )
+                {
+                    if( aArgs.contains( key ) )
+                        return wxString::FromUTF8( key );
+                }
+
+                return std::nullopt;
+            };
+
+    if( aKind == AI_SESSION_OPERATION_KIND::MoveItems )
+    {
+        if( std::optional<wxString> key = firstForbidden(
+                    { "handle", "item", "items", "alias", "position", "target",
+                      "target_point", "target_position", "destination", "to",
+                      "move_to", "delta_x", "delta_y", "dx", "dy", "deltaX",
+                      "deltaY", "x", "y", "filter" } ) )
+        {
+            return wxString::Format(
+                    wxS( "pcb.move_items does not accept '%s'; use arguments.handles[] plus arguments.delta or arguments.target_positions." ),
+                    *key );
+        }
+
+        if( !aArgs.contains( "handles" ) || !aArgs["handles"].is_array() )
+        {
+            return wxS( "pcb.move_items requires arguments.handles[] plus arguments.delta or arguments.target_positions." );
+        }
+
+        if( !aArgs.contains( "delta" ) && !aArgs.contains( "target_positions" ) )
+            return wxS( "pcb.move_items requires arguments.delta or arguments.target_positions." );
+    }
+    else if( aKind == AI_SESSION_OPERATION_KIND::DeleteItems )
+    {
+        if( std::optional<wxString> key =
+                    firstForbidden( { "handle", "item", "items", "alias" } ) )
+        {
+            return wxString::Format(
+                    wxS( "pcb.delete_items does not accept '%s'; use arguments.handles[] or arguments.filter." ),
+                    *key );
+        }
+
+        const bool hasHandles =
+                aArgs.contains( "handles" ) && aArgs["handles"].is_array();
+        const bool hasFilter =
+                aArgs.contains( "filter" ) && aArgs["filter"].is_object();
+
+        if( !hasHandles && !hasFilter )
+            return wxS( "pcb.delete_items requires arguments.handles[] or arguments.filter." );
+    }
+
+    return std::nullopt;
+}
+
+
 uint64_t chatDirectMutationRequestKey( const AI_PROVIDER_REQUEST& aRequest,
                                        const AI_TOOL_CALL_RECORD& aToolCall )
 {
@@ -3378,48 +3437,6 @@ std::optional<AI_SESSION_HANDLE> resolveQueryHandle(
     }
 
     return handle;
-}
-
-
-bool hasAtomicHandleReference( const nlohmann::json& aArguments )
-{
-    return aArguments.is_object()
-           && ( aArguments.contains( "handle" )
-                || aArguments.contains( "handles" )
-                || aArguments.contains( "alias" )
-                || aArguments.contains( "items" )
-                || aArguments.contains( "item" ) );
-}
-
-
-void normalizeAtomicToolEnvelope( nlohmann::json& aArguments )
-{
-    if( !aArguments.is_object() || !aArguments.contains( "arguments" )
-        || !aArguments["arguments"].is_object() )
-    {
-        return;
-    }
-
-    nlohmann::json& operationArgs = aArguments["arguments"];
-
-    if( !hasAtomicHandleReference( operationArgs ) )
-    {
-        for( const char* key : { "items", "item", "handle", "handles", "alias" } )
-        {
-            if( aArguments.contains( key ) )
-            {
-                operationArgs[key] = aArguments[key];
-                break;
-            }
-        }
-    }
-
-    for( const char* key :
-         { "delta_x", "delta_y", "dx", "dy", "deltaX", "deltaY" } )
-    {
-        if( !operationArgs.contains( key ) && aArguments.contains( key ) )
-            operationArgs[key] = aArguments[key];
-    }
 }
 
 
@@ -5284,14 +5301,17 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
             nlohmann::json operationArguments = arguments["arguments"];
 
-            for( const char* selectorKey :
-                 { "handles", "handle", "items", "item", "alias", "filter" } )
+            if( std::optional<wxString> argumentError =
+                        chatDirectCanonicalOperationArgumentError(
+                                operationKind, operationArguments ) )
             {
-                if( arguments.contains( selectorKey )
-                    && !operationArguments.contains( selectorKey ) )
-                {
-                    operationArguments[selectorKey] = arguments[selectorKey];
-                }
+                return deniedChatDirectResult(
+                        aRequest, aToolCall, wxS( "malformed_arguments" ),
+                        *argumentError,
+                        { { "status", "malformed_arguments" },
+                          { "message", toUtf8String( *argumentError ) },
+                          { "attempted_arguments", operationArguments },
+                          { "board_mutated", false } } );
             }
 
             if( auto blocked = blockedChatDirectDestructiveOperation(
@@ -5643,6 +5663,23 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     else if( isMutationOperation( operation.m_Kind )
                              || isMaintenanceOperation( operation.m_Kind ) )
                     {
+                        if( std::optional<wxString> argumentError =
+                                    chatDirectCanonicalOperationArgumentError(
+                                            operation.m_Kind, operationArguments ) )
+                        {
+                            operationErrorCode = wxS( "malformed_arguments" );
+                            operationMessage = *argumentError;
+                            operationResults.push_back(
+                                    { { "kind",
+                                        toUtf8String( AiSessionOperationKindId(
+                                                operation.m_Kind ) ) },
+                                      { "status", "malformed_arguments" },
+                                      { "message", toUtf8String( *argumentError ) },
+                                      { "attempted_arguments", operationArguments },
+                                      { "board_mutated", false } } );
+                            break;
+                        }
+
                         if( auto blocked = blockedChatDirectDestructiveOperation(
                                     aRequest, aToolCall, operation.m_Kind,
                                     operationArguments ) )
@@ -6274,8 +6311,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                  wxS( "kisurf_run_atomic_operation requires kind and "
                                       "object arguments." ) );
         }
-
-        normalizeAtomicToolEnvelope( arguments );
 
         const std::string kindName = arguments["kind"].get_ref<const std::string&>();
         const AI_SESSION_OPERATION_KIND operationKind =

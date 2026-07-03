@@ -4848,11 +4848,11 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveBlocksDuplicateMutationWithinRequest )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectMoveItemsAcceptsAliasItemsAndPositionShortcut )
+BOOST_AUTO_TEST_CASE( ChatDirectMoveItemsRejectsLegacyItemsAndPositionShortcuts )
 {
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    SEEDED_VIA_SHADOW_BOARD_SEEDER   seeder;
-    AI_SESSION_TOOL_CALL_HANDLER     handler( nullptr, &adapter, nullptr, &seeder );
+    SEEDED_VIA_SHADOW_BOARD_SEEDER      seeder;
+    AI_SESSION_TOOL_CALL_HANDLER        handler( nullptr, &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     nlohmann::json moveArgs = {
@@ -4866,21 +4866,58 @@ BOOST_AUTO_TEST_CASE( ChatDirectMoveItemsAcceptsAliasItemsAndPositionShortcut )
             requestWithContext(), toolCall( wxS( "kisurf_run_atomic_operation" ),
                                             wxString::FromUTF8( moveArgs.dump().c_str() ) ) );
 
-    BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
-                           moveResult.m_ResultJson.ToStdString() );
-    BOOST_CHECK( moveResult.m_Executed );
+    BOOST_CHECK( !moveResult.m_Allowed );
+    BOOST_CHECK( !moveResult.m_Executed );
+    BOOST_CHECK_EQUAL( moveResult.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
     BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
     BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
-    BOOST_REQUIRE_EQUAL( adapter.m_OperationKinds.size(), 1 );
-    BOOST_CHECK( adapter.m_OperationKinds.front()
-                 == AI_SESSION_OPERATION_KIND::MoveItems );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
 
-    nlohmann::json payload =
-            resultPayload( moveResult );
-    BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
-                       "applied" );
+    nlohmann::json payload = resultPayload( moveResult );
+    const std::string payloadText = payload.dump();
+    BOOST_CHECK( payloadText.find( "items" ) != std::string::npos );
+    BOOST_CHECK( payloadText.find( "position" ) != std::string::npos );
+    BOOST_CHECK( payloadText.find( "handles" ) != std::string::npos );
+    BOOST_CHECK( payloadText.find( "target_positions" ) != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectDeleteItemsRejectsLegacyItemAliases )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    SEEDED_VIA_SHADOW_BOARD_SEEDER      seeder;
+    AI_SESSION_TOOL_CALL_HANDLER        handler( nullptr, &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    nlohmann::json deleteArgs = {
+        { "kind", "pcb.delete_items" },
+        { "arguments", { { "items", { { "alias", "live:via-0" } } } } }
+    };
+
+    AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
+            requestWithContext(), toolCall( wxS( "kisurf_run_atomic_operation" ),
+                                            wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
+
+    BOOST_CHECK( !deleteResult.m_Allowed );
+    BOOST_CHECK( !deleteResult.m_Executed );
+    BOOST_CHECK_EQUAL( deleteResult.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
+    BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
+    BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+
+    nlohmann::json payload = resultPayload( deleteResult );
+    const std::string payloadText = payload.dump();
+    BOOST_CHECK( payloadText.find( "items" ) != std::string::npos );
+    BOOST_CHECK( payloadText.find( "handles" ) != std::string::npos );
+    BOOST_CHECK( payloadText.find( "filter" ) != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
 }
 
 

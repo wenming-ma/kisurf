@@ -1509,6 +1509,13 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
                          .value( "example", std::string() )
                          .find( "filter={'type':'routing'}" )
                  != std::string::npos );
+    BOOST_REQUIRE( sdkContract["method_details"].contains( "move_items" ) );
+    BOOST_CHECK( sdkContract["method_details"]["move_items"].value(
+            "supports_target_positions", false ) );
+    BOOST_CHECK_EQUAL(
+            sdkContract["method_details"]["move_items"].value(
+                    "legacy_shortcuts_supported", true ),
+            false );
 }
 
 
@@ -1569,6 +1576,38 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
             itemType["oneOf"][1]["items"]["enum"];
     BOOST_CHECK( std::find( arrayEnum.begin(), arrayEnum.end(), "routing" )
                  != arrayEnum.end() );
+}
+
+
+BOOST_AUTO_TEST_CASE( AtomicOperationContractsDoNotExposeMoveDeleteLegacyAliases )
+{
+    nlohmann::json contracts =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::OperationContractsJson();
+
+    const nlohmann::json& move =
+            contracts["pcb.move_items"]["properties"];
+    BOOST_CHECK( move.contains( "handles" ) );
+    BOOST_CHECK( move.contains( "delta" ) );
+    BOOST_CHECK( move.contains( "target_positions" ) );
+    BOOST_CHECK( !move.contains( "handle" ) );
+    BOOST_CHECK( !move.contains( "items" ) );
+    BOOST_CHECK( !move.contains( "item" ) );
+    BOOST_CHECK( !move.contains( "alias" ) );
+    BOOST_CHECK( !move.contains( "position" ) );
+    BOOST_CHECK( !move.contains( "target" ) );
+    BOOST_CHECK( !move.contains( "target_position" ) );
+    BOOST_CHECK( !move.contains( "destination" ) );
+    BOOST_CHECK( !move.contains( "to" ) );
+    BOOST_CHECK( !move.contains( "move_to" ) );
+
+    const nlohmann::json& remove =
+            contracts["pcb.delete_items"]["properties"];
+    BOOST_CHECK( remove.contains( "handles" ) );
+    BOOST_CHECK( remove.contains( "filter" ) );
+    BOOST_CHECK( !remove.contains( "handle" ) );
+    BOOST_CHECK( !remove.contains( "items" ) );
+    BOOST_CHECK( !remove.contains( "item" ) );
+    BOOST_CHECK( !remove.contains( "alias" ) );
 }
 
 

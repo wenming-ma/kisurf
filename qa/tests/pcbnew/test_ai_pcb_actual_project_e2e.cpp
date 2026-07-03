@@ -985,9 +985,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanReuseCreatedAliasAcrossCalls
             liveToolCall(
                     wxS( "kisurf_run_atomic_operation" ),
                     { { "kind", "pcb.move_items" },
-                      { "items", aliasPayload["items"][0]["handle"] },
                       { "arguments",
-                        { { "delta_x", 500000 }, { "delta_y", -250000 } } } } ) );
+                        { { "handles",
+                            nlohmann::json::array(
+                                    { aliasPayload["items"][0]["handle"] } ) },
+                          { "delta", { { "x", 500000 }, { "y", -250000 } } } } } } ) );
     BOOST_REQUIRE_MESSAGE( moveByAlias.m_Allowed,
                            moveByAlias.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -999,7 +1001,9 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanReuseCreatedAliasAcrossCalls
             liveToolCall( wxS( "kisurf_run_atomic_operation" ),
                           { { "kind", "pcb.delete_items" },
                             { "arguments",
-                              { { "items", aliasPayload["items"][0]["handle"] } } } } ) );
+                              { { "handles",
+                                  nlohmann::json::array(
+                                          { aliasPayload["items"][0]["handle"] } ) } } } } ) );
     BOOST_REQUIRE_MESSAGE( deleteByAlias.m_Allowed,
                            deleteByAlias.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -1073,7 +1077,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveResolvesRelativePointReference 
 }
 
 
-BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithPositionShortcut )
+BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithTargetPositions )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
             demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
@@ -1101,7 +1105,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithPosition
                     wxS( "kisurf_run_atomic_operation" ),
                     { { "kind", "pcb.create_via" },
                       { "arguments",
-                        { { "alias", "crud-position-shortcut-via" },
+                        { { "alias", "crud-target-position-via" },
                           { "net", "GND" },
                           { "diameter", 600000 },
                           { "drill", 300000 },
@@ -1120,8 +1124,12 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithPosition
                     wxS( "kisurf_run_atomic_operation" ),
                     { { "kind", "pcb.move_items" },
                       { "arguments",
-                        { { "items", { { "alias", "crud-position-shortcut-via" } } },
-                          { "position", nlohmann::json::array( { 25.5, 19.75 } ) } } } } ) );
+                        { { "handles",
+                            nlohmann::json::array(
+                                    { nlohmann::json{ { "alias",
+                                                        "crud-target-position-via" } } } ) },
+                          { "target_positions",
+                            nlohmann::json::array( { 25.5, 19.75 } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
@@ -1134,8 +1142,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithPosition
             liveToolCall( wxS( "kisurf_run_atomic_operation" ),
                           { { "kind", "pcb.delete_items" },
                             { "arguments",
-                              { { "items",
-                                  { { "alias", "crud-position-shortcut-via" } } } } } } ) );
+                              { { "handles",
+                                  nlohmann::json::array(
+                                          { nlohmann::json{
+                                                  { "alias",
+                                                    "crud-target-position-via" } } } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -1145,7 +1156,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithPosition
 }
 
 
-BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMovePerItemHandleWithPosition )
+BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveOrderedHandlesWithTargetPositions )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
             demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
@@ -1173,7 +1184,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMovePerItemHandleWithPositio
                     wxS( "kisurf_run_atomic_operation" ),
                     { { "kind", "pcb.create_via" },
                       { "arguments",
-                        { { "alias", "crud-per-item-position-via" },
+                        { { "alias", "crud-ordered-target-via" },
                           { "net", "GND" },
                           { "diameter", 0.6 },
                           { "drill", 0.3 },
@@ -1190,7 +1201,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMovePerItemHandleWithPositio
             liveToolCall( wxS( "kisurf_query_items" ),
                           { { "filter",
                               { { "type", "via" },
-                                { "alias", "crud-per-item-position-via" } } } } ) );
+                                { "alias", "crud-ordered-target-via" } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( queryResult.m_Allowed,
                            queryResult.m_ResultJson.ToStdString() );
@@ -1203,12 +1214,12 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMovePerItemHandleWithPositio
                     wxS( "kisurf_run_atomic_operation" ),
                     { { "kind", "pcb.move_items" },
                       { "arguments",
-                        { { "items",
+                        { { "handles",
                             nlohmann::json::array(
-                                    { { { "handle",
-                                          queryPayload["items"][0]["handle"] },
-                                        { "position",
-                                          { { "x", 25.5 }, { "y", 19.75 } } } } } ) } } } } ) );
+                                    { queryPayload["items"][0]["handle"] } ) },
+                          { "target_positions",
+                            nlohmann::json::array(
+                                    { { { "x", 25.5 }, { "y", 19.75 } } } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
@@ -1221,8 +1232,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMovePerItemHandleWithPositio
             liveToolCall( wxS( "kisurf_run_atomic_operation" ),
                           { { "kind", "pcb.delete_items" },
                             { "arguments",
-                              { { "items",
-                                  { { "alias", "crud-per-item-position-via" } } } } } } ) );
+                              { { "handles",
+                                  nlohmann::json::array(
+                                          { nlohmann::json{
+                                                  { "alias",
+                                                    "crud-ordered-target-via" } } } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );

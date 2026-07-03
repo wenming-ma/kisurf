@@ -154,17 +154,6 @@ std::vector<AI_SESSION_HANDLE> resolveHandles( const AI_EXECUTION_SESSION& aSess
             handles.push_back( aHandle );
     };
 
-    if( aArgs.contains( "alias" ) && aArgs["alias"].is_string()
-        && !aArgs.contains( "handle" ) && !aArgs.contains( "handles" ) )
-    {
-        if( std::optional<AI_SESSION_HANDLE> handle = aSession.ResolveAlias(
-                    wxString::FromUTF8(
-                             aArgs["alias"].get_ref<const std::string&>().c_str() ) ) )
-        {
-            appendUnique( *handle );
-        }
-    }
-
     if( aArgs.contains( "handle" ) )
     {
         if( std::optional<AI_SESSION_HANDLE> handle = resolveHandle( aSession, aArgs["handle"] ) )
@@ -190,6 +179,23 @@ std::vector<AI_SESSION_HANDLE> resolveHandles( const AI_EXECUTION_SESSION& aSess
     }
 
     return handles;
+}
+
+
+bool containsAnyKey( const nlohmann::json& aArgs,
+                     std::initializer_list<const char*> aKeys,
+                     wxString& aFirstKey )
+{
+    for( const char* key : aKeys )
+    {
+        if( aArgs.contains( key ) )
+        {
+            aFirstKey = wxString::FromUTF8( key );
+            return true;
+        }
+    }
+
+    return false;
 }
 
 
@@ -1352,176 +1358,39 @@ std::optional<nlohmann::json> normalizedHandleMutationArgs(
 {
     nlohmann::json normalized = aArgs;
 
-    if( aKind == AI_SESSION_OPERATION_KIND::MoveItems
-        && normalized.contains( "items" ) )
+    if( aKind == AI_SESSION_OPERATION_KIND::DeleteItems )
     {
-        auto itemHandleReference = []( const nlohmann::json& aEntry ) -> nlohmann::json
+        wxString forbiddenKey;
+
+        if( containsAnyKey( normalized, { "handle", "item", "items", "alias" },
+                            forbiddenKey ) )
         {
-            if( aEntry.is_object() )
-            {
-                for( const char* key : { "handle", "item", "ref", "reference" } )
-                {
-                    if( aEntry.contains( key ) )
-                        return aEntry[key];
-                }
-
-                if( aEntry.contains( "alias" ) || aEntry.contains( "uuid" )
-                    || aEntry.contains( "session_id" ) )
-                {
-                    return aEntry;
-                }
-            }
-
-            return aEntry;
-        };
-
-        auto itemTarget = []( const nlohmann::json& aEntry )
-                -> std::optional<nlohmann::json>
-        {
-            if( !aEntry.is_object() )
-                return std::nullopt;
-
-            for( const char* key : { "target_position", "position", "target",
-                                     "target_point", "destination", "to",
-                                     "move_to" } )
-            {
-                if( aEntry.contains( key ) )
-                    return aEntry[key];
-            }
-
+            aError = wxString::Format(
+                    wxS( "DeleteItems does not accept '%s'; use handles[] or filter." ),
+                    forbiddenKey );
             return std::nullopt;
-        };
-
-        if( normalized["items"].is_array() )
-        {
-            nlohmann::json handles = nlohmann::json::array();
-            nlohmann::json targets = nlohmann::json::array();
-            bool           sawTarget = false;
-            bool           allHaveTargets = true;
-
-            for( const nlohmann::json& entry : normalized["items"] )
-            {
-                handles.push_back( itemHandleReference( entry ) );
-
-                if( std::optional<nlohmann::json> target = itemTarget( entry ) )
-                {
-                    sawTarget = true;
-                    targets.push_back( *target );
-                }
-                else
-                {
-                    allHaveTargets = false;
-                }
-            }
-
-            if( !normalized.contains( "handles" ) )
-                normalized["handles"] = std::move( handles );
-
-            if( sawTarget && allHaveTargets
-                && !normalized.contains( "target_positions" ) )
-            {
-                normalized["target_positions"] = std::move( targets );
-            }
         }
-        else if( normalized["items"].is_object() )
-        {
-            if( !normalized.contains( "handle" ) && !normalized.contains( "handles" )
-                && !normalized.contains( "alias" ) )
-            {
-                normalized["handle"] = itemHandleReference( normalized["items"] );
-            }
 
-            if( !normalized.contains( "target_positions" ) )
-            {
-                if( std::optional<nlohmann::json> target =
-                            itemTarget( normalized["items"] ) )
-                {
-                    normalized["target_positions"] = *target;
-                }
-            }
-        }
-    }
-
-    const bool hasHandleReference = normalized.contains( "handle" )
-                                    || normalized.contains( "handles" )
-                                    || normalized.contains( "alias" );
-
-    if( !hasHandleReference )
-    {
-        if( normalized.contains( "items" ) )
-        {
-            if( normalized["items"].is_array() )
-                normalized["handles"] = normalized["items"];
-            else
-                normalized["handle"] = normalized["items"];
-
-            normalized.erase( "items" );
-        }
-        else if( normalized.contains( "item" ) )
-        {
-            normalized["handle"] = normalized["item"];
-            normalized.erase( "item" );
-        }
+        return normalized;
     }
 
     if( aKind != AI_SESSION_OPERATION_KIND::MoveItems )
         return normalized;
 
-    auto normalizeDeltaPair = [&]( const char* aXKey, const char* aYKey ) -> bool
+    wxString forbiddenKey;
+
+    if( containsAnyKey( normalized,
+                        { "handle", "item", "items", "alias", "position",
+                          "target", "target_point", "target_position",
+                          "destination", "to", "move_to", "delta_x",
+                          "delta_y", "dx", "dy", "deltaX", "deltaY", "x",
+                          "y", "filter" },
+                        forbiddenKey ) )
     {
-        if( normalized.contains( "delta" )
-            || !normalized.contains( aXKey )
-            || !normalized.contains( aYKey ) )
-        {
-            return false;
-        }
-
-        normalized["delta"] = {
-            { "x", normalized[aXKey] },
-            { "y", normalized[aYKey] }
-        };
-        return true;
-    };
-
-    normalizeDeltaPair( "delta_x", "delta_y" )
-            || normalizeDeltaPair( "dx", "dy" )
-            || normalizeDeltaPair( "deltaX", "deltaY" );
-
-    if( !normalized.contains( "target_positions" )
-        && normalized.contains( "target_position" ) )
-    {
-        normalized["target_positions"] = normalized["target_position"];
-        normalized.erase( "target_position" );
-    }
-
-    auto normalizeTargetShortcut = [&]( const char* aKey ) -> bool
-    {
-        if( normalized.contains( "target_positions" )
-            || !normalized.contains( aKey ) )
-        {
-            return false;
-        }
-
-        normalized["target_positions"] = normalized[aKey];
-        normalized.erase( aKey );
-        return true;
-    };
-
-    normalizeTargetShortcut( "position" )
-            || normalizeTargetShortcut( "target" )
-            || normalizeTargetShortcut( "target_point" )
-            || normalizeTargetShortcut( "destination" )
-            || normalizeTargetShortcut( "to" )
-            || normalizeTargetShortcut( "move_to" );
-
-    if( !normalized.contains( "target_positions" )
-        && normalized.contains( "x" ) && normalized.contains( "y" )
-        && normalized["x"].is_number() && normalized["y"].is_number() )
-    {
-        normalized["target_positions"] = {
-            { "x", normalized["x"] },
-            { "y", normalized["y"] }
-        };
+        aError = wxString::Format(
+                wxS( "MoveItems does not accept '%s'; use handles[] plus delta or target_positions." ),
+                forbiddenKey );
+        return std::nullopt;
     }
 
     if( normalized.contains( "delta" )
