@@ -267,7 +267,7 @@ AI_PROVIDER_REQUEST requestWithActivityTimeline()
     activity.m_ToolCallId = wxS( "call_context" );
     activity.m_Kind = AI_ACTIVITY_KIND::ModelToolRequest;
     activity.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    activity.m_ActionName = wxS( "kisurf_get_context_snapshot" );
+    activity.m_ActionName = wxS( "kisurf_get_workspace_view" );
     activity.m_ArgumentsJson = wxS( "{}" );
     activity.m_Message = wxS( "model requested context" );
     request.m_ContextSnapshot.m_RecentActivity.push_back( activity );
