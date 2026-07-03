@@ -159,7 +159,6 @@ public:
     {
         return m_DirectLiveApplyAfterMutation;
     }
-    wxString ToolCatalogJson() const;
 
 private:
     struct PREVIEW_RESTORE_STATE

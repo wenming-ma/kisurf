@@ -363,47 +363,6 @@ nlohmann::json catalogLengthSchema( const char* aDescription, double aMinimum )
 }
 
 
-nlohmann::json catalogCoordinateContractJson()
-{
-    return {
-        { "direct_point",
-          { { "description",
-              "Absolute board coordinate. Prefer {x_mm,y_mm} or [x_mm,y_mm] "
-              "when working from human-visible millimeter values; canonical "
-              "{x,y} stays in internal units." },
-            { "shape",
-              { { "x/y", "canonical internal integers" },
-                { "x_mm/y_mm", "explicit millimeter numbers" },
-                { "[x_mm,y_mm]", "two-number millimeter shortcut" } } } } },
-        { "relative_point",
-          { { "description",
-              "Point resolved from a live session handle before journaling." },
-            { "shape",
-              { { "relative_to", "handle alias, handle id, or handle object" },
-                { "anchor", "center|position|start|end|midpoint|bbox_min|bbox_max" },
-                { "offset", { { "x", "integer" }, { "y", "integer" } } } } } } },
-        { "between_point",
-          { { "description",
-              "Interpolated point between two direct or referenced points." },
-            { "shape",
-              { { "between", "array of two point expressions" },
-                { "t", "0.0-1.0 fraction" },
-                { "percent", "0-100 percentage alternative to t" },
-                { "offset", { { "x", "integer" }, { "y", "integer" } } } } } } },
-        { "parallel_track",
-          { { "description",
-              "pcb.create_track_segment can use parallel_to plus offset; executor "
-              "lowers it to absolute start/end before journal replay." },
-            { "shape",
-              { { "parallel_to", "track segment handle alias, id, or handle object" },
-                { "offset", { { "x", "integer" }, { "y", "integer" } } } } } } },
-        { "journal_policy",
-          "Relative and parallel expressions are lowered to absolute x/y points before "
-          "they enter the session journal." }
-    };
-}
-
-
 nlohmann::json catalogHandleSchema( const char* aDescription )
 {
     return { { "description", aDescription },
@@ -620,53 +579,6 @@ nlohmann::json catalogOperationScopeSchema( const char* aDescription )
 }
 
 
-nlohmann::json catalogQueryItemsFilterSchema()
-{
-    return { { "type", "object" },
-             { "description",
-               "Optional current-board item filter. KiSurf refreshes current-board "
-               "items into the session first unless session_only is true." },
-             { "additionalProperties", false },
-             { "properties",
-               { { "type",
-                   { { "type", "string" },
-                     { "description",
-                       "Item type or common alias. Examples: tracks, vias, "
-                       "routing, footprints, components, pads, zones, shapes." } } },
-                 { "net", { { "type", "string" } } },
-                   { "layer", { { "type", "string" } } },
-                   { "alias", { { "type", "string" } } },
-                 { "selection", { { "type", "boolean" } } },
-                   { "max_items",
-                     { { "type", "integer" },
-                       { "minimum", 1 },
-                       { "maximum", 1000 },
-                       { "description",
-                         "Maximum number of matching items to return. Current-board "
-                         "queries are bounded by default." } } },
-                   { "offset",
-                     { { "type", "integer" },
-                       { "minimum", 0 },
-                       { "description",
-                         "Zero-based offset into the matching item list. Use with "
-                         "max_items to page bounded large-board observation results." } } },
-                   { "session_only",
-                     { { "type", "boolean" },
-                       { "description",
-                         "When true, query only existing session items instead of "
-                         "refreshing the current board." } } },
-                   { "live_board",
-                     { { "type", "boolean" },
-                       { "description",
-                         "Compatibility alias; current-board refresh is already "
-                         "the default unless session_only is true." } } },
-                   { "bbox",
-                    catalogBoxSchema(
-                            "Bounding box intersection filter in internal coordinates." ) },
-                  { "handle", catalogQueryHandleFilterSchema() } } } };
-}
-
-
 nlohmann::json catalogValidationHandleArraySchema( const char* aDescription )
 {
     return { { "type", "array" },
@@ -811,142 +723,6 @@ nlohmann::json sessionAtomicOperationContractsJson()
 }
 
 
-nlohmann::json sessionToolDescriptor( const char* aName, const char* aLayer,
-                                      const char* aRole, const char* aSideEffect )
-{
-    return { { "name", aName },
-             { "layer", aLayer },
-             { "role", aRole },
-             { "side_effect", aSideEffect },
-             { "can_publish", false },
-             { "direct_publish", false },
-             { "raw_board_access", false } };
-}
-
-
-nlohmann::json sessionToolCatalogJson()
-{
-    nlohmann::json tools = nlohmann::json::array(
-            { sessionToolDescriptor( "kisurf_open_session", "session_control",
-                                     "session_lifecycle", "session_control" ),
-              sessionToolDescriptor( "kisurf_close_session", "session_control",
-                                     "session_lifecycle", "session_control" ),
-              sessionToolDescriptor( "kisurf_begin_step", "session_control",
-                                     "step_lifecycle", "session_control" ),
-              sessionToolDescriptor( "kisurf_end_step", "session_control",
-                                     "step_lifecycle", "read_only" ),
-              sessionToolDescriptor( "kisurf_checkpoint", "session_control",
-                                     "checkpoint", "session_control" ),
-              sessionToolDescriptor( "kisurf_rollback_to", "session_control",
-                                     "checkpoint_rollback", "shadow_mutation" ),
-              sessionToolDescriptor( "kisurf_cancel_session", "session_control",
-                                     "session_lifecycle", "session_control" ),
-              sessionToolDescriptor( "kisurf_reject_session", "session_control",
-                                     "session_lifecycle", "session_control" ),
-              sessionToolDescriptor( "kisurf_accept_session", "runtime_gate",
-                                     "accept_gate", "live_commit" ),
-              sessionToolDescriptor( "kisurf_observe_step", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_board_summary", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_items", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_item", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_unplaced_footprints", "atomic",
-                                     "placement_inventory", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_selection", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_nets", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_layers", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_design_rules", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_viewport", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_query_activity_timeline", "atomic",
-                                     "observation", "read_only" ),
-              sessionToolDescriptor( "kisurf_render_preview", "atomic",
-                                     "render", "render" ),
-              sessionToolDescriptor( "kisurf_run_validation", "atomic",
-                                     "validation", "validate" ),
-              sessionToolDescriptor( "kisurf_run_atomic_operation", "atomic",
-                                     "typed_atomic_operation", "shadow_mutation" ),
-              sessionToolDescriptor( "kisurf_run_cell", "script",
-                                     "python_cell_batch_composition",
-                                     "shadow_mutation" ) } );
-
-    for( nlohmann::json& tool : tools )
-    {
-        if( !tool.is_object() )
-            continue;
-
-        const std::string name = tool.value( "name", std::string() );
-
-        if( name == "kisurf_run_atomic_operation" )
-        {
-            tool["requires_journal"] = true;
-            tool["supported_kinds"] = sessionAtomicOperationSetJson();
-            tool["operation_contracts"] = sessionAtomicOperationContractsJson();
-            tool["coordinate_contract"] = catalogCoordinateContractJson();
-            tool["cannot_publish"] = true;
-        }
-        else if( name == "kisurf_run_cell" )
-        {
-            tool["requires_journal"] = true;
-            tool["lowers_to_atomic_ops"] = sessionAtomicOperationSetJson();
-            tool["execution_runtime"] = "python_subprocess_session_sdk";
-            tool["cannot_publish"] = true;
-            tool["script_budget"] = {
-                { "default_max_operation_count", DEFAULT_SCRIPT_OPERATION_LIMIT },
-                { "enforcement", "reject_and_rollback_before_apply" }
-            };
-            tool["python_sdk_helpers"] = nlohmann::json::array(
-                    { "apply_surface_patch_ops",
-                      "surface_fill_row_op",
-                      "surface_fill_column_op",
-                      "surface_fill_range_op",
-                      "surface_set_property_op",
-                      "point_relative_to",
-                      "point_between",
-                      "create_parallel_track_segment" } );
-            tool["python_sdk_contract"] =
-                    pythonSdkContractJson( "session_shadow_board" );
-            tool["script_runtime_contract"] =
-                    scriptRuntimeContractJson( "session_shadow_board" );
-        }
-        else if( name == "kisurf_query_items" )
-        {
-            tool["filter_contract"] = catalogQueryItemsFilterSchema();
-        }
-        else if( name == "kisurf_query_item" )
-        {
-            tool["handle_contract"] = catalogQueryHandleFilterSchema();
-        }
-        else if( name == "kisurf_query_unplaced_footprints" )
-        {
-            tool["task"] = "placement_inventory";
-        }
-        else if( name == "kisurf_render_preview" )
-        {
-            tool["argument_contract"] = catalogRenderPreviewArgumentsSchema();
-        }
-        else if( name == "kisurf_run_validation" )
-        {
-            tool["argument_contract"] = catalogValidationArgumentsSchema();
-        }
-        else if( name == "kisurf_accept_session" )
-        {
-            tool["requires_accept_gate"] = true;
-            tool["requires_exact_journal_replay"] = true;
-        }
-    }
-
-    return tools;
-}
-
-
 void replaceAll( std::string& aText, const std::string& aNeedle,
                  const std::string& aReplacement )
 {
@@ -1030,64 +806,6 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
     replaceAll( text, "shadow-board", "current-board" );
     replaceAll( text, "shadow board", "current board" );
     aValue = text;
-}
-
-
-nlohmann::json chatDirectToolCatalogJson()
-{
-    nlohmann::json tools = nlohmann::json::array();
-
-    for( nlohmann::json tool : sessionToolCatalogJson() )
-    {
-        if( !tool.is_object() )
-            continue;
-
-        const wxString name = wxString::FromUTF8(
-                tool.value( "name", std::string() ).c_str() );
-
-        if( !isChatDirectTool( name ) )
-            continue;
-
-        tool["mode"] = "chat_direct";
-        tool["requires_accept_gate"] = false;
-        tool.erase( "cannot_publish" );
-        tool.erase( "can_publish" );
-        tool.erase( "direct_publish" );
-
-        if( name == wxS( "kisurf_run_atomic_operation" ) )
-        {
-            tool["side_effect"] = "live_mutation";
-            tool["mutation_target"] = "current_board";
-            tool["undo_policy"] = "normal_board_undo";
-            tool["requires_journal"] = false;
-        }
-        else if( name == wxS( "kisurf_run_cell" ) )
-        {
-            tool["side_effect"] = "live_mutation";
-            tool["mutation_target"] = "current_board";
-            tool["undo_policy"] = "normal_board_undo";
-            tool["requires_journal"] = false;
-            tool["execution_runtime"] = "python_subprocess_live_board_sdk";
-        }
-        else if( name.StartsWith( wxS( "kisurf_query_" ) ) )
-        {
-            tool["side_effect"] = "read_only";
-            tool["observation_target"] = "current_board";
-        }
-
-        sanitizeChatLiveJson( tool );
-
-        if( name == wxS( "kisurf_run_cell" ) )
-        {
-            tool["python_sdk_contract"] = pythonSdkContractJson( "current_board" );
-            tool["script_runtime_contract"] =
-                    scriptRuntimeContractJson( "current_board" );
-        }
-
-        tools.push_back( std::move( tool ) );
-    }
-
-    return tools;
 }
 
 
@@ -4241,21 +3959,6 @@ bool invocationResultHasPendingSessionMutation( const AI_TOOL_INVOCATION_RESULT&
 }
 
 
-wxString toolStatusFromPayload( const wxString& aPayloadJson,
-                                const wxString& aFallback )
-{
-    nlohmann::json payload = parseObjectJson( aPayloadJson );
-
-    if( payload.contains( "status" ) && payload["status"].is_string() )
-    {
-        return wxString::FromUTF8(
-                payload["status"].get_ref<const std::string&>().c_str() );
-    }
-
-    return aFallback;
-}
-
-
 wxString jsonToWx( const nlohmann::json& aJson )
 {
     const std::string text = aJson.dump();
@@ -7145,13 +6848,6 @@ bool AI_SESSION_TOOL_CALL_HANDLER::HasPendingSessionPreview() const
     return m_Session
            && m_Session->Status() == AI_EXECUTION_SESSION_STATUS::Open
            && !m_Session->Journal().Operations().empty();
-}
-
-
-wxString AI_SESSION_TOOL_CALL_HANDLER::ToolCatalogJson() const
-{
-    return fromJson( m_DirectLiveApplyAfterMutation ? chatDirectToolCatalogJson()
-                                                    : sessionToolCatalogJson() );
 }
 
 
