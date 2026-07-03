@@ -5915,8 +5915,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                                               { "preview", "accept" } );
         }
 
-        if( functionName == "kisurf_run_script"
-            || functionName == "ops_apply_bounded_plan" )
+        if( functionName == "ops_apply_bounded_plan" )
         {
             const nlohmann::json& kindEnum =
                     function["parameters"]["properties"]["plan"]["properties"]
@@ -5929,11 +5928,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                 if( kind.is_string()
                     && kind.get<std::string>() == "surface.apply_patch" )
                 {
-                    if( functionName == "kisurf_run_script" )
-                        sawScriptSurfacePatchKind = true;
-
-                    if( functionName == "ops_apply_bounded_plan" )
-                        sawEditSurfacePatchKind = true;
+                    sawEditSurfacePatchKind = true;
                 }
             }
 
@@ -5952,106 +5947,108 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                                    contracts["pcb.refill_zones"]["properties"]
                                             ["affected_area"] );
 
-                if( functionName == "kisurf_run_script" )
+                sawEditAffectedAreaContract = hasAffectedAreaContract;
+                sawEditMaintenanceScopeContract =
+                        contractsDeclareMaintenanceScopes( contracts );
+
+                if( contracts.contains( "surface.apply_patch" )
+                    && contracts["surface.apply_patch"].contains(
+                               "properties" )
+                    && contracts["surface.apply_patch"]["properties"]
+                               .contains( "patch" ) )
                 {
-                    sawScriptAffectedAreaContract = hasAffectedAreaContract;
-                    sawScriptMaintenanceScopeContract =
-                            contractsDeclareMaintenanceScopes( contracts );
-
-                    if( contracts.contains( "surface.apply_patch" )
-                        && contracts["surface.apply_patch"].contains(
-                                   "properties" )
-                        && contracts["surface.apply_patch"]["properties"]
-                                   .contains( "patch" ) )
-                    {
-                        sawScriptSurfacePatchFillOpsContract =
-                                surfacePatchSchemaDeclaresFillOps(
-                                        contracts["surface.apply_patch"]
-                                                 ["properties"]["patch"] );
-                    }
-                }
-
-                if( functionName == "ops_apply_bounded_plan" )
-                {
-                    sawEditAffectedAreaContract = hasAffectedAreaContract;
-                    sawEditMaintenanceScopeContract =
-                            contractsDeclareMaintenanceScopes( contracts );
-
-                    if( contracts.contains( "surface.apply_patch" )
-                        && contracts["surface.apply_patch"].contains(
-                                   "properties" )
-                        && contracts["surface.apply_patch"]["properties"]
-                                   .contains( "patch" ) )
-                    {
-                        sawEditSurfacePatchFillOpsContract =
-                                surfacePatchSchemaDeclaresFillOps(
-                                        contracts["surface.apply_patch"]
-                                                 ["properties"]["patch"] );
-                    }
+                    sawEditSurfacePatchFillOpsContract =
+                            surfacePatchSchemaDeclaresFillOps(
+                                    contracts["surface.apply_patch"]
+                                             ["properties"]["patch"] );
                 }
             }
+        }
 
-            if( functionName == "kisurf_run_script"
-                && function["parameters"].contains( "$defs" )
-                && function["parameters"]["$defs"].contains( "operation_contracts" ) )
+        if( functionName == "kisurf_run_script"
+            && function["parameters"].contains( "$defs" )
+            && function["parameters"]["$defs"].contains( "operation_contracts" ) )
+        {
+            const nlohmann::json& contracts =
+                    function["parameters"]["$defs"]["operation_contracts"];
+
+            sawScriptSurfacePatchKind = contracts.contains( "surface.apply_patch" );
+            sawScriptAffectedAreaContract =
+                    contracts.contains( "pcb.refill_zones" )
+                    && contracts["pcb.refill_zones"].contains( "properties" )
+                    && contracts["pcb.refill_zones"]["properties"].contains(
+                               "affected_area" )
+                    && boxSchemaSupportsCanonicalForms(
+                               contracts["pcb.refill_zones"]["properties"]
+                                        ["affected_area"] );
+            sawScriptMaintenanceScopeContract =
+                    contractsDeclareMaintenanceScopes( contracts );
+
+            if( contracts.contains( "surface.apply_patch" )
+                && contracts["surface.apply_patch"].contains( "properties" )
+                && contracts["surface.apply_patch"]["properties"].contains(
+                           "patch" ) )
             {
-                const nlohmann::json& contracts =
-                        function["parameters"]["$defs"]["operation_contracts"];
+                sawScriptSurfacePatchFillOpsContract =
+                        surfacePatchSchemaDeclaresFillOps(
+                                contracts["surface.apply_patch"]["properties"]
+                                         ["patch"] );
+            }
 
-                if( contracts.contains( "pcb.create_shape" ) )
-                {
-                    const nlohmann::json& shapeContract =
-                            contracts["pcb.create_shape"];
+            if( contracts.contains( "pcb.create_shape" ) )
+            {
+                const nlohmann::json& shapeContract =
+                        contracts["pcb.create_shape"];
 
-                    const bool hasPolygonKind =
-                            shapeContract["properties"].contains( "shape_type" )
-                            && shapeContract["properties"]["shape_type"].contains( "enum" )
-                            && std::find(
-                                       shapeContract["properties"]["shape_type"]
-                                                    ["enum"].begin(),
-                                       shapeContract["properties"]["shape_type"]
-                                                    ["enum"].end(),
-                                       "polygon" )
-                                       != shapeContract["properties"]["shape_type"]
-                                                      ["enum"].end();
-                    const bool hasPolygonPoints =
-                            shapeContract["properties"].contains( "geometry" )
-                            && shapeContract["properties"]["geometry"].contains(
-                                       "properties" )
-                            && shapeContract["properties"]["geometry"]["properties"]
-                                       .contains( "points" )
-                            && shapeContract["properties"]["geometry"]["properties"]
-                                            ["points"].value( "minItems", 0 )
-                                       == 3
-                            && pointSchemaRequiresXY(
-                                       shapeContract["properties"]["geometry"]
-                                                    ["properties"]["points"]["items"] );
+                const bool hasPolygonKind =
+                        shapeContract["properties"].contains( "shape_type" )
+                        && shapeContract["properties"]["shape_type"].contains( "enum" )
+                        && std::find(
+                                   shapeContract["properties"]["shape_type"]
+                                                ["enum"].begin(),
+                                   shapeContract["properties"]["shape_type"]
+                                                ["enum"].end(),
+                                   "polygon" )
+                                   != shapeContract["properties"]["shape_type"]
+                                                  ["enum"].end();
+                const bool hasPolygonPoints =
+                        shapeContract["properties"].contains( "geometry" )
+                        && shapeContract["properties"]["geometry"].contains(
+                                   "properties" )
+                        && shapeContract["properties"]["geometry"]["properties"]
+                                   .contains( "points" )
+                        && shapeContract["properties"]["geometry"]["properties"]
+                                        ["points"].value( "minItems", 0 )
+                                   == 3
+                        && pointSchemaRequiresXY(
+                                   shapeContract["properties"]["geometry"]
+                                                ["properties"]["points"]["items"] );
 
-                    sawScriptShapePolygonContract =
-                            hasPolygonKind && hasPolygonPoints;
-                }
+                sawScriptShapePolygonContract =
+                        hasPolygonKind && hasPolygonPoints;
+            }
 
-                if( contracts.contains( "pcb.create_zone" ) )
-                {
-                    const nlohmann::json& zoneContract =
-                            contracts["pcb.create_zone"];
+            if( contracts.contains( "pcb.create_zone" ) )
+            {
+                const nlohmann::json& zoneContract =
+                        contracts["pcb.create_zone"];
 
-                    const bool hasOutlinePoints =
-                            zoneContract.contains( "properties" )
-                            && zoneContract["properties"].contains( "outline" )
-                            && zoneContract["properties"]["outline"].contains(
-                                       "properties" )
-                            && zoneContract["properties"]["outline"]["properties"]
-                                       .contains( "points" )
-                            && zoneContract["properties"]["outline"]["properties"]
-                                           ["points"].value( "minItems", 0 )
-                                       == 3
-                            && pointSchemaRequiresXY(
-                                       zoneContract["properties"]["outline"]
-                                                   ["properties"]["points"]["items"] );
+                const bool hasOutlinePoints =
+                        zoneContract.contains( "properties" )
+                        && zoneContract["properties"].contains( "outline" )
+                        && zoneContract["properties"]["outline"].contains(
+                                   "properties" )
+                        && zoneContract["properties"]["outline"]["properties"]
+                                   .contains( "points" )
+                        && zoneContract["properties"]["outline"]["properties"]
+                                       ["points"].value( "minItems", 0 )
+                                   == 3
+                        && pointSchemaRequiresXY(
+                                   zoneContract["properties"]["outline"]
+                                               ["properties"]["points"]["items"] );
 
-                    sawScriptZoneOutlineContract = hasOutlinePoints;
-                }
+                sawScriptZoneOutlineContract = hasOutlinePoints;
+            }
 
                 if( contracts.contains( "pcb.update_item_geometry" ) )
                 {
@@ -6128,7 +6125,6 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                                            != typedProps["fill_mode"]["enum"].end();
                     }
                 }
-            }
         }
 
         if( functionName == "kisurf_run_script" )
@@ -6611,6 +6607,55 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedOperationContracts )
     }
 
     BOOST_CHECK( sawScriptTool );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionRunScriptProjectionUsesCanonicalScriptArguments )
+{
+    const nlohmann::json callable =
+            nlohmann::json::parse(
+                    projectedNextActionToolCatalogJson().ToStdString() );
+
+    const nlohmann::json* runScript = nullptr;
+
+    for( const nlohmann::json& tool : callable )
+    {
+        BOOST_REQUIRE( tool.is_object() );
+        BOOST_REQUIRE( tool.contains( "function" ) );
+        BOOST_REQUIRE( tool["function"].is_object() );
+
+        if( tool["function"].value( "name", std::string() )
+            == "kisurf_run_script" )
+        {
+            runScript = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( runScript );
+    BOOST_REQUIRE( runScript->contains( "parameters" ) );
+
+    const nlohmann::json& parameters = ( *runScript )["parameters"];
+    BOOST_REQUIRE( parameters.contains( "properties" ) );
+    BOOST_REQUIRE( parameters["properties"].is_object() );
+    BOOST_REQUIRE( parameters.contains( "required" ) );
+    BOOST_REQUIRE( parameters["required"].is_array() );
+
+    const nlohmann::json& properties = parameters["properties"];
+    BOOST_REQUIRE( properties.contains( "script" ) );
+    BOOST_CHECK_EQUAL( properties["script"].value( "type", std::string() ),
+                       "string" );
+    BOOST_CHECK( properties["script"].value( "description", std::string() )
+                         .find( "Python" )
+                 != std::string::npos );
+    BOOST_CHECK( properties.contains( "language" ) );
+    BOOST_CHECK( !properties.contains( "plan" ) );
+
+    const nlohmann::json& required = parameters["required"];
+    BOOST_CHECK( std::find( required.begin(), required.end(), "script" )
+                 != required.end() );
+    BOOST_CHECK( std::find( required.begin(), required.end(), "plan" )
+                 == required.end() );
 }
 
 
