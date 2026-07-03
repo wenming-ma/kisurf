@@ -1518,6 +1518,59 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    const nlohmann::json* queryItems = nullptr;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() ) == "kisurf_query_items" )
+        {
+            queryItems = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( queryItems );
+
+    const nlohmann::json& parameters = ( *queryItems )["parameters"];
+    BOOST_CHECK_EQUAL( parameters.value( "type", std::string() ), "object" );
+    BOOST_REQUIRE( parameters["properties"].contains( "filter" ) );
+
+    const nlohmann::json& filter =
+            parameters["properties"]["filter"];
+    BOOST_REQUIRE( filter["properties"].contains( "type" ) );
+
+    const nlohmann::json& itemType =
+            filter["properties"]["type"];
+    BOOST_REQUIRE( itemType.contains( "oneOf" ) );
+
+    const nlohmann::json& scalarEnum = itemType["oneOf"][0]["enum"];
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "routing" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "tracks" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "vias" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "footprints" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "布线" )
+                 == scalarEnum.end() );
+
+    const nlohmann::json& arrayEnum =
+            itemType["oneOf"][1]["items"]["enum"];
+    BOOST_CHECK( std::find( arrayEnum.begin(), arrayEnum.end(), "routing" )
+                 != arrayEnum.end() );
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesJournalInternals )
 {
     AI_TOOL_REGISTRY registry;

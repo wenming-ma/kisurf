@@ -899,6 +899,104 @@ wxString resultJson( const AI_TOOL_INVOCATION_RESULT& aResult,
 }
 
 
+nlohmann::json currentBoardItemTypeFilterEnumJson()
+{
+    return nlohmann::json::array(
+            { "routing", "route", "routes", "routed_items", "all_routing",
+              "track", "tracks", "trace", "traces", "track_segment",
+              "track_segments", "pcb_track", "pcb_tracks", "via", "vias",
+              "pcb_via", "pcb_vias", "zone", "zones", "footprint",
+              "footprints", "component", "components", "module", "modules",
+              "part", "parts", "pad", "pads", "shape", "shapes",
+              "drawing", "drawings", "item" } );
+}
+
+
+nlohmann::json currentBoardItemTypeFilterSchemaJson()
+{
+    const nlohmann::json typeEnum = currentBoardItemTypeFilterEnumJson();
+
+    return { { "description",
+               "Current-board item type filter. Use canonical PCB values from "
+               "the enum; do not pass natural-language labels." },
+             { "oneOf",
+               nlohmann::json::array(
+                       { { { "type", "string" }, { "enum", typeEnum } },
+                         { { "type", "array" },
+                           { "minItems", 1 },
+                           { "items",
+                             { { "type", "string" },
+                               { "enum", typeEnum } } } } } ) } };
+}
+
+
+nlohmann::json currentBoardQueryFilterSchemaJson()
+{
+    return { { "type", "object" },
+             { "description",
+               "Filter for current-board item queries. Omit filter to query all "
+               "bounded items." },
+             { "properties",
+               { { "type", currentBoardItemTypeFilterSchemaJson() },
+                 { "net", { { "type", "string" } } },
+                 { "layer", { { "type", "string" } } },
+                 { "alias", { { "type", "string" } } },
+                 { "handle",
+                   { { "oneOf",
+                       nlohmann::json::array(
+                               { { { "type", "string" } },
+                                 { { "type", "object" },
+                                   { "additionalProperties", true } } } ) } } },
+                 { "selection", { { "type", "boolean" } } },
+                 { "bbox",
+                   { { "type", "object" },
+                     { "additionalProperties", true } } },
+                 { "max_items",
+                   { { "type", "integer" },
+                     { "minimum", 1 },
+                     { "maximum", DEFAULT_QUERY_ITEM_LIMIT } } },
+                 { "offset",
+                   { { "type", "integer" }, { "minimum", 0 } } } } },
+             { "additionalProperties", false } };
+}
+
+
+nlohmann::json currentBoardQueryItemsArgumentsSchemaJson()
+{
+    nlohmann::json filterSchema = currentBoardQueryFilterSchemaJson();
+
+    nlohmann::json properties = {
+        { "filter", filterSchema },
+        { "type", currentBoardItemTypeFilterSchemaJson() },
+        { "net", { { "type", "string" } } },
+        { "layer", { { "type", "string" } } },
+        { "alias", { { "type", "string" } } },
+        { "handle",
+          { { "oneOf",
+              nlohmann::json::array(
+                      { { { "type", "string" } },
+                        { { "type", "object" },
+                          { "additionalProperties", true } } } ) } } },
+        { "selection", { { "type", "boolean" } } },
+        { "bbox",
+          { { "type", "object" },
+            { "additionalProperties", true } } },
+        { "max_items",
+          { { "type", "integer" },
+            { "minimum", 1 },
+            { "maximum", DEFAULT_QUERY_ITEM_LIMIT } } },
+        { "offset", { { "type", "integer" }, { "minimum", 0 } } }
+    };
+
+    return { { "type", "object" },
+             { "description",
+               "Query current-board items. Prefer filter:{...}; top-level "
+               "filter shortcuts are accepted by the same contract." },
+             { "properties", std::move( properties ) },
+             { "additionalProperties", false } };
+}
+
+
 nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
 {
     if( aToolName == wxS( "kisurf_run_cell" ) )
@@ -952,11 +1050,7 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
                                                  "query.board_summary",
                                                  "query.nets" } ) } } },
                                  { "filter",
-                                   { { "type", "object" },
-                                     { "additionalProperties", true },
-                                     { "description",
-                                       "Filter for query.items/query.item, such "
-                                       "as {\"type\":\"footprint\"}." } } } } } } } } },
+                                   currentBoardQueryFilterSchemaJson() } } } } } } },
                      { "preloaded_facts",
                        { { "type", "object" },
                          { "description",
@@ -991,6 +1085,9 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
 
     if( aToolName == wxS( "kisurf_run_validation" ) )
         return catalogValidationArgumentsSchema();
+
+    if( aToolName == wxS( "kisurf_query_items" ) )
+        return currentBoardQueryItemsArgumentsSchemaJson();
 
     return { { "type", "object" } };
 }
