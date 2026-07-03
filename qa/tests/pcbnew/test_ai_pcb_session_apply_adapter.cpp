@@ -637,7 +637,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerReportsUnknownTypeFilterAsToolFailure )
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             pcbChatRequest(),
             pcbToolCall( wxS( "kisurf_query_items" ),
-                         wxS( "{\"type\":\"布线\"}" ) ) );
+                         wxS( "{\"filter\":{\"type\":\"布线\"}}" ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -910,7 +910,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
 
     AI_TOOL_INVOCATION_RESULT queryResult = executor.HandleToolCall(
             request, pcbToolCall( wxS( "kisurf_query_items" ),
-                                  wxS( "{\"type\":\"routing\"}" ) ) );
+                                  wxS( "{\"filter\":{\"type\":\"routing\"}}" ) ) );
     BOOST_REQUIRE_MESSAGE( queryResult.m_Allowed,
                            queryResult.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( queryResult.m_Executed,
@@ -1351,7 +1351,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerPerformsCurrentBoardCrud )
 
     AI_TOOL_INVOCATION_RESULT queryResult = handler.HandleToolCall(
             request, pcbToolCall( wxS( "kisurf_query_items" ),
-                                  wxS( "{\"type\":\"via\",\"net\":\"GND\"}" ) ) );
+                                  wxS( "{\"filter\":{\"type\":\"via\","
+                                       "\"net\":\"GND\"}}" ) ) );
     BOOST_REQUIRE_MESSAGE( queryResult.m_Allowed,
                            queryResult.m_ResultJson.ToStdString() );
     nlohmann::json queryPayload = toolPayload( queryResult );

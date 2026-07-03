@@ -954,7 +954,7 @@ nlohmann::json currentBoardQueryFilterSchemaJson()
                  { "max_items",
                    { { "type", "integer" },
                      { "minimum", 1 },
-                     { "maximum", DEFAULT_QUERY_ITEM_LIMIT } } },
+                     { "maximum", MAX_QUERY_ITEM_LIMIT } } },
                  { "offset",
                    { { "type", "integer" }, { "minimum", 0 } } } } },
              { "additionalProperties", false } };
@@ -965,34 +965,11 @@ nlohmann::json currentBoardQueryItemsArgumentsSchemaJson()
 {
     nlohmann::json filterSchema = currentBoardQueryFilterSchemaJson();
 
-    nlohmann::json properties = {
-        { "filter", filterSchema },
-        { "type", currentBoardItemTypeFilterSchemaJson() },
-        { "net", { { "type", "string" } } },
-        { "layer", { { "type", "string" } } },
-        { "alias", { { "type", "string" } } },
-        { "handle",
-          { { "oneOf",
-              nlohmann::json::array(
-                      { { { "type", "string" } },
-                        { { "type", "object" },
-                          { "additionalProperties", true } } } ) } } },
-        { "selection", { { "type", "boolean" } } },
-        { "bbox",
-          { { "type", "object" },
-            { "additionalProperties", true } } },
-        { "max_items",
-          { { "type", "integer" },
-            { "minimum", 1 },
-            { "maximum", DEFAULT_QUERY_ITEM_LIMIT } } },
-        { "offset", { { "type", "integer" }, { "minimum", 0 } } }
-    };
-
     return { { "type", "object" },
              { "description",
-               "Query current-board items. Prefer filter:{...}; top-level "
-               "filter shortcuts are accepted by the same contract." },
-             { "properties", std::move( properties ) },
+               "Query current-board items. Pass all filters inside the optional "
+               "filter object; omit filter to query all bounded items." },
+             { "properties", { { "filter", filterSchema } } },
              { "additionalProperties", false } };
 }
 
@@ -2101,30 +2078,44 @@ bool selectionFilterRequested( const nlohmann::json& aFilter )
 
 nlohmann::json queryItemsFilterFromArguments( const nlohmann::json& aArguments )
 {
-    nlohmann::json filter = nlohmann::json::object();
-
     if( aArguments.is_object() && aArguments.contains( "filter" )
         && aArguments["filter"].is_object() )
     {
-        filter = aArguments["filter"];
+        return aArguments["filter"];
     }
 
-    static constexpr const char* FILTER_KEYS[] = {
-        "type",         "net",       "layer",          "alias",
-        "handle",       "selection", "bbox",           "session_only",
-        "live_board",   "live_board_seed", "max_items", "offset"
-    };
+    return nlohmann::json::object();
+}
 
-    for( const char* key : FILTER_KEYS )
+
+bool queryItemsArgumentsAreCanonical( const nlohmann::json& aArguments,
+                                      wxString& aError )
+{
+    if( !aArguments.is_object() )
     {
-        if( aArguments.is_object() && aArguments.contains( key )
-            && !filter.contains( key ) )
-        {
-            filter[key] = aArguments[key];
-        }
+        aError = wxS( "kisurf_query_items arguments must be a JSON object." );
+        return false;
     }
 
-    return filter;
+    if( aArguments.contains( "filter" ) && !aArguments["filter"].is_object() )
+    {
+        aError = wxS( "kisurf_query_items filter must be a JSON object." );
+        return false;
+    }
+
+    for( const auto& [key, value] : aArguments.items() )
+    {
+        if( key == "filter" )
+            continue;
+
+        aError = wxString::Format(
+                wxS( "kisurf_query_items accepts only the optional filter object; "
+                     "move '%s' inside filter or remove it." ),
+                wxString::FromUTF8( key.c_str() ) );
+        return false;
+    }
+
+    return true;
 }
 
 
@@ -4945,6 +4936,18 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 aRequest, aToolCall, wxS( "chat_direct_boundary_argument" ),
                 wxS( "Chat current-board tools do not accept session/live-board "
                      "boundary arguments. The current board is implicit." ) );
+    }
+
+    if( aToolCall.m_ToolName == wxS( "kisurf_query_items" ) )
+    {
+        wxString canonicalArgumentsError;
+
+        if( !queryItemsArgumentsAreCanonical( arguments,
+                                              canonicalArgumentsError ) )
+        {
+            return deniedForMode( wxS( "malformed_arguments" ),
+                                  canonicalArgumentsError );
+        }
     }
 
     AI_CURRENT_BOARD_TOOL_ADAPTER* currentBoardAdapter =

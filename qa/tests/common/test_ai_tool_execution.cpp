@@ -1543,10 +1543,17 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
     const nlohmann::json& parameters = ( *queryItems )["parameters"];
     BOOST_CHECK_EQUAL( parameters.value( "type", std::string() ), "object" );
     BOOST_REQUIRE( parameters["properties"].contains( "filter" ) );
+    BOOST_CHECK( !parameters["properties"].contains( "type" ) );
+    BOOST_CHECK( !parameters["properties"].contains( "net" ) );
+    BOOST_CHECK( !parameters["properties"].contains( "layer" ) );
+    BOOST_CHECK( !parameters["properties"].contains( "max_items" ) );
 
     const nlohmann::json& filter =
             parameters["properties"]["filter"];
     BOOST_REQUIRE( filter["properties"].contains( "type" ) );
+    BOOST_CHECK_EQUAL(
+            filter["properties"]["max_items"].value( "maximum", 0 ),
+            1000 );
 
     const nlohmann::json& itemType =
             filter["properties"]["type"];

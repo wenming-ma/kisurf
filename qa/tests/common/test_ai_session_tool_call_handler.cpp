@@ -1357,6 +1357,41 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionBoundaryArguments )
 }
 
 
+BOOST_AUTO_TEST_CASE( QueryItemsRejectsTopLevelFilterArguments )
+{
+    AI_SESSION_TOOL_CALL_HANDLER handler;
+
+    const std::vector<AI_TOOL_CALL_RECORD> calls = {
+        toolCall( wxS( "kisurf_query_items" ), wxS( "{\"type\":\"via\"}" ) ),
+        toolCall( wxS( "kisurf_query_items" ), wxS( "{\"net\":\"GND\"}" ) ),
+        toolCall( wxS( "kisurf_query_items" ),
+                  wxS( "{\"filter\":{\"type\":\"via\"},\"max_items\":1}" ) )
+    };
+
+    for( const AI_TOOL_CALL_RECORD& call : calls )
+    {
+        AI_TOOL_INVOCATION_RESULT result =
+                handler.HandleToolCall( requestWithContext(), call );
+
+        BOOST_CHECK_MESSAGE( !result.m_Allowed,
+                             "query_items accepted non-canonical arguments: "
+                                     << call.m_ArgumentsJson );
+        BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                           wxString( wxS( "malformed_arguments" ) ) );
+
+        nlohmann::json payload = resultPayload( result );
+        BOOST_REQUIRE( payload["expected_arguments"].is_object() );
+        BOOST_REQUIRE( payload["expected_arguments"]["properties"].is_object() );
+        BOOST_CHECK(
+                payload["expected_arguments"]["properties"].contains( "filter" ) );
+        BOOST_CHECK( !payload["expected_arguments"]["properties"].contains( "type" ) );
+        BOOST_CHECK( !payload["expected_arguments"]["properties"].contains( "net" ) );
+        BOOST_CHECK( !payload["expected_arguments"]["properties"].contains(
+                "max_items" ) );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;
@@ -1553,8 +1588,8 @@ BOOST_AUTO_TEST_CASE( QueryItemsBoundsSessionShadowResults )
 
     AI_TOOL_INVOCATION_RESULT explicitResult = handler.HandleToolCall(
             request, toolCall( wxS( "kisurf_query_items" ),
-                               wxS( "{\"filter\":{\"type\":\"track_segment\"},"
-                                    "\"max_items\":4}" ) ) );
+                               wxS( "{\"filter\":{\"type\":\"track_segment\","
+                                    "\"max_items\":4}}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( explicitResult.m_Allowed,
                            explicitResult.m_ResultJson.ToStdString() );
@@ -1567,8 +1602,8 @@ BOOST_AUTO_TEST_CASE( QueryItemsBoundsSessionShadowResults )
 
     AI_TOOL_INVOCATION_RESULT pageResult = handler.HandleToolCall(
             request, toolCall( wxS( "kisurf_query_items" ),
-                               wxS( "{\"filter\":{\"type\":\"track_segment\"},"
-                                    "\"max_items\":4,\"offset\":3}" ) ) );
+                               wxS( "{\"filter\":{\"type\":\"track_segment\","
+                                    "\"max_items\":4,\"offset\":3}}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( pageResult.m_Allowed,
                            pageResult.m_ResultJson.ToStdString() );
@@ -1772,7 +1807,7 @@ BOOST_AUTO_TEST_CASE( SessionQueriesDefaultToCurrentBoardUnlessSessionOnly )
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
             toolCall( wxS( "kisurf_query_items" ),
-                      wxS( "{\"session_only\":true}" ) ) ).m_Allowed );
+                      wxS( "{\"filter\":{\"session_only\":true}}" ) ) ).m_Allowed );
 
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 1 );
 
@@ -4566,7 +4601,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryItemsAcceptsTopLevelFilterKeys )
+BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryItemsAcceptsFilterObject )
 {
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
     AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
@@ -4575,8 +4610,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryItemsAcceptsTopLevelFilterKeys )
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
             toolCall( wxS( "kisurf_query_items" ),
-                      wxS( "{\"type\":\"routing\",\"net\":\"GND\","
-                           "\"layer\":\"F.Cu\",\"max_items\":7}" ) ) );
+                      wxS( "{\"filter\":{\"type\":\"routing\",\"net\":\"GND\","
+                           "\"layer\":\"F.Cu\",\"max_items\":7}}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 1 );
