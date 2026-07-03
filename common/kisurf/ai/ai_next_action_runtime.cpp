@@ -1273,8 +1273,7 @@ bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments,
 
 bool isBoundedPlanMutationTool( const std::string& aToolName )
 {
-    return aToolName == "kisurf_run_script"
-           || aToolName == "ops.apply_bounded_plan";
+    return aToolName == "ops.apply_bounded_plan";
 }
 
 
@@ -14082,6 +14081,72 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                            std::move( mutation ) );
     }
 
+    if( toolName == "kisurf_run_script" )
+    {
+        if( !aAttempt )
+        {
+            return makeResult(
+                    false, false, wxS( "missing_attempt_context" ),
+                    wxS( "kisurf_run_script requires an active hidden attempt." ),
+                    { { "tool", toolName },
+                      { "status", "missing_attempt_context" } } );
+        }
+
+        nlohmann::json args;
+        wxString       argumentError;
+
+        if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
+                                              argumentError ) )
+        {
+            return makeResult(
+                    false, false, wxS( "malformed_arguments" ), argumentError,
+                    { { "tool", toolName },
+                      { "status", "malformed_arguments" },
+                      { "message", toUtf8String( argumentError ) } } );
+        }
+
+        if( !args.contains( "script" ) || !args["script"].is_string()
+            || args["script"].get_ref<const std::string&>().empty() )
+        {
+            return makeResult(
+                    false, false, wxS( "malformed_arguments" ),
+                    wxS( "kisurf_run_script requires non-empty script." ),
+                    { { "tool", toolName },
+                      { "status", "malformed_arguments" },
+                      { "expected_argument", "script" },
+                      { "accepted_parameters",
+                        nlohmann::json::array( { "script", "language",
+                                                 "metadata",
+                                                 "max_operation_count" } ) } } );
+        }
+
+        if( args.contains( "language" )
+            && ( !args["language"].is_string()
+                 || args["language"].get_ref<const std::string&>() != "python" ) )
+        {
+            return makeResult(
+                    false, false, wxS( "malformed_arguments" ),
+                    wxS( "kisurf_run_script language must be python." ),
+                    { { "tool", toolName },
+                      { "status", "malformed_arguments" },
+                      { "expected_language", "python" } } );
+        }
+
+        return makeResult(
+                false, false, wxS( "python_worker_unavailable" ),
+                wxS( "Next Action kisurf_run_script requires a shared Python "
+                     "script execution backend before it can run a script." ),
+                { { "tool", toolName },
+                  { "status", "python_worker_unavailable" },
+                  { "script_argument_recognized", true },
+                  { "execution_target", "hidden_attempt" },
+                  { "raw_board_access", false },
+                  { "direct_publish", false },
+                  { "mutation_applied", false },
+                  { "checkpoint_first", false },
+                  { "journal_first", false } } );
+    }
+
     if( isHiddenMutationBatchTool( toolName ) )
     {
         const std::string boundedPlanToolName = toolName;
@@ -14107,46 +14172,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     { { "tool", boundedPlanToolName },
                       { "status", "malformed_arguments" },
                       { "message", toUtf8String( argumentError ) } } );
-        }
-
-        if( toolName == "kisurf_run_script" && args.contains( "script" ) )
-        {
-            if( !args["script"].is_string()
-                || args["script"].get_ref<const std::string&>().empty() )
-            {
-                return makeResult(
-                        false, false, wxS( "malformed_arguments" ),
-                        wxS( "kisurf_run_script requires non-empty script." ),
-                        { { "tool", boundedPlanToolName },
-                          { "status", "malformed_arguments" },
-                          { "expected_argument", "script" } } );
-            }
-
-            if( args.contains( "language" )
-                && ( !args["language"].is_string()
-                     || args["language"].get_ref<const std::string&>() != "python" ) )
-            {
-                return makeResult(
-                        false, false, wxS( "malformed_arguments" ),
-                        wxS( "kisurf_run_script language must be python." ),
-                        { { "tool", boundedPlanToolName },
-                          { "status", "malformed_arguments" },
-                          { "expected_language", "python" } } );
-            }
-
-            return makeResult(
-                    false, false, wxS( "python_worker_unavailable" ),
-                    wxS( "Next Action kisurf_run_script requires a shared Python "
-                         "script execution backend before it can run a script." ),
-                    { { "tool", boundedPlanToolName },
-                      { "status", "python_worker_unavailable" },
-                      { "script_argument_recognized", true },
-                      { "execution_target", "hidden_attempt" },
-                      { "raw_board_access", false },
-                      { "direct_publish", false },
-                      { "mutation_applied", false },
-                      { "checkpoint_first", false },
-                      { "journal_first", false } } );
         }
 
         if( isAtomicRunOperationTool( toolName ) )
@@ -14995,7 +15020,9 @@ namespace
 {
 bool isNextActionScriptOutputTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_script" );
+    return aToolName == wxS( "kisurf_run_script" )
+           || aToolName == wxS( "ops_apply_bounded_plan" )
+           || aToolName == wxS( "ops.apply_bounded_plan" );
 }
 
 
