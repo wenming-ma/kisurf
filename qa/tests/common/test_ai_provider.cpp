@@ -1110,7 +1110,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderStreamsToolCallDeltas )
                 aRequest.m_StreamHandler(
                         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{"
                         "\"index\":0,\"id\":\"call_1\",\"type\":\"function\","
-                        "\"function\":{\"name\":\"kisurf_run_action\","
+                        "\"function\":{\"name\":\"test.provider_tool\","
                         "\"arguments\":\"{\\\"action\\\":\\\"\"}}]}}]}\n\n" );
                 aRequest.m_StreamHandler(
                         "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{"
@@ -1138,7 +1138,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderStreamsToolCallDeltas )
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolCallId,
                        wxString( wxS( "call_1" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_run_action" ) ) );
+                       wxString( wxS( "test.provider_tool" ) ) );
     BOOST_CHECK_EQUAL(
             response.m_ToolCalls.front().m_ArgumentsJson,
             wxString( wxS( "{\"action\":\"pcbnew.InteractiveSelectionTool.selectionClear\"}" ) ) );
@@ -2739,7 +2739,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderParsesFunctionToolCalls )
                 aResponse.m_Body =
                         wxS( "{\"choices\":[{\"message\":{\"content\":null,"
                              "\"tool_calls\":[{\"id\":\"call_123\",\"type\":\"function\","
-                             "\"function\":{\"name\":\"kisurf_run_action\","
+                             "\"function\":{\"name\":\"test.provider_tool\","
                              "\"arguments\":\"{\\\"action\\\":\\\"pcbnew.InteractiveSelectionTool.selectionClear\\\"}\"}}]}}]}" );
                 return true;
             } );
@@ -2757,7 +2757,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderParsesFunctionToolCalls )
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolCallId,
                        wxString( wxS( "call_123" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_run_action" ) ) );
+                       wxString( wxS( "test.provider_tool" ) ) );
     BOOST_CHECK( response.m_ToolCalls.front().m_ArgumentsJson.Contains(
             wxS( "pcbnew.InteractiveSelectionTool.selectionClear" ) ) );
 }
@@ -2789,7 +2789,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsToolResultContinuationMessages )
                 BOOST_CHECK_EQUAL( toolCall["id"].get<std::string>(), "call_456" );
                 BOOST_CHECK_EQUAL( toolCall["type"].get<std::string>(), "function" );
                 BOOST_CHECK_EQUAL( toolCall["function"]["name"].get<std::string>(),
-                                   "kisurf_check_action" );
+                                   "test.provider_check_tool" );
                 BOOST_CHECK_EQUAL( toolCall["function"]["arguments"].get<std::string>(),
                                    "{\"action\":\"common.Control.showAgentPanel\"}" );
 
@@ -2822,7 +2822,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsToolResultContinuationMessages )
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 23;
     result.m_ToolCallId = wxS( "call_456" );
-    result.m_ToolName = wxS( "kisurf_check_action" );
+    result.m_ToolName = wxS( "test.provider_check_tool" );
     result.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.showAgentPanel\"}" );
     result.m_ResultJson = wxS( "{\"allowed\":true,\"executed\":false}" );
     result.m_Allowed = true;

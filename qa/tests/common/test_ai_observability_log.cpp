@@ -182,7 +182,7 @@ BOOST_AUTO_TEST_CASE( ActivityAddsToolCallAndResultEntries )
     toolCall.m_ToolCallId = wxS( "call_1" );
     toolCall.m_Kind = AI_ACTIVITY_KIND::ModelToolRequest;
     toolCall.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    toolCall.m_ActionName = wxS( "kisurf_run_action" );
+    toolCall.m_ActionName = wxS( "test.observed_tool" );
     toolCall.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.zoomFitScreen\"}" );
 
     AI_ACTIVITY_RECORD toolResult;

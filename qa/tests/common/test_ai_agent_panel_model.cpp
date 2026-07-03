@@ -475,7 +475,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_panel" );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.panel_tool" );
         call.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.showAgentPanel\"}" );
         response.m_ToolCalls.push_back( call );
 
@@ -512,7 +512,7 @@ public:
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxString::Format( wxS( "call_panel_%llu" ),
                                               static_cast<unsigned long long>( round ) );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.panel_tool" );
         call.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.showAgentPanel\"}" );
         response.m_ToolCalls.push_back( call );
         return response;
@@ -548,7 +548,7 @@ public:
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_capture_context" );
-            call.m_ToolName = wxS( "kisurf_run_action" );
+            call.m_ToolName = wxS( "test.panel_tool" );
             call.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.showAgentPanel\"}" );
             response.m_ToolCalls.push_back( call );
             return response;
@@ -658,7 +658,7 @@ public:
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_panel" );
-            call.m_ToolName = wxS( "kisurf_run_action" );
+            call.m_ToolName = wxS( "test.panel_tool" );
             call.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.showAgentPanel\"}" );
             response.m_ToolCalls.push_back( call );
             return response;
@@ -740,7 +740,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_panel_recovery" );
-        call.m_ToolName = wxS( "kisurf_run_action" );
+        call.m_ToolName = wxS( "test.panel_tool" );
         call.m_ArgumentsJson = wxS( "{\"action\":\"common.Control.showAgentPanel\"}" );
         response.m_ToolCalls.push_back( call );
         return response;
@@ -980,7 +980,7 @@ public:
     explicit PANEL_HANDLER_TOOL_FIXTURE(
             AI_TOOL_CALL_HANDLER& aHandler,
             std::vector<wxString> aNames = {
-                    wxS( "kisurf_run_action" ),
+                    wxS( "test.panel_tool" ),
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
                     wxS( "kisurf_run_atomic_operation" ),
@@ -2049,7 +2049,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestStreamsRuntimeProgressEvents )
 
     BOOST_REQUIRE( toolStarted != events.end() );
     BOOST_CHECK_EQUAL( toolStarted->m_ToolCall.m_ToolName,
-                       wxString( wxS( "kisurf_run_action" ) ) );
+                       wxString( wxS( "test.panel_tool" ) ) );
     BOOST_CHECK_EQUAL( static_cast<int>( events.back().m_Kind ),
                        static_cast<int>( AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse ) );
 
@@ -2579,7 +2579,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextPersistsToolResultsAsConversationMessages )
     BOOST_CHECK( hasConversationNeedle( wxS( "tool_result" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_1" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_2" ) ) );
-    BOOST_CHECK( hasConversationNeedle( wxS( "kisurf_run_action" ) ) );
+    BOOST_CHECK( hasConversationNeedle( wxS( "test.panel_tool" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "common.Control.showAgentPanel" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "no_tool_handler" ) ) );
 }
@@ -4710,7 +4710,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextUsesInstalledToolCallHandler )
     nlohmann::json envelope = nlohmann::json::parse(
             response.m_ToolCalls.front().m_ResultJson.ToStdString() );
     BOOST_CHECK( envelope["ok"].get<bool>() );
-    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_action" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.panel_tool" );
     BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
                        "panel-executed" );
 }

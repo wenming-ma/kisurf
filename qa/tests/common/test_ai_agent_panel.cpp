@@ -1499,7 +1499,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsObservabilityEntryText )
     entry.m_Sequence = 4;
     entry.m_Kind = AI_AGENT_OBSERVABILITY_KIND::ModelToolCall;
     entry.m_Title = wxS( "Tool call" );
-    entry.m_Summary = wxS( "kisurf_run_action" );
+    entry.m_Summary = wxS( "test.panel_tool" );
     entry.m_ToolCallId = wxS( "call_7" );
     entry.m_Allowed = true;
     entry.m_Executed = false;
@@ -1521,12 +1521,12 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsToolCallObservabilityPayloadsForDebugging
     entry.m_ToolCallId = wxS( "call_7" );
     entry.m_Kind = AI_AGENT_OBSERVABILITY_KIND::ModelToolCall;
     entry.m_Title = wxS( "Tool call" );
-    entry.m_Summary = wxS( "kisurf_run_action" );
+    entry.m_Summary = wxS( "test.panel_tool" );
     entry.m_DetailsJson = wxString::FromUTF8(
             nlohmann::json{
                     { "request_id", 42 },
                     { "kind", "model_tool_request" },
-                    { "action", "kisurf_run_action" },
+                    { "action", "test.panel_tool" },
                     { "arguments_json",
                       "{\"action\":\"common.Control.zoomFitScreen\","
                       "\"dry_run\":true}" },
@@ -1540,7 +1540,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsToolCallObservabilityPayloadsForDebugging
     BOOST_CHECK( text.Contains( wxS( "details:" ) ) );
     BOOST_CHECK( text.Contains( wxS( "request=42" ) ) );
     BOOST_CHECK( text.Contains( wxS( "kind=model_tool_request" ) ) );
-    BOOST_CHECK( text.Contains( wxS( "action=kisurf_run_action" ) ) );
+    BOOST_CHECK( text.Contains( wxS( "action=test.panel_tool" ) ) );
     BOOST_CHECK( text.Contains( wxS( "allowed=true" ) ) );
     BOOST_CHECK( text.Contains( wxS( "executed=false" ) ) );
     BOOST_CHECK( text.Contains( wxS( "arguments:" ) ) );
