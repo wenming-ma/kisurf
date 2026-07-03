@@ -129,14 +129,14 @@ def handle_worker_request(
 
     session_id = str(request.run_cell.session.id)
     namespace = namespaces.setdefault(session_id, {})
-    legacy_request = _legacy_run_cell_request(request.run_cell)
+    run_cell_payload = _run_cell_request_payload(request.run_cell)
 
     if control_state:
         control_state.begin_cell(session_id)
 
     try:
         response_json = run_cell(
-            json.dumps(legacy_request, separators=(",", ":")),
+            json.dumps(run_cell_payload, separators=(",", ":")),
             namespace=namespace,
             event_sink=(
                 lambda event: _write_event(event_stream, event)
@@ -331,7 +331,7 @@ def _raise_async_exception(thread_id: int, exception_type: type[BaseException]) 
     return True
 
 
-def _legacy_run_cell_request(request: session_pb2.RunCellRequest) -> dict[str, object]:
+def _run_cell_request_payload(request: session_pb2.RunCellRequest) -> dict[str, object]:
     preloaded_facts: object = {}
 
     if request.preloaded_facts_json:
