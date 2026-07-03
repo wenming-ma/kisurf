@@ -761,8 +761,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "kisurf_query_board_summary" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "{\"type\":\"route\"}" )
+                BOOST_CHECK( systemContent.find( "{\"filter\":{\"type\":\"route\"}}" )
                              != std::string::npos );
+                BOOST_CHECK_EQUAL( systemContent.find(
+                                           "kisurf_query_items({\"type\"" ),
+                                   std::string::npos );
                 BOOST_CHECK( systemContent.find( "batch footprint placement or sorting" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "geometry.area" )
