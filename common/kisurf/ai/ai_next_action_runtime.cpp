@@ -13345,18 +13345,18 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ToolCatalogJson() const
             tool["namespace"] = namespaceForTool(
                     name );
 
-            const std::string legacyLayer =
+            const std::string catalogLayer =
                     tool.value( "layer", std::string() );
 
-            if( legacyLayer == "atomic" )
+            if( catalogLayer == "atomic" )
             {
                 tool["capability_kind"] = "atomic";
             }
-            else if( legacyLayer == "integrated" || legacyLayer == "script" )
+            else if( catalogLayer == "integrated" || catalogLayer == "script" )
             {
                 tool["capability_kind"] = "wrapper";
 
-                if( legacyLayer == "script" )
+                if( catalogLayer == "script" )
                     tool["wrapper_subtype"] = "script";
                 else
                     tool["wrapper_subtype"] = "edit";
