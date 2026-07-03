@@ -1381,7 +1381,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
     BOOST_CHECK( resultEnvelope( result )["message"].get<std::string>().find(
                          "kisurf_run_atomic_operation" )
-                 != std::string::npos );
+                 == std::string::npos );
     BOOST_CHECK( !payload.contains( "session" ) );
     BOOST_CHECK_EQUAL( payload.dump().find( "shadow" ), std::string::npos );
 }
@@ -2228,6 +2228,12 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsChangedSelectionRevisionBeforePythonWorkerRu
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "selection_conflict" ) ) );
+    const std::string conflictMessage =
+            resultEnvelope( result )["message"].get<std::string>();
+    BOOST_CHECK_EQUAL( conflictMessage.find( "Query the current selection" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( conflictMessage.find( "roll back" ), std::string::npos );
+    BOOST_CHECK_EQUAL( conflictMessage.find( "reject" ), std::string::npos );
     BOOST_CHECK_EQUAL( rawWorker->m_RunCount, 0 );
     BOOST_REQUIRE( handler.ActiveSession() );
     BOOST_CHECK( handler.ActiveSession()->Status() == AI_EXECUTION_SESSION_STATUS::Open );
@@ -4223,6 +4229,12 @@ BOOST_AUTO_TEST_CASE( AcceptRejectsChangedSelectionRevision )
     BOOST_CHECK( !conflictResult.m_Allowed );
     BOOST_CHECK_EQUAL( conflictResult.m_ErrorCode,
                        wxString( wxS( "selection_conflict" ) ) );
+    const std::string conflictMessage =
+            resultEnvelope( conflictResult )["message"].get<std::string>();
+    BOOST_CHECK_EQUAL( conflictMessage.find( "Query the current selection" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( conflictMessage.find( "roll back" ), std::string::npos );
+    BOOST_CHECK_EQUAL( conflictMessage.find( "reject" ), std::string::npos );
     BOOST_REQUIRE( handler.ActiveSession() );
     BOOST_CHECK( handler.ActiveSession()->Status() == AI_EXECUTION_SESSION_STATUS::Open );
 }

@@ -5274,9 +5274,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         if( m_Session->SelectionRevisionConflicts( effectiveContextVersion( aRequest ) ) )
         {
             return deniedForMode( wxS( "selection_conflict" ),
-                                 wxS( "Session selection changed after it was opened. "
-                                      "Query the current selection, roll back, or reject "
-                                      "the session before running another cell." ) );
+                                 wxS( "Session selection revision changed after the "
+                                      "session was opened." ) );
         }
 
         wxString cellId = optionalString( arguments, "cell_id" );
@@ -6140,8 +6139,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             return deniedChatDirectResult(
                     aRequest, aToolCall, wxS( "python_worker_unavailable" ),
                     wxS( "Chat current-board script execution requires a connected "
-                         "Python worker. Single atomic current-board edits can be "
-                         "expressed through kisurf_run_atomic_operation." ) );
+                         "Python worker." ) );
         }
 
         return allowedResult(
@@ -6229,9 +6227,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         if( m_Session->SelectionRevisionConflicts( effectiveContextVersion( aRequest ) ) )
         {
             return deniedForMode( wxS( "selection_conflict" ),
-                                 wxS( "Session selection changed after it was opened. "
-                                      "Query the current selection, roll back, or reject "
-                                      "the session before running another atomic operation." ) );
+                                 wxS( "Session selection revision changed after the "
+                                      "session was opened." ) );
         }
 
         if( sessionOperationNeedsShadowSeed( operationKind,
