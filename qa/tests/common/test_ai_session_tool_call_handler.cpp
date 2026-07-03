@@ -558,6 +558,59 @@ public:
             m_Bodies.pop_front();
         }
 
+        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+        {
+            nlohmann::json body =
+                    nlohmann::json::parse( response.m_Body.ToStdString(),
+                                           nullptr, false );
+
+            if( body.is_object()
+                && body.value( "decision_kind", std::string() ) == "attempt"
+                && !body.contains( "provider_tool_results" ) )
+            {
+                nlohmann::json candidate =
+                        { { "index", 0 },
+                          { "title", "Preview next via" },
+                          { "body", "Tool-generated via candidate." },
+                          { "source_tool",
+                            "placement.generate_via_pattern_candidates" },
+                          { "context_kind", "placement" },
+                          { "preview_object_count", 1 },
+                          { "edit_object_count", 1 },
+                          { "operation", "place_via_preview" },
+                          { "arguments",
+                            { { "operation", "place_via_preview" },
+                              { "net", "GND" },
+                              { "diameter", 600000 },
+                              { "drill", 300000 },
+                              { "position", { { "x", 400 }, { "y", 50 } } },
+                              { "source_tool",
+                                "placement.generate_via_pattern_candidates" } } },
+                          { "publish_allowed", false } };
+
+                body["provider_tool_results"] =
+                        nlohmann::json::array(
+                                { { { "request_id", aRequest.m_RequestId },
+                                    { "tool_call_id", "call_default_candidate" },
+                                    { "tool_name",
+                                      "placement.generate_via_pattern_candidates" },
+                                    { "arguments_json", "{}" },
+                                    { "allowed", true },
+                                    { "executed", true },
+                                    { "error_code", "" },
+                                    { "message", "Candidates generated." },
+                                    { "result",
+                                      { { "tool",
+                                          "placement.generate_via_pattern_candidates" },
+                                        { "status", "candidates_generated" },
+                                        { "candidate_count", 1 },
+                                        { "candidates",
+                                          nlohmann::json::array(
+                                                  { candidate } ) } } } } } );
+                response.m_Body = wxString::FromUTF8( body.dump().c_str() );
+            }
+        }
+
         return response;
     }
 

@@ -2,6 +2,7 @@
 
 #include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_edit_session.h>
+#include <kisurf/ai/ai_next_action_candidate_library.h>
 #include <kisurf/ai/ai_next_action_session_store.h>
 #include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
@@ -126,6 +127,263 @@ nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
 }
 
 
+nlohmann::json candidateToolResultJsonFromSuggestion(
+        const AI_SUGGESTION_RECORD& aCandidate,
+        const std::string& aSourceTool )
+{
+    nlohmann::json arguments =
+            nlohmann::json::parse( aCandidate.m_ArgumentsJson.ToStdString(),
+                                   nullptr, false );
+
+    if( arguments.is_discarded() || !arguments.is_object() )
+        arguments = nlohmann::json::object();
+
+    arguments["source_tool"] = aSourceTool;
+
+    return { { "source_tool", aSourceTool },
+             { "title", aCandidate.m_Title.ToStdString() },
+             { "body", aCandidate.m_Body.ToStdString() },
+             { "context_kind", aCandidate.m_ContextKind.ToStdString() },
+             { "operation",
+               arguments.value( "operation",
+                                std::string( "tool_generated_candidate" ) ) },
+             { "arguments", std::move( arguments ) },
+             { "publish_allowed", false } };
+}
+
+
+AI_SUGGESTION_TRIGGER triggerFromProviderRequest(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    AI_SUGGESTION_TRIGGER trigger;
+    trigger.m_EditorKind = aRequest.m_EditorKind;
+    trigger.m_ContextVersion = aRequest.m_ContextVersion;
+    trigger.m_ContextSnapshot = aRequest.m_ContextSnapshot;
+    trigger.m_Activity.m_Sequence = 1;
+    trigger.m_Activity.m_ActionName = wxS( "test.provider.candidate" );
+    trigger.m_Reason = wxS( "test provider candidate" );
+    trigger.m_PreviewOnly = true;
+
+    if( !trigger.m_ContextVersion.IsValid() )
+        trigger.m_ContextVersion = trigger.m_ContextSnapshot.m_Version;
+
+    return trigger;
+}
+
+
+nlohmann::json defaultDecisionCandidateForRequest(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    const AI_TOOL_STATE_SNAPSHOT& toolState =
+            aRequest.m_ContextSnapshot.m_ToolState;
+    const nlohmann::json modeContext =
+            nlohmann::json::parse( toolState.m_ModeContextJson.ToStdString(),
+                                   nullptr, false );
+
+    if( !aRequest.m_ContextSnapshot.m_PanelStates.empty()
+        && toolState.m_Kind != AI_TOOL_STATE_KIND::RoutingTrack
+        && toolState.m_Kind != AI_TOOL_STATE_KIND::PlacingVia
+        && toolState.m_Kind != AI_TOOL_STATE_KIND::DrawingZone )
+    {
+        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
+
+        if( std::optional<AI_SUGGESTION_RECORD> generated =
+                    AiGeneratePanelTableFillCandidate( trigger ) )
+        {
+            return candidateToolResultJsonFromSuggestion(
+                    *generated, "surface.generate_fill_candidates" );
+        }
+
+        return {
+            { "source_tool", "surface.generate_fill_candidates" },
+            { "title", "Fill table values" },
+            { "body", "Tool-generated table fill candidate." },
+            { "context_kind", "structured_surface" },
+            { "operation", "panel_fill_column_preview" },
+            { "arguments",
+              { { "operation", "panel_fill_column_preview" },
+                { "panel_id", "board_setup.clearance" },
+                { "table_id", "clearance.rules" },
+                { "column_id", "class" },
+                { "value", "Signal" },
+                { "target_row_ids", nlohmann::json::array( { "row.power" } ) },
+                { "source_tool", "surface.generate_fill_candidates" } } } };
+    }
+
+    if( toolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
+    {
+        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
+
+        if( std::optional<AI_SUGGESTION_RECORD> generated =
+                    AiGenerateRoutingSegmentCandidate( trigger ) )
+        {
+            return candidateToolResultJsonFromSuggestion(
+                    *generated, "routing.generate_segment_candidates" );
+        }
+
+        return {
+            { "source_tool", "routing.generate_segment_candidates" },
+            { "title", "Preview route segment" },
+            { "body", "Tool-generated routing candidate." },
+            { "context_kind", "routing" },
+            { "operation", "route_segment_preview" },
+            { "arguments",
+              { { "operation", "route_segment_preview" },
+                { "net",
+                  modeContext.is_object()
+                          ? modeContext.value( "net", std::string( "GND" ) )
+                          : std::string( "GND" ) },
+                { "layer",
+                  modeContext.is_object()
+                          ? modeContext.value( "layer", std::string( "F.Cu" ) )
+                          : std::string( "F.Cu" ) },
+                { "width",
+                  modeContext.is_object()
+                          ? modeContext.value( "width", 150000 )
+                          : 150000 },
+                { "start", { { "x", 100 }, { "y", 200 } } },
+                { "end", { { "x", 260 }, { "y", 200 } } },
+                { "source_tool", "routing.generate_segment_candidates" } } } };
+    }
+
+    if( toolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone )
+    {
+        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
+
+        if( std::optional<AI_SUGGESTION_RECORD> generated =
+                    AiGenerateDrawingZoneCandidate( trigger ) )
+        {
+            return candidateToolResultJsonFromSuggestion(
+                    *generated, "placement.generate_shape_candidates" );
+        }
+
+        const bool hasNet =
+                modeContext.is_object() && modeContext.contains( "net" )
+                && modeContext["net"].is_string();
+        const std::string layer =
+                modeContext.is_object()
+                        ? modeContext.value( "layer", std::string( "Dwgs.User" ) )
+                        : std::string( "Dwgs.User" );
+
+        if( hasNet )
+        {
+            return {
+                { "source_tool", "placement.generate_shape_candidates" },
+                { "title", "Preview copper zone" },
+                { "body", "Tool-generated copper zone candidate." },
+                { "context_kind", "placement" },
+                { "operation", "create_copper_zone_preview" },
+                { "arguments",
+                  { { "operation", "create_copper_zone_preview" },
+                    { "net", modeContext.value( "net", std::string( "GND" ) ) },
+                    { "layer", layer },
+                    { "points",
+                      nlohmann::json::array(
+                              { { { "x", 1000 }, { "y", 2000 } },
+                                { { "x", 1600 }, { "y", 2000 } },
+                                { { "x", 1600 }, { "y", 2600 } },
+                                { { "x", 1000 }, { "y", 2600 } } } ) },
+                    { "source_tool", "placement.generate_shape_candidates" } } } };
+        }
+
+        return {
+            { "source_tool", "placement.generate_shape_candidates" },
+            { "title", "Preview drawing shape" },
+            { "body", "Tool-generated drawing shape candidate." },
+            { "context_kind", "placement" },
+            { "operation", "create_shape_preview" },
+            { "arguments",
+              { { "operation", "create_shape_preview" },
+                { "shape", "rectangle" },
+                { "layer", layer },
+                { "width", 100000 },
+                { "start", { { "x", 1000 }, { "y", 2000 } } },
+                { "end", { { "x", 1600 }, { "y", 2600 } } },
+                { "source_tool", "placement.generate_shape_candidates" } } } };
+    }
+
+    {
+        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
+
+        if( std::optional<AI_SUGGESTION_RECORD> generated =
+                    AiGenerateViaPlacementCandidate( trigger ) )
+        {
+            return candidateToolResultJsonFromSuggestion(
+                    *generated,
+                    "placement.generate_via_pattern_candidates" );
+        }
+    }
+
+    return {
+        { "source_tool", "placement.generate_via_pattern_candidates" },
+        { "title", "Preview via placement" },
+        { "body", "Tool-generated via placement candidate." },
+        { "context_kind", "placement" },
+        { "operation", "place_via_preview" },
+        { "arguments",
+          { { "operation", "place_via_preview" },
+            { "net",
+              modeContext.is_object()
+                      ? modeContext.value( "net", std::string( "GND" ) )
+                      : std::string( "GND" ) },
+            { "diameter",
+              modeContext.is_object() ? modeContext.value( "diameter", 600000 )
+                                      : 600000 },
+            { "drill",
+              modeContext.is_object() ? modeContext.value( "drill", 300000 )
+                                      : 300000 },
+            { "position", { { "x", 1600 }, { "y", 820 } } },
+            { "source_tool", "placement.generate_via_pattern_candidates" } } } };
+}
+
+
+void attachDefaultDecisionCandidateToolResult(
+        const AI_PROVIDER_REQUEST& aRequest,
+        AI_PROVIDER_RESPONSE& aResponse )
+{
+    if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+        return;
+
+    nlohmann::json body =
+            nlohmann::json::parse( aResponse.m_Body.ToStdString(), nullptr,
+                                   false );
+
+    if( body.is_discarded() || !body.is_object()
+        || body.value( "decision_kind", std::string() ) != "attempt"
+        || body.contains( "provider_tool_results" ) )
+    {
+        return;
+    }
+
+    nlohmann::json candidate = defaultDecisionCandidateForRequest( aRequest );
+    candidate["index"] = 0;
+    candidate["preview_object_count"] = 1;
+    candidate["edit_object_count"] = 1;
+
+    const std::string sourceTool =
+            candidate.value( "source_tool",
+                             std::string( "placement.generate_via_pattern_candidates" ) );
+
+    body["provider_tool_results"] =
+            nlohmann::json::array(
+                    { { { "request_id", aRequest.m_RequestId },
+                        { "tool_call_id", "call_default_candidate" },
+                        { "tool_name", sourceTool },
+                        { "arguments_json", "{}" },
+                        { "allowed", true },
+                        { "executed", true },
+                        { "error_code", "" },
+                        { "message", "Candidates generated." },
+                        { "result",
+                          { { "tool", sourceTool },
+                            { "status", "candidates_generated" },
+                            { "candidate_count", 1 },
+                            { "candidates",
+                              nlohmann::json::array( { candidate } ) } } } } } );
+    aResponse.m_Body = wxString::FromUTF8( body.dump().c_str() );
+}
+
+
 wxString uniqueNextActionPromptTracePath( const wxString& aSuffix )
 {
     wxString base = wxFileName::CreateTempFileName( wxS( "kst" ) );
@@ -219,8 +477,11 @@ AI_VISUAL_SNAPSHOT makeValidationIssueSourceVisualSnapshot()
 class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
-    explicit SCRIPTED_NEXT_ACTION_PROVIDER( std::deque<wxString> aBodies ) :
-            m_Bodies( std::move( aBodies ) )
+    explicit SCRIPTED_NEXT_ACTION_PROVIDER(
+            std::deque<wxString> aBodies,
+            bool aAttachDefaultCandidateToolResult = true ) :
+            m_Bodies( std::move( aBodies ) ),
+            m_AttachDefaultCandidateToolResult( aAttachDefaultCandidateToolResult )
     {
     }
 
@@ -241,12 +502,17 @@ public:
 
         response.m_Body = m_Bodies.front();
         m_Bodies.pop_front();
+
+        if( m_AttachDefaultCandidateToolResult )
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
+
         return response;
     }
 
     int                              m_CallCount = 0;
     std::vector<AI_PROVIDER_REQUEST> m_Requests;
     std::deque<wxString>             m_Bodies;
+    bool                             m_AttachDefaultCandidateToolResult = true;
 };
 
 
@@ -323,12 +589,14 @@ public:
                 call.m_ToolName = wxS( "observation_read" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"tool_result_supported\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -344,6 +612,7 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = m_ValidationArgumentsJson;
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -353,10 +622,12 @@ public:
                                   "\"validation_passed\":true,"
                                   "\"budget_within_limits\":true,"
                                   "\"self_review_passed\":true}}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -392,10 +663,12 @@ public:
             call.m_ToolName = wxS( "observation_read" );
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -420,6 +693,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -437,10 +711,12 @@ public:
             call.m_ToolName = wxS( "observation_read" );
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -470,6 +746,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -485,14 +762,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = m_RenderArgumentsJson;
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -516,6 +796,7 @@ public:
         if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -535,11 +816,13 @@ public:
             call.m_ToolName = toolName;
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                               "\"reason_code\":\"large_tool_result_archived\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -646,6 +929,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"large_script_output_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -660,11 +944,13 @@ public:
             call.m_ToolName = wxS( "script_run_bounded_plan" );
             call.m_ArgumentsJson = largeBoundedScriptPlanArguments();
             response.m_ToolCalls.push_back( call );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                               "\"reason_code\":\"large_script_output_archived\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -696,6 +982,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -711,15 +998,18 @@ public:
                 call.m_ToolName = m_ToolName;
                 call.m_ArgumentsJson = m_ArgumentsJson;
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                                   "\"reason_code\":\"invalid_tool_result_seen\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -801,16 +1091,19 @@ public:
                                  "\"width\":150000},"
                                  "\"publish_allowed\":false}]}}]}" ),
                             static_cast<unsigned long long>( aRequest.m_RequestId ) );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -887,16 +1180,19 @@ public:
                                  "\"width\":150000},"
                                  "\"publish_allowed\":false}]}}]}" ),
                             static_cast<unsigned long long>( aRequest.m_RequestId ) );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -923,6 +1219,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"apply_candidate_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -938,14 +1235,17 @@ public:
                 call.m_ToolName = wxS( "shadow_apply_candidate" );
                 call.m_ArgumentsJson = wxS( "{\"candidate_index\":0}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -972,6 +1272,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"bounded_script_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -992,14 +1293,17 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1026,6 +1330,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"review_failure_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1048,6 +1353,7 @@ public:
                              "\"alias\":\"script_before_failure\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1056,11 +1362,13 @@ public:
             response.m_ProviderTraceJson =
                     wxS( "{\"retry_history\":[{\"reason\":\"transient_gateway\","
                          "\"action\":\"failed_after_retry\"}]}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Title = wxS( "unexpected" );
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1087,6 +1395,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"atomic_operation_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1107,14 +1416,17 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"atomic_via_1\"}}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1141,6 +1453,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"failing_bounded_script_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1163,14 +1476,17 @@ public:
                              "{\"kind\":\"pcb.unsupported_operation\","
                              "\"arguments\":{}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1197,6 +1513,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"mutation_budget_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1226,14 +1543,17 @@ public:
                                      "\"alias\":\"budget_via_%llu\"}}]},\"max_steps\":1}" ),
                                 x, index );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1269,6 +1589,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"fact_tool_budget_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1290,14 +1611,17 @@ public:
                 call.m_ToolName = m_ToolName;
                 call.m_ArgumentsJson = m_ArgumentsJson;
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1333,6 +1657,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1370,14 +1695,17 @@ public:
                              "\"alias\":\"surface_patch_fill_class\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1403,6 +1731,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"script_retry_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1411,6 +1740,7 @@ public:
             if( aRequest.m_UserText.Contains( wxS( "\"previous_attempts\"" ) ) )
             {
                 response.m_Body = publishReview();
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1429,15 +1759,18 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"rollback_retry\","
                                   "\"reason_code\":\"inspect_script_result_on_retry\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1470,6 +1803,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_render_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1507,6 +1841,7 @@ public:
                              "\"alias\":\"surface_patch_fill_class\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1520,6 +1855,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1533,14 +1869,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1572,6 +1911,7 @@ public:
                          "\"panel_id\":\"board_setup.clearance\","
                          "\"surface_id\":\"board_setup.clearance\"},"
                          "\"reason_code\":\"surface_patch_fill_ops_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1609,6 +1949,7 @@ public:
                              "\"alias\":\"surface_patch_fill_ops\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1622,6 +1963,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1635,14 +1977,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1676,6 +2021,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_wrong_column_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1708,6 +2054,7 @@ public:
                              "\"alias\":\"surface_patch_wrong_column\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1721,14 +2068,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1761,6 +2111,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_revise_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1788,6 +2139,7 @@ public:
                              "\"alias\":\"surface_patch_initial\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1813,6 +2165,7 @@ public:
                              "\"alias\":\"surface_patch_revised\"}}]},"
                              "\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1826,14 +2179,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1872,6 +2228,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_apply_patch_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1915,6 +2272,7 @@ public:
                              "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
                              "\"alias\":\"surface_edit_fill_class\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1928,14 +2286,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -1963,6 +2324,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"placement_edit_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -1984,6 +2346,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"placement_create_via_1\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -1997,14 +2360,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2031,6 +2397,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"placement_move_edit_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2052,6 +2419,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"placement_edit_move_subject\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2075,6 +2443,7 @@ public:
                              "\"alias\":\"placement_move_delta\"}" ),
                         wxString::FromUTF8( handle.dump().c_str() ) );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2088,14 +2457,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2137,6 +2509,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"placement_move_accept_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2158,6 +2531,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"placement_edit_move_subject\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2187,6 +2561,7 @@ public:
                         wxString::FromUTF8( handle.dump().c_str() ),
                         delta.first, delta.second );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2200,6 +2575,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2213,14 +2589,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{\"level\":\"drc_lite\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2250,6 +2629,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"placement_orientation_edit_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2271,6 +2651,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"placement_edit_orientation_subject\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2295,6 +2676,7 @@ public:
                              "\"alias\":\"placement_orientation_90\"}" ),
                         wxString::FromUTF8( handle.dump().c_str() ) );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2308,14 +2690,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2344,6 +2729,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"routing_edit_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2365,6 +2751,7 @@ public:
                              "\"width\":250000,"
                              "\"alias\":\"routing_create_segment_1\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2378,14 +2765,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2414,6 +2804,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"routing_polyline_edit_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2436,6 +2827,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"routing_create_polyline_1\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2449,14 +2841,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2484,6 +2879,7 @@ public:
                                   "\"selected_candidate_index\":0,"
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"routing_bus_edit_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2509,6 +2905,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"routing_bus_edit\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2522,14 +2919,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2566,6 +2966,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"routing_candidate_plan_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2590,6 +2991,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2610,6 +3012,7 @@ public:
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), m_UseConstraintAwareCandidate );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2623,6 +3026,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2637,14 +3041,17 @@ public:
                 call.m_ArgumentsJson =
                         wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2676,6 +3083,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"stale_validation_order_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2700,6 +3108,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2714,6 +3123,7 @@ public:
                 call.m_ArgumentsJson =
                         wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2735,6 +3145,7 @@ public:
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), true );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2748,14 +3159,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2784,6 +3198,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"candidate_exploration_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2808,6 +3223,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2825,6 +3241,7 @@ public:
                              "\"validation_hint\":\"run_validate_hidden_attempt_before_publish\"},"
                              "\"sidecar\":{\"anchors\":[]}}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2838,14 +3255,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2874,6 +3294,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"hinted_mutation_rollback_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -2898,6 +3319,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2918,6 +3340,7 @@ public:
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), true );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2939,6 +3362,7 @@ public:
                              "\"tool_call_id\":\"call_execute_candidate_plan\"}" ),
                         static_cast<unsigned long long>( checkpointId ) );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -2952,14 +3376,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -2989,6 +3416,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"stale_render_order_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3013,6 +3441,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"route_subject\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3026,6 +3455,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3047,6 +3477,7 @@ public:
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), true );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3061,14 +3492,17 @@ public:
                 call.m_ArgumentsJson =
                         wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3095,6 +3529,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"script_then_render_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3115,6 +3550,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3128,14 +3564,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3162,6 +3601,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"gate_feedback_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3198,6 +3638,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3211,6 +3652,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3225,14 +3667,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3258,6 +3703,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"validation_gate_recovery_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3290,12 +3736,14 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             if( hasValidation )
             {
                 response.m_Body = publishReview();
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3307,10 +3755,12 @@ public:
                          "\"validation_passed\":true,"
                          "\"budget_within_limits\":true,"
                          "\"self_review_passed\":true}}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3336,6 +3786,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"render_gate_recovery_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3368,12 +3819,14 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             if( hasRender )
             {
                 response.m_Body = publishReview();
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3385,10 +3838,12 @@ public:
                          "\"validation_passed\":true,"
                          "\"budget_within_limits\":true,"
                          "\"self_review_passed\":true}}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3452,6 +3907,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"sequential_gate_feedback_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3488,6 +3944,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3508,6 +3965,7 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3523,14 +3981,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3557,6 +4018,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"edit_then_render_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3577,6 +4039,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"edit_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3590,14 +4053,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3624,6 +4090,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"script_then_validate_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3644,6 +4111,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3657,6 +4125,7 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3670,14 +4139,17 @@ public:
                 call.m_ToolName = wxS( "render_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3704,6 +4176,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"script_rollback_validate_probe\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3724,6 +4197,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"script_via_1\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3739,6 +4213,7 @@ public:
                         wxS( "{\"checkpoint_id\":1,"
                              "\"tool_call_id\":\"call_script_plan\"}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3752,14 +4227,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -3784,6 +4262,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -3804,6 +4283,7 @@ public:
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
                              "\"alias\":\"invalid_rollback_via\"}}]},\"max_steps\":4}" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
@@ -3817,15 +4297,18 @@ public:
                 call.m_ToolName = wxS( "rollback_attempt" );
                 call.m_ArgumentsJson = wxS( "{" );
                 response.m_ToolCalls.push_back( call );
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                                   "\"reason_code\":\"invalid_rollback_result_seen\"}" );
+            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        attachDefaultDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
@@ -4749,6 +5232,58 @@ wxString publishReview()
                 "\"validation_passed\":true,"
                 "\"budget_within_limits\":true,"
                 "\"self_review_passed\":true}}" );
+}
+
+
+wxString attemptDecisionWithCandidateToolResult(
+        const AI_SUGGESTION_RECORD& aCandidate,
+        const wxString& aSourceTool,
+        const wxString& aOpportunityType )
+{
+    nlohmann::json arguments =
+            nlohmann::json::parse( aCandidate.m_ArgumentsJson.ToStdString(),
+                                   nullptr, false );
+
+    if( arguments.is_discarded() || !arguments.is_object() )
+        arguments = nlohmann::json::object();
+
+    nlohmann::json candidate =
+            { { "index", 0 },
+              { "title", aCandidate.m_Title.ToStdString() },
+              { "body", aCandidate.m_Body.ToStdString() },
+              { "source_tool", aSourceTool.ToStdString() },
+              { "context_kind", aCandidate.m_ContextKind.ToStdString() },
+              { "preview_object_count", aCandidate.m_PreviewObjects.size() },
+              { "edit_object_count", aCandidate.m_EditObjects.size() },
+              { "operation",
+                arguments.value( "operation",
+                                 std::string( "tool_generated_candidate" ) ) },
+              { "arguments", arguments },
+              { "publish_allowed", false } };
+
+    nlohmann::json decision =
+            { { "decision_kind", "attempt" },
+              { "opportunity_type", aOpportunityType.ToStdString() },
+              { "selected_candidate_index", 0 },
+              { "reason_code", "model_selected_tool_candidate" },
+              { "provider_tool_results",
+                nlohmann::json::array(
+                        { { { "request_id", 1 },
+                            { "tool_call_id", "call_generate_candidate" },
+                            { "tool_name", aSourceTool.ToStdString() },
+                            { "arguments_json", "{}" },
+                            { "allowed", true },
+                            { "executed", true },
+                            { "error_code", "" },
+                            { "message", "Candidates generated." },
+                            { "result",
+                              { { "tool", aSourceTool.ToStdString() },
+                                { "status", "candidates_generated" },
+                                { "candidate_count", 1 },
+                                { "candidates",
+                                  nlohmann::json::array( { candidate } ) } } } } } ) } };
+
+    return wxString::FromUTF8( decision.dump().c_str() );
 }
 
 
@@ -12489,48 +13024,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPublishWhenNativeBudgetCountersExceedPolicy 
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeCandidateGenerationRecordsWorkStateSelectedTool )
-{
-    auto* placementProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
-              publishReview() } );
-    PUBLISH_READY_NEXT_ACTION_SERVICES placementServices;
-    AI_NEXT_ACTION_RUNTIME placementRuntime{
-            std::unique_ptr<AI_PROVIDER>( placementProvider ),
-            &placementServices.m_Validation,
-            &placementServices.m_Preview };
-
-    std::optional<AI_SUGGESTION_RECORD> placement =
-            placementRuntime.Update( makeViaTrigger() );
-    BOOST_REQUIRE( placement.has_value() );
-    BOOST_CHECK( placement->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"candidate_generation\"" ) ) );
-    BOOST_CHECK( placement->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"selection_mode\":\"work_state_selected\"" ) ) );
-    BOOST_CHECK( placement->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"selected_tool\":\"placement.generate_via_pattern_candidates\"" ) ) );
-    BOOST_CHECK( !placement->m_RuntimeProvenanceJson.Contains(
-            wxS( "compatibility_fanout" ) ) );
-
-    auto* routingProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"routing\"}" ),
-              publishReview() } );
-    PUBLISH_READY_NEXT_ACTION_SERVICES routingServices;
-    AI_NEXT_ACTION_RUNTIME routingRuntime{
-            std::unique_ptr<AI_PROVIDER>( routingProvider ),
-            &routingServices.m_Validation,
-            &routingServices.m_Preview };
-
-    std::optional<AI_SUGGESTION_RECORD> routing =
-            routingRuntime.Update( makeRoutingTrigger() );
-    BOOST_REQUIRE( routing.has_value() );
-    BOOST_CHECK( routing->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"selected_tool\":\"routing.generate_segment_candidates\"" ) ) );
-}
-
-
 BOOST_AUTO_TEST_CASE( RuntimeDoesNotFallbackToWorkStateCandidateAfterAbandon )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -12557,11 +13050,45 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotFallbackToWorkStateCandidateAfterAbandon )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotGenerateWorkStateCandidateWithoutModelToolResult )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
+                   "\"opportunity_type\":\"placement\"}" ) },
+            false );
+
+    PUBLISH_READY_NEXT_ACTION_SERVICES services;
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
+                                    &services.m_Validation,
+                                    &services.m_Preview };
+
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            runtime.Update( makeViaTrigger() );
+
+    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( runtime.Attempts().size(), 0 );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+    BOOST_CHECK_EQUAL(
+            static_cast<int>( runtime.Steps().front().m_Status ),
+            static_cast<int>( AI_NEXT_ACTION_STEP_STATUS::Abandoned ) );
+    BOOST_CHECK( !runtime.Steps().front().m_LlmDecisionJson.Contains(
+            wxS( "work_state_candidate" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
+{
+    AI_SUGGESTION_TRIGGER trigger = makeActiveViaPlacementTrigger();
+    std::optional<AI_SUGGESTION_RECORD> candidate =
+            AiGenerateViaPlacementCandidate( trigger );
+    BOOST_REQUIRE( candidate.has_value() );
+
+    auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { attemptDecisionWithCandidateToolResult(
+                      *candidate,
+                      wxS( "placement.generate_via_pattern_candidates" ),
+                      wxS( "placement" ) ),
               publishReview() } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -12570,7 +13097,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
                                     &services.m_Preview };
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            runtime.Update( makeActiveViaPlacementTrigger() );
+            runtime.Update( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -12595,9 +13122,16 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
 
 BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneShapeCandidate )
 {
+    AI_SUGGESTION_TRIGGER trigger = makeDrawingZoneTrigger();
+    std::optional<AI_SUGGESTION_RECORD> candidate =
+            AiGenerateDrawingZoneCandidate( trigger );
+    BOOST_REQUIRE( candidate.has_value() );
+
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
+            { attemptDecisionWithCandidateToolResult(
+                      *candidate,
+                      wxS( "placement.generate_shape_candidates" ),
+                      wxS( "placement" ) ),
               publishReview() } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -12606,7 +13140,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneShapeCandidate )
                                     &services.m_Preview };
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            runtime.Update( makeDrawingZoneTrigger() );
+            runtime.Update( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
@@ -12629,9 +13163,16 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneShapeCandidate )
 
 BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneCopperZoneCandidate )
 {
+    AI_SUGGESTION_TRIGGER trigger = makeCopperZoneDrawingTrigger();
+    std::optional<AI_SUGGESTION_RECORD> candidate =
+            AiGenerateDrawingZoneCandidate( trigger );
+    BOOST_REQUIRE( candidate.has_value() );
+
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
+            { attemptDecisionWithCandidateToolResult(
+                      *candidate,
+                      wxS( "placement.generate_shape_candidates" ),
+                      wxS( "placement" ) ),
               publishReview() } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -12640,7 +13181,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneCopperZoneCandidate )
                                     &services.m_Preview };
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
-            runtime.Update( makeCopperZoneDrawingTrigger() );
+            runtime.Update( trigger );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(

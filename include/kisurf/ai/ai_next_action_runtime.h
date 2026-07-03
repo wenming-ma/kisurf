@@ -487,8 +487,6 @@ public:
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
 
     bool HasHiddenAttemptServices() const;
-    std::vector<AI_SUGGESTION_RECORD> GenerateCandidates(
-            const AI_OBSERVATION_PACKET& aObservation ) const;
     wxString BuildHiddenMutationResult( const AI_SUGGESTION_RECORD& aCandidate ) const;
     wxString RenderAttempt( const AI_EXECUTION_SESSION& aSession,
                             const AI_SUGGESTION_RECORD& aCandidate,

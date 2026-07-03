@@ -2999,8 +2999,17 @@ void attachProviderToolResults( nlohmann::json& aBody,
     if( !aBody.is_object() || aResponse.m_ToolCalls.empty() )
         return;
 
-    aBody["provider_tool_results"] =
-            toolCallRecordsJson( aResponse.m_ToolCalls );
+    nlohmann::json toolResults = toolCallRecordsJson( aResponse.m_ToolCalls );
+
+    if( !aBody.contains( "provider_tool_results" )
+        || !aBody["provider_tool_results"].is_array() )
+    {
+        aBody["provider_tool_results"] = std::move( toolResults );
+        return;
+    }
+
+    for( nlohmann::json& toolResult : toolResults )
+        aBody["provider_tool_results"].push_back( std::move( toolResult ) );
 }
 
 
@@ -7928,24 +7937,13 @@ nlohmann::json candidateGenerationTraceJson(
         const AI_SUGGESTION_RECORD& aCandidate )
 {
     const std::string selectedTool = candidateSourceToolName( aCandidate );
-    nlohmann::json    skipped = nlohmann::json::array();
 
-    for( const std::string& tool : {
-                "placement.generate_via_pattern_candidates",
-                "routing.generate_segment_candidates",
-                "surface.generate_fill_candidates" } )
-    {
-        if( tool != selectedTool )
-            skipped.push_back( tool );
-    }
-
-    return { { "selection_mode", "work_state_selected" },
+    return { { "selection_mode", "model_tool_result_selected" },
              { "selected_tool", selectedTool },
              { "work_state_packet_kind",
                packetKindForContext( aObservation.m_ContextSnapshot,
                                      aObservation.m_Kind ) },
-             { "candidate_title", toUtf8String( aCandidate.m_Title ) },
-             { "skipped_tools", skipped } };
+             { "candidate_title", toUtf8String( aCandidate.m_Title ) } };
 }
 
 
@@ -11908,57 +11906,6 @@ std::optional<AI_SEMANTIC_EVENT> AI_NEXT_ACTION_SCHEDULER::BuildSemanticEvent(
 }
 
 
-std::vector<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_TOOL_REGISTRY::GenerateCandidates(
-        const AI_OBSERVATION_PACKET& aObservation ) const
-{
-    AI_SUGGESTION_TRIGGER trigger;
-    trigger.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
-    trigger.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
-    trigger.m_ContextSnapshot = aObservation.m_ContextSnapshot;
-    trigger.m_Activity = aObservation.m_Activity;
-    trigger.m_Reason = wxS( "next_action_observation" );
-    trigger.m_PreviewOnly = true;
-
-    std::vector<AI_SUGGESTION_RECORD> candidates;
-    const std::string packetKind =
-            packetKindForContext( aObservation.m_ContextSnapshot,
-                                  aObservation.m_Kind );
-
-    if( packetKind == "placement" )
-    {
-        if( std::optional<AI_SUGGESTION_RECORD> via =
-                    AiGenerateViaPlacementCandidate( trigger ) )
-        {
-            candidates.push_back( *via );
-        }
-
-        if( std::optional<AI_SUGGESTION_RECORD> zone =
-                    AiGenerateDrawingZoneCandidate( trigger ) )
-        {
-            candidates.push_back( *zone );
-        }
-    }
-    else if( packetKind == "routing" )
-    {
-        if( std::optional<AI_SUGGESTION_RECORD> route =
-                    AiGenerateRoutingSegmentCandidate( trigger ) )
-        {
-            candidates.push_back( *route );
-        }
-    }
-    else if( packetKind == "structured_surface" )
-    {
-        if( std::optional<AI_SUGGESTION_RECORD> panel =
-                    AiGeneratePanelTableFillCandidate( trigger ) )
-        {
-            candidates.push_back( *panel );
-        }
-    }
-
-    return candidates;
-}
-
-
 AI_NEXT_ACTION_TOOL_REGISTRY::AI_NEXT_ACTION_TOOL_REGISTRY(
         AI_SESSION_VALIDATION_SERVICE* aValidationService,
         AI_SESSION_PREVIEW_SERVICE* aPreviewService ) :
@@ -15584,12 +15531,6 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
 
     std::vector<AI_SUGGESTION_RECORD> candidates =
             decisionToolGeneratedCandidates( decision, observation );
-    std::vector<AI_SUGGESTION_RECORD> workStateCandidates =
-            m_Tools.GenerateCandidates( observation );
-
-    candidates.insert( candidates.end(),
-                       std::make_move_iterator( workStateCandidates.begin() ),
-                       std::make_move_iterator( workStateCandidates.end() ) );
 
     if( !decision.WantsAttempt() )
     {
