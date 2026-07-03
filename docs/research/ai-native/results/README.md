@@ -12,6 +12,10 @@ Implementation authority:
 This is the implementation-facing source of truth for Agent Core, the C++
 tool base-class model, tool registry/projection/executor, execution runtime,
 message-list context, and in-process KiCad editor integration.
+It is also the current authority for the no-legacy-compatibility rule: model
+tools follow the latest registry projection and JSON schema only. Old shortcut
+arguments and handler-side compatibility normalization should be removed when
+the schema changes.
 
 Concise system architecture overview:
 
@@ -81,6 +85,8 @@ The current observation contract is also bounded by default: model-facing board
 item queries such as `kisurf_query_items` return compact counts plus a bounded
 item slice, with explicit truncation metadata and offset-based paging instead
 of dumping full board contents into provider context.
+`kisurf_query_items` now uses a single canonical argument shape:
+`{"filter":{...}}`; filter fields are not accepted as top-level shortcuts.
 The Long-Term architecture document also tracks source-spike status before
 full migration. The current MVP has landed a speculative `AI_EXECUTION_SESSION`
 boundary for Next Action hidden attempts, plus unified commit / undo grouping,

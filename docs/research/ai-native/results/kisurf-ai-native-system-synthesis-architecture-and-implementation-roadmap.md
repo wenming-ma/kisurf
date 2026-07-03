@@ -128,6 +128,8 @@ Provider-callable tool 还必须满足 in-process runtime 准入条件：它能�
 
 这条准入条件优先于“工具是否好用”。一个工具即使对模型很方便，只要它需要 raw board pointer、绕过 `AI_TOOL_EXECUTOR`、绕过 KiCad busy-state gate、不能形成 undo / journal boundary、不能返回事实性 envelope，或者把 publish / accept 当成普通副作用，它就不能进入 provider catalog。对应能力应先收敛为 native runtime helper，再由 C++ tool base class 重新包装和投影。
 
+工具 surface 不做旧接口兼容。Provider 只接收当前 registry projection 和当前 JSON schema；schema 变更时，旧字段、旧快捷参数和 handler 里的参数归一化逻辑应直接删除。错误处理只说明当前调用为什么不符合当前 contract，例如 `malformed_arguments` / `invalid_arguments`，不把旧接口继续作为隐式 fallback。`kisurf_query_items` 的当前规范就是单一顶层 `filter` 对象，过滤字段不再作为顶层快捷参数存在。
+
 #### AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 所有工具继承统一 C++ 基类，提供：

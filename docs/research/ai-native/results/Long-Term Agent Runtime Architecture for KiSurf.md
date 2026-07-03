@@ -68,6 +68,8 @@ Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或
 
 当前实现状态补充：共享 Core 只接受 provider 返回的结构化 tool call，不再把 assistant 普通文本中的 `call tool(...)` 或 `call:tool{...}` 解析成工具调用。Core 也不再针对 `kisurf_run_atomic_operation` 做参数形状归一化；参数格式错误统一交给 `AI_TOOL_EXECUTOR` 的 schema validation 和工具 contract 返回 `invalid_arguments` / factual envelope。这样 Core 不再承担 provider 兼容解析或单个工具的参数修正职责。
 
+当前实现规范：AI tool surface 不做旧接口兼容。模型只按当前 registry projection / JSON schema 调用工具；当工具参数形态调整时，旧字段、旧快捷写法和 handler-local 参数归一化应直接删除，而不是继续保留兼容分支。统一 executor / handler 只负责按当前 schema 校验、绑定目标、执行工具，并把错误标准化成事实性的 `AI_TOOL_RESULT_ENVELOPE`。具体例子：`kisurf_query_items` 的当前规范只接受顶层 `filter` 对象；`type`、`net`、`layer`、`max_items`、`offset` 等过滤字段必须放在 `filter` 内，旧的顶层快捷字段返回 `malformed_arguments` / schema validation failure。
+
 ### 2.2 AI_AGENT_SESSION_RUNTIME
 
 `AI_AGENT_SESSION_RUNTIME` 管会话和上下文，不让模型显式管理底层 session。
@@ -104,7 +106,7 @@ board state、visual frame、activity timeline、DRC、selection、nets、layers
 
 当前实现状态补充：durable memory 和 local text memory 不再由 Chat / Next Action provider request 自动检索成 `retrieved_memory` block。统一 registry 已加入只读 `kisurf_search_memory` 工具；Chat 和 Next Action 的模型工具投影都可以暴露该工具。模型需要历史事实、本地纯文本资料或 accepted memory 时主动调用该工具，工具结果作为标准 `AI_TOOL_RESULT_ENVELOPE` / tool result message 进入后续上下文。`LoadLocalTextResearchDirectory()` 只负责显式装载本地文本索引，不代表每轮 provider call 自动塞入 research folder 内容。
 
-当前实现状态补充：结构化 board observation 也必须 bounded，而不是把匹配到的全部对象直接塞进 provider context。`kisurf_query_items` 的 current-board adapter 和 session/shadow query 已默认最多返回 200 个 item，支持模型通过 `max_items` 显式收窄结果，硬上限为 1000；同时支持 0-based `offset` 做分页式后续查询。结果保留 `total_count`、`returned_count`、`truncated`、`max_items`、`offset`，让模型知道是否需要继续翻页、缩小 filter 或改用更具体的 observation tool。`max_items` / `offset` 已进入 `kisurf_query_items` 的 model-facing filter contract，并支持顶层参数转发到 filter。
+当前实现状态补充：结构化 board observation 也必须 bounded，而不是把匹配到的全部对象直接塞进 provider context。`kisurf_query_items` 的 current-board adapter 和 session/shadow query 已默认最多返回 200 个 item，支持模型通过 `filter.max_items` 显式收窄结果，硬上限为 1000；同时支持 `filter.offset` 做 0-based 分页式后续查询。结果保留 `total_count`、`returned_count`、`truncated`、`max_items`、`offset`，让模型知道是否需要继续翻页、缩小 filter 或改用更具体的 observation tool。`type` / `net` / `layer` / `max_items` / `offset` 等字段只存在于 `filter` contract 内；顶层快捷参数不是当前规范的一部分。
 
 ### 2.3 AI_TOOL_RUNTIME
 
