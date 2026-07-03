@@ -1320,19 +1320,31 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsOldBoundaryArgumentsAsMalformed )
     AI_SESSION_TOOL_CALL_HANDLER handler;
     handler.SetDirectLiveApplyAfterMutation( true );
 
-    const std::vector<AI_TOOL_CALL_RECORD> calls = {
-        toolCall( wxS( "kisurf_query_board_summary" ),
-                  wxS( "{\"live_board\":true}" ) ),
-        toolCall( wxS( "kisurf_query_items" ),
-                  wxS( "{\"session_only\":true,\"filter\":{\"type\":\"routing\"}}" ) ),
-        toolCall( wxS( "kisurf_query_items" ),
-                  wxS( "{\"filter\":{\"type\":\"routing\",\"session_only\":true}}" ) ),
-        toolCall( wxS( "kisurf_query_nets" ),
-                  wxS( "{\"live_board_seed\":true}" ) )
+    struct MALFORMED_BOUNDARY_CALL
+    {
+        AI_TOOL_CALL_RECORD m_Call;
+        std::string         m_ExpectedField;
     };
 
-    for( const AI_TOOL_CALL_RECORD& call : calls )
+    const std::vector<MALFORMED_BOUNDARY_CALL> calls = {
+        { toolCall( wxS( "kisurf_query_board_summary" ),
+                    wxS( "{\"live_board\":true}" ) ),
+          "live_board" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"session_only\":true,\"filter\":{\"type\":\"routing\"}}" ) ),
+          "session_only" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":\"routing\",\"session_only\":true}}" ) ),
+          "session_only" },
+        { toolCall( wxS( "kisurf_query_nets" ),
+                    wxS( "{\"live_board_seed\":true}" ) ),
+          "live_board_seed" }
+    };
+
+    for( const MALFORMED_BOUNDARY_CALL& malformed : calls )
     {
+        const AI_TOOL_CALL_RECORD& call = malformed.m_Call;
+
         AI_TOOL_INVOCATION_RESULT result =
                 handler.HandleToolCall( requestWithRichContext(), call );
 
@@ -1350,8 +1362,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsOldBoundaryArgumentsAsMalformed )
         BOOST_CHECK( payload["expected_arguments"].is_object() );
 
         const std::string payloadText = payload.dump();
-        BOOST_CHECK_EQUAL( payloadText.find( "session_only" ), std::string::npos );
-        BOOST_CHECK_EQUAL( payloadText.find( "live_board_seed" ), std::string::npos );
+        BOOST_CHECK_MESSAGE(
+                payloadText.find( malformed.m_ExpectedField ) != std::string::npos,
+                "malformed argument feedback omitted field "
+                        << malformed.m_ExpectedField << ": " << payloadText );
         BOOST_CHECK_EQUAL( payloadText.find( "shadow" ), std::string::npos );
     }
 }
@@ -1361,17 +1375,29 @@ BOOST_AUTO_TEST_CASE( QueryItemsRejectsTopLevelFilterArguments )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;
 
-    const std::vector<AI_TOOL_CALL_RECORD> calls = {
-        toolCall( wxS( "kisurf_query_items" ), wxS( "{\"type\":\"via\"}" ) ),
-        toolCall( wxS( "kisurf_query_items" ), wxS( "{\"net\":\"GND\"}" ) ),
-        toolCall( wxS( "kisurf_query_items" ),
-                  wxS( "{\"filter\":{\"type\":\"via\"},\"max_items\":1}" ) ),
-        toolCall( wxS( "kisurf_query_items" ),
-                  wxS( "{\"filter\":{\"type\":\"routing\",\"session_only\":true}}" ) )
+    struct MALFORMED_QUERY_ITEMS_CALL
+    {
+        AI_TOOL_CALL_RECORD m_Call;
+        std::string         m_ExpectedField;
     };
 
-    for( const AI_TOOL_CALL_RECORD& call : calls )
+    const std::vector<MALFORMED_QUERY_ITEMS_CALL> calls = {
+        { toolCall( wxS( "kisurf_query_items" ), wxS( "{\"type\":\"via\"}" ) ),
+          "type" },
+        { toolCall( wxS( "kisurf_query_items" ), wxS( "{\"net\":\"GND\"}" ) ),
+          "net" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":\"via\"},\"max_items\":1}" ) ),
+          "max_items" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":\"routing\",\"session_only\":true}}" ) ),
+          "session_only" }
+    };
+
+    for( const MALFORMED_QUERY_ITEMS_CALL& malformed : calls )
     {
+        const AI_TOOL_CALL_RECORD& call = malformed.m_Call;
+
         AI_TOOL_INVOCATION_RESULT result =
                 handler.HandleToolCall( requestWithContext(), call );
 
@@ -1390,6 +1416,12 @@ BOOST_AUTO_TEST_CASE( QueryItemsRejectsTopLevelFilterArguments )
         BOOST_CHECK( !payload["expected_arguments"]["properties"].contains( "net" ) );
         BOOST_CHECK( !payload["expected_arguments"]["properties"].contains(
                 "max_items" ) );
+
+        const std::string payloadText = payload.dump();
+        BOOST_CHECK_MESSAGE(
+                payloadText.find( malformed.m_ExpectedField ) != std::string::npos,
+                "malformed query_items feedback omitted field "
+                        << malformed.m_ExpectedField << ": " << payloadText );
     }
 }
 

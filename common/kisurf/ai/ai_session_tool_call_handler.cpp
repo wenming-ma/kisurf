@@ -788,9 +788,6 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
         return;
 
     std::string text = aValue.get<std::string>();
-    replaceAll( text, " unless session_only is true", "" );
-    replaceAll( text, " unless session_only is true.", "." );
-    replaceAll( text, "session_only", "current board only" );
     replaceAll( text, "Session handle", "Current-board handle" );
     replaceAll( text, "session handle", "current-board handle" );
     replaceAll( text, "session-local", "current-board" );
@@ -1083,6 +1080,7 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
     result.m_ResultJson =
             resultJson( result,
                         { { "status", "denied" },
+                          { "message", toUtf8String( aMessage ) },
                           { "valid_tools", sessionToolNamesJson() },
                           { "expected_arguments",
                             expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
@@ -1104,6 +1102,7 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
     result.m_Message = aMessage;
     nlohmann::json payload = {
         { "status", toUtf8String( aErrorCode ) },
+        { "message", toUtf8String( aMessage ) },
         { "mode", "chat_direct" },
         { "valid_tools", chatDirectToolNamesJson() },
         { "expected_arguments", expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
@@ -1131,6 +1130,7 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
     if( !aPayload.contains( "status" ) )
         aPayload["status"] = toUtf8String( aErrorCode );
 
+    aPayload["message"] = toUtf8String( aMessage );
     aPayload["mode"] = "chat_direct";
 
     aPayload["valid_tools"] = chatDirectToolNamesJson();
@@ -1159,6 +1159,7 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
     if( !aPayload.contains( "status" ) )
         aPayload["status"] = "denied";
 
+    aPayload["message"] = toUtf8String( aMessage );
     aPayload["valid_tools"] = sessionToolNamesJson();
     aPayload["expected_arguments"] =
             expectedSessionArgumentsJson( aToolCall.m_ToolName );
@@ -2146,8 +2147,31 @@ bool noArgumentToolArgumentsAreCanonical( const wxString& aToolName,
     if( aArguments.empty() )
         return true;
 
-    aError = wxString::Format( wxS( "%s does not accept arguments." ),
-                               aToolName );
+    std::string argumentNames;
+
+    for( auto it = aArguments.begin(); it != aArguments.end(); ++it )
+    {
+        if( !argumentNames.empty() )
+            argumentNames += "', '";
+
+        argumentNames += it.key();
+    }
+
+    if( aArguments.size() == 1 )
+    {
+        aError = wxString::Format(
+                wxS( "%s does not accept argument '%s'." ),
+                aToolName,
+                wxString::FromUTF8( argumentNames.c_str() ) );
+    }
+    else
+    {
+        aError = wxString::Format(
+                wxS( "%s does not accept arguments '%s'." ),
+                aToolName,
+                wxString::FromUTF8( argumentNames.c_str() ) );
+    }
+
     return false;
 }
 
