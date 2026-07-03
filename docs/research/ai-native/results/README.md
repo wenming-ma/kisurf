@@ -81,7 +81,7 @@ model-facing surface.
 This sanitization is field/contract aware: it must not rewrite Python SDK
 identifiers such as `session`, `session.create_via(...)`, or
 `session.query_items(...)` in provider-facing schemas or tool failure payloads.
-The final tool-module decision from thread
+The final tool-module decision from the tail of thread
 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` is also absorbed into the Long-Term
 architecture: model-facing tools are only atomic capabilities and wrapper
 capabilities, while execution runtime / policy is an internal plane, not a
@@ -95,6 +95,10 @@ internally, but the old bounded-plan names are not model-facing tool contracts
 and should not be kept as compatibility aliases.
 Tool results remain factual: they report status, errors, handles, validation,
 diagnostics, and execution ids, but do not encode retry policy.
+For Chat profile, each mutation-capable `AI_TOOL_EXECUTOR` execution is the
+undo boundary, including one script execution that lowers to many atomic
+operations. Read-only tool executions still receive execution ids and factual
+result envelopes, but do not create empty KiCad undo commits.
 The current observation contract is also bounded by default: model-facing board
 item queries such as `kisurf_query_items` return compact counts plus a bounded
 item slice, with explicit truncation metadata and offset-based paging instead

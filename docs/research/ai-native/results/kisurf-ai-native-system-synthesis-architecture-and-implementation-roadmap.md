@@ -116,11 +116,13 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
   -> AI_TOOL_RESULT_ENVELOPE
 ```
 
-这里不能被理解成“只有 atomic tool + wrapper tool 两层”。调研后的长期边界是三层：model-facing tool projection、execution runtime / policy plane、atomic operation kernel。Execution runtime / policy plane 是一等模块，负责 live/speculative execution context、undo grouping、rollback、busy-state arbitration、preview/accept、execution id、attempt id 和 profile filtering；它不是普通 wrapper tool，也不能被脚本或候选生成工具绕过。
+模型可见的工具 taxonomy 只有两类：atomic capability 和 wrapper capability。这里的“两类”只描述模型能调用的工具颗粒度，不描述完整系统分层。
+
+完整系统实现仍必须包含内部 execution runtime / policy plane：它负责 live/speculative execution context、undo grouping、rollback、busy-state arbitration、preview/accept、execution id、attempt id 和 profile filtering。它不是第三类 model-facing tool，也不是普通 wrapper tool；脚本、候选生成和任何 mutation tool 都只能通过它执行，不能绕过它。
 
 这层必须贴合 KiCad 原生编辑器语义：`BOARD_COMMIT` / commit model 是 AI live edit 的 undo grouping 边界，编辑器 busy-state / command-acceptance gate 是工具能否执行的入口条件。Chat、Next Action、脚本和候选生成都不能绕过这个运行时边界直接修改 raw board object。
 
-每一次 Agent action 都应运行在 runtime 创建的 execution context 中。Chat execution context 默认绑定 live board，一次 executor execution 形成一个 KiCad undoable commit；脚本执行本身也是一个工具，因此脚本内部多条 atomic operation 也只形成一个用户可理解的 undo step。Next Action execution context 默认绑定 hidden / speculative target，内部可以多轮尝试、观察、验证和回滚；render 只产生 internal artifact，publish 是 runtime promotion，Accept 经 lease / token / fingerprint / validation gate 后 replay 或 promote 到 live board。
+每一次 Agent action 都应运行在 runtime 创建的 execution context 中。Chat execution context 默认绑定 live board；一次产生状态变化的 executor execution 形成一个 KiCad undoable commit；脚本执行本身也是一个工具，因此脚本内部多条 atomic operation 也只形成一个用户可理解的 undo step。只读工具不创建 `BOARD_COMMIT`，但仍返回 execution id 和事实性 result envelope。Next Action execution context 默认绑定 hidden / speculative target，内部可以多轮尝试、观察、验证和回滚；render 只产生 internal artifact，publish 是 runtime promotion，Accept 经 lease / token / fingerprint / validation gate 后 replay 或 promote 到 live board。
 
 Atomic capability 和 wrapper capability 只是工具颗粒度分类。Wrapper 只有在提供 control flow、human-facing workflow 或 cross-operation reuse 时才应存在；少量 atomic capability 的普通组合应优先用 script / recipe / bounded plan 表达，而不是继续增加一次性 model-facing 工具。
 

@@ -185,19 +185,19 @@ Tool 模块必须始终区分三种视图，不能混写：
 - event logging；
 - 生成 model-visible result envelope。
 
-`AI_TOOL_EXECUTOR` 的执行边界就是 KiSurf AI 的状态边界。Chat profile 下，一次 executor execution 默认对应一个 live-board undoable commit。Next Action profile 下，一次 executor execution 默认进入 hidden attempt / speculative context，只有 runtime gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
+`AI_TOOL_EXECUTOR` 的执行边界就是 KiSurf AI 的状态边界。Chat profile 下，一次产生状态变化的 executor execution 默认对应一个 live-board undoable commit；只读 execution 不创建 `BOARD_COMMIT`，但仍生成 execution id、日志和事实性 result envelope。Next Action profile 下，mutation execution 默认进入 hidden attempt / speculative context，只有 runtime gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
 
 当前实现状态：PCB live-board adapter 已把 Chat profile 的 `LiveMutation` 工具接入 executor boundary。每次打开 live-board transaction 前会经过 editor command-acceptance gate；PCB frame 路径默认绑定 `PCB_EDIT_FRAME::CanAcceptApiCommands()`，测试路径可注入 gate。gate 拒绝时 executor 返回结构化 blocked / no-state-change tool result，不创建 `BOARD_COMMIT`，也不修改当前 board。
 
 ### 2.3.1 In-Process Runtime Admission Checklist
 
-`In-Process Tool Architecture for an AI-Native KiCad Editor.md` 的核心结论应转成工具准入清单，而不是继续停留在“工具两层/三层”的说法上。后续任何进入 provider catalog 的工具，必须同时满足：
+`In-Process Tool Architecture for an AI-Native KiCad Editor.md` 的核心结论应转成工具准入清单，而不是继续停留在抽象层数争论上。后续任何进入 provider catalog 的工具，必须同时满足：
 
 - **in-process execution**：真实执行在 KiCad 进程内，IPC / Python API 只作为 schema、stable-id、typed payload 的参考，不作为 KiSurf Agent 的主执行边界；
 - **C++ registry projection**：完整 runtime definition 留在 C++ registry，provider 只拿最小 tool projection，不能看到 handler、permission implementation、raw pointer、undo/journal/publish/accept internals；
 - **stable target**：对象定位必须通过 stable handle、明确 scope、typed filter 或 surface id，不能要求模型传 raw `BOARD*`、`BOARD_ITEM*`、`SCH_ITEM*` 或 unrestricted Python object；
 - **runtime-owned execution context**：Chat live mutation、Next Action hidden mutation、script execution、candidate application、render、validation 都必须由 runtime 绑定 execution context，普通工具不能自行 open session、publish preview 或 accept replay；
-- **undo / rollback boundary**：Chat profile 下每次 `AI_TOOL_EXECUTOR` execution 是一个 KiCad undoable boundary；脚本执行本身也是一次 tool execution，因此脚本内部多条 atomic operation 对用户仍表现为一个 undo step；Next Action mutation 进入 hidden attempt journal，Accept 后才形成 live undoable commit；
+- **undo / rollback boundary**：Chat profile 下每次产生状态变化的 `AI_TOOL_EXECUTOR` execution 是一个 KiCad undoable boundary；脚本执行本身也是一次 tool execution，因此脚本内部多条 atomic operation 对用户仍表现为一个 undo step；只读 execution 只记录 execution id / result envelope，不制造空 undo；Next Action mutation 进入 hidden attempt journal，Accept 后才形成 live undoable commit；
 - **busy-state arbitration**：是否能执行由 editor integration / execution boundary 统一判断，尤其是 active tool、modal dialog、blocked undo、long-running operation、interactive routing / move / zone-fill 等状态；
 - **factual result envelope**：成功、失败、blocked、partial、conflict、validation issue、clamp、no-change 都必须通过 `AI_TOOL_RESULT_ENVELOPE` 返回事实，不把 retry / correction / fallback 策略写进工具描述或工具失败结果；
 - **on-demand observation**：board state、visual frame、DRC、activity、panel state、memory search 都是 scoped / bounded 工具结果，不是每轮 provider input 的默认大包。
@@ -212,7 +212,8 @@ Chat execution context：
 
 - 默认绑定 live board；
 - 成功 mutation 进入当前真实编辑器状态；
-- 一次 `AI_TOOL_EXECUTOR` execution 对应一个 KiCad undoable commit；
+- 一次产生状态变化的 `AI_TOOL_EXECUTOR` execution 对应一个 KiCad undoable commit；
+- 只读 execution 不创建空 `BOARD_COMMIT`，但仍返回 execution id 和可审计 result envelope；
 - 脚本执行本身也是一次 tool execution，因此脚本内部多条 atomic operation 对用户表现为一个 undo step；
 - 失败、blocked、invalid argument 必须返回 no-state-change 或 partial facts，不能伪装成功。
 
@@ -235,12 +236,12 @@ Next Action execution context：
 
 2026-06 thread `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 的最终结论应作为 Tool 模块规范，而不是只作为历史讨论记录。
 
-模型可见的工具 surface 只有两类：
+模型可见的工具 surface 只有两类；不要把 execution runtime / policy plane 误读为第三类可调用工具：
 
 - **Atomic capability**：稳定、typed、可观察、可回滚的 editor capability。它不是字段级 setter，也不是 raw KiCad action 字符串，而是能在 stable handle / 明确 scope 上工作、能进入 live commit 或 hidden journal、能返回固定 result envelope 的中等粒度能力。
 - **Wrapper capability**：在 atomic capability 之上提供控制流或稳定复用能力的工具。脚本执行是最重要的 wrapper；少数确有产品语义的能力包装可以存在。普通几步组合不应继续增加一次性 model-facing 工具，应通过脚本或 recipe 组合 atomic capability。
 
-Execution runtime / policy plane 是系统内部平面，不是第三类 model-facing 工具。它负责创建 execution context、绑定 live 或 hidden target、分配 execution id / attempt id、打开或拒绝 KiCad transaction、做 busy-state gate、checkpoint / rollback、preview publish、accept replay、undo grouping、failure normalization 和 observability。模型不显式打开 session、checkpoint、undo commit 或 hidden attempt；模型只调用工具并读取事实性 tool result。
+Execution runtime / policy plane 是系统内部平面，不是第三类 model-facing 工具。它负责创建 execution context、绑定 live 或 hidden target、分配 execution id / attempt id、打开或拒绝 KiCad transaction、做 busy-state gate、checkpoint / rollback、preview publish、accept replay、undo grouping、failure normalization 和 observability。模型不显式打开 session、checkpoint、undo commit 或 hidden attempt；模型只调用工具并读取事实性 tool result。换句话说，工具对模型是两类，运行架构对实现是 registry / executor / runtime / atomic kernel 的组合。
 
 脚本执行必须统一。目标架构中，Chat Agent 和 Next Action Agent 使用同一个 `AI_SCRIPT_EXECUTION_SERVICE`、同一套 Python SDK / capability facade、同一套 operation lowering、同一套 atomic operation registry 和同一套 result envelope。模型侧 canonical wrapper tool 应收敛为 `kisurf_run_script`：
 
@@ -552,11 +553,14 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 更准确的运行结构是：
 
 ```text
-Model-facing tools
-  - observation/query
-  - edit/apply
-  - validation/render
-  - script
+Model-facing tool taxonomy
+  - Atomic capabilities
+    - observation/query
+    - edit/apply
+    - validation/render
+  - Wrapper capabilities
+    - script
+    - stable reusable workflow helpers
 
 Execution runtime / policy
   - live vs speculative context
@@ -573,7 +577,7 @@ Atomic operation kernel
   - targeted rendering / diff extraction
 ```
 
-Execution runtime / policy 不是 wrapper tool。它是工具执行的状态边界。Wrapper tools 只能调用它，不能绕过它。
+Execution runtime / policy 不是 model-facing tool category，也不是 wrapper tool。它是工具执行的状态边界。Wrapper tools 只能调用它，不能绕过它。
 
 因此，后续评审工具设计时不能只问“这是 atomic 还是 wrapper”。更关键的问题是：这次调用是否有明确 execution context、是否能被 KiCad commit / undo 或 hidden attempt 回滚、是否经过 busy-state gate、是否能返回稳定 result envelope、是否能在 Chat live target 和 Next Action speculative target 下由同一 capability facade 表达。没有这些运行时语义的封装不能进入 model-facing tool surface。
 
@@ -618,7 +622,7 @@ Atomic capabilities 覆盖四类能力：
 - 不按 Chat/Next Action 分叉实现；
 - 是否允许 live mutation 由 profile 决定；
 - 所有 mutation 都必须经过 executor 和 target binding。
-- Chat live-board mutation 以一次 `AI_TOOL_EXECUTOR` 执行为一个 undoable commit。
+- Chat live-board mutation 以一次产生状态变化的 `AI_TOOL_EXECUTOR` 执行为一个 undoable commit。
 - Next Action hidden mutation 进入 attempt journal / checkpoint / accept replay。
 - 原子能力不暴露 raw `BOARD*`、`BOARD_ITEM*`、`SCH_ITEM*` 或 unrestricted editor globals。
 - 细粒度字段修改可以存在于 typed patch object 内，但不应膨胀成大量 model-facing micro tools。
@@ -818,7 +822,8 @@ Chat Agent 是用户主动指挥的执行型 Agent。
 
 - 默认 target 是 live board；
 - 修改直接作用于真实 board；
-- 每次 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；
+- 每次产生状态变化的 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；
+- read-only 工具不创建空 undo commit；
 - 脚本执行也是一次 tool execution，因此一次脚本执行对应一个 undo commit；
 - 不使用 ShadowBoard 作为默认执行目标；
 - 不需要 Show / Accept / Reject；
