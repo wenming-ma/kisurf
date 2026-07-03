@@ -893,7 +893,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersRuntimeToolsWithParameterSchemas )
 
     BOOST_CHECK( sessionToolSource.find( "expectedSessionArgumentsJson( const wxString& aToolName )" )
                  != std::string::npos );
-    BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"cell_text\" } )" )
+    BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"script\" } )" )
                  != std::string::npos );
     BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"kind\", \"arguments\" } )" )
                  != std::string::npos );

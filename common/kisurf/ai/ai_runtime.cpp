@@ -548,7 +548,7 @@ AI_PROVIDER_INPUT_BLOCK mutationRequiredRetryBlock()
                  "but the tools executed so far only observed the board or did "
                  "not execute a mutation-capable tool. You must now call a "
                  "current-board mutation tool such as kisurf_run_atomic_operation "
-                 "or kisurf_run_cell. For simple filtered PCB edits, prefer "
+                 "or kisurf_run_script. For simple filtered PCB edits, prefer "
                  "kisurf_run_atomic_operation with the appropriate typed "
                  "operation, for example pcb.delete_items with a filter. If the "
                  "mutation tool reports no matching objects, report that factual "
@@ -1042,7 +1042,7 @@ bool chatRequestRequiresLiveBoardMutation( const AI_PROVIDER_REQUEST& aRequest )
 
 bool toolCallIsMutationCapable( const AI_TOOL_CALL_RECORD& aToolCall )
 {
-    if( aToolCall.m_ToolName == wxS( "kisurf_run_cell" )
+    if( aToolCall.m_ToolName == wxS( "kisurf_run_script" )
         || aToolCall.m_ToolName == wxS( "script_run_bounded_plan" ) )
     {
         return true;
@@ -1268,7 +1268,7 @@ wxString promptTraceStatusForResponse( const AI_PROVIDER_RESPONSE& aResponse )
 
 bool isScriptOutputTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_cell" )
+    return aToolName == wxS( "kisurf_run_script" )
            || aToolName == wxS( "script_run_bounded_plan" );
 }
 

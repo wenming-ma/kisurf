@@ -703,8 +703,8 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_panel_large" );
-        call.m_ToolName = wxS( "kisurf_run_cell" );
-        call.m_ArgumentsJson = wxS( "{\"cell_id\":\"panel-large\"}" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
+        call.m_ArgumentsJson = wxS( "{\"metadata\":{\"script_id\":\"panel-large\"}}" );
         response.m_ToolCalls.push_back( call );
         return response;
     }
@@ -921,7 +921,7 @@ public:
             return AI_TOOL_EFFECT_CLASS::ReadOnly;
 
         if( m_Name == wxS( "kisurf_run_atomic_operation" )
-            || m_Name == wxS( "kisurf_run_cell" )
+            || m_Name == wxS( "kisurf_run_script" )
             || m_Name == wxS( "script_run_bounded_plan" ) )
         {
             return AI_TOOL_EFFECT_CLASS::LiveMutation;
@@ -984,7 +984,7 @@ public:
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
                     wxS( "kisurf_run_atomic_operation" ),
-                    wxS( "kisurf_run_cell" ),
+                    wxS( "kisurf_run_script" ),
                     wxS( "script_run_bounded_plan" ) } ) :
             m_Log( 64 )
     {
@@ -1818,7 +1818,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunCellPythonSdkContract )
 
     for( const nlohmann::json& tool : catalog )
     {
-        if( tool["function"].value( "name", std::string() ) == "kisurf_run_cell" )
+        if( tool["function"].value( "name", std::string() ) == "kisurf_run_script" )
         {
             runCell = &tool["function"];
             break;
@@ -1837,7 +1837,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunCellPythonSdkContract )
     BOOST_CHECK( description.find( "preloaded_facts" ) != std::string::npos );
 
     const std::string cellTextDescription =
-            ( *runCell )["parameters"]["properties"]["cell_text"]
+            ( *runCell )["parameters"]["properties"]["script"]
                     .value( "description", std::string() );
     BOOST_CHECK( cellTextDescription.find( "Python code" ) != std::string::npos );
     BOOST_CHECK( cellTextDescription.find( "session" ) != std::string::npos );
@@ -2975,7 +2975,7 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "chat" ) ) );
-    BOOST_CHECK_EQUAL( artifacts.front().m_Source, wxString( wxS( "kisurf_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( artifacts.front().m_Source, wxString( wxS( "kisurf_run_script" ) ) );
 
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 1 );
@@ -2993,7 +2993,7 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
             nlohmann::json::parse( archivedPayload.ToStdString() );
     BOOST_CHECK( archivedEnvelope["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( archivedEnvelope["tool"].get<std::string>(),
-                       "kisurf_run_cell" );
+                       "kisurf_run_script" );
     BOOST_CHECK_EQUAL( archivedEnvelope["payload"]["stdout"].get<std::string>(),
                        nlohmann::json::parse(
                                handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );

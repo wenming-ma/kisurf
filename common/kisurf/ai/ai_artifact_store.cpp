@@ -1074,8 +1074,12 @@ bool AiStoreScriptOutputArtifact( const wxString& aProjectId,
         { "tool_name", toUtf8String( aToolName ) }
     };
 
-    if( arguments.contains( "cell_id" ) && arguments["cell_id"].is_string() )
-        metadata["cell_id"] = arguments["cell_id"];
+    if( arguments.contains( "metadata" ) && arguments["metadata"].is_object()
+        && arguments["metadata"].contains( "script_id" )
+        && arguments["metadata"]["script_id"].is_string() )
+    {
+        metadata["script_id"] = arguments["metadata"]["script_id"];
+    }
 
     if( arguments.contains( "plan_id" ) && arguments["plan_id"].is_string() )
         metadata["plan_id"] = arguments["plan_id"];

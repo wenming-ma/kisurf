@@ -883,8 +883,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunCellSortsAllFootprintsBySizeOnCurrentB
             "session.move_items(handles=handles, target_positions=targets)\n";
 
     nlohmann::json args = {
-        { "cell_text", cellText },
-        { "cell_id", "pic-programmer-sort-footprints-by-size" },
+        { "script", cellText },
+        { "metadata", { { "script_id", "pic-programmer-sort-footprints-by-size" } } },
         { "queries",
           nlohmann::json::array(
                   { { { "kind", "query.items" },
@@ -895,7 +895,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunCellSortsAllFootprintsBySizeOnCurrentB
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             liveToolRequestWithText(
                     wxS( "将所有的封装按照大小从小到大的顺序排列" ) ),
-            liveToolCall( wxS( "kisurf_run_cell" ), args ) );
+            liveToolCall( wxS( "kisurf_run_script" ), args ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );

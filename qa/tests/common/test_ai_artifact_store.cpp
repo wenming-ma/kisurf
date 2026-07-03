@@ -304,9 +304,9 @@ BOOST_AUTO_TEST_CASE( ScriptOutputArtifactUsesProviderCompilerReferenceUri )
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 902;
     result.m_ToolCallId = wxS( "call-script-artifact" );
-    result.m_ToolName = wxS( "kisurf_run_cell" );
+    result.m_ToolName = wxS( "kisurf_run_script" );
     result.m_ArgumentsJson =
-            wxS( "{\"cell_id\":\"long-script\",\"cell_text\":\"print('x')\"}" );
+            wxS( "{\"cell_id\":\"long-script\",\"script\":\"print('x')\"}" );
 
     wxString rawPayload;
 
@@ -343,7 +343,7 @@ BOOST_AUTO_TEST_CASE( ScriptOutputArtifactUsesProviderCompilerReferenceUri )
 
     BOOST_CHECK_EQUAL( artifact.m_Uri, wxString::FromUTF8( referenceUri.c_str() ) );
     BOOST_CHECK_EQUAL( artifact.m_Kind, wxString( wxS( "script_output" ) ) );
-    BOOST_CHECK_EQUAL( artifact.m_Source, wxString( wxS( "kisurf_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( artifact.m_Source, wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "call-script-artifact" ) ) );
     BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "stdout_chars" ) ) );
     BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "stderr_chars" ) ) );
@@ -592,7 +592,7 @@ BOOST_AUTO_TEST_CASE( ProviderRecoveryReplayRequestSelectsCheckpointJournalCandi
                 { "tool_results",
                   nlohmann::json::array( {
                           { { "tool_call_id", "call-replay" },
-                            { "tool_name", "kisurf_run_cell" },
+                            { "tool_name", "kisurf_run_script" },
                             { "session_id", "chat-session-1" },
                             { "checkpoint_id", 18 },
                             { "session_journal",
@@ -648,7 +648,7 @@ BOOST_AUTO_TEST_CASE( ProviderRecoveryReplayRequestSelectsCheckpointJournalCandi
                        wxString( wxS( "ready_for_user_review" ) ) );
     BOOST_CHECK_EQUAL( replay.m_RequestId, 1004 );
     BOOST_CHECK_EQUAL( replay.m_ToolCallId, wxString( wxS( "call-replay" ) ) );
-    BOOST_CHECK_EQUAL( replay.m_ToolName, wxString( wxS( "kisurf_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( replay.m_ToolName, wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( replay.m_SessionId, wxString( wxS( "chat-session-1" ) ) );
     BOOST_CHECK_EQUAL( replay.m_CheckpointId, 18 );
     BOOST_CHECK_EQUAL( replay.m_JournalOperationCount, 1 );
@@ -685,7 +685,7 @@ BOOST_AUTO_TEST_CASE( ProviderRecoveryReplayExecutionRequiresUserReviewBeforeAda
                 { "tool_results",
                   nlohmann::json::array( {
                           { { "tool_call_id", "call-replay" },
-                            { "tool_name", "kisurf_run_cell" },
+                            { "tool_name", "kisurf_run_script" },
                             { "session_id", "chat-session-1" },
                             { "checkpoint_id", 18 },
                             { "session_journal",

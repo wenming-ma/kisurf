@@ -203,7 +203,7 @@ Wrapper capability 也不能成为无限增长的组合工具集合。只有当�
 
 因此后续评审新工具时，问题顺序应是：它是否能通过 C++ registry 投影，是否能由统一 executor 执行，是否有明确 execution context，是否能进入 commit / rollback / journal boundary，是否返回事实性 `AI_TOOL_RESULT_ENVELOPE`。只有这些都成立后，再讨论它是 atomic capability 还是 wrapper capability。
 
-最终 Tool 模块规范还包含一个明确替换方向：Chat Agent 和 Next Action Agent 不应维护两套脚本执行框架。目标架构中，脚本执行收敛为同一个 `AI_SCRIPT_EXECUTION_SERVICE` 和同一个 model-facing wrapper tool，例如 `kisurf_run_script(script, language, options)`。Chat profile 把该工具绑定到 live board，一次脚本工具执行形成一个 KiCad undoable commit；Next Action profile 把同一个工具绑定到 hidden attempt，脚本 lowered operations 进入 hidden journal，经过 render / validate / review / preview gate 后才可能 Accept 到 live board。`kisurf_run_cell`、`script.run_bounded_plan`、`script_run_bounded_plan` 等现有名称只代表当前过渡实现；后续按最新规范替换时不保留旧工具名或旧参数兼容分支。
+最终 Tool 模块规范还包含一个明确替换方向：Chat Agent 和 Next Action Agent 不应维护两套脚本执行框架。目标架构中，脚本执行收敛为同一个 `AI_SCRIPT_EXECUTION_SERVICE` 和同一个 model-facing wrapper tool，例如 `kisurf_run_script(script, language, options)`。Chat profile 把该工具绑定到 live board，一次脚本工具执行形成一个 KiCad undoable commit；Next Action profile 把同一个工具绑定到 hidden attempt，脚本 lowered operations 进入 hidden journal，经过 render / validate / review / preview gate 后才可能 Accept 到 live board。当前 Chat projection 已使用 canonical `kisurf_run_script`；Next Action 的 `script.run_bounded_plan` / `script_run_bounded_plan` 仍是过渡 wiring，后续按最新规范替换时不保留旧工具名或旧参数兼容分支。
 
 模型不管理 session、checkpoint、undo commit 或 hidden attempt。Runtime 自动创建 execution context、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record。模型需要回看或撤回时，只使用引用型工具，例如 inspect / revert execution；普通工具和脚本工具的返回结果必须包含事实性执行摘要，而不是让模型理解 KiCad 内部 transaction 细节。
 
@@ -242,7 +242,7 @@ Chat Agent 的规则：
 - Agent 调用工具完成任务；
 - 修改直接作用在 live board；
 - 每次执行形成可 undo 的编辑；
-- 对删除、创建、移动、修改、放置、绘制、排列、排序、对齐等修改类任务，query-only 不能算完成；runtime 必须要求执行 mutation-capable tool（例如 `kisurf_run_atomic_operation` 或 `kisurf_run_cell`），否则阻断最终回答并返回明确失败语义；
+- 对删除、创建、移动、修改、放置、绘制、排列、排序、对齐等修改类任务，query-only 不能算完成；runtime 必须要求执行 mutation-capable tool（例如 `kisurf_run_atomic_operation` 或 `kisurf_run_script`），否则阻断最终回答并返回明确失败语义；
 - 用户通过 KiCad Undo 回退；
 - Chat UI 不需要 Show / Accept / Reject；
 - Chat 不应被动携带大量 board state 或截图；
@@ -404,7 +404,7 @@ Memory 不应替代工具查询。当前 board truth 永远来自 KiCad runtime�
 
 Observation 工具默认必须是 bounded / scoped contract。以 `kisurf_query_items` 为例，默认只返回有限数量的 item，并通过 `total_count`、`returned_count`、`truncated`、`max_items`、`offset` 告诉模型事实；需要枚举更多对象时，模型显式传 `max_items` 或分页。对于“删除所有布线 / 清空某类对象”这种大集合修改，正确路径不是依赖默认 query 返回全部 handles，而是调用带明确 `filter` 的 mutation 工具，让 executor 在当前 board target 上执行一次 bulk edit，并形成一个 undoable execution。
 
-Chat 脚本工具也遵守同一 observation 原则。`kisurf_run_cell` 不给 Python raw board object；当脚本需要当前板上对象事实来做排序、循环或批量规划时，模型应使用同一次工具调用里的 `queries[]` 参数预取 bounded facts，runtime 再把这些 facts 注入 Python SDK facade。这样脚本仍通过工具观察 board truth，同时避免把完整 board state 被动塞进 provider context。
+Chat 脚本工具也遵守同一 observation 原则。`kisurf_run_script` 不给 Python raw board object；当脚本需要当前板上对象事实来做排序、循环或批量规划时，模型应使用同一次工具调用里的 `queries[]` 参数预取 bounded facts，runtime 再把这些 facts 注入 Python SDK facade。这样脚本仍通过工具观察 board truth，同时避免把完整 board state 被动塞进 provider context。
 
 当前生产 Chat 路径已经收敛到统一 C++ tool registry/executor：`AI_RUNTIME` / `AI_AGENT_PANEL_MODEL` 不再提供 legacy `SetToolCallHandler()` 执行入口，provider tool calls 只进入 `AI_TOOL_EXECUTOR`。`AI_SESSION_TOOL_CALL_HANDLER` 和 `AI_MARSHALLED_TOOL_CALL_HANDLER` 仍可作为 session tool 的内部 target / 线程封送层，但不能作为 Agent Core 的独立执行入口；旧 `AI_TOOL_CALL_DISPATCHER` 已删除，后续不能恢复“逐个 handler 试探 unknown_tool”的 model-facing 执行路径。新增工具必须注册为 `AI_TOOL_BASE`，由 registry projection 暴露给模型，并由 executor 统一执行。
 

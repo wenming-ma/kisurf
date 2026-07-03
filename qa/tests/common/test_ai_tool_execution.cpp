@@ -999,7 +999,7 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBou
     FAKE_HANDLER_TOOL_TARGET sessionTarget;
     sessionTarget.m_ResultJson =
             delegatedEnvelopeJson(
-                    wxS( "kisurf_run_cell" ),
+                    wxS( "kisurf_run_script" ),
                     wxS( "{\"status\":\"cell_executed\","
                          "\"applied_operation_count\":3,"
                          "\"current_board_apply\":{\"status\":\"applied\","
@@ -1016,9 +1016,9 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBou
 
     AI_TOOL_CALL_RECORD call;
     call.m_ToolCallId = wxS( "call_script" );
-    call.m_ToolName = wxS( "kisurf_run_cell" );
+    call.m_ToolName = wxS( "kisurf_run_script" );
     call.m_ArgumentsJson =
-            wxS( "{\"cell_text\":\"session.create_via(...);"
+            wxS( "{\"script\":\"session.create_via(...);"
                  " session.create_via(...); session.create_via(...)\"}" );
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
@@ -1027,9 +1027,9 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBou
     BOOST_REQUIRE_EQUAL( sessionTarget.m_CallCount, 1 );
     BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
     BOOST_CHECK_EQUAL( boundary.m_Events[0],
-                       wxString( wxS( "begin:kisurf_run_cell" ) ) );
+                       wxString( wxS( "begin:kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( boundary.m_Events[1],
-                       wxString( wxS( "commit:kisurf_run_cell" ) ) );
+                       wxString( wxS( "commit:kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( boundary.m_LastBeginExecutionId,
                        boundary.m_LastCommitExecutionId );
 
@@ -1118,19 +1118,21 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeToolsProjectAndDispatchThroughRegistryExecut
 
     std::vector<AI_MODEL_TOOL_PROJECTION> chatTools =
             registry.ProjectTools( AI_AGENT_PROFILE_KIND::Chat );
-    BOOST_CHECK( hasProjectedTool( chatTools, wxS( "kisurf_run_cell" ) ) );
+    BOOST_CHECK( hasProjectedTool( chatTools, wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( !hasProjectedTool( chatTools, wxS( "kisurf_run_cell" ) ) );
     BOOST_CHECK( hasProjectedTool( chatTools,
                                    wxS( "kisurf_query_board_summary" ) ) );
     BOOST_CHECK( registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction )
                          .empty() );
 
-    const AI_TOOL_BASE* cellTool = registry.Find( wxS( "kisurf_run_cell" ) );
-    BOOST_REQUIRE( cellTool );
-    nlohmann::json cellSchema =
-            nlohmann::json::parse( cellTool->ParametersSchemaJson().ToStdString() );
-    BOOST_CHECK( std::find( cellSchema["required"].begin(),
-                            cellSchema["required"].end(), "cell_text" )
-                 != cellSchema["required"].end() );
+    const AI_TOOL_BASE* scriptTool = registry.Find( wxS( "kisurf_run_script" ) );
+    BOOST_REQUIRE( scriptTool );
+    BOOST_CHECK( !registry.Find( wxS( "kisurf_run_cell" ) ) );
+    nlohmann::json scriptSchema =
+            nlohmann::json::parse( scriptTool->ParametersSchemaJson().ToStdString() );
+    BOOST_CHECK( std::find( scriptSchema["required"].begin(),
+                            scriptSchema["required"].end(), "script" )
+                 != scriptSchema["required"].end() );
 
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
 
@@ -1363,8 +1365,8 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
 
     AI_TOOL_CALL_RECORD call;
     call.m_RequestId = request.m_RequestId;
-    call.m_ToolCallId = wxS( "call_missing_cell_text" );
-    call.m_ToolName = wxS( "kisurf_run_cell" );
+    call.m_ToolCallId = wxS( "call_missing_script" );
+    call.m_ToolName = wxS( "kisurf_run_script" );
     call.m_ArgumentsJson = wxS( "{}" );
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
@@ -1373,14 +1375,14 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "invalid_arguments" ) ) );
-    BOOST_CHECK( result.m_Message.Contains( wxS( "cell_text" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "script" ) ) );
     BOOST_CHECK( !result.m_ResultJson.Lower().Contains( wxS( "retry" ) ) );
 
     nlohmann::json envelope =
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK( !envelope["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
-    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_cell" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_run_script" );
     BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "invalid_arguments" );
     BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
     BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
@@ -1388,17 +1390,17 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
     BOOST_CHECK( !envelope["board_changed"].get<bool>() );
     BOOST_REQUIRE( envelope["details"].is_object() );
     BOOST_CHECK_EQUAL( envelope["details"]["missing_field"].get<std::string>(),
-                       "cell_text" );
+                       "script" );
     BOOST_REQUIRE( envelope["payload"].is_object() );
     BOOST_CHECK_EQUAL( envelope["payload"]["missing_field"].get<std::string>(),
-                       "cell_text" );
+                       "script" );
     BOOST_REQUIRE( envelope["payload"]["expected_arguments"].is_object() );
     BOOST_CHECK_EQUAL( envelope["payload"]["expected_arguments"]["type"].get<std::string>(),
                        "object" );
     BOOST_CHECK( envelope["payload"]["expected_arguments"]["required"].is_array() );
     BOOST_CHECK( std::find( envelope["payload"]["expected_arguments"]["required"].begin(),
                             envelope["payload"]["expected_arguments"]["required"].end(),
-                            "cell_text" )
+                            "script" )
                  != envelope["payload"]["expected_arguments"]["required"].end() );
     BOOST_CHECK( !envelope["payload"].contains( "retryable" ) );
     BOOST_CHECK( !envelope["payload"].contains( "retry_hint" ) );
@@ -1407,7 +1409,7 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
     BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["code"].get<std::string>(),
                        "invalid_arguments" );
     BOOST_CHECK( envelope["diagnostics"][0]["message"].get<std::string>().find(
-                         "cell_text" ) != std::string::npos );
+                         "script" ) != std::string::npos );
 }
 
 
@@ -1424,7 +1426,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
 
     for( const nlohmann::json& tool : catalog )
     {
-        if( tool["function"].value( "name", std::string() ) == "kisurf_run_cell" )
+        if( tool["function"].value( "name", std::string() ) == "kisurf_run_script" )
         {
             runCell = &tool["function"];
             break;
@@ -1447,7 +1449,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK_EQUAL( description.find( "shadow board" ), std::string::npos );
 
     const nlohmann::json& cellText =
-            ( *runCell )["parameters"]["properties"]["cell_text"];
+            ( *runCell )["parameters"]["properties"]["script"];
     const std::string cellTextDescription =
             cellText.value( "description", std::string() );
     BOOST_CHECK( cellTextDescription.find( "Python code" ) != std::string::npos );
@@ -1479,7 +1481,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK_EQUAL( scriptContract["query_result_contract"].value(
                                "model_workflow", std::string() ),
                        "copy relevant observation tool results into "
-                       "kisurf_run_cell.preloaded_facts when Python logic "
+                       "kisurf_run_script.preloaded_facts when Python logic "
                        "needs item facts" );
     BOOST_REQUIRE( scriptContract["query_result_contract"].contains(
             "accepted_preloaded_fact_shapes" ) );

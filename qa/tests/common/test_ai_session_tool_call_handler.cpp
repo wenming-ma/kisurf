@@ -1126,7 +1126,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
                 return nullptr;
             };
 
-    const AI_MODEL_TOOL_PROJECTION* runCell = findTool( wxS( "kisurf_run_cell" ) );
+    const AI_MODEL_TOOL_PROJECTION* runCell = findTool( wxS( "kisurf_run_script" ) );
     BOOST_REQUIRE( runCell );
     BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "execution_id" ) ) );
     BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "diagnostics" ) ) );
@@ -1433,8 +1433,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"create via\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"create via\"}" ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -1502,7 +1502,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
                  == malformedPayload["valid_tools"].end() );
 
     AI_TOOL_INVOCATION_RESULT missingCellText = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), wxS( "{}" ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), wxS( "{}" ) ) );
 
     BOOST_CHECK( !missingCellText.m_Allowed );
     BOOST_CHECK_EQUAL( missingCellText.m_ErrorCode,
@@ -1758,9 +1758,9 @@ BOOST_AUTO_TEST_CASE( RunCellAutoOpensSessionButDoesNotMutateBoard )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-1\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-1\"}}" ) ) );
 
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -1867,9 +1867,9 @@ BOOST_AUTO_TEST_CASE( SessionBaseHashPrefersEditorBoardHashContext )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             request,
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.query_board_summary()\","
-                           "\"cell_id\":\"cell-board-hash\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.query_board_summary()\","
+                           "\"metadata\":{\"script_id\":\"cell-board-hash\"}}" ) ) );
 
     BOOST_CHECK( result.m_Allowed );
     BOOST_REQUIRE( handler.ActiveSession() );
@@ -1898,9 +1898,9 @@ BOOST_AUTO_TEST_CASE( RunCellWithConnectedWorkerAppliesLoweredAtomicOps )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...) && observe\","
-                           "\"cell_id\":\"cell-py-1\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...) && observe\","
+                           "\"metadata\":{\"script_id\":\"cell-py-1\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -1932,8 +1932,8 @@ BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
     AI_SESSION_TOOL_CALL_HANDLER handler( std::move( workerOwner ) );
 
     nlohmann::json args = {
-        { "cell_text", "items = session.query_items(filter={'type':'footprint'})" },
-        { "cell_id", "cell-preloaded" },
+        { "script", "items = session.query_items(filter={'type':'footprint'})" },
+        { "metadata", { { "script_id", "cell-preloaded" } } },
         { "preloaded_facts",
           { { "queries",
               nlohmann::json::array(
@@ -1946,7 +1946,7 @@ BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( worker->m_RunCount, 1 );
@@ -1971,8 +1971,8 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
     handler.SetDirectLiveApplyAfterMutation( true );
 
     nlohmann::json args = {
-        { "cell_text", "items = session.query_items(filter={'type':'footprint'})" },
-        { "cell_id", "cell-noncanonical-query-prefetch" },
+        { "script", "items = session.query_items(filter={'type':'footprint'})" },
+        { "metadata", { { "script_id", "cell-noncanonical-query-prefetch" } } },
         { "queries",
           nlohmann::json::array(
                   { { { "kind", "query.items" },
@@ -1980,7 +1980,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -2010,8 +2010,8 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
     handler.SetDirectLiveApplyAfterMutation( true );
 
     nlohmann::json args = {
-        { "cell_text", "items = session.query_items(filter={'type':'footprint'})" },
-        { "cell_id", "cell-unknown-query-prefetch-filter" },
+        { "script", "items = session.query_items(filter={'type':'footprint'})" },
+        { "metadata", { { "script_id", "cell-unknown-query-prefetch-filter" } } },
         { "queries",
           nlohmann::json::array(
                   { { { "kind", "query.items" },
@@ -2021,7 +2021,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -2057,13 +2057,13 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
             std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ) );
 
     nlohmann::json args = {
-        { "cell_text", "session.create_via(...); session.create_via(...)" },
-        { "cell_id", "cell-budget" },
+        { "script", "session.create_via(...); session.create_via(...)" },
+        { "metadata", { { "script_id", "cell-budget" } } },
         { "max_operation_count", 1 }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -2091,12 +2091,12 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsCallerOperationLimitAboveRuntimeCap )
             std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ) );
 
     nlohmann::json args = {
-        { "cell_text", "pass" },
+        { "script", "pass" },
         { "max_operation_count", 257 }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -2375,9 +2375,9 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsChangedSelectionRevisionBeforePythonWorkerRu
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             changedRequest,
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-selection-conflict\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-selection-conflict\"}}" ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "selection_conflict" ) ) );
@@ -2411,9 +2411,9 @@ BOOST_AUTO_TEST_CASE( RunCellAutoRendersPreviewAndValidationAfterMutationStep )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-auto-step-feedback\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-auto-step-feedback\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2467,9 +2467,9 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.event(...)\","
-                           "\"cell_id\":\"cell-events\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.event(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-events\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2505,9 +2505,9 @@ BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.event(...)\","
-                           "\"cell_id\":\"cell-streamed-events\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.event(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-streamed-events\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2551,9 +2551,9 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsPythonSdkRuntimeMetadata )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"pass\","
-                           "\"cell_id\":\"cell-runtime\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"pass\","
+                           "\"metadata\":{\"script_id\":\"cell-runtime\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2587,9 +2587,9 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-wrong-session\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-wrong-session\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -2628,9 +2628,9 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...); session.query_items()\","
-                           "\"cell_id\":\"cell-observe\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...); session.query_items()\","
+                           "\"metadata\":{\"script_id\":\"cell-observe\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2694,10 +2694,10 @@ BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.checkpoint(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.checkpoint(...);"
                            " session.create_via(...); session.rollback_to(...)\","
-                           "\"cell_id\":\"cell-control\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-control\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2746,11 +2746,11 @@ BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.checkpoint('before correction');"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.checkpoint('before correction');"
                            " session.create_via(...);"
                            " session.rollback_to(name='before correction')\","
-                           "\"cell_id\":\"cell-named-rollback\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-named-rollback\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2800,11 +2800,11 @@ BOOST_AUTO_TEST_CASE( RunCellCanContinueAfterPythonRollbackInSameCell )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.checkpoint(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.checkpoint(...);"
                            " session.create_via(...); session.rollback_to(...);"
                            " session.create_via(...)\","
-                           "\"cell_id\":\"cell-control-continue\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-control-continue\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2843,10 +2843,10 @@ BOOST_AUTO_TEST_CASE( QueryActivityTimelineIncludesSessionJournalOperations )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithRichContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.query_activity_timeline()\","
-                           "\"cell_id\":\"cell-own-timeline\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-own-timeline\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2898,12 +2898,12 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
             "        alias_prefix='stitch')\n";
 
     nlohmann::json args = {
-        { "cell_id", "guard-ring-script" },
-        { "cell_text", cellText }
+        { "metadata", { { "script_id", "guard-ring-script" } } },
+        { "script", cellText }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_cell" ), jsonText( args ) ) );
+            requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
 
@@ -2959,10 +2959,10 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.run_validation(level='geometry')\","
-                           "\"cell_id\":\"cell-validate\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-validate\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -3004,9 +3004,9 @@ BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"raise NameError('spacing')\","
-                           "\"cell_id\":\"bad-cell\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"raise NameError('spacing')\","
+                           "\"metadata\":{\"script_id\":\"bad-cell\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -3042,10 +3042,10 @@ BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithRichContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.query_selection();"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.query_selection();"
                            " session.emit('unknown')\","
-                           "\"cell_id\":\"cell-observation-rollback\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-observation-rollback\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -3074,9 +3074,9 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.emit('pcb.create_via')\","
-                           "\"cell_id\":\"cell-bad-operation-json\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.emit('pcb.create_via')\","
+                           "\"metadata\":{\"script_id\":\"cell-bad-operation-json\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -3109,9 +3109,9 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsForbiddenPythonOperationCapability )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-forbidden-capability\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-forbidden-capability\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -3309,8 +3309,8 @@ BOOST_AUTO_TEST_CASE( QueryItemToolResolvesSessionAliasWithoutMutatingLiveBoard 
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\"}" ) ) )
                            .m_Executed );
 
     AI_TOOL_INVOCATION_RESULT itemResult = handler.HandleToolCall(
@@ -3348,8 +3348,8 @@ BOOST_AUTO_TEST_CASE( UpdateItemGeometryPatchesWithoutDroppingExistingGeometry )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.update_item_geometry(...)\"}" ) ) )
                            .m_Executed );
 
@@ -3441,8 +3441,8 @@ BOOST_AUTO_TEST_CASE( QueryItemToolReturnsCreateZoneTypedProperties )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_zone(...)\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_zone(...)\"}" ) ) )
                            .m_Executed );
 
     AI_TOOL_INVOCATION_RESULT itemResult = handler.HandleToolCall(
@@ -3480,8 +3480,8 @@ BOOST_AUTO_TEST_CASE( QuerySelectionIncludesShadowBoardSelectedHandles )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.set_metadata(...)\"}" ) ) )
                            .m_Executed );
 
@@ -3558,8 +3558,8 @@ BOOST_AUTO_TEST_CASE( QueryItemsSelectionFilterReportsRevisionConflict )
     AI_PROVIDER_REQUEST openRequest = requestWithContext();
     BOOST_REQUIRE( handler.HandleToolCall(
             openRequest,
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.set_metadata(...)\"}" ) ) )
                            .m_Executed );
 
@@ -3746,8 +3746,8 @@ BOOST_AUTO_TEST_CASE( RunValidationProjectsIssuesToShadowItemMetadata )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_track_segment(...)\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_track_segment(...)\"}" ) ) )
                            .m_Allowed );
     BOOST_REQUIRE( handler.ActiveSession() );
 
@@ -4024,8 +4024,8 @@ BOOST_AUTO_TEST_CASE( RunCellObservationOpsExposeCurrentEditorContext )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithRichContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.query_selection();"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.query_selection();"
                            " session.query_viewport();"
                            " session.query_activity_timeline()\"}" ) ) );
 
@@ -4101,9 +4101,9 @@ BOOST_AUTO_TEST_CASE( RenderPreviewUsesInjectedSessionPreviewService )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-preview\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-preview\"}}" ) ) )
                            .m_Allowed );
 
     AI_TOOL_INVOCATION_RESULT previewResult = handler.HandleToolCall(
@@ -4164,10 +4164,10 @@ BOOST_AUTO_TEST_CASE( RunCellRenderPreviewUsesInjectedSessionPreviewService )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.render_preview(mode='cell')\","
-                           "\"cell_id\":\"cell-preview-op\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-preview-op\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -4221,9 +4221,9 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-preview-a\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-preview-a\"}}" ) ) )
                            .m_Executed );
 
     BOOST_REQUIRE( handler.HandleToolCall(
@@ -4243,9 +4243,9 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\","
-                           "\"cell_id\":\"cell-preview-b\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"cell-preview-b\"}}" ) ) )
                            .m_Executed );
 
     BOOST_REQUIRE( handler.HandleToolCall(
@@ -4302,10 +4302,10 @@ BOOST_AUTO_TEST_CASE( RunCellFailureAfterPreviewClearsPreviewOnRollback )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...);"
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...);"
                            " session.render_preview(); session.move_items(...)\","
-                           "\"cell_id\":\"cell-preview-rollback\"}" ) ) );
+                           "\"metadata\":{\"script_id\":\"cell-preview-rollback\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -4409,8 +4409,8 @@ BOOST_AUTO_TEST_CASE( AcceptWithAdapterReplaysJournalBeforeClosingSession )
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\"}" ) ) )
                            .m_Executed );
 
     AI_TOOL_INVOCATION_RESULT acceptResult = handler.HandleToolCall(
@@ -4598,8 +4598,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.create_via(...)\"}" ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\"}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK( result.m_Executed );
@@ -5041,8 +5041,8 @@ BOOST_AUTO_TEST_CASE( AcceptWithAdapterReportsValidationOnlyReplayAsNotBoardMuta
 
     BOOST_REQUIRE( handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_cell" ),
-                      wxS( "{\"cell_text\":\"session.run_validation()\"}" ) ) )
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.run_validation()\"}" ) ) )
                            .m_Executed );
 
     AI_TOOL_INVOCATION_RESULT acceptResult = handler.HandleToolCall(

@@ -324,7 +324,7 @@ void appendVisualObservationArtifactBlock( AI_PROVIDER_REQUEST& aRequest,
 
 bool isScriptOutputTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_cell" )
+    return aToolName == wxS( "kisurf_run_script" )
            || aToolName == wxS( "script_run_bounded_plan" );
 }
 

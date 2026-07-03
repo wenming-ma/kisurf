@@ -285,9 +285,9 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_script_runtime" );
-        call.m_ToolName = wxS( "kisurf_run_cell" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
         call.m_ArgumentsJson =
-                wxS( "{\"cell_id\":\"cell-large\",\"cell_text\":\"print('x')\"}" );
+                wxS( "{\"metadata\":{\"script_id\":\"cell-large\"},\"script\":\"print('x')\"}" );
         response.m_ToolCalls.push_back( call );
 
         return response;
@@ -588,7 +588,7 @@ public:
             return AI_TOOL_EFFECT_CLASS::ReadOnly;
 
         if( m_Name == wxS( "kisurf_run_atomic_operation" )
-            || m_Name == wxS( "kisurf_run_cell" )
+            || m_Name == wxS( "kisurf_run_script" )
             || m_Name == wxS( "script_run_bounded_plan" ) )
         {
             return AI_TOOL_EFFECT_CLASS::LiveMutation;
@@ -651,7 +651,7 @@ public:
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
                     wxS( "kisurf_run_atomic_operation" ),
-                    wxS( "kisurf_run_cell" ),
+                    wxS( "kisurf_run_script" ),
                     wxS( "script_run_bounded_plan" ) } ) :
             m_Log( 64 )
     {
@@ -882,8 +882,8 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_run_cell" );
-        call.m_ToolName = wxS( "kisurf_run_cell" );
-        call.m_ArgumentsJson = wxS( "{\"cell_id\":\"cell-a\",\"cell_text\":\"run()\"}" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
+        call.m_ArgumentsJson = wxS( "{\"metadata\":{\"script_id\":\"cell-a\"},\"script\":\"run()\"}" );
         response.m_ToolCalls.push_back( call );
 
         return response;
@@ -900,7 +900,7 @@ public:
         AI_TOOL_INVOCATION_RESULT result;
         result.m_RequestId = aRequest.m_RequestId;
         result.m_ToolCallId = aToolCall.m_ToolCallId;
-        result.m_ActionName = wxS( "kisurf_run_cell" );
+        result.m_ActionName = wxS( "kisurf_run_script" );
         result.m_Allowed = true;
         result.m_Executed = true;
         result.m_Message = wxS( "cell executed" );
@@ -3400,7 +3400,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "chat" ) ) );
-    BOOST_CHECK_EQUAL( artifacts.front().m_Source, wxString( wxS( "kisurf_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( artifacts.front().m_Source, wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains( wxS( "cell-large" ) ) );
 
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
@@ -3420,7 +3420,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
             nlohmann::json::parse( archivedPayload.ToStdString() );
     BOOST_CHECK( archivedEnvelope["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( archivedEnvelope["tool"].get<std::string>(),
-                       "kisurf_run_cell" );
+                       "kisurf_run_script" );
     BOOST_CHECK_EQUAL( archivedEnvelope["payload"]["stdout"].get<std::string>(),
                        nlohmann::json::parse(
                                handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );
@@ -3638,7 +3638,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsPythonWorkerEventsAsActivity )
     const AI_ACTIVITY_RECORD& progress = records.at( 2 );
     BOOST_CHECK( progress.m_Kind == AI_ACTIVITY_KIND::ToolResult );
     BOOST_CHECK_EQUAL( progress.m_ToolCallId, wxString( wxS( "call_run_cell" ) ) );
-    BOOST_CHECK_EQUAL( progress.m_ActionName, wxString( wxS( "kisurf_run_cell.progress" ) ) );
+    BOOST_CHECK_EQUAL( progress.m_ActionName, wxString( wxS( "kisurf_run_script.progress" ) ) );
     BOOST_CHECK_EQUAL( progress.m_Message, wxString( wxS( "routed first segment" ) ) );
     BOOST_CHECK( progress.m_Allowed );
     BOOST_CHECK( progress.m_Executed );
@@ -3651,7 +3651,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsPythonWorkerEventsAsActivity )
     const AI_ACTIVITY_RECORD& inspection = records.at( 3 );
     BOOST_CHECK( inspection.m_Kind == AI_ACTIVITY_KIND::ToolResult );
     BOOST_CHECK_EQUAL( inspection.m_ActionName,
-                       wxString( wxS( "kisurf_run_cell.inspection" ) ) );
+                       wxString( wxS( "kisurf_run_script.inspection" ) ) );
     BOOST_CHECK_EQUAL( inspection.m_Message,
                        wxString( wxS( "needs clearance review" ) ) );
 

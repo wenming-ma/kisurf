@@ -102,7 +102,7 @@ bool isSessionTool( const wxString& aToolName )
 {
     return aToolName == wxS( "kisurf_open_session" )
            || aToolName == wxS( "kisurf_close_session" )
-           || aToolName == wxS( "kisurf_run_cell" )
+           || aToolName == wxS( "kisurf_run_script" )
            || aToolName == wxS( "kisurf_run_atomic_operation" )
            || aToolName == wxS( "kisurf_begin_step" )
            || aToolName == wxS( "kisurf_end_step" )
@@ -132,7 +132,7 @@ nlohmann::json sessionToolNamesJson()
     return nlohmann::json::array(
             { "kisurf_open_session",
               "kisurf_close_session",
-              "kisurf_run_cell",
+              "kisurf_run_script",
               "kisurf_run_atomic_operation",
               "kisurf_begin_step",
               "kisurf_end_step",
@@ -160,7 +160,7 @@ nlohmann::json sessionToolNamesJson()
 nlohmann::json chatDirectToolNamesJson()
 {
     return nlohmann::json::array(
-            { "kisurf_run_cell",
+            { "kisurf_run_script",
               "kisurf_run_atomic_operation",
               "kisurf_query_board_summary",
               "kisurf_query_items",
@@ -178,7 +178,7 @@ nlohmann::json chatDirectToolNamesJson()
 
 bool isChatDirectTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_cell" )
+    return aToolName == wxS( "kisurf_run_script" )
            || aToolName == wxS( "kisurf_run_atomic_operation" )
            || aToolName == wxS( "kisurf_query_board_summary" )
            || aToolName == wxS( "kisurf_query_items" )
@@ -836,7 +836,7 @@ AI_TOOL_EFFECT_CLASS resultEffectClass( const AI_TOOL_INVOCATION_RESULT& aResult
     if( name == wxS( "kisurf_accept_session" ) )
         return AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion;
 
-    if( name == wxS( "kisurf_run_cell" )
+    if( name == wxS( "kisurf_run_script" )
         || name == wxS( "kisurf_run_atomic_operation" ) )
     {
         const std::string mode = aPayload.value( "mode", std::string() );
@@ -977,17 +977,17 @@ nlohmann::json currentBoardQueryItemsArgumentsSchemaJson()
 
 nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
 {
-    if( aToolName == wxS( "kisurf_run_cell" ) )
+    if( aToolName == wxS( "kisurf_run_script" ) )
     {
         return { { "type", "object" },
-                 { "required", nlohmann::json::array( { "cell_text" } ) },
+                 { "required", nlohmann::json::array( { "script" } ) },
                  { "$defs",
                    { { "script_runtime_contract",
                        scriptRuntimeContractJson( "current_board" ) },
                      { "python_sdk_contract",
                        pythonSdkContractJson( "current_board" ) } } },
                  { "properties",
-                   { { "cell_text",
+                   { { "script",
                        { { "type", "string" },
                          { "description",
                             "Python code executed by the KiSurf script runtime. "
@@ -1010,7 +1010,7 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
                        { { "type", "array" },
                          { "description",
                            "Optional same-call current-board query prefetches. "
-                           "Use this when cell_text needs session.query_items(...) "
+                           "Use this when script needs session.query_items(...) "
                            "or session.query_board_summary() results for Python "
                            "loops, sorting, or batch planning. Results are injected "
                            "into the Python capability facade as preloaded facts." },
@@ -1036,12 +1036,25 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
                            "Use {\"queries\":[{\"kind\":\"query.items\","
                            "\"filter\":{...},\"result\":{...}}]} to let "
                            "session.query_items(...) synchronously return data inside "
-                           "this cell. This does not grant raw board access." },
+                           "this script. This does not grant raw board access." },
                          { "additionalProperties", true } } },
-                     { "cell_id", { { "type", "string" } } },
+                     { "language",
+                       { { "type", "string" },
+                         { "enum", nlohmann::json::array( { "python" } ) },
+                         { "description",
+                           "Script language. The current KiSurf runtime supports "
+                           "only python." } } },
+                     { "metadata",
+                       { { "type", "object" },
+                         { "description",
+                           "Optional factual metadata for observability, such as "
+                           "script_id. It does not affect tool permissions or "
+                           "runtime policy." },
+                         { "additionalProperties", true } } },
                      { "max_operation_count",
                        { { "type", "integer" }, { "minimum", 1 },
-                         { "maximum", DEFAULT_SCRIPT_OPERATION_LIMIT } } } } } };
+                         { "maximum", DEFAULT_SCRIPT_OPERATION_LIMIT } } } } },
+                 { "additionalProperties", false } };
     }
 
     if( aToolName == wxS( "kisurf_run_atomic_operation" ) )
@@ -2152,7 +2165,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
 
     if( !aArguments["queries"].is_array() )
     {
-        aError = wxS( "kisurf_run_cell queries must be an array." );
+        aError = wxS( "kisurf_run_script queries must be an array." );
         return false;
     }
 
@@ -2170,7 +2183,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
         if( !query.is_object() )
         {
             aError = wxString::Format(
-                    wxS( "kisurf_run_cell %s must be a JSON object." ),
+                    wxS( "kisurf_run_script %s must be a JSON object." ),
                     queryPath );
             return false;
         }
@@ -2178,7 +2191,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
         if( !query.contains( "kind" ) || !query["kind"].is_string() )
         {
             aError = wxString::Format(
-                    wxS( "kisurf_run_cell %s requires a string kind." ),
+                    wxS( "kisurf_run_script %s requires a string kind." ),
                     queryPath );
             return false;
         }
@@ -2188,7 +2201,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
         if( !supportedKinds.count( kind ) )
         {
             aError = wxString::Format(
-                    wxS( "Unsupported kisurf_run_cell query kind '%s'." ),
+                    wxS( "Unsupported kisurf_run_script query kind '%s'." ),
                     wxString::FromUTF8( kind.c_str() ) );
             return false;
         }
@@ -2196,7 +2209,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
         if( query.contains( "filter" ) && !query["filter"].is_object() )
         {
             aError = wxString::Format(
-                    wxS( "kisurf_run_cell %s.filter must be a JSON object." ),
+                    wxS( "kisurf_run_script %s.filter must be a JSON object." ),
                     queryPath );
             return false;
         }
@@ -2213,7 +2226,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
             if( !queryItemsArgumentsAreCanonical( queryItemsArguments, filterError ) )
             {
                 aError = wxString::Format(
-                        wxS( "kisurf_run_cell %s %s" ),
+                        wxS( "kisurf_run_script %s %s" ),
                         queryPath, filterError );
                 return false;
             }
@@ -2221,7 +2234,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
         else if( query.contains( "filter" ) && !query["filter"].empty() )
         {
             aError = wxString::Format(
-                    wxS( "kisurf_run_cell %s.filter is only valid for "
+                    wxS( "kisurf_run_script %s.filter is only valid for "
                          "query.items and query.item." ),
                     queryPath );
             return false;
@@ -2235,7 +2248,7 @@ bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
                 continue;
 
             aError = wxString::Format(
-                    wxS( "kisurf_run_cell %s.%s is not part of the current query "
+                    wxS( "kisurf_run_script %s.%s is not part of the current query "
                          "schema; put filters inside %s.filter." ),
                     queryPath, wxString::FromUTF8( key.c_str() ), queryPath );
             return false;
@@ -4224,7 +4237,7 @@ nlohmann::json sessionToolResultSchemaJson()
 
 nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
 {
-    if( aToolName == wxS( "kisurf_run_cell" ) )
+    if( aToolName == wxS( "kisurf_run_script" ) )
     {
         return {
             { "kind", "wrapper" },
@@ -4274,7 +4287,7 @@ nlohmann::json sessionToolTargetRequirementsJson( const wxString& aToolName )
         { "current_board_implicit", true }
     };
 
-    if( aToolName == wxS( "kisurf_run_cell" )
+    if( aToolName == wxS( "kisurf_run_script" )
         || aToolName == wxS( "kisurf_run_atomic_operation" ) )
     {
         target["requires_current_board_apply_adapter"] = true;
@@ -4485,7 +4498,7 @@ void RegisterChatSessionRuntimeTools(
     };
 
     const std::vector<TOOL_SPEC> tools =
-            { { wxS( "kisurf_run_cell" ),
+            { { wxS( "kisurf_run_script" ),
                 wxS( "Execute Python code through the shared KiSurf script "
                      "runtime on the current board. The script entry object is "
                      "session; use SDK methods such as session.create_via(...), "
@@ -5471,13 +5484,47 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                 { "board_mutated", false } } );
     }
 
-    if( aToolCall.m_ToolName == wxS( "kisurf_run_cell" ) )
+    if( aToolCall.m_ToolName == wxS( "kisurf_run_script" ) )
     {
-        if( !arguments.contains( "cell_text" ) || !arguments["cell_text"].is_string()
-            || arguments["cell_text"].get_ref<const std::string&>().empty() )
+        if( !arguments.contains( "script" ) || !arguments["script"].is_string()
+            || arguments["script"].get_ref<const std::string&>().empty() )
         {
             return deniedForMode( wxS( "malformed_arguments" ),
-                                 wxS( "kisurf_run_cell requires non-empty cell_text." ) );
+                                 wxS( "kisurf_run_script requires non-empty script." ) );
+        }
+
+        static const std::set<std::string> validScriptArgumentKeys = {
+            "script", "language", "metadata", "queries",
+            "preloaded_facts", "max_operation_count"
+        };
+
+        for( const auto& [key, value] : arguments.items() )
+        {
+            wxUnusedVar( value );
+
+            if( validScriptArgumentKeys.count( key ) )
+                continue;
+
+            return deniedForMode(
+                    wxS( "malformed_arguments" ),
+                    wxString::Format(
+                            wxS( "kisurf_run_script does not accept '%s'; "
+                                 "use only the current script schema." ),
+                            wxString::FromUTF8( key.c_str() ) ) );
+        }
+
+        if( arguments.contains( "language" )
+            && ( !arguments["language"].is_string()
+                 || arguments["language"].get<std::string>() != "python" ) )
+        {
+            return deniedForMode( wxS( "malformed_arguments" ),
+                                 wxS( "kisurf_run_script language must be python." ) );
+        }
+
+        if( arguments.contains( "metadata" ) && !arguments["metadata"].is_object() )
+        {
+            return deniedForMode( wxS( "malformed_arguments" ),
+                                 wxS( "kisurf_run_script metadata must be an object." ) );
         }
 
         uint64_t maxOperationCount = DEFAULT_SCRIPT_OPERATION_LIMIT;
@@ -5520,8 +5567,25 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                       "session was opened." ) );
         }
 
-        wxString cellId = optionalString( arguments, "cell_id" );
-        wxString cellText = optionalString( arguments, "cell_text" );
+        wxString cellId;
+
+        if( arguments.contains( "metadata" ) && arguments["metadata"].is_object() )
+        {
+            const nlohmann::json& metadata = arguments["metadata"];
+
+            if( metadata.contains( "script_id" ) && metadata["script_id"].is_string() )
+            {
+                cellId = wxString::FromUTF8(
+                        metadata["script_id"].get<std::string>().c_str() );
+            }
+            else if( metadata.contains( "id" ) && metadata["id"].is_string() )
+            {
+                cellId = wxString::FromUTF8(
+                        metadata["id"].get<std::string>().c_str() );
+            }
+        }
+
+        wxString cellText = optionalString( arguments, "script" );
         nlohmann::json preloadedFacts =
                 arguments.contains( "preloaded_facts" )
                 && arguments["preloaded_facts"].is_object()
@@ -5534,7 +5598,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             if( !arguments["queries"].is_array() )
             {
                 return deniedForMode( wxS( "malformed_arguments" ),
-                                     wxS( "kisurf_run_cell queries must be an array." ) );
+                                     wxS( "kisurf_run_script queries must be an array." ) );
             }
 
             if( !currentBoardAdapter )
@@ -5542,7 +5606,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 clearActiveSessionState( true );
                 return deniedChatDirectResult(
                         aRequest, aToolCall, wxS( "current_board_query_unavailable" ),
-                        wxS( "kisurf_run_cell queries require a current-board query "
+                        wxS( "kisurf_run_script queries require a current-board query "
                              "adapter." ),
                         { { "status", "current_board_query_unavailable" },
                           { "mode", "chat_direct" },
@@ -5563,7 +5627,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 {
                     return deniedForMode(
                             wxS( "malformed_arguments" ),
-                            wxS( "Each kisurf_run_cell query requires a string kind." ) );
+                            wxS( "Each kisurf_run_script query requires a string kind." ) );
                 }
 
                 const std::string kind = query["kind"].get<std::string>();
@@ -5593,7 +5657,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     return deniedForMode(
                             wxS( "malformed_arguments" ),
                             wxString::Format(
-                                    wxS( "Unsupported kisurf_run_cell query kind '%s'." ),
+                                    wxS( "Unsupported kisurf_run_script query kind '%s'." ),
                                     wxString::FromUTF8( kind.c_str() ) ) );
                 }
 
@@ -5620,7 +5684,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                         { { "kind", kind },
                           { "filter", filter },
                           { "result", queryPayload },
-                          { "source", "kisurf_run_cell.queries" } } );
+                          { "source", "kisurf_run_script.queries" } } );
 
                 nlohmann::json summary = {
                     { "kind", kind },

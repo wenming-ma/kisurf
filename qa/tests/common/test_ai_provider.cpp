@@ -1206,7 +1206,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesContextLimitWithShrunkContext )
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 71;
     result.m_ToolCallId = wxS( "call_large" );
-    result.m_ToolName = wxS( "kisurf_run_cell" );
+    result.m_ToolName = wxS( "kisurf_run_script" );
 
     wxString rawPayload;
     for( int i = 0; i < 3000; ++i )
@@ -1342,7 +1342,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderPreflightsLargeRequestWithDefaultBudget )
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 73;
     result.m_ToolCallId = wxS( "call_preflight_large" );
-    result.m_ToolName = wxS( "kisurf_run_cell" );
+    result.m_ToolName = wxS( "kisurf_run_script" );
 
     wxString rawPayload;
     for( int i = 0; i < 10000; ++i )
@@ -2255,9 +2255,9 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerUsesScriptOutputReferenceForLargeScri
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 87;
     result.m_ToolCallId = wxS( "call_script_artifact" );
-    result.m_ToolName = wxS( "kisurf_run_cell" );
+    result.m_ToolName = wxS( "kisurf_run_script" );
     result.m_ArgumentsJson =
-            wxS( "{\"cell_id\":\"long-script\",\"cell_text\":\"print('x')\"}" );
+            wxS( "{\"metadata\":{\"script_id\":\"long-script\"},\"script\":\"print('x')\"}" );
 
     wxString rawPayload;
 
@@ -2607,7 +2607,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRequestsAutomaticToolChoiceWhenToolsAreAvail
     request.m_RequestId = 2401;
     request.m_UserText = wxS( "create a via preview" );
     request.m_ToolCatalogJson =
-            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_run_cell\","
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_run_script\","
                  "\"description\":\"Run a script.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
                  "\"additionalProperties\":false}}}]" );

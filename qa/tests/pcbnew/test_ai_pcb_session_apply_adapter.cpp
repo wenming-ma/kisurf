@@ -396,7 +396,7 @@ BOOST_AUTO_TEST_CASE( AtomicMoveItemsAcceptsAliasHandleObject )
 }
 
 
-BOOST_AUTO_TEST_CASE( AtomicMoveItemsAcceptsTopLevelAliasAndTargetPositionShortcut )
+BOOST_AUTO_TEST_CASE( AtomicMoveItemsAcceptsExplicitHandlesAndTargetPositions )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -421,9 +421,9 @@ BOOST_AUTO_TEST_CASE( AtomicMoveItemsAcceptsTopLevelAliasAndTargetPositionShortc
     AI_ATOMIC_EXECUTION_RESULT moveResult =
             AI_ATOMIC_OPERATION_EXECUTOR::Execute(
                     session, AI_SESSION_OPERATION_KIND::MoveItems,
-                    wxS( "{\"alias\":\"target-via-shortcut\","
-                         "\"target_position\":{\"x\":0.07,\"y\":0.08,"
-                         "\"units\":\"mm\"}}" ) );
+                    wxS( "{\"handles\":[\"target-via-shortcut\"],"
+                         "\"target_positions\":[{\"x\":0.07,\"y\":0.08,"
+                         "\"units\":\"mm\"}]}" ) );
 
     BOOST_REQUIRE_MESSAGE( moveResult.m_Ok, moveResult.m_Message );
 
@@ -990,8 +990,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesPythonViaArrayToCurrentBoard )
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             pcbChatRequest(),
-            pcbToolCall( wxS( "kisurf_run_cell" ),
-                         wxS( "{\"cell_text\":\"for row in range(3):\\n"
+            pcbToolCall( wxS( "kisurf_run_script" ),
+                         wxS( "{\"script\":\"for row in range(3):\\n"
                               "    for col in range(3):\\n"
                               "        pcb.create_via(...)\"}" ) ) );
 
@@ -1042,13 +1042,20 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellMoveItemsDoesNotSeedShadowBoard )
     AI_PYTHON_CELL_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "move footprints by size" );
+    const wxString moveOperationsJson = wxString::Format(
+            wxS( "{\"handles\":["
+                 "{\"uuid\":\"%s\",\"type\":\"footprint\",\"alias\":\"U_SMALL\"},"
+                 "{\"uuid\":\"%s\",\"type\":\"footprint\",\"alias\":\"U_MEDIUM\"},"
+                 "{\"uuid\":\"%s\",\"type\":\"footprint\",\"alias\":\"U_LARGE\"}],"
+                 "\"target_positions\":["
+                 "{\"x\":10000000,\"y\":7000000},"
+                 "{\"x\":12000000,\"y\":7000000},"
+                 "{\"x\":14000000,\"y\":7000000}]}" ),
+            small->m_Uuid.AsString(), medium->m_Uuid.AsString(),
+            large->m_Uuid.AsString() );
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::MoveItems,
-              wxS( "{\"filter\":{\"type\":\"footprint\"},"
-                   "\"target_positions\":["
-                   "{\"x\":10000000,\"y\":7000000},"
-                   "{\"x\":12000000,\"y\":7000000},"
-                   "{\"x\":14000000,\"y\":7000000}]}" ) } );
+              moveOperationsJson } );
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
     FAILING_SHADOW_SEEDER              seeder;
@@ -1066,8 +1073,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellMoveItemsDoesNotSeedShadowBoard )
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             pcbChatRequest(),
-            pcbToolCall( wxS( "kisurf_run_cell" ),
-                         wxS( "{\"cell_text\":\"session.move_items(...)\"}" ) ) );
+            pcbToolCall( wxS( "kisurf_run_script" ),
+                         wxS( "{\"script\":\"session.move_items(...)\"}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
@@ -1132,12 +1139,12 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesRealPythonViaArrayToCurrentBoard
             "                net='GND', diameter=600000, drill=300000,\n"
             "                alias=f'real_py_via_{row}_{col}')\n";
 
-    nlohmann::json args = { { "cell_text", cellText },
-                            { "cell_id", "real-python-via-array" } };
+    nlohmann::json args = { { "script", cellText },
+                            { "metadata", { { "script_id", "real-python-via-array" } } } };
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             pcbChatRequest(),
-            pcbToolCall( wxS( "kisurf_run_cell" ),
+            pcbToolCall( wxS( "kisurf_run_script" ),
                          wxString::FromUTF8( args.dump().c_str() ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
@@ -1207,12 +1214,12 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellDeletesRoutingByFilterFromCurrentBoard 
             "with session.step('delete routing by filter'):\n"
             "    session.delete_items(filter={'type': 'routing'})\n";
 
-    nlohmann::json args = { { "cell_text", cellText },
-                            { "cell_id", "delete-routing-by-filter" } };
+    nlohmann::json args = { { "script", cellText },
+                            { "metadata", { { "script_id", "delete-routing-by-filter" } } } };
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             pcbChatRequest(),
-            pcbToolCall( wxS( "kisurf_run_cell" ),
+            pcbToolCall( wxS( "kisurf_run_script" ),
                          wxString::FromUTF8( args.dump().c_str() ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
@@ -1283,8 +1290,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellPrefetchesQueriesForFootprintSortingScr
             "session.move_items(handles=handles, target_positions=targets)\n";
 
     nlohmann::json args = {
-        { "cell_text", cellText },
-        { "cell_id", "sort-footprints-by-size" },
+        { "script", cellText },
+        { "metadata", { { "script_id", "sort-footprints-by-size" } } },
         { "queries",
           nlohmann::json::array(
                   { { { "kind", "query.items" },
@@ -1293,7 +1300,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellPrefetchesQueriesForFootprintSortingScr
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             pcbChatRequest(),
-            pcbToolCall( wxS( "kisurf_run_cell" ),
+            pcbToolCall( wxS( "kisurf_run_script" ),
                          wxString::FromUTF8( args.dump().c_str() ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
@@ -1363,7 +1370,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerPerformsCurrentBoardCrud )
     AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
             request, pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
                                   wxS( "{\"kind\":\"pcb.move_items\","
-                                       "\"arguments\":{\"alias\":\"crud-via\","
+                                       "\"arguments\":{\"handles\":[\"crud-via\"],"
                                        "\"delta\":{\"x\":1,\"y\":2}}}" ) ) );
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
