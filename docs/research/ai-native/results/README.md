@@ -81,6 +81,19 @@ model-facing surface.
 This sanitization is field/contract aware: it must not rewrite Python SDK
 identifiers such as `session`, `session.create_via(...)`, or
 `session.query_items(...)` in provider-facing schemas or tool failure payloads.
+The final tool-module decision from thread
+`019ec6bd-4abd-7f30-a8b6-926b7e3389c7` is also absorbed into the Long-Term
+architecture: model-facing tools are only atomic capabilities and wrapper
+capabilities, while execution runtime / policy is an internal plane, not a
+third model-facing tool layer. Chat Agent and Next Action Agent must converge
+on one script backend, one Python capability facade, one atomic operation
+registry, and one result envelope. The canonical target is a shared
+`AI_SCRIPT_EXECUTION_SERVICE` exposed through a tool such as
+`kisurf_run_script`; existing names such as `kisurf_run_cell` and
+`script.run_bounded_plan` are transition-state implementation details to be
+replaced without legacy compatibility unless explicitly required.
+Tool results remain factual: they report status, errors, handles, validation,
+diagnostics, and execution ids, but do not encode retry policy.
 The current observation contract is also bounded by default: model-facing board
 item queries such as `kisurf_query_items` return compact counts plus a bounded
 item slice, with explicit truncation metadata and offset-based paging instead

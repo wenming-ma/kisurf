@@ -223,7 +223,64 @@ Next Action execution context：
 
 `kisurf_revert_execution` 只在 execution boundary 同时实现 `AI_EXECUTION_REVERT_SERVICE` 时注册。它先用 activity log 验证目标 execution 存在、成功、产生 state change、且 effect 是 `live_mutation`，再交给 runtime revert service。PCB live-frame adapter 的实现绑定 KiCad 原生 undo：Chat live-board commit 描述带 execution id，revert 时必须匹配当前 undo 栈顶部的 `AI chat current-board edit #<execution_id>`，否则返回 `execution_not_at_undo_top` / no-state-change。这样避免把用户在目标 execution 之后的手动编辑误撤销。
 
-### 2.3.3 Native Editor Evidence Normalized Into Rules
+### 2.3.3 Final Tool Module Contract
+
+2026-06 thread `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 的最终结论应作为 Tool 模块规范，而不是只作为历史讨论记录。
+
+模型可见的工具 surface 只有两类：
+
+- **Atomic capability**：稳定、typed、可观察、可回滚的 editor capability。它不是字段级 setter，也不是 raw KiCad action 字符串，而是能在 stable handle / 明确 scope 上工作、能进入 live commit 或 hidden journal、能返回固定 result envelope 的中等粒度能力。
+- **Wrapper capability**：在 atomic capability 之上提供控制流或稳定复用能力的工具。脚本执行是最重要的 wrapper；少数确有产品语义的能力包装可以存在。普通几步组合不应继续增加一次性 model-facing 工具，应通过脚本或 recipe 组合 atomic capability。
+
+Execution runtime / policy plane 是系统内部平面，不是第三类 model-facing 工具。它负责创建 execution context、绑定 live 或 hidden target、分配 execution id / attempt id、打开或拒绝 KiCad transaction、做 busy-state gate、checkpoint / rollback、preview publish、accept replay、undo grouping、failure normalization 和 observability。模型不显式打开 session、checkpoint、undo commit 或 hidden attempt；模型只调用工具并读取事实性 tool result。
+
+脚本执行必须统一。目标架构中，Chat Agent 和 Next Action Agent 使用同一个 `AI_SCRIPT_EXECUTION_SERVICE`、同一套 Python SDK / capability facade、同一套 operation lowering、同一套 atomic operation registry 和同一套 result envelope。模型侧 canonical wrapper tool 应收敛为 `kisurf_run_script`：
+
+```json
+{
+  "script": "...",
+  "language": "python",
+  "max_operation_count": 200,
+  "metadata": {}
+}
+```
+
+返回结果必须至少包含事实性执行信息：
+
+```json
+{
+  "ok": true,
+  "status": "success",
+  "execution_id": "exec_...",
+  "target": "live_board | hidden_attempt",
+  "operation_count": 12,
+  "applied_operation_count": 12,
+  "version_id_before": "v_...",
+  "version_id_after": "v_...",
+  "created_handles": [],
+  "changed_handles": [],
+  "validation": {},
+  "diagnostics": []
+}
+```
+
+Chat 与 Next Action 的差异来自 `AI_EXECUTION_PROFILE`，不是来自两套脚本工具：
+
+- Chat profile：`kisurf_run_script` 绑定 live board；脚本降低出的多条 atomic operation 在一次 executor execution 内提交为一个 KiCad undoable commit；失败返回 no-state-change / partial facts；用户可用 KiCad Undo 或 `kisurf_revert_execution(execution_id)` 回退允许回退的执行。
+- Next Action profile：同一个 `kisurf_run_script` 绑定 hidden / speculative attempt；脚本降低出的 operation 进入 hidden journal；runtime 强制 render / validate / review；只有 runtime gate 通过后才能 publish preview；Accept 后 replay/promote 到 live board，并形成一个 KiCad undoable commit。
+
+因此当前实现里的 `kisurf_run_cell`、Next Action 的 `script.run_bounded_plan` / `script_run_bounded_plan` 只能视为过渡实现名和过渡 wiring。后续替换时应直接收敛到统一 `kisurf_run_script` / `AI_SCRIPT_EXECUTION_SERVICE`，不保留旧工具名、旧参数或旧 bounded-plan 分支作为兼容入口，除非用户明确要求某个发布版本必须兼容。
+
+Atomic operation 只定义一份。不同 Agent 看到的是同一份 registry 的不同 policy projection：
+
+- Chat projection：live-safe query、observation、validation、atomic mutation、script wrapper、execution inspect / revert。
+- Next Action projection：hidden-attempt query、observation、atomic mutation、script wrapper、render、validate、rollback，以及 runtime 允许的 preview / accept control。
+
+工具返回语义必须事实化：`success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict`、`failed`、affected handles、operation count、validation facts、diagnostics、execution id / attempt id。工具描述和失败结果不写 retry / retryable / retry_hint / fallback strategy；是否重试、如何调整参数、是否改用其他工具，是 Agent prompt / policy / model 的职责，不是工具 contract 的职责。
+
+Observation 必须按需调用。Board state、visual frame、activity timeline、DRC、panel state、memory search 都是 scoped tool result，不是每轮 provider input 的默认大包。视觉能力应尽量收敛成少数参数化 observation/render 工具，通过 layer / net / bbox / selection / filter / mode 参数获取不同视图，而不是为每种视觉状态增加一个工具。
+
+### 2.3.4 Native Editor Evidence Normalized Into Rules
 
 `In-Process Tool Architecture for an AI-Native KiCad Editor.md` 的核心价值不是给 KiSurf 增加另一套抽象名词，而是把 KiCad / CAD editor 已经存在的机制转成硬性实现规则：
 
@@ -444,9 +501,9 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 
 当前实现状态补充：Chat session runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括 `kisurf_run_cell`、`kisurf_run_atomic_operation` 和 current-board query / validation tools。它们现在会投影统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_cell` 被标注为 script wrapper，`kisurf_run_atomic_operation` 被标注为 atomic edit/apply，query tools 被标注为 observation/read-only；live mutation 工具明确 `one_undo_commit_per_tool_execution`，但该 policy 由 executor / editor boundary 执行，不要求模型管理 session 或 commit。
 
-### 5.6 Final Tool Module Contract
+### 5.6 Tool Contract Implementation Checklist
 
-Tool 模块的最终设计约束如下：
+本节是 2.3.3 最终 Tool 模块规范的实现检查清单。若本节与 2.3.3 冲突，以 2.3.3 为准；本节只把规范落到 registry、projection、executor 和 result envelope 的工程检查项上。
 
 1. 所有工具都是 C++ runtime module
    - 每个工具继承统一 C++ tool base class 或等价 definition type。

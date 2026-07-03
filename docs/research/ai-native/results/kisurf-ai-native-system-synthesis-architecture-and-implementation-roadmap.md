@@ -203,6 +203,12 @@ Wrapper capability 也不能成为无限增长的组合工具集合。只有当�
 
 因此后续评审新工具时，问题顺序应是：它是否能通过 C++ registry 投影，是否能由统一 executor 执行，是否有明确 execution context，是否能进入 commit / rollback / journal boundary，是否返回事实性 `AI_TOOL_RESULT_ENVELOPE`。只有这些都成立后，再讨论它是 atomic capability 还是 wrapper capability。
 
+最终 Tool 模块规范还包含一个明确替换方向：Chat Agent 和 Next Action Agent 不应维护两套脚本执行框架。目标架构中，脚本执行收敛为同一个 `AI_SCRIPT_EXECUTION_SERVICE` 和同一个 model-facing wrapper tool，例如 `kisurf_run_script(script, language, options)`。Chat profile 把该工具绑定到 live board，一次脚本工具执行形成一个 KiCad undoable commit；Next Action profile 把同一个工具绑定到 hidden attempt，脚本 lowered operations 进入 hidden journal，经过 render / validate / review / preview gate 后才可能 Accept 到 live board。`kisurf_run_cell`、`script.run_bounded_plan`、`script_run_bounded_plan` 等现有名称只代表当前过渡实现；后续按最新规范替换时不保留旧工具名或旧参数兼容分支。
+
+模型不管理 session、checkpoint、undo commit 或 hidden attempt。Runtime 自动创建 execution context、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record。模型需要回看或撤回时，只使用引用型工具，例如 inspect / revert execution；普通工具和脚本工具的返回结果必须包含事实性执行摘要，而不是让模型理解 KiCad 内部 transaction 细节。
+
+工具失败语义也按最新规范收敛：工具只返回事实，例如 status、error code、invalid field、blocked reason、affected handles、validation facts、diagnostics、execution id；不在工具描述或失败 payload 中写 retry / retryable / retry_hint / fallback strategy。这类策略属于 Agent prompt、profile policy 或模型推理，不属于工具 contract。
+
 ### 2.5 KiCad Native Editor Integration
 
 KiSurf 的优势来自 native integration，不来自外部 IPC 脚本包装。Editor Integration 负责：
