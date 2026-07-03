@@ -747,7 +747,6 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
              { "uses_shadow_board",
                "model_visible_session_control",
                "session",
-               "session_only",
                "session_id",
                "live_board",
                "step_id",
