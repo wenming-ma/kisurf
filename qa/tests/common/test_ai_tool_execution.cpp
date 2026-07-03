@@ -871,6 +871,9 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorFailureIsFactualAndDoesNotPrescribeRetry )
 {
     AI_ACTIVITY_LOG log( 16 );
     AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "test.available" ), wxS( "Available test tool." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly, wxS( "{\"ok\":true}" ) ) );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
 
     AI_PROVIDER_REQUEST request;
@@ -905,6 +908,16 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorFailureIsFactualAndDoesNotPrescribeRetry )
                        "unknown_tool" );
     BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["message"].get<std::string>(),
                        "Tool is not registered." );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_REQUIRE( envelope["payload"]["valid_tools"].is_array() );
+    BOOST_CHECK( std::find( envelope["payload"]["valid_tools"].begin(),
+                            envelope["payload"]["valid_tools"].end(),
+                            "test.available" )
+                 != envelope["payload"]["valid_tools"].end() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["requested_tool"].get<std::string>(),
+                       "missing.tool" );
+    BOOST_CHECK( !envelope["payload"].contains( "retryable" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "retry_hint" ) );
     BOOST_CHECK( !envelope["state_changed"].get<bool>() );
     BOOST_CHECK( !envelope["board_changed"].get<bool>() );
 }
@@ -1385,6 +1398,16 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
     BOOST_REQUIRE( envelope["payload"].is_object() );
     BOOST_CHECK_EQUAL( envelope["payload"]["missing_field"].get<std::string>(),
                        "cell_text" );
+    BOOST_REQUIRE( envelope["payload"]["expected_arguments"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["expected_arguments"]["type"].get<std::string>(),
+                       "object" );
+    BOOST_CHECK( envelope["payload"]["expected_arguments"]["required"].is_array() );
+    BOOST_CHECK( std::find( envelope["payload"]["expected_arguments"]["required"].begin(),
+                            envelope["payload"]["expected_arguments"]["required"].end(),
+                            "cell_text" )
+                 != envelope["payload"]["expected_arguments"]["required"].end() );
+    BOOST_CHECK( !envelope["payload"].contains( "retryable" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "retry_hint" ) );
     BOOST_REQUIRE( envelope["diagnostics"].is_array() );
     BOOST_REQUIRE_EQUAL( envelope["diagnostics"].size(), 1 );
     BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["code"].get<std::string>(),

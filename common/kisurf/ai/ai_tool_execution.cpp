@@ -415,6 +415,33 @@ wxString noStateChangeFailureEnvelopeJson( const wxString& aToolName,
 }
 
 
+nlohmann::json validToolNamesJson( const AI_TOOL_REGISTRY& aRegistry,
+                                   AI_AGENT_PROFILE_KIND aProfile )
+{
+    nlohmann::json names = nlohmann::json::array();
+
+    for( const AI_MODEL_TOOL_PROJECTION& projection :
+         aRegistry.ProjectTools( aProfile ) )
+    {
+        names.push_back( toUtf8String( projection.m_Name ) );
+    }
+
+    return names;
+}
+
+
+nlohmann::json toolParameterSchemaPayload( const AI_TOOL_BASE& aTool )
+{
+    nlohmann::json schema = nlohmann::json::parse(
+            toUtf8String( aTool.ParametersSchemaJson() ), nullptr, false );
+
+    if( schema.is_discarded() )
+        return nlohmann::json::object();
+
+    return schema;
+}
+
+
 bool validateToolArguments( const AI_TOOL_BASE& aTool,
                             const nlohmann::json& aArguments,
                             wxString& aErrorCode,
@@ -1275,9 +1302,14 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_Executed = false;
         result.m_ErrorCode = wxS( "no_tool_registry" );
         result.m_Message = wxS( "No AI tool registry installed." );
+        nlohmann::json payload = {
+            { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
+            { "valid_tools", nlohmann::json::array() }
+        };
         result.m_ResultJson = noStateChangeFailureEnvelopeJson(
                 aToolCall.m_ToolName, wxS( "failed" ), result.m_ErrorCode,
-                result.m_Message, executionId );
+                result.m_Message, executionId,
+                wxString::FromUTF8( payload.dump().c_str() ) );
         recordResult( AI_ACTIVITY_KIND::ToolResult, result );
         return result;
     }
@@ -1290,9 +1322,14 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_Executed = false;
         result.m_ErrorCode = wxS( "unknown_tool" );
         result.m_Message = wxS( "Tool is not registered." );
+        nlohmann::json payload = {
+            { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
+            { "valid_tools", validToolNamesJson( *m_Registry, m_Profile ) }
+        };
         result.m_ResultJson = noStateChangeFailureEnvelopeJson(
                 aToolCall.m_ToolName, wxS( "failed" ), result.m_ErrorCode,
-                result.m_Message, executionId );
+                result.m_Message, executionId,
+                wxString::FromUTF8( payload.dump().c_str() ) );
         recordResult( AI_ACTIVITY_KIND::ToolResult, result );
         return result;
     }
@@ -1303,9 +1340,15 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_Executed = false;
         result.m_ErrorCode = wxS( "tool_not_available_for_profile" );
         result.m_Message = wxS( "Tool is not available for this agent profile." );
+        nlohmann::json payload = {
+            { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
+            { "valid_tools", validToolNamesJson( *m_Registry, m_Profile ) },
+            { "requested_tool_effect", effectClassName( tool->EffectClass() ) }
+        };
         result.m_ResultJson = noStateChangeFailureEnvelopeJson(
                 aToolCall.m_ToolName, wxS( "denied" ), result.m_ErrorCode,
-                result.m_Message, executionId );
+                result.m_Message, executionId,
+                wxString::FromUTF8( payload.dump().c_str() ) );
         recordResult( AI_ACTIVITY_KIND::ToolResult, result );
         return result;
     }
@@ -1325,9 +1368,15 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
                 result.m_Executed = false;
                 result.m_ErrorCode = wxS( "invalid_arguments" );
                 result.m_Message = wxS( "Tool arguments must be a JSON object." );
+                nlohmann::json payload = {
+                    { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
+                    { "valid_tools", validToolNamesJson( *m_Registry, m_Profile ) },
+                    { "expected_arguments", toolParameterSchemaPayload( *tool ) }
+                };
                 result.m_ResultJson = noStateChangeFailureEnvelopeJson(
                         aToolCall.m_ToolName, wxS( "failed" ), result.m_ErrorCode,
-                        result.m_Message, executionId );
+                        result.m_Message, executionId,
+                        wxString::FromUTF8( payload.dump().c_str() ) );
                 recordResult( AI_ACTIVITY_KIND::ToolResult, result );
                 return result;
             }
@@ -1346,10 +1395,20 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_Executed = false;
         result.m_ErrorCode = validationErrorCode;
         result.m_Message = validationMessage;
+        nlohmann::json payload = nlohmann::json::parse(
+                toUtf8String( schemaValidationFailurePayloadJson(
+                        validationMessage ) ), nullptr, false );
+
+        if( payload.is_discarded() || !payload.is_object() )
+            payload = nlohmann::json::object();
+
+        payload["requested_tool"] = toUtf8String( aToolCall.m_ToolName );
+        payload["valid_tools"] = validToolNamesJson( *m_Registry, m_Profile );
+        payload["expected_arguments"] = toolParameterSchemaPayload( *tool );
         result.m_ResultJson = noStateChangeFailureEnvelopeJson(
                 aToolCall.m_ToolName, wxS( "failed" ), result.m_ErrorCode,
                 result.m_Message, executionId,
-                schemaValidationFailurePayloadJson( validationMessage ) );
+                wxString::FromUTF8( payload.dump().c_str() ) );
         recordResult( AI_ACTIVITY_KIND::ToolResult, result );
         return result;
     }
