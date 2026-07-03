@@ -36,6 +36,27 @@ wxString uniqueToolExecutionPath( const wxString& aSuffix )
 
     return path.GetFullPath();
 }
+
+
+wxString delegatedEnvelopeJson( const wxString& aToolName,
+                                const wxString& aPayloadJson,
+                                AI_TOOL_EFFECT_CLASS aEffectClass =
+                                        AI_TOOL_EFFECT_CLASS::ReadOnly,
+                                bool aStateChanged = false )
+{
+    AI_TOOL_RESULT_ENVELOPE envelope;
+    envelope.m_ToolName = aToolName;
+    envelope.m_Ok = true;
+    envelope.m_Status = wxS( "success" );
+    envelope.m_EffectClass = aEffectClass;
+    envelope.m_Message = wxS( "delegated session tool completed" );
+    envelope.m_PayloadJson = aPayloadJson;
+    envelope.m_StateChanged = aStateChanged;
+    envelope.m_BoardChanged =
+            aEffectClass == AI_TOOL_EFFECT_CLASS::LiveMutation
+            && aStateChanged;
+    return envelope.ToJsonString();
+}
 }
 
 class FAKE_REGISTERED_TOOL : public AI_TOOL_BASE
@@ -970,10 +991,13 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBou
     AI_TOOL_REGISTRY registry;
     FAKE_HANDLER_TOOL_TARGET sessionTarget;
     sessionTarget.m_ResultJson =
-            wxS( "{\"status\":\"cell_executed\","
-                 "\"applied_operation_count\":3,"
-                 "\"current_board_apply\":{\"status\":\"applied\","
-                 "\"applied_operation_count\":3}}" );
+            delegatedEnvelopeJson(
+                    wxS( "kisurf_run_cell" ),
+                    wxS( "{\"status\":\"cell_executed\","
+                         "\"applied_operation_count\":3,"
+                         "\"current_board_apply\":{\"status\":\"applied\","
+                         "\"applied_operation_count\":3}}" ),
+                    AI_TOOL_EFFECT_CLASS::LiveMutation, true );
     RegisterChatSessionRuntimeTools( registry, sessionTarget );
 
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
@@ -1066,7 +1090,9 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeToolsProjectAndDispatchThroughRegistryExecut
     FAKE_HANDLER_TOOL_TARGET handler;
     handler.m_Message = wxS( "session tool completed" );
     handler.m_ResultJson =
-            wxS( "{\"status\":\"board_summary_ready\",\"item_count\":3}" );
+            delegatedEnvelopeJson(
+                    wxS( "kisurf_query_board_summary" ),
+                    wxS( "{\"status\":\"board_summary_ready\",\"item_count\":3}" ) );
 
     RegisterChatSessionRuntimeTools( registry, handler );
 
@@ -1133,6 +1159,101 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeToolsProjectAndDispatchThroughRegistryExecut
     BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
                        "board_summary_ready" );
     BOOST_CHECK_EQUAL( envelope["payload"]["item_count"].get<int>(), 3 );
+}
+
+
+BOOST_AUTO_TEST_CASE( SessionRuntimeToolUnwrapsDelegatedEnvelopePayload )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+
+    AI_TOOL_RESULT_ENVELOPE delegatedEnvelope;
+    delegatedEnvelope.m_ToolName = wxS( "kisurf_query_board_summary" );
+    delegatedEnvelope.m_Ok = true;
+    delegatedEnvelope.m_Status = wxS( "success" );
+    delegatedEnvelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
+    delegatedEnvelope.m_ExecutionId = 77;
+    delegatedEnvelope.m_Message = wxS( "delegated session tool completed" );
+    delegatedEnvelope.m_PayloadJson =
+            wxS( "{\"status\":\"board_summary_ready\",\"item_count\":4}" );
+    handler.m_ResultJson = delegatedEnvelope.ToJsonString();
+    handler.m_Message = wxS( "delegated session tool completed" );
+
+    RegisterChatSessionRuntimeTools( registry, handler );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 481;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_session_summary_envelope" );
+    call.m_ToolName = wxS( "kisurf_query_board_summary" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_REQUIRE( result.m_Allowed );
+    BOOST_REQUIRE( result.m_Executed );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
+                       "kisurf_query_board_summary" );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "board_summary_ready" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["item_count"].get<int>(), 4 );
+    BOOST_CHECK( !envelope["payload"].contains( "payload" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "effect" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "diagnostics" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( SessionRuntimeToolRejectsNonEnvelopeDelegatedResult )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    handler.m_ResultJson = wxS( "{\"status\":\"legacy_payload\"}" );
+
+    RegisterChatSessionRuntimeTools( registry, handler );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 482;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_session_summary_legacy_payload" );
+    call.m_ToolName = wxS( "kisurf_query_board_summary" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_REQUIRE_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "invalid_delegated_tool_result" ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "invalid_delegated_tool_result" );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["expected_contract"].get<std::string>(),
+                       "AI_TOOL_RESULT_ENVELOPE" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["received_contract"].get<std::string>(),
+                       "non_envelope" );
 }
 
 

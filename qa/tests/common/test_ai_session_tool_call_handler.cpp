@@ -445,6 +445,35 @@ wxString jsonText( const nlohmann::json& aJson )
 }
 
 
+nlohmann::json resultEnvelope( const AI_TOOL_INVOCATION_RESULT& aResult )
+{
+    nlohmann::json envelope =
+            nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
+
+    BOOST_REQUIRE_MESSAGE( envelope.is_object(),
+                           aResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( envelope.contains( "payload" ),
+                           aResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( envelope.contains( "ok" ),
+                           aResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( envelope.contains( "status" ),
+                           aResult.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( envelope.contains( "effect" ),
+                           aResult.m_ResultJson.ToStdString() );
+
+    return envelope;
+}
+
+
+nlohmann::json resultPayload( const AI_TOOL_INVOCATION_RESULT& aResult )
+{
+    nlohmann::json envelope = resultEnvelope( aResult );
+    BOOST_REQUIRE_MESSAGE( envelope["payload"].is_object(),
+                           aResult.m_ResultJson.ToStdString() );
+    return envelope["payload"];
+}
+
+
 class SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
@@ -1535,7 +1564,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionPreviewAndAcceptTools )
                            wxString( wxS( "tool_not_available_in_chat_direct_mode" ) ) );
 
         nlohmann::json payload =
-                nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+                resultPayload( result );
         BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(),
                            "chat_direct" );
         BOOST_CHECK( !payload.contains( "retryable" ) );
@@ -1567,7 +1596,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectQuerySummaryDoesNotExposeSessionOrShadow )
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "board_summary" );
     BOOST_REQUIRE( payload.contains( "summary" ) );
     BOOST_CHECK( !payload.contains( "session" ) );
@@ -1606,7 +1635,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectContextObservationToolsDoNotOpenSession )
                                toolName << ": " << result.m_ResultJson );
 
         nlohmann::json payload =
-                nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+                resultPayload( result );
         BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(), "chat_direct" );
         BOOST_CHECK( !payload["board_mutated"].get<bool>() );
         BOOST_CHECK( !payload.contains( "session" ) );
@@ -1701,7 +1730,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionBoundaryArguments )
         BOOST_CHECK( !handler.ActiveSession() );
 
         nlohmann::json payload =
-                nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+                resultPayload( result );
         BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(), "chat_direct" );
         BOOST_CHECK( !payload.contains( "retryable" ) );
         BOOST_CHECK( !payload.contains( "retry_hint" ) );
@@ -1732,12 +1761,12 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "python_worker_unavailable" );
     BOOST_CHECK( !payload.contains( "retryable" ) );
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
-    BOOST_CHECK( payload["message"].get<std::string>().find(
+    BOOST_CHECK( resultEnvelope( result )["message"].get<std::string>().find(
                          "kisurf_run_atomic_operation" )
                  != std::string::npos );
     BOOST_CHECK( !payload.contains( "session" ) );
@@ -1758,7 +1787,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
     BOOST_CHECK_EQUAL( unknown.m_ErrorCode, wxString( wxS( "unknown_tool" ) ) );
 
     nlohmann::json unknownPayload =
-            nlohmann::json::parse( unknown.m_ResultJson.ToStdString() );
+            resultPayload( unknown );
     BOOST_CHECK_EQUAL( unknownPayload["mode"].get<std::string>(),
                        "chat_direct" );
     BOOST_CHECK( !unknownPayload.contains( "retryable" ) );
@@ -1779,7 +1808,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
                        wxString( wxS( "malformed_arguments" ) ) );
 
     nlohmann::json malformedPayload =
-            nlohmann::json::parse( malformed.m_ResultJson.ToStdString() );
+            resultPayload( malformed );
     BOOST_CHECK_EQUAL( malformedPayload["mode"].get<std::string>(),
                        "chat_direct" );
     BOOST_CHECK( !malformedPayload.contains( "retryable" ) );
@@ -1798,7 +1827,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
                        wxString( wxS( "malformed_arguments" ) ) );
 
     nlohmann::json missingCellPayload =
-            nlohmann::json::parse( missingCellText.m_ResultJson.ToStdString() );
+            resultPayload( missingCellText );
     BOOST_CHECK_EQUAL( missingCellPayload["mode"].get<std::string>(),
                        "chat_direct" );
     BOOST_CHECK( !missingCellPayload.contains( "retryable" ) );
@@ -1832,7 +1861,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
                        wxString( wxS( "unsupported_operation_kind" ) ) );
 
     nlohmann::json unsupportedPayload =
-            nlohmann::json::parse( unsupported.m_ResultJson.ToStdString() );
+            resultPayload( unsupported );
     BOOST_CHECK_EQUAL( unsupportedPayload["mode"].get<std::string>(),
                        "chat_direct" );
     BOOST_CHECK( !unsupportedPayload.contains( "retryable" ) );
@@ -1877,7 +1906,7 @@ BOOST_AUTO_TEST_CASE( LiveBoardQueryPrefersLiveBoardSeederOverContextSnapshot )
 
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 1 );
     BOOST_REQUIRE( result.m_Allowed );
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE( payload.contains( "items" ) );
     BOOST_CHECK_EQUAL( payload["total_count"].get<size_t>(), 3 );
     BOOST_CHECK_EQUAL( payload["returned_count"].get<size_t>(), 3 );
@@ -1903,7 +1932,7 @@ BOOST_AUTO_TEST_CASE( QueryItemsBoundsSessionShadowResults )
     BOOST_REQUIRE_MESSAGE( defaultResult.m_Allowed,
                            defaultResult.m_ResultJson.ToStdString() );
     nlohmann::json defaultPayload =
-            nlohmann::json::parse( defaultResult.m_ResultJson.ToStdString() );
+            resultPayload( defaultResult );
     BOOST_CHECK_EQUAL( defaultPayload["total_count"].get<size_t>(), 205 );
     BOOST_CHECK_EQUAL( defaultPayload["returned_count"].get<size_t>(), 200 );
     BOOST_CHECK( defaultPayload["truncated"].get<bool>() );
@@ -1917,7 +1946,7 @@ BOOST_AUTO_TEST_CASE( QueryItemsBoundsSessionShadowResults )
     BOOST_REQUIRE_MESSAGE( explicitResult.m_Allowed,
                            explicitResult.m_ResultJson.ToStdString() );
     nlohmann::json explicitPayload =
-            nlohmann::json::parse( explicitResult.m_ResultJson.ToStdString() );
+            resultPayload( explicitResult );
     BOOST_CHECK_EQUAL( explicitPayload["total_count"].get<size_t>(), 205 );
     BOOST_CHECK_EQUAL( explicitPayload["returned_count"].get<size_t>(), 4 );
     BOOST_CHECK( explicitPayload["truncated"].get<bool>() );
@@ -1931,7 +1960,7 @@ BOOST_AUTO_TEST_CASE( QueryItemsBoundsSessionShadowResults )
     BOOST_REQUIRE_MESSAGE( pageResult.m_Allowed,
                            pageResult.m_ResultJson.ToStdString() );
     nlohmann::json pagePayload =
-            nlohmann::json::parse( pageResult.m_ResultJson.ToStdString() );
+            resultPayload( pageResult );
     BOOST_CHECK_EQUAL( pagePayload["total_count"].get<size_t>(), 205 );
     BOOST_CHECK_EQUAL( pagePayload["returned_count"].get<size_t>(), 4 );
     BOOST_CHECK( pagePayload["truncated"].get<bool>() );
@@ -1979,7 +2008,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryRefreshesLiveBoardBetweenRequests )
     BOOST_REQUIRE_MESSAGE( firstResult.m_Allowed,
                            firstResult.m_ResultJson.ToStdString() );
     nlohmann::json firstPayload =
-            nlohmann::json::parse( firstResult.m_ResultJson.ToStdString() );
+            resultPayload( firstResult );
     BOOST_CHECK_EQUAL( firstPayload["total_count"].get<size_t>(), 1 );
     BOOST_CHECK( !handler.ActiveSession() );
 
@@ -1990,7 +2019,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryRefreshesLiveBoardBetweenRequests )
     BOOST_REQUIRE_MESSAGE( secondResult.m_Allowed,
                            secondResult.m_ResultJson.ToStdString() );
     nlohmann::json secondPayload =
-            nlohmann::json::parse( secondResult.m_ResultJson.ToStdString() );
+            resultPayload( secondResult );
     BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 2 );
     BOOST_CHECK_EQUAL( secondPayload["total_count"].get<size_t>(), 3 );
     BOOST_CHECK_EQUAL( secondPayload["returned_count"].get<size_t>(), 3 );
@@ -2014,7 +2043,7 @@ BOOST_AUTO_TEST_CASE( QueryItemsImplicitlyOpensCurrentBoardSession )
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_REQUIRE_EQUAL( payload["items"].size(), 1 );
     BOOST_CHECK_EQUAL( payload["items"][0]["type"].get<std::string>(),
                        "track_segment" );
@@ -2033,8 +2062,8 @@ BOOST_AUTO_TEST_CASE( UnknownToolFallsThroughDispatcherContract )
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "unknown_tool" ) ) );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-    BOOST_CHECK( !payload["ok"].get<bool>() );
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK( !resultEnvelope( result )["ok"].get<bool>() );
     BOOST_CHECK( !payload.contains( "retryable" ) );
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
     BOOST_CHECK( payload["valid_tools"].is_array() );
@@ -2056,7 +2085,7 @@ BOOST_AUTO_TEST_CASE( RunCellAutoOpensSessionButDoesNotMutateBoard )
     BOOST_REQUIRE( handler.ActiveSession() );
     BOOST_CHECK_EQUAL( handler.ActiveSession()->SessionId(), 1 );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_received" );
     BOOST_CHECK_EQUAL( payload["python_worker"].get<std::string>(), "not_connected" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
@@ -2159,7 +2188,7 @@ BOOST_AUTO_TEST_CASE( SessionBaseHashPrefersEditorBoardHashContext )
     BOOST_CHECK( result.m_Allowed );
     BOOST_REQUIRE( handler.ActiveSession() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["session"]["base_hash"].get<std::string>(),
                        "pcb-content-hash-42" );
     BOOST_CHECK_EQUAL( handler.ActiveSession()->BaseHash(),
@@ -2194,7 +2223,7 @@ BOOST_AUTO_TEST_CASE( RunCellWithConnectedWorkerAppliesLoweredAtomicOps )
     BOOST_CHECK_EQUAL( worker->m_LastSessionId, handler.ActiveSession()->SessionId() );
     BOOST_CHECK_EQUAL( worker->m_LastCellId, wxString( wxS( "cell-py-1" ) ) );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_CHECK_EQUAL( payload["python_worker"].get<std::string>(), "connected" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
@@ -2278,7 +2307,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "budget-via-a" ) ).has_value() );
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "budget-via-b" ) ).has_value() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "script_operation_budget_exceeded" );
@@ -2306,8 +2335,8 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsCallerOperationLimitAboveRuntimeCap )
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "malformed_arguments" ) ) );
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-    BOOST_CHECK( !payload["ok"].get<bool>() );
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK( !resultEnvelope( result )["ok"].get<bool>() );
     BOOST_CHECK( !payload.contains( "retryable" ) );
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
     BOOST_REQUIRE( payload["expected_arguments"].is_object() );
@@ -2332,7 +2361,7 @@ BOOST_AUTO_TEST_CASE( DirectAtomicOperationAppliesToShadowSessionOnly )
     BOOST_CHECK( result.m_Executed );
     BOOST_REQUIRE( handler.ActiveSession() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "atomic_operation_executed" );
     BOOST_CHECK_EQUAL( payload["kind"].get<std::string>(), "pcb.create_via" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
@@ -2630,7 +2659,7 @@ BOOST_AUTO_TEST_CASE( RunCellAutoRendersPreviewAndValidationAfterMutationStep )
     BOOST_CHECK_EQUAL( journal[0].m_StepId, journal[1].m_StepId );
     BOOST_CHECK_EQUAL( journal[0].m_StepId, journal[2].m_StepId );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE( payload.contains( "step_results" ) );
     BOOST_REQUIRE_EQUAL( payload["step_results"].size(), 2 );
     BOOST_CHECK_EQUAL( payload["step_results"][0]["kind"].get<std::string>(),
@@ -2673,7 +2702,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_REQUIRE( payload.contains( "events" ) );
     BOOST_REQUIRE_EQUAL( payload["events"].size(), 2 );
@@ -2711,7 +2740,7 @@ BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE( payload.contains( "recorded_events" ) );
     BOOST_REQUIRE_EQUAL( payload["recorded_events"].size(), 1 );
     BOOST_CHECK_EQUAL( payload["recorded_events"][0]["kind"].get<std::string>(),
@@ -2728,7 +2757,7 @@ BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
 
     BOOST_REQUIRE( timelineResult.m_Allowed );
     nlohmann::json timeline =
-            nlohmann::json::parse( timelineResult.m_ResultJson.ToStdString() );
+            resultPayload( timelineResult );
     BOOST_REQUIRE_EQUAL( timeline["python_event_count"].get<size_t>(), 1 );
     BOOST_REQUIRE_EQUAL( timeline["python_events"].size(), 1 );
     BOOST_CHECK_EQUAL( timeline["python_events"][0]["message"].get<std::string>(),
@@ -2757,7 +2786,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsPythonSdkRuntimeMetadata )
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE( payload.contains( "sdk" ) );
     BOOST_CHECK_EQUAL( payload["sdk"]["name"].get<std::string>(),
                        "kisurf-ai-session-sdk" );
@@ -2796,7 +2825,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Journal().Operations().size(), 0 );
     BOOST_CHECK_EQUAL( handler.ActiveSession()->ShadowBoard().LiveItemCount(), 0 );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "stale_python_cell_result" );
@@ -2835,7 +2864,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
     BOOST_CHECK( result.m_Executed );
     BOOST_REQUIRE( handler.ActiveSession() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
     BOOST_REQUIRE( payload.contains( "operation_results" ) );
@@ -2905,7 +2934,7 @@ BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Journal().Operations().size(), 0 );
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "trial-via" ) ).has_value() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),
@@ -2958,7 +2987,7 @@ BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Journal().Operations().size(), 0 );
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "wrong-via" ) ).has_value() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["checkpoint_id"].get<uint64_t>(),
@@ -3015,7 +3044,7 @@ BOOST_AUTO_TEST_CASE( RunCellCanContinueAfterPythonRollbackInSameCell )
     BOOST_CHECK( handler.ActiveSession()->Journal().Operations()[0].m_Kind
                  == AI_SESSION_OPERATION_KIND::CreateVia );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_CHECK_EQUAL( payload["step_id"].get<uint64_t>(), 2 );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 2 );
@@ -3050,7 +3079,7 @@ BOOST_AUTO_TEST_CASE( QueryActivityTimelineIncludesSessionJournalOperations )
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
     const nlohmann::json& timeline = payload["operation_results"][0];
     BOOST_CHECK_EQUAL( timeline["status"].get<std::string>(), "activity_timeline" );
@@ -3106,7 +3135,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
 
     BOOST_REQUIRE( result.m_Allowed );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, payload.dump() );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 9 );
@@ -3167,7 +3196,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
     BOOST_CHECK( result.m_Executed );
     BOOST_REQUIRE( handler.ActiveSession() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 2 );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
@@ -3211,7 +3240,7 @@ BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
     BOOST_CHECK( !result.m_Executed );
     BOOST_REQUIRE( handler.ActiveSession() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK_EQUAL( payload["python_worker"].get<std::string>(), "connected" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(), "python_exception" );
@@ -3252,7 +3281,7 @@ BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Journal().Operations().size(), 0 );
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Epoch(), 0 );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "unsupported_operation" );
@@ -3284,7 +3313,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Epoch(), 0 );
     BOOST_CHECK_EQUAL( handler.ActiveSession()->ShadowBoard().LiveItemCount(), 0 );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "malformed_operation_arguments" );
@@ -3321,7 +3350,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsForbiddenPythonOperationCapability )
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias(
             wxS( "forbidden-cell-via" ) ).has_value() );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "forbidden_runtime_capability" );
@@ -3351,7 +3380,7 @@ BOOST_AUTO_TEST_CASE( StepLifecycleAndCheckpointAreStateful )
 
     BOOST_CHECK( beginResult.m_Allowed );
     nlohmann::json beginPayload =
-            nlohmann::json::parse( beginResult.m_ResultJson.ToStdString() );
+            resultPayload( beginResult );
     const uint64_t stepId = beginPayload["step_id"].get<uint64_t>();
     BOOST_CHECK_EQUAL( stepId, 1 );
 
@@ -3362,7 +3391,7 @@ BOOST_AUTO_TEST_CASE( StepLifecycleAndCheckpointAreStateful )
 
     BOOST_CHECK( checkpointResult.m_Allowed );
     nlohmann::json checkpointPayload =
-            nlohmann::json::parse( checkpointResult.m_ResultJson.ToStdString() );
+            resultPayload( checkpointResult );
     BOOST_CHECK_EQUAL( checkpointPayload["checkpoint_id"].get<uint64_t>(), 1 );
 
     AI_TOOL_INVOCATION_RESULT endResult = handler.HandleToolCall(
@@ -3373,7 +3402,7 @@ BOOST_AUTO_TEST_CASE( StepLifecycleAndCheckpointAreStateful )
 
     BOOST_CHECK( endResult.m_Allowed );
     nlohmann::json endPayload =
-            nlohmann::json::parse( endResult.m_ResultJson.ToStdString() );
+            resultPayload( endResult );
     BOOST_CHECK_EQUAL( endPayload["status"].get<std::string>(), "step_completed" );
     BOOST_CHECK_EQUAL( endPayload["observation"]["step_id"].get<uint64_t>(), stepId );
 
@@ -3384,7 +3413,7 @@ BOOST_AUTO_TEST_CASE( StepLifecycleAndCheckpointAreStateful )
 
     BOOST_CHECK( rollbackResult.m_Allowed );
     nlohmann::json rollbackPayload =
-            nlohmann::json::parse( rollbackResult.m_ResultJson.ToStdString() );
+            resultPayload( rollbackResult );
     BOOST_CHECK_EQUAL( rollbackPayload["status"].get<std::string>(), "rolled_back" );
 }
 
@@ -3412,7 +3441,7 @@ BOOST_AUTO_TEST_CASE( RollbackToolAcceptsCheckpointName )
     BOOST_CHECK( rollback.m_Allowed );
     BOOST_CHECK( rollback.m_Executed );
 
-    nlohmann::json payload = nlohmann::json::parse( rollback.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( rollback );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "rolled_back" );
     BOOST_CHECK_EQUAL( payload["checkpoint_name"].get<std::string>(),
                        "before direct correction" );
@@ -3441,7 +3470,7 @@ BOOST_AUTO_TEST_CASE( ObserveStepDoesNotCloseOpenStep )
             toolCall( wxS( "kisurf_observe_step" ), wxS( "{\"step_id\":1}" ) ) );
     BOOST_REQUIRE( observeResult.m_Allowed );
     nlohmann::json observePayload =
-            nlohmann::json::parse( observeResult.m_ResultJson.ToStdString() );
+            resultPayload( observeResult );
     BOOST_CHECK_EQUAL( observePayload["status"].get<std::string>(), "step_observed" );
     BOOST_CHECK_EQUAL( observePayload["observation"]["summary"].get<std::string>(),
                        "Step 1 open with 0 operation(s)." );
@@ -3451,7 +3480,7 @@ BOOST_AUTO_TEST_CASE( ObserveStepDoesNotCloseOpenStep )
             toolCall( wxS( "kisurf_end_step" ), wxS( "{\"step_id\":1}" ) ) );
     BOOST_REQUIRE( endResult.m_Allowed );
     nlohmann::json endPayload =
-            nlohmann::json::parse( endResult.m_ResultJson.ToStdString() );
+            resultPayload( endResult );
     BOOST_CHECK_EQUAL( endPayload["status"].get<std::string>(), "step_completed" );
     BOOST_CHECK_EQUAL( endPayload["observation"]["summary"].get<std::string>(),
                        "Step 1 completed with 0 operation(s)." );
@@ -3474,7 +3503,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeShadowBoardWithoutMutatingLiveBoard )
     BOOST_CHECK( !summaryResult.m_Executed );
 
     nlohmann::json summaryPayload =
-            nlohmann::json::parse( summaryResult.m_ResultJson.ToStdString() );
+            resultPayload( summaryResult );
     BOOST_CHECK_EQUAL( summaryPayload["status"].get<std::string>(), "board_summary" );
     BOOST_CHECK_EQUAL( summaryPayload["summary"]["items_total"].get<size_t>(), 0 );
     BOOST_CHECK( !summaryPayload["board_mutated"].get<bool>() );
@@ -3486,7 +3515,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeShadowBoardWithoutMutatingLiveBoard )
     BOOST_REQUIRE( itemsResult.m_Allowed );
 
     nlohmann::json itemsPayload =
-            nlohmann::json::parse( itemsResult.m_ResultJson.ToStdString() );
+            resultPayload( itemsResult );
     BOOST_CHECK_EQUAL( itemsPayload["status"].get<std::string>(), "items" );
     BOOST_CHECK_EQUAL( itemsPayload["items"].size(), 0 );
     BOOST_CHECK( !itemsPayload["board_mutated"].get<bool>() );
@@ -3519,7 +3548,7 @@ BOOST_AUTO_TEST_CASE( QueryItemToolResolvesSessionAliasWithoutMutatingLiveBoard 
 
     BOOST_REQUIRE( itemResult.m_Allowed );
     BOOST_CHECK( !itemResult.m_Executed );
-    nlohmann::json payload = nlohmann::json::parse( itemResult.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( itemResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "item" );
     BOOST_CHECK( payload["found"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["item"]["alias"].get<std::string>(), "query-target" );
@@ -3558,7 +3587,7 @@ BOOST_AUTO_TEST_CASE( UpdateItemGeometryPatchesWithoutDroppingExistingGeometry )
                       wxS( "{\"alias\":\"patch-target\"}" ) ) );
 
     BOOST_REQUIRE( itemResult.m_Allowed );
-    nlohmann::json payload = nlohmann::json::parse( itemResult.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( itemResult );
     BOOST_REQUIRE( payload["found"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["item"]["geometry"]["position"]["x"].get<int>(), 25 );
     BOOST_CHECK_EQUAL( payload["item"]["geometry"]["position"]["y"].get<int>(), 50 );
@@ -3650,7 +3679,7 @@ BOOST_AUTO_TEST_CASE( QueryItemToolReturnsCreateZoneTypedProperties )
                       wxS( "{\"alias\":\"zone-props\"}" ) ) );
 
     BOOST_REQUIRE( itemResult.m_Allowed );
-    nlohmann::json payload = nlohmann::json::parse( itemResult.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( itemResult );
     BOOST_REQUIRE( payload["found"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["item"]["properties"]["clearance"].get<int>(), 250000 );
     BOOST_CHECK_EQUAL( payload["item"]["properties"]["priority"].get<int>(), 7 );
@@ -3692,7 +3721,7 @@ BOOST_AUTO_TEST_CASE( QuerySelectionIncludesShadowBoardSelectedHandles )
     BOOST_CHECK( !selectionResult.m_Executed );
 
     nlohmann::json payload =
-            nlohmann::json::parse( selectionResult.m_ResultJson.ToStdString() );
+            resultPayload( selectionResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "selection" );
     BOOST_CHECK_EQUAL( payload["selected_count"].get<size_t>(), 1 );
     BOOST_CHECK_EQUAL( payload["selected_shadow_count"].get<size_t>(), 1 );
@@ -3726,7 +3755,7 @@ BOOST_AUTO_TEST_CASE( QuerySelectionReportsLiveSelectionRevisionConflict )
 
     BOOST_REQUIRE( selectionResult.m_Allowed );
     nlohmann::json payload =
-            nlohmann::json::parse( selectionResult.m_ResultJson.ToStdString() );
+            resultPayload( selectionResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "selection" );
     BOOST_CHECK( payload["selection_revision"]["changed"].get<bool>() );
     BOOST_CHECK( payload["selection_revision"]["conflict"].get<bool>() );
@@ -3775,7 +3804,7 @@ BOOST_AUTO_TEST_CASE( QueryItemsSelectionFilterReportsRevisionConflict )
 
     BOOST_REQUIRE( itemsResult.m_Allowed );
     nlohmann::json payload =
-            nlohmann::json::parse( itemsResult.m_ResultJson.ToStdString() );
+            resultPayload( itemsResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "items" );
     BOOST_REQUIRE_EQUAL( payload["items"].size(), 1 );
     BOOST_CHECK_EQUAL( payload["items"][0]["alias"].get<std::string>(),
@@ -3803,7 +3832,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeCurrentEditorObservationContext )
     BOOST_REQUIRE( selectionResult.m_Allowed );
     BOOST_CHECK( !selectionResult.m_Executed );
     nlohmann::json selectionPayload =
-            nlohmann::json::parse( selectionResult.m_ResultJson.ToStdString() );
+            resultPayload( selectionResult );
     BOOST_CHECK_EQUAL( selectionPayload["status"].get<std::string>(), "selection" );
     BOOST_CHECK_EQUAL( selectionPayload["selected_count"].get<size_t>(), 1 );
     BOOST_CHECK_EQUAL( selectionPayload["selected_objects"][0]["label"].get<std::string>(),
@@ -3814,7 +3843,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeCurrentEditorObservationContext )
             request, toolCall( wxS( "kisurf_query_nets" ), wxS( "{}" ) ) );
     BOOST_REQUIRE( netsResult.m_Allowed );
     nlohmann::json netsPayload =
-            nlohmann::json::parse( netsResult.m_ResultJson.ToStdString() );
+            resultPayload( netsResult );
     BOOST_CHECK_EQUAL( netsPayload["status"].get<std::string>(), "nets" );
     BOOST_REQUIRE_EQUAL( netsPayload["nets"].size(), 1 );
     BOOST_CHECK_EQUAL( netsPayload["nets"][0].get<std::string>(), "GND" );
@@ -3823,7 +3852,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeCurrentEditorObservationContext )
             request, toolCall( wxS( "kisurf_query_layers" ), wxS( "{}" ) ) );
     BOOST_REQUIRE( layersResult.m_Allowed );
     nlohmann::json layersPayload =
-            nlohmann::json::parse( layersResult.m_ResultJson.ToStdString() );
+            resultPayload( layersResult );
     BOOST_CHECK_EQUAL( layersPayload["status"].get<std::string>(), "layers" );
     BOOST_CHECK( std::find( layersPayload["layers"].begin(), layersPayload["layers"].end(),
                             "F.Cu" )
@@ -3836,7 +3865,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeCurrentEditorObservationContext )
             request, toolCall( wxS( "kisurf_query_viewport" ), wxS( "{}" ) ) );
     BOOST_REQUIRE( viewportResult.m_Allowed );
     nlohmann::json viewportPayload =
-            nlohmann::json::parse( viewportResult.m_ResultJson.ToStdString() );
+            resultPayload( viewportResult );
     BOOST_CHECK_EQUAL( viewportPayload["status"].get<std::string>(), "viewport" );
     BOOST_CHECK_EQUAL( viewportPayload["viewport"]["zoom"].get<double>(), 3.5 );
     BOOST_CHECK_EQUAL( viewportPayload["cursor"]["x"].get<int>(), 400 );
@@ -3848,7 +3877,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeCurrentEditorObservationContext )
             toolCall( wxS( "kisurf_query_activity_timeline" ), wxS( "{}" ) ) );
     BOOST_REQUIRE( activityResult.m_Allowed );
     nlohmann::json activityPayload =
-            nlohmann::json::parse( activityResult.m_ResultJson.ToStdString() );
+            resultPayload( activityResult );
     BOOST_CHECK_EQUAL( activityPayload["status"].get<std::string>(),
                        "activity_timeline" );
     BOOST_REQUIRE_EQUAL( activityPayload["events"].size(), 1 );
@@ -3859,7 +3888,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeCurrentEditorObservationContext )
             request, toolCall( wxS( "kisurf_query_design_rules" ), wxS( "{}" ) ) );
     BOOST_REQUIRE( rulesResult.m_Allowed );
     nlohmann::json rulesPayload =
-            nlohmann::json::parse( rulesResult.m_ResultJson.ToStdString() );
+            resultPayload( rulesResult );
     BOOST_CHECK_EQUAL( rulesPayload["status"].get<std::string>(), "design_rules" );
     BOOST_CHECK_EQUAL( rulesPayload["design_rules"]["clearance_min"].get<int>(), 150000 );
 }
@@ -3882,7 +3911,7 @@ BOOST_AUTO_TEST_CASE( QueryUnplacedFootprintsComparesSchematicSymbolsToBoardFoot
     BOOST_CHECK( !result.m_Executed );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "unplaced_footprints" );
     BOOST_CHECK_EQUAL( payload["expected_count"].get<int>(), 2 );
@@ -3916,7 +3945,7 @@ BOOST_AUTO_TEST_CASE( RunValidationToolRecordsSessionValidationResult )
     BOOST_REQUIRE( handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( validationResult.m_ResultJson.ToStdString() );
+            resultPayload( validationResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "validation_completed" );
     BOOST_CHECK_EQUAL( payload["validation"]["scope"].get<std::string>(), "session" );
     BOOST_CHECK_EQUAL( payload["validation"]["level"].get<std::string>(), "geometry" );
@@ -3957,7 +3986,7 @@ BOOST_AUTO_TEST_CASE( RunValidationProjectsIssuesToShadowItemMetadata )
 
     BOOST_REQUIRE( validationResult.m_Allowed );
     nlohmann::json payload =
-            nlohmann::json::parse( validationResult.m_ResultJson.ToStdString() );
+            resultPayload( validationResult );
     BOOST_CHECK_EQUAL( payload["validation"]["issue_count"].get<size_t>(), 1 );
     BOOST_CHECK_EQUAL( payload["validation"]["projected_overlay_count"].get<size_t>(), 1 );
 
@@ -3995,7 +4024,7 @@ BOOST_AUTO_TEST_CASE( RunValidationToolRecordsDrcLiteWarningInJournalAndPayload 
     BOOST_REQUIRE( handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( validationResult.m_ResultJson.ToStdString() );
+            resultPayload( validationResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "validation_completed" );
     BOOST_CHECK_EQUAL( payload["validation"]["level"].get<std::string>(), "drc_lite" );
     BOOST_CHECK( !payload["validation"]["accept_validation_sufficient"].get<bool>() );
@@ -4038,7 +4067,7 @@ BOOST_AUTO_TEST_CASE( RunValidationToolUsesInjectedNativeValidationService )
     BOOST_REQUIRE( handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( validationResult.m_ResultJson.ToStdString() );
+            resultPayload( validationResult );
     BOOST_CHECK_EQUAL( payload["validation"]["native_backend"].get<std::string>(),
                        "recording" );
     BOOST_CHECK_EQUAL( payload["validation"]["status"].get<std::string>(),
@@ -4231,7 +4260,7 @@ BOOST_AUTO_TEST_CASE( RunCellObservationOpsExposeCurrentEditorContext )
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
 
-    nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 3 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["selected_objects"][0]["label"]
@@ -4325,7 +4354,7 @@ BOOST_AUTO_TEST_CASE( RenderPreviewUsesInjectedSessionPreviewService )
     BOOST_CHECK_EQUAL( args["mode"].get<std::string>(), "native" );
 
     nlohmann::json payload =
-            nlohmann::json::parse( previewResult.m_ResultJson.ToStdString() );
+            resultPayload( previewResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "preview_rendered" );
     BOOST_CHECK_EQUAL( payload["preview_id"].get<uint64_t>(), 77 );
     BOOST_CHECK_EQUAL( payload["rendered_item_count"].get<size_t>(), 1 );
@@ -4380,7 +4409,7 @@ BOOST_AUTO_TEST_CASE( RunCellRenderPreviewUsesInjectedSessionPreviewService )
     BOOST_CHECK_EQUAL( args["mode"].get<std::string>(), "cell" );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
@@ -4437,7 +4466,7 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
     BOOST_REQUIRE( checkpointResult.m_Allowed );
 
     const uint64_t checkpointId =
-            nlohmann::json::parse( checkpointResult.m_ResultJson.ToStdString() )
+            resultPayload( checkpointResult )
                     ["checkpoint_id"].get<uint64_t>();
 
     BOOST_REQUIRE( handler.HandleToolCall(
@@ -4471,7 +4500,7 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
     BOOST_CHECK_EQUAL( previewService.m_RenderedItemCounts[4], 1 );
 
     nlohmann::json payload =
-            nlohmann::json::parse( rollbackResult.m_ResultJson.ToStdString() );
+            resultPayload( rollbackResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "rolled_back" );
     BOOST_CHECK( payload["preview_restored"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["preview"]["rendered_item_count"].get<size_t>(), 1 );
@@ -4516,7 +4545,7 @@ BOOST_AUTO_TEST_CASE( RunCellFailureAfterPreviewClearsPreviewOnRollback )
                        previewService.m_LastSessionId );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
     BOOST_CHECK( !payload["shadow_board_mutated"].get<bool>() );
@@ -4550,7 +4579,7 @@ BOOST_AUTO_TEST_CASE( AcceptRejectsStaleBaseAndClosesOnMatchingBase )
 
     BOOST_CHECK( acceptResult.m_Allowed );
     nlohmann::json payload =
-            nlohmann::json::parse( acceptResult.m_ResultJson.ToStdString() );
+            resultPayload( acceptResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "accepted" );
     BOOST_CHECK_EQUAL( payload["accept_replay"].get<std::string>(), "not_connected" );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -4621,7 +4650,7 @@ BOOST_AUTO_TEST_CASE( AcceptWithAdapterReplaysJournalBeforeClosingSession )
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( acceptResult.m_ResultJson.ToStdString() );
+            resultPayload( acceptResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "accepted" );
     BOOST_CHECK_EQUAL( payload["accept_replay"].get<std::string>(), "applied" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
@@ -4654,7 +4683,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveApplyCommitsAtomicOperationImmediately )
     BOOST_CHECK( !handler.HasPendingSessionPreview() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "atomic_operation_executed" );
     BOOST_CHECK( payload["board_mutated"].get<bool>() );
@@ -4717,7 +4746,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationFailsWhenCurrentBoardToolAdapterIsUn
     BOOST_CHECK( !handler.HasPendingSessionPreview() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "current_board_tool_unavailable" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
@@ -4755,7 +4784,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationRejectsLegacyAcceptAdapterFallback )
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "current_board_tool_unavailable" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
@@ -4808,7 +4837,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK( payload["board_mutated"].get<bool>() );
     BOOST_CHECK( !payload.contains( "session" ) );
     BOOST_CHECK( !payload.contains( "shadow_board_mutated" ) );
@@ -4856,7 +4885,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
     BOOST_REQUIRE_MESSAGE( trackQuery.m_Allowed,
                            trackQuery.m_ResultJson.ToStdString() );
     nlohmann::json trackPayload =
-            nlohmann::json::parse( trackQuery.m_ResultJson.ToStdString() );
+            resultPayload( trackQuery );
     BOOST_REQUIRE_EQUAL( trackPayload["items"].size(), 1 );
     BOOST_CHECK( !trackPayload.contains( "session" ) );
     BOOST_CHECK( !trackPayload.contains( "journaled" ) );
@@ -4882,7 +4911,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
                                wxS( "{\"filter\":{\"type\":\"via\"}}" ) ) );
     BOOST_REQUIRE_MESSAGE( viaQuery.m_Allowed, viaQuery.m_ResultJson.ToStdString() );
     nlohmann::json viaPayload =
-            nlohmann::json::parse( viaQuery.m_ResultJson.ToStdString() );
+            resultPayload( viaQuery );
     BOOST_REQUIRE_EQUAL( viaPayload["items"].size(), 1 );
 
     nlohmann::json moveArgs = {
@@ -4963,7 +4992,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["kind"].get<std::string>(),
                        "pcb.run_validation" );
     BOOST_CHECK_EQUAL( payload["validation"]["native_backend"].get<std::string>(),
@@ -5003,7 +5032,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsCanResolveFilterWithoutQueryRound
                  == AI_SESSION_OPERATION_KIND::DeleteItems );
 
     nlohmann::json payload =
-            nlohmann::json::parse( deleteResult.m_ResultJson.ToStdString() );
+            resultPayload( deleteResult );
     BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
                        "applied" );
     const std::string payloadText = payload.dump();
@@ -5035,7 +5064,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
     BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
 
     nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+            resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
                        "destructive_intent_required" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
@@ -5045,7 +5074,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
                        "delete_remove_clear" );
     BOOST_CHECK( !payload.contains( "retryable" ) );
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
-    BOOST_CHECK( payload["message"].get<std::string>().find(
+    BOOST_CHECK( resultEnvelope( result )["message"].get<std::string>().find(
                          "did not ask to delete" ) != std::string::npos );
 }
 
@@ -5092,13 +5121,13 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveBlocksDuplicateMutationWithinRequest )
     BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
 
     nlohmann::json duplicatePayload =
-            nlohmann::json::parse( duplicate.m_ResultJson.ToStdString() );
+            resultPayload( duplicate );
     BOOST_CHECK_EQUAL( duplicatePayload["status"].get<std::string>(),
                        "duplicate_mutation_blocked" );
     BOOST_CHECK( !duplicatePayload["board_mutated"].get<bool>() );
     BOOST_CHECK( !duplicatePayload.contains( "retryable" ) );
     BOOST_CHECK( !duplicatePayload.contains( "retry_hint" ) );
-    BOOST_CHECK( duplicatePayload["message"].get<std::string>().find(
+    BOOST_CHECK( resultEnvelope( duplicate )["message"].get<std::string>().find(
                          "already been applied" ) != std::string::npos );
 
     createArgs["arguments"]["position"] = nlohmann::json::array( { 182, 90 } );
@@ -5145,7 +5174,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectMoveItemsAcceptsAliasItemsAndPositionShortcut )
                  == AI_SESSION_OPERATION_KIND::MoveItems );
 
     nlohmann::json payload =
-            nlohmann::json::parse( moveResult.m_ResultJson.ToStdString() );
+            resultPayload( moveResult );
     BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
                        "applied" );
 }
@@ -5169,7 +5198,7 @@ BOOST_AUTO_TEST_CASE( RejectClearsActiveSessionWithoutBoardMutation )
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload =
-            nlohmann::json::parse( rejectResult.m_ResultJson.ToStdString() );
+            resultPayload( rejectResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "rejected" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
 }
@@ -5202,7 +5231,7 @@ BOOST_AUTO_TEST_CASE( AcceptWithAdapterReportsValidationOnlyReplayAsNotBoardMuta
 
     BOOST_REQUIRE( acceptResult.m_Allowed );
     nlohmann::json payload =
-            nlohmann::json::parse( acceptResult.m_ResultJson.ToStdString() );
+            resultPayload( acceptResult );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "accepted" );
     BOOST_CHECK_EQUAL( payload["accept_replay"].get<std::string>(), "applied" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );

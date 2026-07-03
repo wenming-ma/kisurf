@@ -61,7 +61,7 @@ struct KICOMMON_API AI_TOOL_EXECUTION_OUTPUT
     wxString m_Message;
     wxString m_ErrorCode;
     wxString m_PayloadJson;
-    // Legacy/custom payload slot. The executor must still wrap this in
+    // Optional canonical payload override. The executor always wraps this in
     // AI_TOOL_RESULT_ENVELOPE before returning anything to the provider.
     wxString m_ModelVisibleResultJson;
     bool     m_StateChanged = false;

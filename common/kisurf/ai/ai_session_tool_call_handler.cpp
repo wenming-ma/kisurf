@@ -1102,17 +1102,82 @@ AI_TOOL_INVOCATION_RESULT makeResult( const AI_PROVIDER_REQUEST& aRequest,
 }
 
 
+AI_TOOL_EFFECT_CLASS resultEffectClass( const AI_TOOL_INVOCATION_RESULT& aResult,
+                                        const nlohmann::json& aPayload )
+{
+    const wxString& name = aResult.m_ActionName;
+
+    if( name.StartsWith( wxS( "kisurf_query_" ) )
+        || name == wxS( "kisurf_observe_step" )
+        || name == wxS( "kisurf_run_validation" ) )
+    {
+        return AI_TOOL_EFFECT_CLASS::ReadOnly;
+    }
+
+    if( name == wxS( "kisurf_accept_session" ) )
+        return AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion;
+
+    if( name == wxS( "kisurf_run_cell" )
+        || name == wxS( "kisurf_run_atomic_operation" ) )
+    {
+        const std::string mode = aPayload.value( "mode", std::string() );
+
+        if( mode == "chat_direct" )
+            return AI_TOOL_EFFECT_CLASS::LiveMutation;
+
+        return AI_TOOL_EFFECT_CLASS::HiddenMutation;
+    }
+
+    if( name == wxS( "kisurf_open_session" )
+        || name == wxS( "kisurf_close_session" )
+        || name == wxS( "kisurf_begin_step" )
+        || name == wxS( "kisurf_end_step" )
+        || name == wxS( "kisurf_checkpoint" )
+        || name == wxS( "kisurf_rollback_to" )
+        || name == wxS( "kisurf_cancel_session" )
+        || name == wxS( "kisurf_reject_session" )
+        || name == wxS( "kisurf_render_preview" ) )
+    {
+        return AI_TOOL_EFFECT_CLASS::HiddenMutation;
+    }
+
+    return AI_TOOL_EFFECT_CLASS::ReadOnly;
+}
+
+
 wxString resultJson( const AI_TOOL_INVOCATION_RESULT& aResult,
                      nlohmann::json aPayload )
 {
-    aPayload["tool"] = toUtf8String( aResult.m_ActionName );
-    aPayload["action"] = toUtf8String( aResult.m_ActionName );
-    aPayload["allowed"] = aResult.m_Allowed;
-    aPayload["executed"] = aResult.m_Executed;
-    aPayload["ok"] = aResult.m_Allowed && aResult.m_ErrorCode.IsEmpty();
-    aPayload["error_code"] = toUtf8String( aResult.m_ErrorCode );
-    aPayload["message"] = toUtf8String( aResult.m_Message );
-    return fromJson( aPayload );
+    const bool ok = aResult.m_Allowed && aResult.m_ErrorCode.IsEmpty();
+    wxString status;
+
+    if( aPayload.contains( "status" ) && aPayload["status"].is_string() )
+    {
+        status = wxString::FromUTF8(
+                aPayload["status"].get<std::string>().c_str() );
+    }
+
+    if( status.IsEmpty() )
+        status = ok ? wxString( wxS( "success" ) )
+                    : wxString( wxS( "failed" ) );
+
+    const AI_TOOL_EFFECT_CLASS effectClass =
+            resultEffectClass( aResult, aPayload );
+
+    AI_TOOL_RESULT_ENVELOPE envelope;
+    envelope.m_ToolName = aResult.m_ActionName;
+    envelope.m_Ok = ok;
+    envelope.m_Status = status;
+    envelope.m_EffectClass = effectClass;
+    envelope.m_ErrorCode = aResult.m_ErrorCode;
+    envelope.m_Message = aResult.m_Message;
+    envelope.m_PayloadJson = fromJson( aPayload );
+    envelope.m_StateChanged =
+            aResult.m_Executed && effectClass != AI_TOOL_EFFECT_CLASS::ReadOnly;
+    envelope.m_BoardChanged =
+            effectClass == AI_TOOL_EFFECT_CLASS::LiveMutation
+            && envelope.m_StateChanged;
+    return envelope.ToJsonString();
 }
 
 
@@ -4340,17 +4405,54 @@ AI_TOOL_EXECUTION_OUTPUT toolOutputFromInvocationResult(
         const AI_TOOL_INVOCATION_RESULT& aResult,
         AI_TOOL_EFFECT_CLASS aEffectClass )
 {
+    nlohmann::json payload = parseObjectJson( aResult.m_ResultJson );
+    const bool inputIsEnvelope =
+            payload.contains( "ok" ) && payload["ok"].is_boolean()
+            && payload.contains( "status" ) && payload["status"].is_string()
+            && payload.contains( "effect" ) && payload.contains( "payload" );
+
     AI_TOOL_EXECUTION_OUTPUT output;
-    output.m_Succeeded = aResult.m_Allowed && aResult.m_ErrorCode.IsEmpty();
-    output.m_Status = toolStatusFromPayload(
-            aResult.m_ResultJson,
-            output.m_Succeeded ? wxString( wxS( "success" ) )
-                               : wxString( wxS( "failed" ) ) );
+
+    if( !inputIsEnvelope )
+    {
+        output.m_Allowed = false;
+        output.m_Succeeded = false;
+        output.m_Status = wxS( "failed" );
+        output.m_ErrorCode = wxS( "invalid_delegated_tool_result" );
+        output.m_Message =
+                wxS( "Session runtime tool returned a non-envelope result." );
+        output.m_PayloadJson =
+                fromJson( { { "expected_contract", "AI_TOOL_RESULT_ENVELOPE" },
+                            { "received_contract", "non_envelope" },
+                            { "delegated_tool",
+                              toUtf8String( aResult.m_ActionName ) } } );
+        output.m_StateChanged = false;
+        return output;
+    }
+
+    output.m_Succeeded = aResult.m_Allowed && payload["ok"].get<bool>();
+    output.m_Status = wxString::FromUTF8(
+            payload["status"].get<std::string>().c_str() );
     output.m_Message = aResult.m_Message;
     output.m_ErrorCode = aResult.m_ErrorCode;
-    output.m_PayloadJson = aResult.m_ResultJson;
+
+    if( output.m_Message.IsEmpty() && payload["message"].is_string() )
+    {
+        output.m_Message = wxString::FromUTF8(
+                payload["message"].get<std::string>().c_str() );
+    }
+
+    if( output.m_ErrorCode.IsEmpty() && payload["error_code"].is_string() )
+    {
+        output.m_ErrorCode = wxString::FromUTF8(
+                payload["error_code"].get<std::string>().c_str() );
+    }
+
+    output.m_PayloadJson = jsonToWx( payload["payload"] );
     output.m_StateChanged =
-            aEffectClass != AI_TOOL_EFFECT_CLASS::ReadOnly && aResult.m_Executed;
+            aEffectClass != AI_TOOL_EFFECT_CLASS::ReadOnly
+            && payload.value( "state_changed", aResult.m_Executed );
+
     return output;
 }
 } // namespace
