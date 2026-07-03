@@ -1271,6 +1271,101 @@ bool applyTypedProperties( BOARD_ITEM& aItem, const nlohmann::json& aProps,
 }
 
 
+wxString normalizedDirectTypeFilterValue( wxString aType )
+{
+    aType.MakeLower();
+    aType.Replace( wxS( "-" ), wxS( "_" ) );
+    aType.Replace( wxS( " " ), wxS( "_" ) );
+    return aType;
+}
+
+
+const std::vector<wxString>& validDirectTypeFilterValues()
+{
+    static const std::vector<wxString> values = {
+        wxS( "routing" ), wxS( "route" ), wxS( "routes" ),
+        wxS( "routed_items" ), wxS( "all_routing" ),
+        wxS( "track" ), wxS( "tracks" ), wxS( "trace" ),
+        wxS( "traces" ), wxS( "track_segment" ),
+        wxS( "track_segments" ), wxS( "pcb_track" ),
+        wxS( "pcb_tracks" ), wxS( "via" ), wxS( "vias" ),
+        wxS( "pcb_via" ), wxS( "pcb_vias" ), wxS( "zone" ),
+        wxS( "zones" ), wxS( "footprint" ), wxS( "footprints" ),
+        wxS( "component" ), wxS( "components" ), wxS( "module" ),
+        wxS( "modules" ), wxS( "part" ), wxS( "parts" ),
+        wxS( "pad" ), wxS( "pads" ), wxS( "shape" ),
+        wxS( "shapes" ), wxS( "drawing" ), wxS( "drawings" ),
+        wxS( "item" )
+    };
+
+    return values;
+}
+
+
+nlohmann::json validDirectTypeFiltersJson()
+{
+    nlohmann::json values = nlohmann::json::array();
+
+    for( const wxString& value : validDirectTypeFilterValues() )
+        values.push_back( toUtf8String( value ) );
+
+    return values;
+}
+
+
+bool directTypeFilterValueKnown( const wxString& aType )
+{
+    const wxString normalized = normalizedDirectTypeFilterValue( aType );
+    const std::vector<wxString>& values = validDirectTypeFilterValues();
+
+    return std::find( values.begin(), values.end(), normalized ) != values.end();
+}
+
+
+std::optional<wxString> unsupportedDirectTypeFilterValue(
+        const nlohmann::json& aFilter )
+{
+    if( !aFilter.is_object() || !aFilter.contains( "type" ) )
+        return std::nullopt;
+
+    const nlohmann::json& type = aFilter["type"];
+
+    auto unsupportedStringValue =
+            []( const nlohmann::json& aValue ) -> std::optional<wxString>
+            {
+                if( !aValue.is_string() )
+                    return wxString( wxS( "<non-string>" ) );
+
+                wxString text = wxString::FromUTF8(
+                        aValue.get_ref<const std::string&>().c_str() );
+
+                if( !directTypeFilterValueKnown( text ) )
+                    return text;
+
+                return std::nullopt;
+            };
+
+    if( type.is_array() )
+    {
+        if( type.empty() )
+            return wxString( wxS( "<empty-array>" ) );
+
+        for( const nlohmann::json& entry : type )
+        {
+            if( std::optional<wxString> unsupported =
+                        unsupportedStringValue( entry ) )
+            {
+                return unsupported;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    return unsupportedStringValue( type );
+}
+
+
 AI_CURRENT_BOARD_TOOL_RESULT currentBoardError( const wxString& aCode,
                                                 const wxString& aMessage )
 {
@@ -1282,6 +1377,30 @@ AI_CURRENT_BOARD_TOOL_RESULT currentBoardError( const wxString& aCode,
                               { "error_code", toUtf8String( aCode ) },
                               { "message", toUtf8String( aMessage ) },
                               { "board_mutated", false } } ).dump().c_str() );
+    return result;
+}
+
+
+AI_CURRENT_BOARD_TOOL_RESULT currentBoardInvalidFilterTypeError(
+        const wxString& aUnsupportedType )
+{
+    const wxString message = wxString::Format(
+            wxS( "Unsupported current-board item type filter '%s'." ),
+            aUnsupportedType );
+
+    AI_CURRENT_BOARD_TOOL_RESULT result;
+    result.m_ErrorCode = wxS( "invalid_filter_type" );
+    result.m_Message = message;
+    result.m_ResultJson = wxString::FromUTF8(
+            nlohmann::json( { { "status", "invalid_filter_type" },
+                              { "error_code", "invalid_filter_type" },
+                              { "message", toUtf8String( message ) },
+                              { "unsupported_type",
+                                toUtf8String( aUnsupportedType ) },
+                              { "valid_types", validDirectTypeFiltersJson() },
+                              { "board_mutated", false } } )
+                    .dump()
+                    .c_str() );
     return result;
 }
 
@@ -1589,9 +1708,7 @@ void appendDirectBoardItems( BOARD& aBoard, std::vector<BOARD_ITEM*>& aItems )
 
 std::vector<wxString> directTypeAliases( wxString aType )
 {
-    aType.MakeLower();
-    aType.Replace( wxS( "-" ), wxS( "_" ) );
-    aType.Replace( wxS( " " ), wxS( "_" ) );
+    aType = normalizedDirectTypeFilterValue( aType );
 
     std::vector<wxString> types;
 
@@ -1626,12 +1743,31 @@ std::vector<wxString> directTypeAliases( wxString aType )
         return types;
     }
 
+    if( aType == wxS( "zones" ) )
+    {
+        add( wxS( "zone" ) );
+        return types;
+    }
+
     if( aType == wxS( "footprints" ) || aType == wxS( "component" )
         || aType == wxS( "components" ) || aType == wxS( "module" )
         || aType == wxS( "modules" ) || aType == wxS( "part" )
         || aType == wxS( "parts" ) )
     {
         add( wxS( "footprint" ) );
+        return types;
+    }
+
+    if( aType == wxS( "pads" ) )
+    {
+        add( wxS( "pad" ) );
+        return types;
+    }
+
+    if( aType == wxS( "shapes" ) || aType == wxS( "drawing" )
+        || aType == wxS( "drawings" ) )
+    {
+        add( wxS( "shape" ) );
         return types;
     }
 
@@ -3297,6 +3433,12 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::QueryCurrentBoardItems(
 
     if( !queryItemOffsetFromFilter( filter, offset, offsetError ) )
         return currentBoardError( wxS( "invalid_arguments" ), offsetError );
+
+    if( std::optional<wxString> unsupportedType =
+                unsupportedDirectTypeFilterValue( filter ) )
+    {
+        return currentBoardInvalidFilterTypeError( *unsupportedType );
+    }
 
     std::vector<BOARD_ITEM*> items = queryDirectBoardItems( *m_Board, filter );
     std::vector<BOARD_ITEM*> returnedItems;

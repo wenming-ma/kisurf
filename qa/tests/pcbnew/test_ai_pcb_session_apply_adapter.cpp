@@ -213,6 +213,21 @@ AI_TOOL_CALL_RECORD pcbToolCall( const wxString& aName,
 }
 
 
+nlohmann::json toolPayload( const AI_TOOL_INVOCATION_RESULT& aResult )
+{
+    nlohmann::json envelope =
+            nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
+
+    if( envelope.is_object() && envelope.contains( "payload" )
+        && envelope["payload"].is_object() )
+    {
+        return envelope["payload"];
+    }
+
+    return envelope;
+}
+
+
 class FAKE_CURRENT_BOARD_MUTATION_TOOL : public AI_TOOL_BASE
 {
 public:
@@ -562,6 +577,88 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsSeesExistingRoutingItems )
             nlohmann::json::parse( vias.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( viasPayload["returned_count"].get<size_t>(), 1 );
     BOOST_CHECK_EQUAL( viasPayload["items"][0]["type"].get<std::string>(), "via" );
+}
+
+
+BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsRejectsUnknownTypeFilters )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+    addTrackSegment( board, gnd, VECTOR2I( 1000, 2000 ),
+                     VECTOR2I( 3000, 2000 ) );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+
+    AI_CURRENT_BOARD_TOOL_RESULT result =
+            adapter.QueryCurrentBoardItems( wxS( "{\"type\":\"布线\"}" ) );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "invalid_filter_type" ) ) );
+    BOOST_CHECK( !result.m_Message.IsEmpty() );
+
+    nlohmann::json payload =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
+                       "invalid_filter_type" );
+    BOOST_CHECK_EQUAL( payload["board_mutated"].get<bool>(), false );
+    BOOST_REQUIRE( payload["valid_types"].is_array() );
+    BOOST_CHECK( std::find( payload["valid_types"].begin(),
+                            payload["valid_types"].end(),
+                            "routing" ) != payload["valid_types"].end() );
+    BOOST_CHECK( std::find( payload["valid_types"].begin(),
+                            payload["valid_types"].end(),
+                            "tracks" ) != payload["valid_types"].end() );
+    BOOST_CHECK( std::find( payload["valid_types"].begin(),
+                            payload["valid_types"].end(),
+                            "vias" ) != payload["valid_types"].end() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectHandlerReportsUnknownTypeFilterAsToolFailure )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+    addTrackSegment( board, gnd, VECTOR2I( 1000, 2000 ),
+                     VECTOR2I( 3000, 2000 ) );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_query_items" ),
+                         wxS( "{\"type\":\"布线\"}" ) ) );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "invalid_filter_type" ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["ok"].get<bool>(), false );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "invalid_filter_type" );
+
+    nlohmann::json payload = toolPayload( result );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
+                       "invalid_filter_type" );
+    BOOST_CHECK_EQUAL( payload["unsupported_type"].get<std::string>(),
+                       "布线" );
+    BOOST_REQUIRE( payload["valid_types"].is_array() );
+    BOOST_CHECK( std::find( payload["valid_types"].begin(),
+                            payload["valid_types"].end(),
+                            "routing" ) != payload["valid_types"].end() );
 }
 
 
@@ -1257,8 +1354,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerPerformsCurrentBoardCrud )
                                   wxS( "{\"type\":\"via\",\"net\":\"GND\"}" ) ) );
     BOOST_REQUIRE_MESSAGE( queryResult.m_Allowed,
                            queryResult.m_ResultJson.ToStdString() );
-    nlohmann::json queryPayload =
-            nlohmann::json::parse( queryResult.m_ResultJson.ToStdString() );
+    nlohmann::json queryPayload = toolPayload( queryResult );
     BOOST_REQUIRE_EQUAL( queryPayload["returned_count"].get<size_t>(), 1 );
     BOOST_CHECK_EQUAL( queryPayload["items"][0]["alias"].get<std::string>(),
                        "crud-via" );

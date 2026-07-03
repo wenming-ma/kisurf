@@ -302,7 +302,16 @@ AI_ACTIVITY_RECORD actualProjectSuggestionActivity()
 
 nlohmann::json resultPayload( const AI_TOOL_INVOCATION_RESULT& aResult )
 {
-    return nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
+    nlohmann::json envelope =
+            nlohmann::json::parse( aResult.m_ResultJson.ToStdString() );
+
+    if( envelope.is_object() && envelope.contains( "payload" )
+        && envelope["payload"].is_object() )
+    {
+        return envelope["payload"];
+    }
+
+    return envelope;
 }
 
 
