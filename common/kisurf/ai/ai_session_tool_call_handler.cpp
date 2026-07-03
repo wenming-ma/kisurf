@@ -763,7 +763,12 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
         }
 
         for( auto it = aValue.begin(); it != aValue.end(); ++it )
+        {
+            if( it.key() == "attempted_arguments" )
+                continue;
+
             sanitizeChatLiveJson( it.value() );
+        }
 
         return;
     }

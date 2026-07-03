@@ -4747,7 +4747,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
 
     nlohmann::json deleteArgs = {
         { "kind", "pcb.delete_items" },
-        { "arguments", { { "filter", { { "type", "vias" } } } } }
+        { "arguments",
+          { { "filter", { { "type", "vias" } } },
+            { "session_only", true },
+            { "live_board", true } } }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
@@ -4768,6 +4771,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["blocked_kind"].get<std::string>(),
                        "pcb.delete_items" );
+    BOOST_REQUIRE( payload["attempted_arguments"].is_object() );
+    BOOST_CHECK( payload["attempted_arguments"].contains( "session_only" ) );
+    BOOST_CHECK( payload["attempted_arguments"].contains( "live_board" ) );
     BOOST_CHECK_EQUAL( payload["required_user_intent"].get<std::string>(),
                        "delete_remove_clear" );
     BOOST_CHECK( !payload.contains( "retryable" ) );
