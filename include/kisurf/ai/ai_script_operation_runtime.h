@@ -18,7 +18,7 @@
 
 struct KICOMMON_API AI_SCRIPT_OPERATION_PLAN_OPTIONS
 {
-    wxString m_ToolName = wxS( "script_run_bounded_plan" );
+    wxString m_ToolName = wxS( "kisurf_run_script" );
     wxString m_CheckpointName = wxS( "before_script_plan" );
     wxString m_StepLabel = wxS( "script bounded plan" );
     wxString m_FailureStatus = wxS( "script_operation_failed" );

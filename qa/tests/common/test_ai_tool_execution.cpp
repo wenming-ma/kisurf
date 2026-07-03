@@ -334,6 +334,17 @@ BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresOperationContracts )
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeDefaultsToCanonicalRunScriptToolName )
+{
+    AI_SCRIPT_OPERATION_PLAN_OPTIONS options;
+
+    BOOST_CHECK_EQUAL( options.m_ToolName,
+                       wxString( wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK_NE( options.m_ToolName,
+                    wxString( wxS( "script_run_bounded_plan" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJournal )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
