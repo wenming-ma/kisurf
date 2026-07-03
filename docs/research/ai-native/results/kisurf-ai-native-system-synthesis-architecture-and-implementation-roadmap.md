@@ -118,6 +118,8 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 模型可见的工具 taxonomy 只有两类：atomic capability 和 wrapper capability。这里的“两类”只描述模型能调用的工具颗粒度，不描述完整系统分层。
 
+最终 Tool 模块决策是：所有工具都作为 C++ runtime module 继承统一 base/definition type，注册到同一个 `AI_TOOL_REGISTRY`，再按 Agent Profile 投影给模型。Agent Core 不知道工具实现，只把 provider tool call 交给 `AI_TOOL_EXECUTOR`；executor 是 lookup、schema validation、policy check、target binding、execution context、C++ `Execute()`、result envelope 和 logging 的唯一入口。Chat Agent 与 Next Action Agent 不复制工具协议，也不复制脚本执行框架。
+
 完整系统实现仍必须包含内部 execution runtime / policy plane：它负责 live/speculative execution context、undo grouping、rollback、busy-state arbitration、preview/accept、execution id、attempt id 和 profile filtering。它不是第三类 model-facing tool，也不是普通 wrapper tool；脚本、候选生成和任何 mutation tool 都只能通过它执行，不能绕过它。
 
 这层必须贴合 KiCad 原生编辑器语义：`BOARD_COMMIT` / commit model 是 AI live edit 的 undo grouping 边界，编辑器 busy-state / command-acceptance gate 是工具能否执行的入口条件。Chat、Next Action、脚本和候选生成都不能绕过这个运行时边界直接修改 raw board object。

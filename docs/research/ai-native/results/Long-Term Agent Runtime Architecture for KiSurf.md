@@ -392,6 +392,21 @@ Session Runtime 管理运行生命周期，模型不显式管理 session。
 
 工具系统使用一份 C++ 定义。Chat 和 Next Action 不各自维护工具协议。
 
+### Final Tool Module Decision
+
+线程 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 末尾确认的 Tool 模块规范如下，后续实现和评审以这一组规则为准：
+
+- Model-facing tool surface 只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 是内部运行平面，负责 live/speculative target、undo、rollback、preview、accept、execution id、attempt id 和 profile filtering；它不是第三类模型可见工具。
+- 所有工具都是 C++ runtime module。完整定义只注册到 `AI_TOOL_REGISTRY`；模型只接收 profile 过滤后的 projection，包括 name、description、parameter schema、effect/result semantics、capability flags、target/policy requirements、observability metadata 和必要使用约束。
+- Agent Core 与具体工具实现无关。Core 只维护 system prompt、message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只调用 `AI_TOOL_EXECUTOR`。
+- `AI_TOOL_EXECUTOR` 是唯一执行入口。一次 provider tool call 固定经过 lookup、schema validation、profile/policy check、target binding、execution context binding、C++ `Execute()`、result normalization 和 logging。
+- 脚本执行是 wrapper tool，canonical model-facing name 是 `kisurf_run_script`。Chat Agent 和 Next Action Agent 必须共享同一个 script backend、Python capability facade、atomic operation registry 和 result envelope；差异只来自 profile policy。
+- Chat profile 下，mutation-capable tool execution 直接作用于 live board；一次工具执行就是一个 KiCad undoable boundary。一次脚本执行即使 lowering 成多条 atomic operation，也仍然只对应一个用户可理解的 undo step。
+- Next Action profile 下，同一个脚本和 atomic capability 绑定 hidden/speculative attempt；修改先进入 attempt journal，经 render / validate / review / preview gate 后才可能发布 preview，Accept 后再 replay/promote 到 live board 并形成一个 undoable commit。
+- 模型不管理 open session、checkpoint、commit 或 hidden attempt。Runtime 自动创建 execution context、绑定 board/editor/surface、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record；模型只能通过 inspect / revert / observation 等工具引用这些事实。
+- 工具成功或失败只返回事实。Result envelope 说明 status、error code、invalid field、blocked reason、changed state、handles、validation facts、diagnostics、execution id / attempt id；不写 retry、fallback 或“应该改用某工具”的策略。
+- 不保留旧 tool contract 兼容。旧工具名、旧参数形状、handler-side fallback 和隐式归一化在替换时直接删除；模型只按当前 registry projection 和 schema 调用工具。
+
 ### 5.1 AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 概念上的 `AI_TOOL_BASE` 或 `AI_TOOL_DEFINITION` 是所有工具的统一 C++ 基类，提供：
