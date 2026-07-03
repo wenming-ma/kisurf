@@ -1273,7 +1273,7 @@ bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments,
 
 bool isBoundedPlanMutationTool( const std::string& aToolName )
 {
-    return aToolName == "script.run_bounded_plan"
+    return aToolName == "kisurf_run_script"
            || aToolName == "ops.apply_bounded_plan";
 }
 
@@ -1306,9 +1306,6 @@ std::string providerVisibleNextActionToolName( const std::string& aToolName )
 
     if( aToolName == "rollback.attempt" )
         return "rollback_attempt";
-
-    if( aToolName == "script.run_bounded_plan" )
-        return "script_run_bounded_plan";
 
     if( aToolName == "ops.apply_bounded_plan" )
         return "ops_apply_bounded_plan";
@@ -1360,7 +1357,7 @@ std::string providerVisibleNextActionToolText( std::string aText )
          { "observation.read", "observation.resolve_visual_reference",
            "shadow.apply_candidate", "atomic.run_operation",
            "render.hidden_attempt", "validate.hidden_attempt",
-           "rollback.attempt", "script.run_bounded_plan",
+           "rollback.attempt",
            "ops.apply_bounded_plan", "placement.create_via",
            "placement.move_items", "placement.set_footprint_orientation",
            "routing.create_segment", "routing.create_polyline",
@@ -12362,7 +12359,7 @@ wxString nextActionRuntimeToolCatalogJson()
                 { "requires_lowering_to",
                   nlohmann::json::array( { "atomic", "wrapper" } ) },
                 { "max_steps", 32 } },
-              { { "name", "script.run_bounded_plan" },
+              { { "name", "kisurf_run_script" },
                 { "layer", "script" },
                 { "role", "bounded_batch_composition" },
                 { "side_effect", "shadow_mutation" },
@@ -12398,7 +12395,8 @@ wxString nextActionRuntimeToolCatalogJson()
                 if( aName.rfind( "atomic.", 0 ) == 0 )
                     return std::string( "atomic" );
 
-                if( aName.rfind( "script.", 0 ) == 0 )
+                if( aName == "kisurf_run_script"
+                    || aName.rfind( "script.", 0 ) == 0 )
                     return std::string( "script" );
 
                 if( aName.rfind( "ops.", 0 ) == 0 )
@@ -13350,7 +13348,7 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                     parameters["$defs"] =
                             { { "operation_contracts", atomicOperationContracts() } };
 
-                    if( aName == "script.run_bounded_plan" )
+                    if( aName == "kisurf_run_script" )
                     {
                         parameters["$defs"]["script_runtime_contract"] =
                                 KISURF_AI_SCRIPT_TOOL_CONTRACT::
@@ -13784,11 +13782,8 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 if( name == "rollback_attempt" || name == "rollback.attempt" )
                     return std::string( "rollback.attempt" );
 
-                if( name == "script_run_bounded_plan"
-                    || name == "script.run_bounded_plan" )
-                {
-                    return std::string( "script.run_bounded_plan" );
-                }
+                if( name == "kisurf_run_script" )
+                    return std::string( "kisurf_run_script" );
 
                 if( name == "ops_apply_bounded_plan"
                     || name == "ops.apply_bounded_plan" )
@@ -14881,8 +14876,7 @@ namespace
 {
 bool isNextActionScriptOutputTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_script" )
-           || aToolName == wxS( "script_run_bounded_plan" );
+    return aToolName == wxS( "kisurf_run_script" );
 }
 
 

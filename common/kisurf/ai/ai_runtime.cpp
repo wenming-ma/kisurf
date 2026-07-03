@@ -1042,8 +1042,7 @@ bool chatRequestRequiresLiveBoardMutation( const AI_PROVIDER_REQUEST& aRequest )
 
 bool toolCallIsMutationCapable( const AI_TOOL_CALL_RECORD& aToolCall )
 {
-    if( aToolCall.m_ToolName == wxS( "kisurf_run_script" )
-        || aToolCall.m_ToolName == wxS( "script_run_bounded_plan" ) )
+    if( aToolCall.m_ToolName == wxS( "kisurf_run_script" ) )
     {
         return true;
     }
@@ -1268,8 +1267,7 @@ wxString promptTraceStatusForResponse( const AI_PROVIDER_RESPONSE& aResponse )
 
 bool isScriptOutputTool( const wxString& aToolName )
 {
-    return aToolName == wxS( "kisurf_run_script" )
-           || aToolName == wxS( "script_run_bounded_plan" );
+    return aToolName == wxS( "kisurf_run_script" );
 }
 
 

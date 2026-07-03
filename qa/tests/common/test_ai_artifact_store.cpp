@@ -89,7 +89,7 @@ BOOST_AUTO_TEST_CASE( StoreLoadAndReadPayloadByStableUri )
     artifact.m_ProjectId = wxS( "project-a" );
     artifact.m_DocumentId = wxS( "board-1" );
     artifact.m_AgentKind = wxS( "chat" );
-    artifact.m_Source = wxS( "script_run_bounded_plan" );
+    artifact.m_Source = wxS( "kisurf_run_script" );
     artifact.m_MimeType = wxS( "application/json" );
     artifact.m_Summary = wxS( "Long script output was archived." );
     artifact.m_RetentionClass = wxS( "trace" );

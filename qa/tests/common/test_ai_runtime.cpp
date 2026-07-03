@@ -588,8 +588,7 @@ public:
             return AI_TOOL_EFFECT_CLASS::ReadOnly;
 
         if( m_Name == wxS( "kisurf_run_atomic_operation" )
-            || m_Name == wxS( "kisurf_run_script" )
-            || m_Name == wxS( "script_run_bounded_plan" ) )
+            || m_Name == wxS( "kisurf_run_script" ) )
         {
             return AI_TOOL_EFFECT_CLASS::LiveMutation;
         }
@@ -651,8 +650,7 @@ public:
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
                     wxS( "kisurf_run_atomic_operation" ),
-                    wxS( "kisurf_run_script" ),
-                    wxS( "script_run_bounded_plan" ) } ) :
+                    wxS( "kisurf_run_script" ) } ) :
             m_Log( 64 )
     {
         for( const wxString& name : aNames )

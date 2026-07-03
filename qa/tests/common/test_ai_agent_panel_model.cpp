@@ -921,8 +921,7 @@ public:
             return AI_TOOL_EFFECT_CLASS::ReadOnly;
 
         if( m_Name == wxS( "kisurf_run_atomic_operation" )
-            || m_Name == wxS( "kisurf_run_script" )
-            || m_Name == wxS( "script_run_bounded_plan" ) )
+            || m_Name == wxS( "kisurf_run_script" ) )
         {
             return AI_TOOL_EFFECT_CLASS::LiveMutation;
         }
@@ -984,8 +983,7 @@ public:
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
                     wxS( "kisurf_run_atomic_operation" ),
-                    wxS( "kisurf_run_script" ),
-                    wxS( "script_run_bounded_plan" ) } ) :
+                    wxS( "kisurf_run_script" ) } ) :
             m_Log( 64 )
     {
         for( const wxString& name : aNames )
@@ -1095,7 +1093,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_surface_patch" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -1272,7 +1270,7 @@ public:
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId =
                         wxS( "call_panel_next_action_script_before_failure" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,"

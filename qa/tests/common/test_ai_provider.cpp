@@ -2638,7 +2638,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderKeepsRequestToolCatalogWhenDefaultToolsDisab
                 BOOST_REQUIRE( body["tools"].is_array() );
                 BOOST_REQUIRE_EQUAL( body["tools"].size(), 1 );
                 BOOST_CHECK_EQUAL( body["tools"].at( 0 )["function"]["name"].get<std::string>(),
-                                   "script_run_bounded_plan" );
+                                   "kisurf_run_script" );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body = wxS( "{\"choices\":[{\"message\":{\"content\":\"ready\"}}]}" );
@@ -2650,7 +2650,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderKeepsRequestToolCatalogWhenDefaultToolsDisab
     request.m_UserText = wxS( "next action review" );
     request.m_DisableDefaultTools = true;
     request.m_ToolCatalogJson =
-            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"script_run_bounded_plan\","
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_run_script\","
                  "\"description\":\"Run a bounded Next Action script plan.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
                  "\"additionalProperties\":false}}}]" );
@@ -2696,7 +2696,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
                     BOOST_CHECK_NE( name, "publish_preview" );
                     BOOST_CHECK_NE( name, "publish.preview" );
 
-                    if( name == "script_run_bounded_plan" )
+                    if( name == "kisurf_run_script" )
                         sawScriptTool = true;
                 }
 

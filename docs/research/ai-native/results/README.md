@@ -89,10 +89,10 @@ third model-facing tool layer. Chat Agent and Next Action Agent must converge
 on one script backend, one Python capability facade, one atomic operation
 registry, and one result envelope. The canonical target is a shared
 `AI_SCRIPT_EXECUTION_SERVICE` exposed through a tool such as
-`kisurf_run_script`; Chat now uses that canonical tool name, while Next Action
-bounded-plan names such as `script.run_bounded_plan` remain transition-state
-implementation details to be replaced without legacy compatibility unless
-explicitly required.
+`kisurf_run_script`; Chat and Next Action now use that canonical model-facing
+tool name. Next Action still uses bounded hidden-attempt operation lowering
+internally, but the old bounded-plan names are not model-facing tool contracts
+and should not be kept as compatibility aliases.
 Tool results remain factual: they report status, errors, handles, validation,
 diagnostics, and execution ids, but do not encode retry policy.
 The current observation contract is also bounded by default: model-facing board

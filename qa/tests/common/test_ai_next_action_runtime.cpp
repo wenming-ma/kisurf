@@ -941,7 +941,7 @@ public:
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_large_script" );
-            call.m_ToolName = wxS( "script_run_bounded_plan" );
+            call.m_ToolName = wxS( "kisurf_run_script" );
             call.m_ArgumentsJson = largeBoundedScriptPlanArguments();
             response.m_ToolCalls.push_back( call );
             attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -1285,7 +1285,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -1344,7 +1344,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_before_failure" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -1466,7 +1466,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_failing_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -1533,7 +1533,7 @@ public:
                 call.m_ToolCallId =
                         wxString::Format( wxS( "call_script_plan_%llu" ),
                                           index );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxString::Format(
                                 wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
@@ -1670,7 +1670,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -1751,7 +1751,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -1816,7 +1816,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -1924,7 +1924,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch_fill_ops" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -2034,7 +2034,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_wrong_surface_patch" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -2124,7 +2124,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch_initial" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -2150,7 +2150,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_patch_revised" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -2979,7 +2979,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"pcb.create_track_polyline\","
@@ -3008,7 +3008,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), m_UseConstraintAwareCandidate );
                 response.m_ToolCalls.push_back( call );
@@ -3096,7 +3096,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"pcb.create_track_polyline\","
@@ -3141,7 +3141,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), true );
                 response.m_ToolCalls.push_back( call );
@@ -3211,7 +3211,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"pcb.create_track_polyline\","
@@ -3307,7 +3307,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"pcb.create_track_polyline\","
@@ -3336,7 +3336,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), true );
                 response.m_ToolCalls.push_back( call );
@@ -3429,7 +3429,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"pcb.create_track_polyline\","
@@ -3473,7 +3473,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_execute_candidate_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson = replacementPathScriptPlanArguments(
                         handle.dump(), true );
                 response.m_ToolCalls.push_back( call );
@@ -3542,7 +3542,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -3630,7 +3630,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -3936,7 +3936,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -4103,7 +4103,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -4189,7 +4189,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -4275,7 +4275,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_script_plan" );
-                call.m_ToolName = wxS( "script_run_bounded_plan" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -5748,7 +5748,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
             sawRoutingNamespaceDescription = true;
         }
 
-        if( functionName == "script_run_bounded_plan"
+        if( functionName == "kisurf_run_script"
             && description.find( "namespace=script" ) != std::string::npos )
         {
             sawScriptNamespaceDescription = true;
@@ -5915,7 +5915,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                                               { "preview", "accept" } );
         }
 
-        if( functionName == "script_run_bounded_plan"
+        if( functionName == "kisurf_run_script"
             || functionName == "ops_apply_bounded_plan" )
         {
             const nlohmann::json& kindEnum =
@@ -5929,7 +5929,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                 if( kind.is_string()
                     && kind.get<std::string>() == "surface.apply_patch" )
                 {
-                    if( functionName == "script_run_bounded_plan" )
+                    if( functionName == "kisurf_run_script" )
                         sawScriptSurfacePatchKind = true;
 
                     if( functionName == "ops_apply_bounded_plan" )
@@ -5952,7 +5952,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                                    contracts["pcb.refill_zones"]["properties"]
                                             ["affected_area"] );
 
-                if( functionName == "script_run_bounded_plan" )
+                if( functionName == "kisurf_run_script" )
                 {
                     sawScriptAffectedAreaContract = hasAffectedAreaContract;
                     sawScriptMaintenanceScopeContract =
@@ -5991,7 +5991,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                 }
             }
 
-            if( functionName == "script_run_bounded_plan"
+            if( functionName == "kisurf_run_script"
                 && function["parameters"].contains( "$defs" )
                 && function["parameters"]["$defs"].contains( "operation_contracts" ) )
             {
@@ -6131,7 +6131,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
             }
         }
 
-        if( functionName == "script_run_bounded_plan" )
+        if( functionName == "kisurf_run_script" )
         {
             sawScriptTool = true;
 
@@ -6560,7 +6560,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptRunBoundedPlanUsesSharedOperationContracts )
+BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedOperationContracts )
 {
     nlohmann::json callable =
             nlohmann::json::parse(
@@ -6576,7 +6576,10 @@ BOOST_AUTO_TEST_CASE( ScriptRunBoundedPlanUsesSharedOperationContracts )
 
         const nlohmann::json& function = tool["function"];
 
-        if( function.value( "name", std::string() ) != "script_run_bounded_plan" )
+        if( function.value( "name", std::string() ) == "script_run_bounded_plan" )
+            BOOST_FAIL( "Next Action must not expose legacy script_run_bounded_plan." );
+
+        if( function.value( "name", std::string() ) != "kisurf_run_script" )
             continue;
 
         sawScriptTool = true;
@@ -6645,7 +6648,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
         "routing_create_bus_segments",
         "surface_apply_patch",
         "ops_apply_bounded_plan",
-        "script_run_bounded_plan"
+        "kisurf_run_script"
     };
 
     std::vector<std::string> missingHandlers;
@@ -6822,6 +6825,8 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
     BOOST_CHECK( request.m_ToolCatalogJson.Contains(
             wxS( "observation_read" ) ) );
     BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+            wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
             wxS( "script_run_bounded_plan" ) ) );
     BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
             wxS( "observation.read" ) ) );
@@ -6833,13 +6838,15 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
     BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"observation.read\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
-            wxS( "\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"script_run_bounded_plan\"" ) ) );
     BOOST_CHECK( request.m_UserText.Contains(
             wxS( "\"callable_tool_names\"" ) ) );
     BOOST_CHECK( request.m_UserText.Contains(
             wxS( "\"observation_read\"" ) ) );
     BOOST_CHECK( request.m_UserText.Contains(
-            wxS( "\"script_run_bounded_plan\"" ) ) );
+            wxS( "\"kisurf_run_script\"" ) ) );
+    BOOST_CHECK( !request.m_UserText.Contains(
+            wxS( "\"script.run_bounded_plan\"" ) ) );
 }
 
 
@@ -8904,7 +8911,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind,
                        wxString( wxS( "next_action" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_Source,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains(
             wxS( "large-script-output-plan" ) ) );
 
@@ -11278,11 +11285,11 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesBoundedScriptPlanToolAgainstHiddenAttempt )
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_script_plan" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"tool\":\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
             wxS( "\"status\":\"script_plan_executed\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"checkpoint_id\":" ) ) );
@@ -11300,14 +11307,14 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesBoundedScriptPlanToolAgainstHiddenAttempt )
     BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
             wxS( "\"call_script_plan\"" ) ) );
     BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
-            wxS( "\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
             wxS( "\"lowered_operations\"" ) ) );
 
     const wxString& mergedJournal = runtime.Attempts().front().m_JournalJson;
     BOOST_CHECK( mergedJournal.Contains( wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( mergedJournal.Contains(
-            wxS( "\"merged_from_tool\":\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( mergedJournal.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
@@ -11405,7 +11412,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRollsBackFailedBoundedScriptPlanBeforeReviewContinu
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_failing_script_plan" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
@@ -11446,7 +11453,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksScriptMutationPublishWithoutFreshRender )
             toolResultsWithoutPreviewGateFeedback( provider->m_Requests.back() );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 1 );
     BOOST_CHECK_EQUAL( toolResults.front().m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
                  == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
@@ -11477,7 +11484,7 @@ BOOST_AUTO_TEST_CASE( RuntimeLowersSurfacePatchPlanIntoHiddenAttemptJournal )
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_surface_patch" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
@@ -12496,7 +12503,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRoutingCandidateBoundedPlanThroughScriptToo
     BOOST_CHECK_EQUAL( scriptResult.m_ToolCallId,
                        wxString( wxS( "call_execute_candidate_plan" ) ) );
     BOOST_CHECK_EQUAL( scriptResult.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( scriptResult.m_Allowed );
     BOOST_CHECK( scriptResult.m_Executed );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
@@ -12519,7 +12526,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRoutingCandidateBoundedPlanThroughScriptToo
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"call_execute_candidate_plan\"" ) ) );
 
@@ -12557,7 +12564,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintReroutePublishWithoutHintedValidati
     const AI_TOOL_CALL_RECORD& scriptResult =
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( scriptResult.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
             wxS( "\"status\":\"script_plan_executed\"" ) ) );
     BOOST_CHECK( scriptResult.m_ResultJson.Contains(
@@ -13319,9 +13326,9 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
-            wxS( "\"merged_from_tool\":\"script_run_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( !retryReviewRequest.m_UserText.Contains(
-            wxS( "\"merged_from_tool\":\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
 }
@@ -13361,7 +13368,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolSeesScriptJournalWithinSameReviewLoop )
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"script_via_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"script.run_bounded_plan\"" ) ) );
+            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
 
@@ -13441,7 +13448,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 4 );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 2 ).m_ToolName,
@@ -13597,7 +13604,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsSequentialPreviewGateFailuresBackIntoReviewLoo
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 5 );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "preview_gate_feedback" ) ) );
     BOOST_CHECK( publishRequest.m_ToolResults.at( 1 ).m_ResultJson.Contains(
@@ -13916,7 +13923,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRollbackToolWithoutRollingBack )
 BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonScriptPlanBeforeHiddenMutation )
 {
     auto* provider = new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER(
-            wxS( "script_run_bounded_plan" ), wxS( "{" ) );
+            wxS( "kisurf_run_script" ), wxS( "{" ) );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -13933,7 +13940,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonScriptPlanBeforeHiddenMutation )
     const AI_TOOL_CALL_RECORD& result =
             provider->m_Requests.at( 2 ).m_ToolResults.front();
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
@@ -13952,7 +13959,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonScriptPlanBeforeHiddenMutation )
 BOOST_AUTO_TEST_CASE( RuntimeRejectsScriptPlanDirectPublishBeforeHiddenMutation )
 {
     auto* provider = new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER(
-            wxS( "script_run_bounded_plan" ),
+            wxS( "kisurf_run_script" ),
             wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                  "\"direct_publish\":true,"
                  "\"arguments\":{\"position\":{\"x\":1000,\"y\":2000},"
@@ -13975,7 +13982,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsScriptPlanDirectPublishBeforeHiddenMutation 
     const AI_TOOL_CALL_RECORD& result =
             provider->m_Requests.at( 2 ).m_ToolResults.front();
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "script_run_bounded_plan" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,

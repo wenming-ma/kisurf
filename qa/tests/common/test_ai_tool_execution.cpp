@@ -354,7 +354,7 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJourna
                     { "layer_pair", nlohmann::json::array( { "F.Cu", "B.Cu" } ) } } } } } );
 
     AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
-    planOptions.m_ToolName = wxS( "script_run_bounded_plan" );
+    planOptions.m_ToolName = wxS( "kisurf_run_script" );
     planOptions.m_CheckpointName = wxS( "before_shared_script_plan" );
     planOptions.m_StepLabel = wxS( "shared script plan" );
 
@@ -401,7 +401,7 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeRollsBackFailedBoundedPlan )
                 { "arguments", nlohmann::json::object() } } } );
 
     AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
-    planOptions.m_ToolName = wxS( "script_run_bounded_plan" );
+    planOptions.m_ToolName = wxS( "kisurf_run_script" );
     planOptions.m_CheckpointName = wxS( "before_shared_script_plan" );
     planOptions.m_StepLabel = wxS( "shared script plan" );
 
