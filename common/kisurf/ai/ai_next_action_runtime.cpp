@@ -2470,53 +2470,6 @@ bool providerResponseIsError( const AI_PROVIDER_RESPONSE& aResponse )
 }
 
 
-bool shouldAttemptAfterUnstructuredDecision(
-        const AI_NEXT_ACTION_LLM_DECISION& aDecision )
-{
-    return aDecision.m_Kind == AI_NEXT_ACTION_DECISION_KIND::Abandon
-           && !aDecision.m_RawJson.IsEmpty()
-           && !decisionHasExplicitKind( aDecision.m_RawJson );
-}
-
-
-wxString unstructuredDecisionFallbackJson(
-        const AI_NEXT_ACTION_LLM_DECISION& aDecision )
-{
-    wxString excerpt = aDecision.m_RawJson;
-
-    if( excerpt.length() > 240 )
-        excerpt = excerpt.Left( 240 );
-
-    nlohmann::json payload =
-            { { "decision_kind", "attempt" },
-              { "reason_code", "unstructured_decision_fallback" },
-              { "selected_candidate_index", 0 },
-              { "fallback_source", "work_state_candidate" },
-              { "original_decision_excerpt", toUtf8String( excerpt ) } };
-
-    return fromUtf8String( payload.dump() );
-}
-
-
-wxString workStateCandidateFallbackJson(
-        const AI_NEXT_ACTION_LLM_DECISION& aDecision )
-{
-    wxString excerpt = aDecision.m_RawJson;
-
-    if( excerpt.length() > 240 )
-        excerpt = excerpt.Left( 240 );
-
-    nlohmann::json payload =
-            { { "decision_kind", "attempt" },
-              { "reason_code", "work_state_candidate_fallback" },
-              { "selected_candidate_index", 0 },
-              { "fallback_source", "work_state_candidate" },
-              { "original_decision_excerpt", toUtf8String( excerpt ) } };
-
-    return fromUtf8String( payload.dump() );
-}
-
-
 wxString optionalString( const nlohmann::json& aJson, const char* aKey )
 {
     if( !aJson.is_object() || !aJson.contains( aKey ) || !aJson[aKey].is_string() )
@@ -16778,32 +16731,10 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
 
     if( !decision.WantsAttempt() )
     {
-        if( shouldAttemptAfterUnstructuredDecision( decision )
-            && !candidates.empty() )
-        {
-            decision.m_Kind = AI_NEXT_ACTION_DECISION_KIND::Attempt;
-            decision.m_ReasonCode = wxS( "unstructured_decision_fallback" );
-            decision.m_SelectedCandidateIndex = 0;
-            decision.m_RawJson = unstructuredDecisionFallbackJson( decision );
-            step.m_LlmDecisionJson = decision.m_RawJson;
-        }
-        else if( decision.m_Kind == AI_NEXT_ACTION_DECISION_KIND::Abandon
-                 && !workStateCandidates.empty()
-                 && m_Tools.HasHiddenAttemptServices() )
-        {
-            decision.m_Kind = AI_NEXT_ACTION_DECISION_KIND::Attempt;
-            decision.m_ReasonCode = wxS( "work_state_candidate_fallback" );
-            decision.m_SelectedCandidateIndex = 0;
-            decision.m_RawJson = workStateCandidateFallbackJson( decision );
-            step.m_LlmDecisionJson = decision.m_RawJson;
-        }
-        else
-        {
-            step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Abandoned;
-            m_Steps.push_back( step );
-            persistSession( step.m_ConversationId );
-            return std::nullopt;
-        }
+        step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Abandoned;
+        m_Steps.push_back( step );
+        persistSession( step.m_ConversationId );
+        return std::nullopt;
     }
 
     if( candidates.empty() )

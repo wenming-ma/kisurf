@@ -6424,11 +6424,10 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStateAttemptPolicy )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeAttemptsWorkStateCandidateAfterUnstructuredDecisionText )
+BOOST_AUTO_TEST_CASE( RuntimeAbandonsUnstructuredDecisionWithoutFallbackAttempt )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "I should try the next placement candidate." ),
-              publishReview() } );
+            { wxS( "I should try the next placement candidate." ) } );
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
                                     &services.m_Validation,
@@ -6437,13 +6436,15 @@ BOOST_AUTO_TEST_CASE( RuntimeAttemptsWorkStateCandidateAfterUnstructuredDecision
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-    BOOST_CHECK( suggestion->m_Status == AI_SUGGESTION_STATUS::Pending );
-    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_CHECK_EQUAL( runtime.Attempts().size(), 0 );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
-    BOOST_CHECK( runtime.Steps().front().m_LlmDecisionJson.Contains(
+    BOOST_CHECK_EQUAL(
+            static_cast<int>( runtime.Steps().front().m_Status ),
+            static_cast<int>( AI_NEXT_ACTION_STEP_STATUS::Abandoned ) );
+    BOOST_CHECK( !runtime.Steps().front().m_LlmDecisionJson.Contains(
             wxS( "unstructured_decision_fallback" ) ) );
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
 }
 
 
@@ -12530,12 +12531,11 @@ BOOST_AUTO_TEST_CASE( RuntimeCandidateGenerationRecordsWorkStateSelectedTool )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeUsesWorkStateCandidateWhenDecisionStructurallyAbandons )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotFallbackToWorkStateCandidateAfterAbandon )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"abandon\","
-                   "\"reason_code\":\"model_waited_for_user\"}" ),
-              publishReview() } );
+                   "\"reason_code\":\"model_waited_for_user\"}" ) } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -12545,13 +12545,15 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesWorkStateCandidateWhenDecisionStructurallyAband
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeRoutingTrigger() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
-    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
-    BOOST_CHECK( runtime.Steps().front().m_LlmDecisionJson.Contains(
+    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( runtime.Attempts().size(), 0 );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+    BOOST_CHECK_EQUAL(
+            static_cast<int>( runtime.Steps().front().m_Status ),
+            static_cast<int>( AI_NEXT_ACTION_STEP_STATUS::Abandoned ) );
+    BOOST_CHECK( !runtime.Steps().front().m_LlmDecisionJson.Contains(
             wxS( "work_state_candidate_fallback" ) ) );
-    BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(
-            wxS( "\"selected_tool\":\"routing.generate_segment_candidates\"" ) ) );
 }
 
 
