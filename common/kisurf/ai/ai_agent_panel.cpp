@@ -1482,6 +1482,8 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
 
     m_Model->ConfigureNextActionServices( nextActionPreviewService,
                                           nextActionValidationService );
+    m_Model->ConfigureNextActionPythonWorker(
+            AI_PYTHON_LOCAL_WORKER::CreateDefault() );
     m_Model->ConfigureNextActionCurrentContextSampler(
             [this]()
             {

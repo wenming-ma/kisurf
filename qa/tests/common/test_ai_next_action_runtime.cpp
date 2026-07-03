@@ -127,6 +127,44 @@ nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
 }
 
 
+class NEXT_ACTION_SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
+{
+public:
+    explicit NEXT_ACTION_SCRIPTED_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+            m_Result( std::move( aResult ) )
+    {
+    }
+
+    bool IsConnected() const override { return true; }
+
+    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    {
+        ++m_RunCount;
+        m_LastSessionId = aSession.SessionId();
+        m_LastRequest = aRequest;
+
+        AI_PYTHON_CELL_RESULT result = m_Result;
+
+        if( !result.m_HasSessionContext )
+        {
+            result.m_HasSessionContext = true;
+            result.m_SessionId = aRequest.m_SessionId;
+            result.m_BoardId = aRequest.m_BoardId;
+            result.m_BaseHash = aRequest.m_BaseHash;
+            result.m_Epoch = aRequest.m_Epoch;
+        }
+
+        return result;
+    }
+
+    AI_PYTHON_CELL_RESULT m_Result;
+    int                   m_RunCount = 0;
+    uint64_t              m_LastSessionId = 0;
+    AI_PYTHON_CELL_REQUEST m_LastRequest;
+};
+
+
 nlohmann::json candidateToolResultJsonFromSuggestion(
         const AI_SUGGESTION_RECORD& aCandidate,
         const std::string& aSourceTool )
@@ -6799,6 +6837,91 @@ BOOST_AUTO_TEST_CASE( RuntimeRecognizesRunScriptAsPythonScriptContract )
     BOOST_CHECK( result.m_ResultJson.Contains(
             wxS( "\"status\":\"python_worker_unavailable\"" ) ) );
     BOOST_CHECK( !result.m_ResultJson.Contains( wxS( "plan.operations" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeExecutesRunScriptThroughPythonWorkerHiddenAttempt )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_Stdout = wxS( "created next-action via" );
+    workerResult.m_SdkName = wxS( "kisurf-ai" );
+    workerResult.m_SdkVersion = wxS( "test" );
+    workerResult.m_SdkProtocol = wxS( "session-cell-v1" );
+    workerResult.m_StepLabel = wxS( "python via" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia,
+              wxS( "{\"position\":{\"x\":1600000,\"y\":2400000},"
+                   "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
+                   "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
+                   "\"alias\":\"python_script_via\"}" ) } );
+
+    NEXT_ACTION_SCRIPTED_PYTHON_WORKER worker( workerResult );
+
+    AI_NEXT_ACTION_TOOL_REGISTRY registry;
+    registry.SetPythonWorker( &worker );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 534;
+
+    AI_OBSERVATION_PACKET observation;
+
+    AI_NEXT_ACTION_ATTEMPT_RECORD attempt;
+    attempt.m_Id = 93;
+    attempt.m_HiddenSessionId = 903;
+    attempt.m_JournalJson = wxS( "{\"operations\":[],\"shadow_items\":[]}" );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = attempt.m_HiddenSessionId;
+    options.m_BoardId = wxS( "next-action-hidden-python-script-test" );
+    options.m_BaseHash = wxS( "base-next-action-python-script-test" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_python_script_execute" );
+    call.m_ToolName = wxS( "kisurf_run_script" );
+    call.m_ArgumentsJson =
+            wxS( "{\"script\":\"session.create_via(position={'x':1,'y':2}, "
+                 "net='GND', diameter=600000, drill=300000)\","
+                 "\"language\":\"python\","
+                 "\"metadata\":{\"script_id\":\"next_action_python_cell\"},"
+                 "\"max_operation_count\":4}" );
+
+    AI_TOOL_INVOCATION_RESULT result =
+            registry.HandleToolCall( request, call, observation, &attempt,
+                                     &session );
+
+    BOOST_CHECK_EQUAL( worker.m_RunCount, 1 );
+    BOOST_CHECK_EQUAL( worker.m_LastSessionId, attempt.m_HiddenSessionId );
+    BOOST_CHECK_EQUAL( worker.m_LastRequest.m_CellId,
+                       wxString( wxS( "next_action_python_cell" ) ) );
+    BOOST_CHECK( worker.m_LastRequest.m_CellText.Contains(
+            wxS( "session.create_via" ) ) );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"tool\":\"kisurf_run_script\"" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"status\":\"script_executed\"" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"execution_target\":\"hidden_attempt\"" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"mutation_applied\":true" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"raw_board_access\":false" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"direct_publish\":false" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"python_script_via\"" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"lowered_operations\"" ) ) );
+
+    BOOST_REQUIRE_EQUAL( session.Journal().Operations().size(), 1 );
+    BOOST_CHECK( session.Journal().Operations().front().m_ArgumentsJson.Contains(
+            wxS( "python_script_via" ) ) );
 }
 
 

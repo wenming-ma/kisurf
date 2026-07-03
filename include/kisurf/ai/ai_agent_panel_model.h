@@ -11,6 +11,7 @@
 #include <kisurf/ai/ai_next_action_session_store.h>
 #include <kisurf/ai/ai_observability_log.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
+#include <kisurf/ai/ai_python_worker.h>
 #include <kisurf/ai/ai_runtime.h>
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_types.h>
@@ -115,6 +116,8 @@ public:
             AI_ACCEPT_APPLY_ADAPTER& aAdapter ) const;
     void ConfigureNextActionServices( AI_SESSION_PREVIEW_SERVICE* aPreviewService,
                                       AI_SESSION_VALIDATION_SERVICE* aValidationService );
+    void ConfigureNextActionPythonWorker(
+            std::unique_ptr<AI_PYTHON_WORKER> aPythonWorker );
     void ConfigureNextActionCurrentContextSampler(
             std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> aSampler );
     bool TryAcquireDocumentWriteOwnership(
@@ -211,6 +214,7 @@ private:
     wxString                                m_LastNextActionDocumentId;
     AI_SESSION_PREVIEW_SERVICE*             m_NextActionPreviewService = nullptr;
     AI_SESSION_VALIDATION_SERVICE*          m_NextActionValidationService = nullptr;
+    std::unique_ptr<AI_PYTHON_WORKER>       m_NextActionPythonWorker;
     std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> m_NextActionContextSampler;
 
     struct DOCUMENT_WRITE_OWNERSHIP

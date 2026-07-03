@@ -1056,6 +1056,131 @@ public:
 };
 
 
+class PANEL_MODEL_SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
+{
+public:
+    explicit PANEL_MODEL_SCRIPTED_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+            m_Result( std::move( aResult ) )
+    {
+    }
+
+    bool IsConnected() const override { return true; }
+
+    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    {
+        ++m_RunCount;
+        m_LastSessionId = aSession.SessionId();
+        m_LastRequest = aRequest;
+
+        AI_PYTHON_CELL_RESULT result = m_Result;
+
+        if( !result.m_HasSessionContext )
+        {
+            result.m_HasSessionContext = true;
+            result.m_SessionId = aRequest.m_SessionId;
+            result.m_BoardId = aRequest.m_BoardId;
+            result.m_BaseHash = aRequest.m_BaseHash;
+            result.m_Epoch = aRequest.m_Epoch;
+        }
+
+        return result;
+    }
+
+    AI_PYTHON_CELL_RESULT  m_Result;
+    int                    m_RunCount = 0;
+    uint64_t               m_LastSessionId = 0;
+    AI_PYTHON_CELL_REQUEST m_LastRequest;
+};
+
+
+class PYTHON_SCRIPT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Title = wxS( "python script next action" );
+
+        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+        {
+            response.m_Body =
+                    wxS( "{\"decision_kind\":\"attempt\","
+                         "\"opportunity_type\":\"placement\","
+                         "\"selected_candidate_index\":0,"
+                         "\"reason_code\":\"python_script_probe\"}" );
+            attachPanelDecisionCandidateToolResult( aRequest, response );
+            return response;
+        }
+
+        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
+        {
+            if( aRequest.m_ToolResults.empty() )
+            {
+                response.m_Body = wxS( "Need Python hidden mutation facts." );
+
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "call_panel_next_action_python_script" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson =
+                        wxS( "{\"script\":\"session.create_via(position={"
+                             "'x':1600000,'y':2400000}, net='GND', "
+                             "diameter=600000, drill=300000)\","
+                             "\"language\":\"python\","
+                             "\"metadata\":{\"script_id\":\"panel_python_cell\"},"
+                             "\"max_operation_count\":4}" );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+
+            if( aRequest.m_ToolResults.size() == 1 )
+            {
+                response.m_Body = wxS( "Need render facts." );
+
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "call_panel_python_render" );
+                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ArgumentsJson = wxS( "{}" );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+
+            if( aRequest.m_ToolResults.size() == 2 )
+            {
+                response.m_Body = wxS( "Need validation facts." );
+
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "call_panel_python_validate" );
+                call.m_ToolName = wxS( "validate_hidden_attempt" );
+                call.m_ArgumentsJson = wxS( "{}" );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+
+            response.m_Body =
+                    wxS( "{\"decision_kind\":\"publish\","
+                         "\"reason_code\":\"acceptable\","
+                         "\"review_basis\":{\"render_valid\":true,"
+                         "\"validation_passed\":true,"
+                         "\"budget_within_limits\":true,"
+                         "\"self_review_passed\":true}}" );
+            return response;
+        }
+
+        response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
+        return response;
+    }
+
+    int m_CallCount = 0;
+};
+
+
 class PANEL_SURFACE_PATCH_THEN_RENDER_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -1093,7 +1218,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_surface_patch" );
-                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{"
                              "\"kind\":\"surface.apply_patch\","
@@ -1270,7 +1395,7 @@ public:
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId =
                         wxS( "call_panel_next_action_script_before_failure" );
-                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ToolName = wxS( "ops_apply_bounded_plan" );
                 call.m_ArgumentsJson =
                         wxS( "{\"plan\":{\"operations\":[{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,"
@@ -4384,6 +4509,57 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimePublishesRoutingPreviewFromActiveToo
     BOOST_CHECK( model.PreviewSuggestion( suggestion->m_Id, preview ) );
     BOOST_CHECK( model.FindSuggestion( suggestion->m_Id )->m_Status
                  == AI_SUGGESTION_STATUS::Previewing );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeExecutesPythonScriptWorkerAfterProviderReset )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_Stdout = wxS( "panel model script completed" );
+    workerResult.m_SdkName = wxS( "kisurf-ai" );
+    workerResult.m_SdkVersion = wxS( "test" );
+    workerResult.m_SdkProtocol = wxS( "session-cell-v1" );
+    workerResult.m_StepLabel = wxS( "panel python via" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia,
+              wxS( "{\"position\":{\"x\":1600000,\"y\":2400000},"
+                   "\"net\":\"GND\",\"diameter\":600000,\"drill\":300000,"
+                   "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
+                   "\"alias\":\"panel_python_script_via\"}" ) } );
+
+    auto worker = std::make_unique<PANEL_MODEL_SCRIPTED_PYTHON_WORKER>(
+            workerResult );
+    PANEL_MODEL_SCRIPTED_PYTHON_WORKER* workerPtr = worker.get();
+
+    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+    model.ConfigureNextActionPythonWorker( std::move( worker ) );
+
+    auto* nextActionProvider = new PYTHON_SCRIPT_NEXT_ACTION_PROVIDER();
+    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
+
+    PASSING_SESSION_PREVIEW_SERVICE    previewService;
+    PASSING_SESSION_VALIDATION_SERVICE validationService;
+    model.ConfigureNextActionServices( &previewService, &validationService );
+    model.SetNextActionAgentEnabled( true );
+
+    AI_CONTEXT_SNAPSHOT context = makeViaNextActionContext();
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            model.UpdateNextActionSuggestionsIfEnabled(
+                    context, makeSuggestionActivity( 4 ),
+                    wxS( "python script next action" ) );
+
+    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 5 );
+    BOOST_CHECK_EQUAL( workerPtr->m_RunCount, 1 );
+    BOOST_CHECK_GT( workerPtr->m_LastSessionId, 0 );
+    BOOST_CHECK_EQUAL( workerPtr->m_LastRequest.m_CellId,
+                       wxString( wxS( "panel_python_cell" ) ) );
+    BOOST_CHECK( workerPtr->m_LastRequest.m_CellText.Contains(
+            wxS( "session.create_via" ) ) );
+    BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
+    BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(
+            wxS( "panel_python_script_via" ) ) );
 }
 
 

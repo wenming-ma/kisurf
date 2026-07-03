@@ -999,6 +999,9 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
 
         if( m_NextActionSessionStore )
             m_NextActionRuntime->SetSessionStore( m_NextActionSessionStore );
+
+        if( m_NextActionPythonWorker )
+            m_NextActionRuntime->SetPythonWorker( m_NextActionPythonWorker.get() );
     }
     else
     {
@@ -1023,6 +1026,16 @@ void AI_AGENT_PANEL_MODEL::ConfigureNextActionServices(
 
     if( m_NextActionRuntime )
         m_NextActionRuntime->SetServices( aValidationService, aPreviewService );
+}
+
+
+void AI_AGENT_PANEL_MODEL::ConfigureNextActionPythonWorker(
+        std::unique_ptr<AI_PYTHON_WORKER> aPythonWorker )
+{
+    m_NextActionPythonWorker = std::move( aPythonWorker );
+
+    if( m_NextActionRuntime )
+        m_NextActionRuntime->SetPythonWorker( m_NextActionPythonWorker.get() );
 }
 
 

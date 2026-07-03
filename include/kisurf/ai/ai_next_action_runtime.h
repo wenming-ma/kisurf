@@ -35,6 +35,7 @@ class AI_MEMORY_STORE;
 class AI_LOCAL_TEXT_MEMORY_INDEX;
 class AI_ARTIFACT_STORE;
 class AI_NEXT_ACTION_SESSION_STORE;
+class AI_PYTHON_WORKER;
 
 enum class AI_NEXT_ACTION_STEP_STATUS
 {
@@ -485,6 +486,7 @@ public:
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr );
     void SetServices( AI_SESSION_VALIDATION_SERVICE* aValidationService,
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
+    void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
 
     bool HasHiddenAttemptServices() const;
     wxString BuildHiddenMutationResult( const AI_SUGGESTION_RECORD& aCandidate ) const;
@@ -507,6 +509,7 @@ public:
 private:
     AI_SESSION_VALIDATION_SERVICE* m_ValidationService = nullptr;
     AI_SESSION_PREVIEW_SERVICE*    m_PreviewService = nullptr;
+    AI_PYTHON_WORKER*              m_PythonWorker = nullptr;
 };
 
 struct KICOMMON_API AI_NEXT_ACTION_TOOL_EXECUTION_BINDING
@@ -562,6 +565,7 @@ public:
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr );
     void SetServices( AI_SESSION_VALIDATION_SERVICE* aValidationService,
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
+    void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
     void SetCurrentContextSampler(
             std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> aSampler );
     void SetPromptTraceStore( AI_PROMPT_TRACE_STORE* aStore );

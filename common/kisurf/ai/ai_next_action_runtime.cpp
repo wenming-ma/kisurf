@@ -19,6 +19,7 @@
 #include <kisurf/ai/ai_next_action_candidate_library.h>
 #include <kisurf/ai/ai_next_action_session_store.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
+#include <kisurf/ai/ai_python_worker.h>
 #include <kisurf/ai/ai_runtime.h>
 #include <kisurf/ai/ai_script_operation_runtime.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
@@ -11920,6 +11921,13 @@ void AI_NEXT_ACTION_TOOL_REGISTRY::SetServices(
 }
 
 
+void AI_NEXT_ACTION_TOOL_REGISTRY::SetPythonWorker(
+        AI_PYTHON_WORKER* aPythonWorker )
+{
+    m_PythonWorker = aPythonWorker;
+}
+
+
 bool AI_NEXT_ACTION_TOOL_REGISTRY::HasHiddenAttemptServices() const
 {
     return m_ValidationService && m_PreviewService;
@@ -14132,19 +14140,437 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "expected_language", "python" } } );
         }
 
-        return makeResult(
-                false, false, wxS( "python_worker_unavailable" ),
-                wxS( "Next Action kisurf_run_script requires a shared Python "
-                     "script execution backend before it can run a script." ),
+        static const std::set<std::string> validScriptArgumentKeys = {
+            "script", "language", "metadata", "preloaded_facts",
+            "max_operation_count"
+        };
+
+        for( const auto& [key, value] : args.items() )
+        {
+            wxUnusedVar( value );
+
+            if( validScriptArgumentKeys.count( key ) )
+                continue;
+
+            return makeResult(
+                    false, false, wxS( "malformed_arguments" ),
+                    wxString::Format(
+                            wxS( "kisurf_run_script does not accept '%s'; "
+                                 "use only the current script schema." ),
+                            fromUtf8String( key ) ),
+                    { { "tool", toolName },
+                      { "status", "malformed_arguments" },
+                      { "unsupported_argument", key } } );
+        }
+
+        if( args.contains( "metadata" ) && !args["metadata"].is_object() )
+        {
+            return makeResult(
+                    false, false, wxS( "malformed_arguments" ),
+                    wxS( "kisurf_run_script metadata must be an object." ),
+                    { { "tool", toolName },
+                      { "status", "malformed_arguments" },
+                      { "expected_argument", "metadata" } } );
+        }
+
+        if( args.contains( "preloaded_facts" )
+            && !args["preloaded_facts"].is_object() )
+        {
+            return makeResult(
+                    false, false, wxS( "malformed_arguments" ),
+                    wxS( "kisurf_run_script preloaded_facts must be an object." ),
+                    { { "tool", toolName },
+                      { "status", "malformed_arguments" },
+                      { "expected_argument", "preloaded_facts" } } );
+        }
+
+        const size_t maxOperationCount =
+                optionalSizeField( args, "max_operation_count" ).value_or( 32 );
+
+        if( maxOperationCount == 0 || maxOperationCount > 32 )
+        {
+            return makeResult(
+                    false, false, wxS( "script_budget_exceeded" ),
+                    wxS( "kisurf_run_script max_operation_count exceeded the "
+                         "Next Action hidden-attempt cap." ),
+                    { { "tool", toolName },
+                      { "status", "script_budget_exceeded" },
+                      { "max_operation_count", maxOperationCount },
+                      { "runtime_cap", 32 } } );
+        }
+
+        if( !aAttemptSession )
+        {
+            return makeResult(
+                    false, false, wxS( "missing_attempt_session" ),
+                    wxS( "kisurf_run_script requires the active hidden attempt "
+                         "session frame." ),
+                    { { "tool", toolName },
+                      { "status", "missing_attempt_session" },
+                      { "execution_target", "hidden_attempt" },
+                      { "mutation_applied", false } } );
+        }
+
+        if( !m_PythonWorker || !m_PythonWorker->IsConnected() )
+        {
+            return makeResult(
+                    false, false, wxS( "python_worker_unavailable" ),
+                    wxS( "Next Action kisurf_run_script requires a shared Python "
+                         "script execution backend before it can run a script." ),
+                    { { "tool", toolName },
+                      { "status", "python_worker_unavailable" },
+                      { "script_argument_recognized", true },
+                      { "execution_target", "hidden_attempt" },
+                      { "raw_board_access", false },
+                      { "direct_publish", false },
+                      { "mutation_applied", false },
+                      { "checkpoint_first", false },
+                      { "journal_first", false } } );
+        }
+
+        wxString cellId;
+
+        if( args.contains( "metadata" ) && args["metadata"].is_object() )
+        {
+            const nlohmann::json& metadata = args["metadata"];
+
+            if( metadata.contains( "script_id" ) && metadata["script_id"].is_string() )
+                cellId = fromUtf8String( metadata["script_id"].get<std::string>() );
+            else if( metadata.contains( "id" ) && metadata["id"].is_string() )
+                cellId = fromUtf8String( metadata["id"].get<std::string>() );
+        }
+
+        AI_PYTHON_CELL_REQUEST cellRequest;
+        cellRequest.m_SessionId = aAttemptSession->SessionId();
+        cellRequest.m_BoardId = aAttemptSession->BoardId();
+        cellRequest.m_BaseHash = aAttemptSession->BaseHash();
+        cellRequest.m_Epoch = aAttemptSession->Epoch();
+        cellRequest.m_CellText = fromUtf8String( args["script"].get<std::string>() );
+        cellRequest.m_CellId = cellId;
+        cellRequest.m_PreloadedFactsJson =
+                args.contains( "preloaded_facts" )
+                && args["preloaded_facts"].is_object()
+                        ? fromUtf8String( args["preloaded_facts"].dump() )
+                        : wxString( wxS( "{}" ) );
+
+        AI_PYTHON_CELL_RESULT workerResult =
+                m_PythonWorker->RunCell( *aAttemptSession, cellRequest );
+
+        if( !workerResult.m_HasSessionContext
+            || workerResult.m_SessionId != cellRequest.m_SessionId
+            || workerResult.m_BoardId != cellRequest.m_BoardId
+            || workerResult.m_BaseHash != cellRequest.m_BaseHash
+            || workerResult.m_Epoch != cellRequest.m_Epoch )
+        {
+            return makeResult(
+                    true, false, wxS( "stale_python_cell_result" ),
+                    wxS( "Python worker returned a result for a stale hidden "
+                         "attempt session." ),
+                    { { "tool", toolName },
+                      { "status", "stale_python_cell_result" },
+                      { "execution_target", "hidden_attempt" },
+                      { "mutation_applied", false },
+                      { "checkpoint_first", false },
+                      { "journal_first", false } } );
+        }
+
+        if( !workerResult.m_Ok )
+        {
+            const wxString errorCode =
+                    workerResult.m_ErrorCode.IsEmpty()
+                            ? wxString( wxS( "python_worker_failed" ) )
+                            : workerResult.m_ErrorCode;
+            const wxString message =
+                    workerResult.m_Message.IsEmpty()
+                            ? wxString( wxS( "Python script execution failed." ) )
+                            : workerResult.m_Message;
+
+            return makeResult(
+                    true, false, errorCode, message,
+                    { { "tool", toolName },
+                      { "status", "python_worker_failed" },
+                      { "execution_target", "hidden_attempt" },
+                      { "error_code", toUtf8String( errorCode ) },
+                      { "stdout", toUtf8String( workerResult.m_Stdout ) },
+                      { "stderr", toUtf8String( workerResult.m_Stderr ) },
+                      { "mutation_applied", false },
+                      { "checkpoint_first", false },
+                      { "journal_first", false } } );
+        }
+
+        if( workerResult.m_Operations.size() > maxOperationCount )
+        {
+            return makeResult(
+                    true, false, wxS( "script_budget_exceeded" ),
+                    wxS( "Python script produced more operations than the "
+                         "requested Next Action limit." ),
+                    { { "tool", toolName },
+                      { "status", "script_budget_exceeded" },
+                      { "operation_count", workerResult.m_Operations.size() },
+                      { "max_operation_count", maxOperationCount },
+                      { "mutation_applied", false } } );
+        }
+
+        nlohmann::json operations = nlohmann::json::array();
+        size_t         operationIndex = 0;
+
+        for( const AI_PYTHON_OPERATION_REQUEST& operation :
+             workerResult.m_Operations )
+        {
+            if( operation.m_Kind == AI_SESSION_OPERATION_KIND::Unknown )
+            {
+                return makeResult(
+                        true, false, wxS( "unsupported_script_operation" ),
+                        wxS( "Python script produced an unsupported operation." ),
+                        { { "tool", toolName },
+                          { "status", "unsupported_script_operation" },
+                          { "operation_index", operationIndex },
+                          { "mutation_applied", false } } );
+            }
+
+            nlohmann::json operationArgs =
+                    objectFromJsonText( operation.m_ArgumentsJson );
+
+            if( !operationArgs.is_object() )
+                operationArgs = nlohmann::json::object();
+
+            operations.push_back(
+                    { { "kind",
+                        toUtf8String( AiSessionOperationKindId(
+                                operation.m_Kind ) ) },
+                      { "arguments", std::move( operationArgs ) } } );
+            ++operationIndex;
+        }
+
+        nlohmann::json scriptPlanArgs =
+                { { "plan", { { "operations", operations } } },
+                  { "max_steps", maxOperationCount } };
+
+        std::string forbiddenPath;
+        if( findForbiddenRuntimeMutationCapability( scriptPlanArgs,
+                                                    std::string(),
+                                                    forbiddenPath ) )
+        {
+            return makeResult(
+                    false, false, wxS( "forbidden_runtime_capability" ),
+                    wxString::Format(
+                            wxS( "Python script requested forbidden runtime "
+                                 "capability: %s." ),
+                            fromUtf8String( forbiddenPath ) ),
+                    { { "tool", toolName },
+                      { "status", "forbidden_runtime_capability" },
+                      { "forbidden_field", forbiddenPath },
+                      { "mutation_applied", false } } );
+        }
+
+        const ATTEMPT_BUDGET_POLICY mutationPolicy =
+                attemptPolicyForWorkState( budgetPolicyWorkStateForCandidate(
+                        aAttempt->m_Candidate ) );
+        const uint64_t currentMutationCount =
+                aAttempt->m_BudgetCounters.m_MutationCount;
+        const uint64_t requestedOperationCount =
+                static_cast<uint64_t>( operations.size() );
+        const uint64_t remainingMutationBudget =
+                currentMutationCount >= mutationPolicy.m_MaxMutations
+                        ? 0
+                        : mutationPolicy.m_MaxMutations - currentMutationCount;
+
+        if( requestedOperationCount > remainingMutationBudget )
+        {
+            return makeResult(
+                    false, false, wxS( "mutation_budget_exceeded" ),
+                    wxS( "Python script would exceed the attempt mutation budget." ),
+                    { { "tool", toolName },
+                      { "status", "mutation_budget_exceeded" },
+                      { "operation_count", requestedOperationCount },
+                      { "attempt_mutation_count", currentMutationCount },
+                      { "remaining_mutation_budget", remainingMutationBudget },
+                      { "max_mutations", mutationPolicy.m_MaxMutations } } );
+        }
+
+        nlohmann::json activeJournal = objectFromJsonText( aAttempt->m_JournalJson );
+
+        if( operations.empty() )
+        {
+            return makeResult(
+                    true, true, wxString(),
+                    wxS( "Python script executed without hidden mutations." ),
+                    { { "tool", toolName },
+                      { "status", "script_executed" },
+                      { "attempt_id", aAttempt->m_Id },
+                      { "hidden_session_id", aAttempt->m_HiddenSessionId },
+                      { "operation_count", 0 },
+                      { "session_journal", activeJournal },
+                      { "execution_target", "hidden_attempt" },
+                      { "raw_board_access", false },
+                      { "direct_publish", false },
+                      { "mutation_applied", false },
+                      { "checkpoint_first", false },
+                      { "journal_first", true },
+                      { "stdout", toUtf8String( workerResult.m_Stdout ) },
+                      { "stderr", toUtf8String( workerResult.m_Stderr ) } } );
+        }
+
+        AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+        planOptions.m_ToolName = wxS( "kisurf_run_script" );
+        planOptions.m_CheckpointName =
+                cellId.IsEmpty()
+                        ? wxString( wxS( "before_next_action_python_script" ) )
+                        : wxString::Format(
+                                  wxS( "before_next_action_python_script %s" ),
+                                  cellId );
+        planOptions.m_StepLabel =
+                workerResult.m_StepLabel.IsEmpty()
+                        ? wxString( wxS( "next action python script" ) )
+                        : workerResult.m_StepLabel;
+        planOptions.m_FailureStatus = wxS( "script_operation_failed" );
+        planOptions.m_RollbackOnFailure = true;
+
+        AI_SCRIPT_OPERATION_PLAN_RESULT planResult =
+                AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+                        *aAttemptSession, operations, planOptions );
+
+        const size_t operationCountBefore =
+                planResult.m_OperationCountBefore;
+        const uint64_t checkpointId = planResult.m_CheckpointId;
+        const uint64_t stepId = planResult.m_StepId;
+        nlohmann::json lowered = std::move( planResult.m_LoweredOperations );
+        const bool failed = !planResult.m_Ok;
+        const wxString failureCode = planResult.m_ErrorCode;
+        const wxString failureMessage = planResult.m_Message;
+        const bool rolledBackFailedPlan =
+                planResult.m_RolledBackFailedPlan;
+        nlohmann::json journal = std::move( planResult.m_SessionJournal );
+        const size_t mergedOperationCount =
+                planResult.m_MergedOperationCount;
+        const std::string toolCallId = toUtf8String( aToolCall.m_ToolCallId );
+
+        if( journal.contains( "operations" ) && journal["operations"].is_array() )
+        {
+            for( nlohmann::json& operation : journal["operations"] )
+            {
+                if( !operation.is_object() )
+                    continue;
+
+                const uint64_t operationId =
+                        unsignedField( operation, "operation_id", 0 );
+
+                if( operationId <= operationCountBefore )
+                    continue;
+
+                operation["merged_from_tool"] = toolName;
+                operation["merged_from_tool_call_id"] = toolCallId;
+            }
+        }
+
+        if( journal.contains( "shadow_items" )
+            && journal["shadow_items"].is_array() )
+        {
+            for( nlohmann::json& item : journal["shadow_items"] )
+            {
+                if( !item.is_object()
+                    || unsignedField( item, "created_epoch", 0 )
+                               <= operationCountBefore )
+                {
+                    continue;
+                }
+
+                item["merged_from_tool"] = toolName;
+                item["merged_from_tool_call_id"] = toolCallId;
+            }
+        }
+
+        nlohmann::json mergedToolBatches =
+                activeJournal.contains( "merged_tool_batches" )
+                && activeJournal["merged_tool_batches"].is_array()
+                        ? activeJournal["merged_tool_batches"]
+                        : nlohmann::json::array();
+
+        if( !failed || !rolledBackFailedPlan )
+        {
+            mergedToolBatches.push_back(
+                    { { "tool", toolName },
+                      { "tool_call_id", toolCallId },
+                      { "operation_count", mergedOperationCount },
+                      { "script_step_id", stepId },
+                      { "checkpoint_id", checkpointId },
+                      { "active_attempt_frame", true } } );
+        }
+
+        if( !mergedToolBatches.empty() )
+            journal["merged_tool_batches"] = std::move( mergedToolBatches );
+
+        if( failed && rolledBackFailedPlan )
+        {
+            nlohmann::json rolledBackToolCallIds =
+                    activeJournal.contains( "rolled_back_tool_call_ids" )
+                    && activeJournal["rolled_back_tool_call_ids"].is_array()
+                            ? activeJournal["rolled_back_tool_call_ids"]
+                            : nlohmann::json::array();
+            rolledBackToolCallIds.push_back( toolCallId );
+            journal["rolled_back_tool_call_ids"] =
+                    std::move( rolledBackToolCallIds );
+        }
+
+        aAttempt->m_JournalJson = fromUtf8String( journal.dump() );
+        syncAttemptMutationCountersFromJournal( *aAttempt );
+
+        nlohmann::json provenance =
+                parseObjectBody( aAttempt->m_ProvenanceJson );
+
+        if( !provenance.is_object() )
+            provenance = nlohmann::json::object();
+
+        provenance["session_journal"] = journal;
+        provenance["python_worker"] =
+                { { "sdk_name", toUtf8String( workerResult.m_SdkName ) },
+                  { "sdk_version", toUtf8String( workerResult.m_SdkVersion ) },
+                  { "sdk_protocol", toUtf8String( workerResult.m_SdkProtocol ) } };
+
+        if( failed && rolledBackFailedPlan )
+            provenance["partial_mutation_discarded"] = true;
+
+        aAttempt->m_ProvenanceJson = fromUtf8String( provenance.dump() );
+        syncAttemptBudgetCountersToProvenance( *aAttempt );
+
+        nlohmann::json payload =
                 { { "tool", toolName },
-                  { "status", "python_worker_unavailable" },
-                  { "script_argument_recognized", true },
+                  { "status", failed ? "script_failed" : "script_executed" },
+                  { "attempt_id", aAttempt->m_Id },
+                  { "hidden_session_id", aAttempt->m_HiddenSessionId },
+                  { "checkpoint_id", checkpointId },
+                  { "script_step_id", stepId },
+                  { "script_step_count", lowered.size() },
+                  { "operation_count", mergedOperationCount },
+                  { "lowered_operations", std::move( lowered ) },
+                  { "session_journal", journal },
+                  { "active_attempt_frame", true },
+                  { "journal_scope", "active_attempt_frame" },
                   { "execution_target", "hidden_attempt" },
                   { "raw_board_access", false },
                   { "direct_publish", false },
-                  { "mutation_applied", false },
-                  { "checkpoint_first", false },
-                  { "journal_first", false } } );
+                  { "mutation_applied", !failed && !operations.empty() },
+                  { "checkpoint_first", checkpointId != 0 },
+                  { "journal_first", true },
+                  { "stdout", toUtf8String( workerResult.m_Stdout ) },
+                  { "stderr", toUtf8String( workerResult.m_Stderr ) },
+                  { "sdk",
+                    { { "name", toUtf8String( workerResult.m_SdkName ) },
+                      { "version", toUtf8String( workerResult.m_SdkVersion ) },
+                      { "protocol", toUtf8String( workerResult.m_SdkProtocol ) } } } };
+
+        if( failed )
+        {
+            payload["rolled_back"] = rolledBackFailedPlan;
+            payload["rollback_checkpoint_id"] = checkpointId;
+            payload["partial_mutation_discarded"] = rolledBackFailedPlan;
+            return makeResult( true, false, failureCode, failureMessage,
+                               std::move( payload ) );
+        }
+
+        return makeResult( true, true, wxString(),
+                           wxS( "Python script executed in hidden attempt." ),
+                           std::move( payload ) );
     }
 
     if( isHiddenMutationBatchTool( toolName ) )
@@ -14976,6 +15402,12 @@ void AI_NEXT_ACTION_RUNTIME::SetServices(
         AI_SESSION_PREVIEW_SERVICE* aPreviewService )
 {
     m_Tools.SetServices( aValidationService, aPreviewService );
+}
+
+
+void AI_NEXT_ACTION_RUNTIME::SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker )
+{
+    m_Tools.SetPythonWorker( aPythonWorker );
 }
 
 
