@@ -2144,6 +2144,82 @@ bool queryItemsArgumentsAreCanonical( const nlohmann::json& aArguments,
 }
 
 
+bool runCellPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
+                                         wxString& aError )
+{
+    if( !aArguments.contains( "queries" ) )
+        return true;
+
+    if( !aArguments["queries"].is_array() )
+    {
+        aError = wxS( "kisurf_run_cell queries must be an array." );
+        return false;
+    }
+
+    static const std::set<std::string> supportedKinds = {
+        "query.items", "query.item", "query.board_summary", "query.nets"
+    };
+
+    for( size_t i = 0; i < aArguments["queries"].size(); ++i )
+    {
+        const nlohmann::json& query = aArguments["queries"][i];
+        const wxString queryPath =
+                wxString::Format( wxS( "queries[%llu]" ),
+                                  static_cast<unsigned long long>( i ) );
+
+        if( !query.is_object() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_cell %s must be a JSON object." ),
+                    queryPath );
+            return false;
+        }
+
+        if( !query.contains( "kind" ) || !query["kind"].is_string() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_cell %s requires a string kind." ),
+                    queryPath );
+            return false;
+        }
+
+        const std::string kind = query["kind"].get<std::string>();
+
+        if( !supportedKinds.count( kind ) )
+        {
+            aError = wxString::Format(
+                    wxS( "Unsupported kisurf_run_cell query kind '%s'." ),
+                    wxString::FromUTF8( kind.c_str() ) );
+            return false;
+        }
+
+        if( query.contains( "filter" ) && !query["filter"].is_object() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_cell %s.filter must be a JSON object." ),
+                    queryPath );
+            return false;
+        }
+
+        for( const auto& [key, value] : query.items() )
+        {
+            wxUnusedVar( value );
+
+            if( key == "kind" || key == "filter" )
+                continue;
+
+            aError = wxString::Format(
+                    wxS( "kisurf_run_cell %s.%s is not part of the current query "
+                         "schema; put filters inside %s.filter." ),
+                    queryPath, wxString::FromUTF8( key.c_str() ), queryPath );
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
 bool noArgumentToolArgumentsAreCanonical( const wxString& aToolName,
                                           const nlohmann::json& aArguments,
                                           wxString& aError )
@@ -5396,6 +5472,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                             wxS( "max_operation_count cannot exceed the runtime cap of %llu." ),
                             static_cast<unsigned long long>(
                                     DEFAULT_SCRIPT_OPERATION_LIMIT ) ) );
+        }
+
+        wxString queryArgumentsError;
+
+        if( !runCellPrefetchQueriesAreCanonical( arguments, queryArgumentsError ) )
+        {
+            return deniedForMode( wxS( "malformed_arguments" ),
+                                  queryArgumentsError );
         }
 
         if( !m_Session || m_Session->Status() != AI_EXECUTION_SESSION_STATUS::Open )
