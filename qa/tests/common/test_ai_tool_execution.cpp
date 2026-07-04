@@ -1089,6 +1089,53 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorUsesStructuredToolPayloadOnly )
 }
 
 
+BOOST_AUTO_TEST_CASE( RegistryExecutorContinuesExecutionIdsAfterReconfigure )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "test.echo" ), wxS( "Echo a value." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"echoed\":\"yes\"}" ) ) );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 42411;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD firstCall;
+    firstCall.m_RequestId = request.m_RequestId;
+    firstCall.m_ToolCallId = wxS( "call_echo_first" );
+    firstCall.m_ToolName = wxS( "test.echo" );
+    firstCall.m_ArgumentsJson = wxS( "{\"value\":\"first\"}" );
+
+    {
+        AI_TOOL_EXECUTOR firstExecutor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                                        log );
+        AI_TOOL_INVOCATION_RESULT firstResult =
+                firstExecutor.HandleToolCall( request, firstCall );
+        nlohmann::json firstEnvelope = nlohmann::json::parse(
+                firstResult.m_ResultJson.ToStdString() );
+        BOOST_REQUIRE_EQUAL( firstEnvelope["execution_id"].get<uint64_t>(),
+                             1 );
+    }
+
+    AI_TOOL_CALL_RECORD secondCall;
+    secondCall.m_RequestId = request.m_RequestId;
+    secondCall.m_ToolCallId = wxS( "call_echo_second" );
+    secondCall.m_ToolName = wxS( "test.echo" );
+    secondCall.m_ArgumentsJson = wxS( "{\"value\":\"second\"}" );
+
+    AI_TOOL_EXECUTOR secondExecutor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                                     log );
+    AI_TOOL_INVOCATION_RESULT secondResult =
+            secondExecutor.HandleToolCall( request, secondCall );
+    nlohmann::json secondEnvelope = nlohmann::json::parse(
+            secondResult.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK_EQUAL( secondEnvelope["execution_id"].get<uint64_t>(), 2 );
+}
+
+
 BOOST_AUTO_TEST_CASE( ExecutionInspectToolReturnsRecordedExecutionFacts )
 {
     AI_ACTIVITY_LOG log( 16 );

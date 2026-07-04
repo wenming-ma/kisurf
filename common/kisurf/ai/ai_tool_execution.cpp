@@ -8,6 +8,7 @@
 #include <nlohmann/json-schema.hpp>
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <limits>
 #include <string>
 #include <utility>
 
@@ -439,6 +440,34 @@ nlohmann::json toolParameterSchemaPayload( const AI_TOOL_BASE& aTool )
         return nlohmann::json::object();
 
     return schema;
+}
+
+
+uint64_t nextExecutionIdFromActivityLog( const AI_ACTIVITY_LOG& aActivityLog )
+{
+    uint64_t maxExecutionId = 0;
+
+    for( const AI_ACTIVITY_RECORD& record : aActivityLog.Records() )
+    {
+        if( record.m_Kind != AI_ACTIVITY_KIND::ToolResult )
+            continue;
+
+        nlohmann::json parsed =
+                nlohmann::json::parse( toUtf8String( record.m_ResultJson ), nullptr,
+                                       false );
+
+        if( parsed.is_discarded() || !parsed.is_object() )
+            continue;
+
+        const uint64_t executionId =
+                parsed.value( "execution_id", static_cast<uint64_t>( 0 ) );
+        maxExecutionId = std::max( maxExecutionId, executionId );
+    }
+
+    if( maxExecutionId == std::numeric_limits<uint64_t>::max() )
+        return maxExecutionId;
+
+    return maxExecutionId + 1;
 }
 
 
@@ -1281,7 +1310,8 @@ AI_TOOL_EXECUTOR::AI_TOOL_EXECUTOR( AI_TOOL_REGISTRY& aRegistry,
                                     AI_ACTIVITY_LOG& aActivityLog ) :
         m_Registry( &aRegistry ),
         m_Profile( aProfile ),
-        m_ActivityLog( aActivityLog )
+        m_ActivityLog( aActivityLog ),
+        m_NextExecutionId( nextExecutionIdFromActivityLog( aActivityLog ) )
 {
 }
 

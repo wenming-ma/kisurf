@@ -244,6 +244,8 @@ Next Action execution context：
 
 `kisurf_revert_execution` 只在 execution boundary 同时实现 `AI_EXECUTION_REVERT_SERVICE` 时注册。它先用 activity log 验证目标 execution 存在、成功、产生 state change、且 effect 是 `live_mutation`，再交给 runtime revert service。PCB live-frame adapter 的实现绑定 KiCad 原生 undo：Chat live-board commit 描述带 execution id，revert 时必须匹配当前 undo 栈顶部的 `AI chat current-board edit #<execution_id>`，否则返回 `execution_not_at_undo_top` / no-state-change。这样避免把用户在目标 execution 之后的手动编辑误撤销。
 
+当前实现状态补充：`AI_TOOL_EXECUTOR` 的 execution id 分配会从共享 `AI_ACTIVITY_LOG` 中已有 tool result envelope 恢复最大 `execution_id + 1`。因此即使 panel 重新配置工具 registry / executor，新的 executor 也不会在同一个 activity log 中重复使用旧 execution id，`kisurf_inspect_execution` / `kisurf_revert_execution` 的引用语义保持单调且可审计。
+
 ### 2.3.3 Final Tool Module Contract
 
 2026-06 thread `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 的最终结论应作为 Tool 模块规范，而不是只作为历史讨论记录。

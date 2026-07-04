@@ -344,6 +344,8 @@ clamp、normalization、skipped target、validation issue、busy state、stale b
 
 Chat registry 也加入了 `kisurf_revert_execution`，但只在运行时提供真实 `AI_EXECUTION_REVERT_SERVICE` 时暴露。该工具不会伪造 rollback：它只接受成功、state-changing、`live_mutation` 的历史 execution，并由 runtime service 绑定实际 undo/rollback 机制。PCB live-frame 路径当前通过 KiCad undo 栈实现，要求目标 execution 对应的 `AI chat current-board edit #<execution_id>` 仍在 undo 栈顶部；不满足时返回事实性失败，例如 `execution_not_found`、`execution_not_revertible`、`execution_not_at_undo_top` 或 `execution_revert_not_supported`，且不产生 state change。
 
+`AI_TOOL_EXECUTOR` 分配 execution id 时会从共享 `AI_ACTIVITY_LOG` 中已有 tool result envelope 恢复最大 `execution_id + 1`。因此 panel 重新配置 registry / executor 后不会在同一个 activity log 中复用旧 id，inspect / revert execution 的引用不会因为 executor 生命周期重置而指向错误记录。
+
 ## 6. Preview 和 Accept 原则
 
 Preview-first 只属于建议型或后台型工作流，不应强行套到 Chat Agent 上。
