@@ -1053,4 +1053,15 @@ Can this be expressed as a registered C++ tool plus an Agent Profile policy?
 
 那它属于 Agent Profile / Workflow Policy。
 
+Tool 模块还必须遵守下面的最终规则：
+
+- 模型可见工具只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 不是第三类工具，不进入 provider catalog。
+- Atomic capability 只定义一份；Chat 和 Next Action 通过 profile projection 暴露不同子集和不同 target，不复制两套原子操作定义。
+- `kisurf_run_script` 是 canonical script wrapper tool；Chat 和 Next Action 共用同一个脚本执行服务、Python SDK facade、operation lowering 和 result envelope，只由 profile 绑定 live board 或 hidden attempt。
+- 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并提供少量引用型工具如 inspect / revert / accept / dismiss。
+- Chat profile 下，一次产生状态变化的 tool execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不制造空 undo。
+- Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
+- Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
+- 不做旧 schema、旧工具名、旧参数快捷写法的兼容层。规范变化时按最新 registry projection 直接替换。
+
 这就是 KiSurf 后续开发需要遵守的边界。
