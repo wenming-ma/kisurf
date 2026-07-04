@@ -534,7 +534,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesQueryPrefetchSchema )
 BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsSharedRunScriptResultPayloads )
 {
     AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS chatPayloadOptions;
-    chatPayloadOptions.m_Status = wxS( "cell_executed" );
+    chatPayloadOptions.m_Status = wxS( "script_executed" );
     chatPayloadOptions.m_Mode = wxS( "chat_direct" );
     chatPayloadOptions.m_ExecutionTarget = wxS( "current_board" );
     chatPayloadOptions.m_CellId = wxS( "cell-shared-result" );
@@ -558,7 +558,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsSharedRunScriptResultPayloads 
     BOOST_CHECK_EQUAL( chatPayload["tool"].get<std::string>(),
                        "kisurf_run_script" );
     BOOST_CHECK_EQUAL( chatPayload["status"].get<std::string>(),
-                       "cell_executed" );
+                       "script_executed" );
     BOOST_CHECK_EQUAL( chatPayload["mode"].get<std::string>(),
                        "chat_direct" );
     BOOST_CHECK_EQUAL( chatPayload["execution_target"].get<std::string>(),
@@ -602,7 +602,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceChecksSharedOperationBudgets )
 {
     AI_SCRIPT_OPERATION_BUDGET_OPTIONS chatBudget;
     chatBudget.m_ErrorCode = wxS( "script_operation_budget_exceeded" );
-    chatBudget.m_Message = wxS( "Python cell produced 3 operations, exceeding "
+    chatBudget.m_Message = wxS( "Python script produced 3 operations, exceeding "
                                 "the max_operation_count limit of 2." );
     chatBudget.m_OperationCount = 3;
     chatBudget.m_MaxOperationCount = 2;
@@ -1459,7 +1459,7 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatLiveMutationInExecutionBoundary )
 }
 
 
-BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBoundary )
+BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunScriptInSingleExecutionBoundary )
 {
     AI_ACTIVITY_LOG log( 16 );
     AI_TOOL_REGISTRY registry;
@@ -1467,7 +1467,7 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunCellScriptInSingleExecutionBou
     sessionTarget.m_ResultJson =
             delegatedEnvelopeJson(
                     wxS( "kisurf_run_script" ),
-                    wxS( "{\"status\":\"cell_executed\","
+                    wxS( "{\"status\":\"script_executed\","
                          "\"applied_operation_count\":3,"
                          "\"current_board_apply\":{\"status\":\"applied\","
                          "\"applied_operation_count\":3}}" ),

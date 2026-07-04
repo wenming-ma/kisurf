@@ -91,7 +91,7 @@ registry, and one result envelope. The canonical target is a shared
 `AI_SCRIPT_EXECUTION_SERVICE` exposed through a tool such as
 `kisurf_run_script`; Chat and Next Action now use that canonical model-facing
 tool name, and the service now owns the shared run-script argument contract /
-validation / extraction layer, Python cell request binding, Python worker
+validation / extraction layer, Python script request binding, Python worker
 invocation, worker result target validation, operation budget checks, and
 result payload assembly. Next Action still uses bounded hidden-attempt
 operation lowering internally, but the old bounded-plan names are not

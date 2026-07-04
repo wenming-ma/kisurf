@@ -1900,7 +1900,7 @@ BOOST_AUTO_TEST_CASE( RunCellAutoOpensSessionButDoesNotMutateBoard )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->SessionId(), 1 );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_received" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_received" );
     BOOST_CHECK_EQUAL( payload["python_worker"].get<std::string>(), "not_connected" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["session"]["base_hash"].get<std::string>(),
@@ -2014,7 +2014,7 @@ BOOST_AUTO_TEST_CASE( SessionBaseHashPrefersEditorBoardHashContext )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellWithConnectedWorkerAppliesLoweredAtomicOps )
+BOOST_AUTO_TEST_CASE( RunScriptWithConnectedWorkerAppliesLoweredAtomicOps )
 {
     AI_PYTHON_CELL_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2042,7 +2042,7 @@ BOOST_AUTO_TEST_CASE( RunCellWithConnectedWorkerAppliesLoweredAtomicOps )
     BOOST_CHECK_EQUAL( worker->m_LastCellId, wxString( wxS( "cell-py-1" ) ) );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_CHECK_EQUAL( payload["python_worker"].get<std::string>(), "connected" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
     BOOST_CHECK( payload["shadow_board_mutated"].get<bool>() );
@@ -2263,7 +2263,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "budget-via-b" ) ).has_value() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "script_operation_budget_exceeded" );
     BOOST_CHECK_EQUAL( payload["operation_count"].get<size_t>(), 2 );
@@ -2664,7 +2664,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
     BOOST_CHECK( result.m_Executed );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_REQUIRE( payload.contains( "events" ) );
     BOOST_REQUIRE_EQUAL( payload["events"].size(), 2 );
     BOOST_CHECK_EQUAL( payload["events"][0]["kind"].get<std::string>(), "progress" );
@@ -2708,7 +2708,7 @@ BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
                        "progress" );
     BOOST_CHECK_EQUAL( payload["recorded_events"][0]["source"].get<std::string>(),
                        "stream" );
-    BOOST_CHECK_EQUAL( payload["recorded_events"][0]["cell_id"].get<std::string>(),
+    BOOST_CHECK_EQUAL( payload["recorded_events"][0]["script_id"].get<std::string>(),
                        "cell-streamed-events" );
     BOOST_CHECK_EQUAL( payload["recorded_events"][0]["sequence"].get<uint64_t>(), 1 );
 
@@ -2787,7 +2787,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->ShadowBoard().LiveItemCount(), 0 );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "stale_python_cell_result" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
@@ -2826,7 +2826,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
     BOOST_REQUIRE( handler.ActiveSession() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
     BOOST_REQUIRE( payload.contains( "operation_results" ) );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
@@ -2896,7 +2896,7 @@ BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "trial-via" ) ).has_value() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),
                        "session.checkpoint" );
@@ -2949,7 +2949,7 @@ BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
     BOOST_CHECK( !handler.ActiveSession()->ResolveAlias( wxS( "wrong-via" ) ).has_value() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["checkpoint_id"].get<uint64_t>(),
                        2 );
@@ -3006,7 +3006,7 @@ BOOST_AUTO_TEST_CASE( RunCellCanContinueAfterPythonRollbackInSameCell )
                  == AI_SESSION_OPERATION_KIND::CreateVia );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_CHECK_EQUAL( payload["step_id"].get<uint64_t>(), 2 );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 2 );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
@@ -3098,7 +3098,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
 
     nlohmann::json payload = resultPayload( result );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, payload.dump() );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 9 );
     BOOST_CHECK_EQUAL( payload["operation_ids"].size(), 9 );
 
@@ -3158,7 +3158,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
     BOOST_REQUIRE( handler.ActiveSession() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 2 );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),
@@ -3202,7 +3202,7 @@ BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
     BOOST_REQUIRE( handler.ActiveSession() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["python_worker"].get<std::string>(), "connected" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(), "python_exception" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
@@ -3243,7 +3243,7 @@ BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->Epoch(), 0 );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "unsupported_operation" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
@@ -3275,7 +3275,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
     BOOST_CHECK_EQUAL( handler.ActiveSession()->ShadowBoard().LiveItemCount(), 0 );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "malformed_operation_arguments" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
@@ -3312,7 +3312,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsForbiddenPythonOperationCapability )
             wxS( "forbidden-cell-via" ) ).has_value() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
                        "forbidden_runtime_capability" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
@@ -4222,7 +4222,7 @@ BOOST_AUTO_TEST_CASE( RunCellObservationOpsExposeCurrentEditorContext )
     BOOST_CHECK( result.m_Executed );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 3 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["selected_objects"][0]["label"]
                                .get<std::string>(),
@@ -4371,7 +4371,7 @@ BOOST_AUTO_TEST_CASE( RunCellRenderPreviewUsesInjectedSessionPreviewService )
 
     nlohmann::json payload =
             resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["status"].get<std::string>(),
@@ -4507,7 +4507,7 @@ BOOST_AUTO_TEST_CASE( RunCellFailureAfterPreviewClearsPreviewOnRollback )
 
     nlohmann::json payload =
             resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_failed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
     BOOST_CHECK( !payload["shadow_board_mutated"].get<bool>() );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
@@ -4764,7 +4764,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationRejectsLegacyAcceptAdapterFallback )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
+BOOST_AUTO_TEST_CASE( ChatDirectLiveRunScriptDoesNotAutoRenderPreview )
 {
     AI_PYTHON_CELL_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -4840,7 +4840,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunScriptSupportsUnplacedFootprintQueryOperation
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
     BOOST_REQUIRE( payload.contains( "operation_results" ) );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
     BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),

@@ -815,7 +815,7 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAn
 }
 
 
-BOOST_AUTO_TEST_CASE( PicProgrammerChatRunCellSortsAllFootprintsBySizeOnCurrentBoard )
+BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptSortsAllFootprintsBySizeOnCurrentBoard )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
             demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
@@ -914,6 +914,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunCellSortsAllFootprintsBySizeOnCurrentB
     BOOST_CHECK( envelope["state_changed"].get<bool>() );
     BOOST_CHECK( envelope["board_changed"].get<bool>() );
     BOOST_CHECK_GT( envelope["execution_id"].get<uint64_t>(), 0 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "script_executed" );
     BOOST_CHECK_EQUAL( envelope["payload"]["script_runtime_backend"]
                                .get<std::string>(),
                        "current_board_operation_loop" );

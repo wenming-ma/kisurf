@@ -567,7 +567,7 @@ nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
     addStringIfSet( payload, "status", aOptions.m_Status );
     addStringIfSet( payload, "mode", aOptions.m_Mode );
     addStringIfSet( payload, "execution_target", aOptions.m_ExecutionTarget );
-    addStringIfSet( payload, "cell_id", aOptions.m_CellId );
+    addStringIfSet( payload, "script_id", aOptions.m_CellId );
     addStringIfSet( payload, "python_worker", aOptions.m_PythonWorker );
     addStringIfSet( payload, "script_runtime_backend",
                     aOptions.m_ScriptRuntimeBackend );

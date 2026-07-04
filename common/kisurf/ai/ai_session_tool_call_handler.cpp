@@ -4736,7 +4736,7 @@ nlohmann::json AI_SESSION_TOOL_CALL_HANDLER::currentPythonEventsJson() const
     {
         nlohmann::json event = pythonEventJson( recorded.m_Event );
         event["sequence"] = recorded.m_Sequence;
-        event["cell_id"] = toUtf8String( recorded.m_CellId );
+        event["script_id"] = toUtf8String( recorded.m_CellId );
         event["source"] = toUtf8String( recorded.m_Source );
         events.push_back( std::move( event ) );
     }
@@ -4754,7 +4754,7 @@ nlohmann::json AI_SESSION_TOOL_CALL_HANDLER::pythonEventTimelineJson() const
     {
         nlohmann::json event = pythonEventJson( recorded.m_Event );
         event["sequence"] = recorded.m_Sequence;
-        event["cell_id"] = toUtf8String( recorded.m_CellId );
+        event["script_id"] = toUtf8String( recorded.m_CellId );
         event["source"] = toUtf8String( recorded.m_Source );
         events.push_back( std::move( event ) );
     }
@@ -5467,7 +5467,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 budgetOptions.m_ErrorCode =
                         wxS( "script_operation_budget_exceeded" );
                 budgetOptions.m_Message = wxString::Format(
-                        wxS( "Python cell produced %llu operations, exceeding the "
+                        wxS( "Python script produced %llu operations, exceeding the "
                              "max_operation_count limit of %llu." ),
                         static_cast<unsigned long long>( operationCount ),
                         static_cast<unsigned long long>( maxOperationCount ) );
@@ -5681,18 +5681,18 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 const bool failed =
                         !workerResult.m_Ok || !operationErrorCode.IsEmpty();
                 wxString message = failed ? operationMessage
-                                          : wxString( wxS( "Python cell executed." ) );
+                                          : wxString( wxS( "Python script executed." ) );
 
                 if( failed && message.IsEmpty() )
                     message = workerResult.m_Message.IsEmpty()
                                       ? wxString( wxS( "Python worker failed while "
-                                                       "running the cell." ) )
+                                                       "running the script." ) )
                                       : workerResult.m_Message;
 
                 AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
                 payloadOptions.m_Status =
-                        failed ? wxString( wxS( "cell_failed" ) )
-                               : wxString( wxS( "cell_executed" ) );
+                        failed ? wxString( wxS( "script_failed" ) )
+                               : wxString( wxS( "script_executed" ) );
                 payloadOptions.m_Mode = wxS( "chat_direct" );
                 payloadOptions.m_ExecutionTarget = wxS( "current_board" );
                 payloadOptions.m_CellId = cellId;
@@ -5731,7 +5731,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                                  : workerResult.m_ErrorCode;
 
                     if( errorCode.IsEmpty() )
-                        errorCode = wxS( "python_cell_failed" );
+                        errorCode = wxS( "python_script_failed" );
 
                     payload["error_code"] = toUtf8String( errorCode );
                     payload["current_board_apply"]["error_code"] =
@@ -5787,7 +5787,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             budgetOptions.m_ErrorCode =
                     wxS( "script_operation_budget_exceeded" );
             budgetOptions.m_Message = wxString::Format(
-                    wxS( "Python cell produced %llu operations, exceeding the "
+                    wxS( "Python script produced %llu operations, exceeding the "
                          "max_operation_count limit of %llu." ),
                     static_cast<unsigned long long>( operationCount ),
                     static_cast<unsigned long long>( maxOperationCount ) );
@@ -5938,7 +5938,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 {
                     operationErrorCode = wxS( "step_not_started" );
                     operationMessage = wxS(
-                            "Python cell operation requires an open session step." );
+                            "Python script operation requires an open session step." );
                     break;
                 }
 
@@ -6105,18 +6105,18 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                              : workerResult.m_ErrorCode;
 
                 if( errorCode.IsEmpty() )
-                    errorCode = wxS( "python_cell_failed" );
+                    errorCode = wxS( "python_script_failed" );
 
                 wxString message = !operationMessage.IsEmpty() ? operationMessage
                                                                : workerResult.m_Message;
 
                 if( message.IsEmpty() )
-                    message = wxS( "Python worker failed while running the cell." );
+                    message = wxS( "Python worker failed while running the script." );
 
                 AI_TOOL_INVOCATION_RESULT result =
                         allowedResult( aRequest, aToolCall, false, message,
-                                       { { "status", "cell_failed" },
-                                         { "cell_id", toUtf8String( cellId ) },
+                                       { { "status", "script_failed" },
+                                         { "script_id", toUtf8String( cellId ) },
                                          { "python_worker", "connected" },
                                          { "sdk", pythonSdkJson( workerResult ) },
                                          { "error_code", toUtf8String( errorCode ) },
@@ -6142,8 +6142,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 result.m_ErrorCode = errorCode;
                 result.m_ResultJson = resultJson(
                         result,
-                        { { "status", "cell_failed" },
-                          { "cell_id", toUtf8String( cellId ) },
+                        { { "status", "script_failed" },
+                          { "script_id", toUtf8String( cellId ) },
                           { "python_worker", "connected" },
                           { "sdk", pythonSdkJson( workerResult ) },
                           { "error_code", toUtf8String( errorCode ) },
@@ -6185,9 +6185,9 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 observationJson = nlohmann::json::parse( toUtf8String( observation.AsJsonText() ) );
 
             AI_TOOL_INVOCATION_RESULT result = allowedResult(
-                    aRequest, aToolCall, true, wxS( "Python cell executed." ),
-                    { { "status", "cell_executed" },
-                      { "cell_id", toUtf8String( cellId ) },
+                    aRequest, aToolCall, true, wxS( "Python script executed." ),
+                    { { "status", "script_executed" },
+                      { "script_id", toUtf8String( cellId ) },
                       { "python_worker", "connected" },
                       { "sdk", pythonSdkJson( workerResult ) },
                       { "step_id", stepId },
@@ -6224,9 +6224,9 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
         return allowedResult(
                 aRequest, aToolCall, false,
-                wxS( "Python cell accepted by the session control plane." ),
-                { { "status", "cell_received" },
-                  { "cell_id", toUtf8String( cellId ) },
+                wxS( "Python script accepted by the session control plane." ),
+                { { "status", "script_received" },
+                  { "script_id", toUtf8String( cellId ) },
                   { "session", sessionJson( *m_Session ) },
                   { "python_worker", "not_connected" },
                   { "board_mutated", false } } );

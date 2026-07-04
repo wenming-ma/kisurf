@@ -306,7 +306,7 @@ BOOST_AUTO_TEST_CASE( ScriptOutputArtifactUsesProviderCompilerReferenceUri )
     result.m_ToolCallId = wxS( "call-script-artifact" );
     result.m_ToolName = wxS( "kisurf_run_script" );
     result.m_ArgumentsJson =
-            wxS( "{\"cell_id\":\"long-script\",\"script\":\"print('x')\"}" );
+            wxS( "{\"script_id\":\"long-script\",\"script\":\"print('x')\"}" );
 
     wxString rawPayload;
 

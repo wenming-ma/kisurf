@@ -1937,7 +1937,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesRegistryToolProjection )
 }
 
 
-BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunCellPythonSdkContract )
+BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
 {
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
     AI_AGENT_PANEL_MODEL model( std::move( provider ) );

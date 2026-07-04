@@ -946,7 +946,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesPythonViaArrayToCurrentBoard )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesPythonViaArrayToCurrentBoard )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -1009,7 +1009,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesPythonViaArrayToCurrentBoard )
     BOOST_CHECK( envelope["state_changed"].get<bool>() );
     BOOST_CHECK( envelope["board_changed"].get<bool>() );
     BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
-                       "cell_executed" );
+                       "script_executed" );
     BOOST_CHECK_EQUAL( envelope["payload"]["script_runtime_backend"]
                                .get<std::string>(),
                        "current_board_operation_loop" );
@@ -1023,7 +1023,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesPythonViaArrayToCurrentBoard )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunCellMoveItemsDoesNotSeedShadowBoard )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptMoveItemsDoesNotSeedShadowBoard )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -1106,7 +1106,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellMoveItemsDoesNotSeedShadowBoard )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesRealPythonViaArrayToCurrentBoard )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesRealPythonViaArrayToCurrentBoard )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -1177,7 +1177,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellAppliesRealPythonViaArrayToCurrentBoard
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunCellDeletesRoutingByFilterFromCurrentBoard )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptDeletesRoutingByFilterFromCurrentBoard )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -1243,7 +1243,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunCellDeletesRoutingByFilterFromCurrentBoard 
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunCellPrefetchesQueriesForFootprintSortingScript )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptPrefetchesQueriesForFootprintSortingScript )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
