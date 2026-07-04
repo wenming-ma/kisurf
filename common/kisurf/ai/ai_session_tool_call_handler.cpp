@@ -3922,43 +3922,50 @@ wxString jsonToWx( const nlohmann::json& aJson )
 }
 
 
-nlohmann::json sessionToolResultSchemaJson()
+nlohmann::json validationToolPayloadSchemaJson()
 {
     return {
         { "type", "object" },
-        { "required",
-          nlohmann::json::array( { "tool", "ok", "status", "effect",
-                                   "execution_id", "error_code", "message",
-                                   "details", "diagnostics", "state_changed",
-                                   "board_changed", "payload" } ) },
+        { "description",
+          "Payload for current-board validation. The outer result is an "
+          "AI_TOOL_RESULT_ENVELOPE." },
         { "properties",
-          { { "tool", { { "type", "string" } } },
-            { "ok", { { "type", "boolean" } } },
-            { "status",
-              { { "type", "string" },
-                { "enum",
-                  nlohmann::json::array( { "success", "no_change",
-                                            "partial", "blocked",
-                                            "invalid", "conflict",
-                                            "failed" } ) } } },
-            { "effect",
-              { { "type", "string" },
-                { "enum",
-                  nlohmann::json::array( { "read_only", "live_mutation",
-                                            "hidden_mutation",
-                                            "runtime_only_promotion",
-                                            "no_state_change" } ) } } },
-            { "execution_id", { { "type", "integer" } } },
-            { "attempt_id", {} },
-            { "blocking_state", { { "type", "string" } } },
-            { "error_code", { { "type", "string" } } },
-            { "message", { { "type", "string" } } },
-            { "details", { { "type", "object" } } },
-            { "diagnostics", { { "type", "array" } } },
-            { "state_changed", { { "type", "boolean" } } },
-            { "board_changed", { { "type", "boolean" } } },
-            { "payload", { { "type", "object" } } } } }
+          { { "status", { { "type", "string" } } },
+            { "validation",
+              { { "type", "object" },
+                { "properties",
+                  { { "scope", { { "type", "string" } } },
+                    { "level", { { "type", "string" } } },
+                    { "issue_count", { { "type", "integer" } } },
+                    { "issues", { { "type", "array" } } },
+                    { "warnings", { { "type", "array" } } },
+                    { "projected_overlay_count",
+                      { { "type", "integer" } } } } },
+                { "additionalProperties", true } } } } },
+        { "additionalProperties", true }
     };
+}
+
+
+nlohmann::json sessionToolPayloadSchemaJson( const wxString& aToolName )
+{
+    if( aToolName == wxS( "kisurf_run_validation" ) )
+        return validationToolPayloadSchemaJson();
+
+    return {
+        { "type", "object" },
+        { "description",
+          "Payload for the session runtime tool. The outer result is an "
+          "AI_TOOL_RESULT_ENVELOPE." },
+        { "additionalProperties", true }
+    };
+}
+
+
+wxString sessionToolResultSchemaJson( const wxString& aToolName )
+{
+    return AiToolResultEnvelopeSchemaJson(
+            sessionToolPayloadSchemaJson( aToolName ) );
 }
 
 
@@ -4154,7 +4161,7 @@ wxString AI_SESSION_RUNTIME_TOOL::ParametersSchemaJson() const
 
 wxString AI_SESSION_RUNTIME_TOOL::ResultSchemaJson() const
 {
-    return jsonToWx( sessionToolResultSchemaJson() );
+    return sessionToolResultSchemaJson( m_Name );
 }
 
 

@@ -1160,6 +1160,27 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_CHECK( query->m_CapabilityFlagsJson.Contains( wxS( "\"role\":\"observation\"" ) ) );
     BOOST_CHECK( !query->m_PolicyRequirementsJson.Contains(
             wxS( "one_undo_commit_per_tool_execution" ) ) );
+
+    const AI_MODEL_TOOL_PROJECTION* validation =
+            findTool( wxS( "kisurf_run_validation" ) );
+    BOOST_REQUIRE( validation );
+    BOOST_CHECK( validation->m_CapabilityFlagsJson.Contains(
+            wxS( "\"capability_kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( validation->m_CapabilityFlagsJson.Contains(
+            wxS( "\"role\":\"validation\"" ) ) );
+    BOOST_CHECK( validation->m_TargetRequirementsJson.Contains(
+            wxS( "current_board" ) ) );
+    BOOST_CHECK( validation->m_PolicyRequirementsJson.Contains(
+            wxS( "\"state_policy\":\"read_only\"" ) ) );
+    BOOST_CHECK( !validation->m_PolicyRequirementsJson.Contains(
+            wxS( "one_undo_commit_per_tool_execution" ) ) );
+    BOOST_CHECK( !validation->m_PolicyRequirementsJson.Contains(
+            wxS( "preview_policy\":\"no_chat_preview_accept_gate" ) ) );
+    BOOST_CHECK( !validation->m_CapabilityFlagsJson.Contains(
+            wxS( "direct_publish\":true" ) ) );
+    BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "validation" ) ) );
+    BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "issue_count" ) ) );
+    BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "warnings" ) ) );
 }
 
 
