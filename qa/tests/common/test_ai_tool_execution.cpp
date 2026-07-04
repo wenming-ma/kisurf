@@ -359,6 +359,8 @@ BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresOperationContracts )
                          "surface_id" ) != std::string::npos );
     BOOST_CHECK( contracts["surface.apply_patch"]["properties"].contains(
             "patch" ) );
+    BOOST_CHECK_EQUAL( contracts.dump().find( "shortcut" ),
+                       std::string::npos );
 }
 
 
