@@ -314,7 +314,7 @@ Observation 必须按需调用。Board state、visual frame、activity timeline�
 `In-Process Tool Architecture for an AI-Native KiCad Editor.md` 的核心价值不是给 KiSurf 增加另一套抽象名词，而是把 KiCad / CAD editor 已经存在的机制转成硬性实现规则：
 
 - KiCad 的 `TOOL_ACTION` / `TOOL_MANAGER` 说明 editor capability 可以被命名、调度和绑定到当前编辑状态；但这些 action 不是直接给模型调用的 tool catalog。模型 catalog 必须来自 `AI_TOOL_REGISTRY` 的投影。
-- KiCad 的 `COMMIT` / `BOARD_COMMIT` 说明 live edit 的自然边界是“多次对象变更形成一个 undoable action”。因此 Chat 中一次 provider tool execution，包括一次脚本执行，默认就是一个 undo commit；不能把脚本内部每个 atomic op 都拆成用户可见 undo。
+- KiCad 的 `COMMIT` / `BOARD_COMMIT` 说明 live edit 的自然边界是“多次对象变更形成一个 undoable action”。因此 Chat 中一次产生状态变化的 provider tool execution，包括一次产生状态变化的脚本执行，默认就是一个 undo commit；不能把脚本内部每个 atomic op 都拆成用户可见 undo。只读工具执行仍记录 execution id 和事实结果，但不制造空 undo。
 - `PCB_EDIT_FRAME::CanAcceptApiCommands()` 这类 command-acceptance gate 说明 busy/modal/blocked editor state 是 runtime policy，不是某个工具临时判断。工具执行入口必须先过 editor integration gate。
 - KiCad IPC / Python API 的 stable-id、typed payload、query/update/delete schema 可以作为模型工具 schema 的参考；但 IPC transport、raw SWIG Python binding、`pcbnew.GetBoard()` 和旧 action-plugin 直接对象访问不能成为 KiSurf Agent 的主执行面。
 - CAD 类 preview/transaction 经验统一指向同一个结论：Next Action 的 hidden attempt 必须先在 speculative state 中尝试、观察和验证；用户 Accept 时由 runtime 选择 promote、replay+revalidate 或 invalidate，模型不能把 preview publish / accept 当成普通 mutation side effect。
@@ -330,8 +330,8 @@ Chat profile：
 - user-driven；
 - 默认 live board target；
 - 工具直接作用于真实 board；
-- 每次 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；
-- 脚本执行本身也是一个工具，因此一次脚本执行对应一个 undo commit；
+- 每次产生状态变化的 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；只读工具仍返回 execution id 和事实性 result envelope，但不制造空 undo；
+- 脚本执行本身也是一个工具，因此一次产生状态变化的脚本执行对应一个 undo commit；
 - 不需要 Show / Accept / Reject；
 - 用户回退使用 KiCad Undo 或显式 rollback/undo 工具。
 - 对“删除 / 创建 / 移动 / 修改 / 放置 / 绘制 / 排列 / 排序 / 对齐”等 live-board mutation 请求，query-only 工具调用不能作为完成条件。Chat policy 必须在工具回合中要求执行 `kisurf_run_atomic_operation`、`kisurf_run_script` 等 mutation-capable 工具；如果 provider 在已观察板子后仍不给 mutation tool，runtime 返回 `Required mutation tool missing`，不能把纯文字结论放行。
@@ -570,7 +570,7 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
    - Provider tool call 进入 executor 后，固定走 lookup、schema validation、profile/policy check、target binding、execution context binding、`Execute()`、result normalization、logging。
    - Chat profile 的 live mutation 由 executor 包成一个 KiCad undoable commit。
    - Next Action profile 的 mutation 由 executor 绑定到 hidden attempt / speculative context，进入 journal/checkpoint/validation/render/review 流程。
-   - Script execution 本身也是一次 tool execution；Chat 中一次脚本执行对应一个 undo commit，Next Action 中一次脚本执行对应 hidden attempt 内的一批 journaled changes。
+   - Script execution 本身也是一次 tool execution；Chat 中一次产生状态变化的脚本执行对应一个 undo commit，Next Action 中一次脚本执行对应 hidden attempt 内的一批 journaled changes。
 
 5. Runtime 管 session、execution 和 rollback，不让模型管底层生命周期
    - 模型不显式 open/close KiSurf session，不手写 begin checkpoint / commit / rollback plumbing。
@@ -695,11 +695,11 @@ Wrapper 的准入标准必须严格。只有当一个能力提供以下至少一
 
 脚本不能拿 raw board object，也不能绕过 atomic kernel 直接写 KiCad 内部对象。脚本运行时拿到的是 capability facade：查询、创建、更新、删除、渲染、验证、inspect execution、受控 rollback 等能力都通过同一个 executor/kernel lowering。脚本可以循环和分支，但每个 state-changing action 都必须落到 operation log / journal，不能直接变成不可审计的内存修改。
 
-脚本执行的核心合同是“同一段脚本、同一套 capability facade、不同 profile policy”。Chat profile 绑定 live execution context，脚本结束时由 runtime 把这一整次工具执行提交为一个 KiCad undoable commit。Next Action profile 绑定 speculative execution context，脚本产生的 operation log / journal 只能用于 hidden attempt、render/validate/review 和 preview gate，不能直接写 live board。
+脚本执行的核心合同是“同一段脚本、同一套 capability facade、不同 profile policy”。Chat profile 绑定 live execution context，脚本产生状态变化时由 runtime 把这一整次工具执行提交为一个 KiCad undoable commit；只读脚本只记录 execution id 和事实性结果。Next Action profile 绑定 speculative execution context，脚本产生的 operation log / journal 只能用于 hidden attempt、render/validate/review 和 preview gate，不能直接写 live board。
 
-当前实现状态：`kisurf_run_script` 的 Python SDK helper 是 operation-lowering facade。脚本仍不能拿 raw board object，也没有 mid-cell live C++ query RPC；但 Chat current-board 路径已经支持同一次工具调用内的 `queries[]` 预取。若模型需要在 Python 变量中使用当前 board facts，例如按 footprint 尺寸排序再移动，优先在 `kisurf_run_script` 参数中传入 `queries:[{"kind":"query.items","filter":{"type":"footprint"}}]`。runtime 会先通过 current-board adapter 执行 bounded query，把结果注入 Python worker 的 `preloaded_facts.queries[]`，于是 `session.query_items(...)`、`session.query_board_summary()` 能在同一个 cell 内同步返回匹配 facts。仍然支持把此前 observation tool result 显式传入 `preloaded_facts`；如果没有 `queries[]` 或匹配的 `preloaded_facts`，这些 query helper 仍会 emit query operation，结果只会作为工具执行结果返回给模型，不能被当前 Python 代码继续使用。provider-facing schema 和 SDK contract 已声明 `same_tool_query_prefetch=true`，并且 tool result 只返回紧凑 `preloaded_queries` 摘要，避免把完整 query payload 再次塞进模型上下文。当前 Python SDK 已接受三种预加载形态：内部 `queries[]` facts、直接的 `kisurf_query_items` payload、以及 executor result envelope 中的 `payload`；query filter 比较会规范化常见 `type` 别名，例如 `footprints` 与 `footprint`。这个设计保持 board truth 只通过工具按需获取，同时让脚本可以对已观察事实做排序、循环和批量 mutation。
+当前实现状态：`kisurf_run_script` 的 Python SDK helper 是 operation-lowering facade。脚本仍不能拿 raw board object，也没有 mid-cell live C++ query RPC；但 Chat current-board 路径已经支持同一次工具调用内的 `queries[]` 预取。若模型需要在 Python 变量中使用当前 board facts，例如按 footprint 尺寸排序再移动，优先在 `kisurf_run_script` 参数中传入 `queries:[{"kind":"query.items","filter":{"type":"footprint"}}]`。runtime 会先通过 current-board adapter 执行 bounded query，把结果注入 Python worker 的 `preloaded_facts.queries[]`，于是 `session.query_items(...)`、`session.query_board_summary()` 能在同一个 cell 内同步返回匹配 facts。仍然支持把此前 observation tool result 显式传入 `preloaded_facts`；如果没有 `queries[]` 或匹配的 `preloaded_facts`，这些 query helper 仍会 emit query operation，结果只会作为工具执行结果返回给模型，不能被当前 Python 代码继续使用。provider-facing schema 和 SDK contract 已声明 `same_tool_query_prefetch=true`，并且 tool result 只返回紧凑 `preloaded_queries` 摘要，避免把完整 query payload 再次塞进模型上下文。当前 Python SDK 已接受三种预加载形态：内部 `queries[]` facts、直接的 `kisurf_query_items` payload、以及 executor result envelope 中的 `payload`；query filter 的 `type` 必须使用 canonical item type，例如 `routing`、`track_segment`、`via`、`zone`、`footprint`、`pad`、`shape`、`drawing`、`item`，不再接受 `tracks`、`routes`、`footprints`、`vias` 这类别名。这个设计保持 board truth 只通过工具按需获取，同时让脚本可以对已观察事实做排序、循环和批量 mutation。
 
-模型不需要显式 open/close session。脚本工具执行完成后返回 execution id 或 attempt id，后续 rollback/inspect 可以通过 id 指向历史执行。Chat 中一次脚本工具执行对应一个 undo commit；Next Action 中一次脚本工具执行对应 hidden attempt 内的一批 journaled changes。
+模型不需要显式 open/close session。脚本工具执行完成后返回 execution id 或 attempt id，后续 rollback/inspect 可以通过 id 指向历史执行。Chat 中一次产生状态变化的脚本工具执行对应一个 undo commit；Next Action 中一次脚本工具执行对应 hidden attempt 内的一批 journaled changes。
 
 ## 7. Tool Contract
 
@@ -860,7 +860,7 @@ Chat Agent 是用户主动指挥的执行型 Agent。
 - 修改直接作用于真实 board；
 - 每次产生状态变化的 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；
 - read-only 工具不创建空 undo commit；
-- 脚本执行也是一次 tool execution，因此一次脚本执行对应一个 undo commit；
+- 脚本执行也是一次 tool execution，因此一次产生状态变化的脚本执行对应一个 undo commit；
 - 不使用 ShadowBoard 作为默认执行目标；
 - 不需要 Show / Accept / Reject；
 - 如果执行失败，tool result 返回结构化失败事实；
@@ -928,7 +928,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 这个判断属于 execution runtime，不属于某个工具的自定义失败逻辑。
 
 4. **Commit / undo grouping**
-   - 验证 Chat profile 下每次 `AI_TOOL_EXECUTOR` execution 如何包成一个 KiCad undoable commit。
+   - 验证 Chat profile 下每次产生状态变化的 `AI_TOOL_EXECUTOR` execution 如何包成一个 KiCad undoable commit。
    - 脚本执行也是一次工具执行，因此一次脚本调用内部可以 lower 成多条 atomic operation，但最终应形成一个用户可理解的 undo step。
    - Next Action Accept replay 也必须形成一个 undoable live commit，不能按内部 atomic operation 拆成一串用户可见 undo。
 
@@ -959,7 +959,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 3. **Unified executor**
    - 建立 `AI_TOOL_EXECUTOR`。
    - 集中处理 lookup、validation、policy、target binding、execution、failure normalization、event logging。
-   - Chat profile 下每次 executor 执行对应一个 undo commit；脚本执行按一次工具执行计。
+   - Chat profile 下每次产生状态变化的 executor 执行对应一个 undo commit；脚本执行按一次工具执行计。
    - 接入 KiCad 原生 busy-state / command-acceptance gate，避免 active modal tool、dialog、blocked undo、long-running operation 期间错误执行。
    - 当前已加入 `AI_TOOL_EXECUTION_BOUNDARY` 注入点，并用单元测试锁定 Chat `LiveMutation` registry tool 的 begin / commit / rollback 语义。PCB current-board adapter 已实现该 boundary，并由 `AI_AGENT_PANEL::ConfigureActionToolCalls()` 传入 `AI_TOOL_EXECUTOR`；Chat 的 `kisurf_run_atomic_operation` 在 executor boundary 已打开时只 stage atomic mutation，最终由 executor boundary commit 成一个 `BOARD_COMMIT` undo step。Chat 的 `kisurf_run_script` 也复用同一个 boundary：Python worker 把脚本 lowering 成 typed atomic operations，direct-live runtime 使用 `current_board_operation_loop` 将这些 operations 逐条交给 current-board adapter，在同一次 executor boundary 内直接作用于真实 board，不再 seed shadow board，也不再通过 `AI_ACCEPT_APPLIER::ApplyDirectLive()` replay hidden-session journal。adapter 内部 begin / commit 仅保留给非 executor 直接调用路径，不能再作为 model-facing tool execution 的主事务边界。
    - `kisurf_run_script` 的 model-facing registry projection 必须包含 Python SDK contract：脚本入口对象是 `session`，常用方法包括 `session.create_via(...)`、`session.create_track_segment(...)`、`session.create_track_polyline(...)`、`session.move_items(...)`、`session.delete_items(...)`、`session.query_items(...)`、`session.query_board_summary()` 等；Chat 投影的 execution target 是 `current_board`。这必须进入 `AI_TOOL_REGISTRY::ProjectToolCatalogJson()` 生成的 provider function catalog；模型只看到 SDK facade 和参数 schema，不看到 Python worker、raw board pointer、handler-local catalog 或 commit implementation。当前 Chat `kisurf_run_script` 的 provider schema 已在 `$defs.script_runtime_contract` 中声明 `backend=current_board_operation_loop`、`execution_target=current_board`、`raw_board_access=false`、`synchronous_preloaded_facts=true`、`live_cxx_query_rpc=false`、`same_tool_query_prefetch=true`、可接受 `queries[]` / query payload / envelope payload 三类预加载事实，以及完整 `atomic_operation_entries`。Chat direct `kisurf_run_script` 的顶层参数已支持 `queries[]`，runtime 会在 Python worker 执行前预取 current-board facts；Python SDK 产出的 typed atomic operations 会逐条交给 current-board adapter，在同一个 executor boundary 内直接作用于真实板子，并只在 tool result 中返回紧凑 `preloaded_queries` 摘要。Provider schema 同时在 `$defs.python_sdk_contract` 中暴露 `entry_object=session`、`execution_target=current_board`、常用 SDK method 列表和 method details；其中 `move_items` 明确支持 ordered `target_positions`，`delete_items` 明确支持 `handles` 与 typed `filter`，例如 `session.delete_items(filter={'type':'routing'})`，用于“删除所有布线”这类全局批量 mutation。
