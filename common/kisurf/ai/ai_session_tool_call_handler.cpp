@@ -5498,8 +5498,21 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
         if( !scriptArguments.m_Ok )
         {
-            return deniedForMode( scriptArguments.m_ErrorCode,
-                                  scriptArguments.m_Message );
+            nlohmann::json payload =
+                    AI_SCRIPT_EXECUTION_SERVICE::ValidationFailurePayload(
+                            aToolCall.m_ToolName, scriptArguments );
+
+            if( m_DirectLiveApplyAfterMutation )
+            {
+                return deniedChatDirectResult(
+                        aRequest, aToolCall, scriptArguments.m_ErrorCode,
+                        scriptArguments.m_Message, std::move( payload ) );
+            }
+
+            return deniedResult( aRequest, aToolCall,
+                                 scriptArguments.m_ErrorCode,
+                                 scriptArguments.m_Message,
+                                 std::move( payload ) );
         }
 
         uint64_t maxOperationCount =

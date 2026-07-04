@@ -1568,6 +1568,55 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatDirectRunScriptValidationFailureReturnsStructuredFacts )
+{
+    AI_SESSION_TOOL_CALL_HANDLER handler;
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT unsupported = handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"pass\",\"legacy_cell_text\":\"x\"}" ) ) );
+
+    BOOST_CHECK( !unsupported.m_Allowed );
+    BOOST_CHECK( !unsupported.m_Executed );
+    BOOST_CHECK_EQUAL( unsupported.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+
+    nlohmann::json unsupportedPayload = resultPayload( unsupported );
+    BOOST_CHECK_EQUAL( unsupportedPayload["mode"].get<std::string>(),
+                       "chat_direct" );
+    BOOST_CHECK_EQUAL( unsupportedPayload["unsupported_argument"].get<std::string>(),
+                       "legacy_cell_text" );
+    BOOST_REQUIRE( unsupportedPayload["accepted_parameters"].is_array() );
+    BOOST_CHECK( std::find( unsupportedPayload["accepted_parameters"].begin(),
+                            unsupportedPayload["accepted_parameters"].end(),
+                            "script" )
+                 != unsupportedPayload["accepted_parameters"].end() );
+    BOOST_CHECK( std::find( unsupportedPayload["accepted_parameters"].begin(),
+                            unsupportedPayload["accepted_parameters"].end(),
+                            "queries" )
+                 != unsupportedPayload["accepted_parameters"].end() );
+    BOOST_CHECK( !unsupportedPayload.contains( "retryable" ) );
+    BOOST_CHECK( !unsupportedPayload.contains( "retry_hint" ) );
+
+    AI_TOOL_INVOCATION_RESULT overBudget = handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"pass\",\"max_operation_count\":257}" ) ) );
+
+    BOOST_CHECK( !overBudget.m_Allowed );
+    BOOST_CHECK( !overBudget.m_Executed );
+    BOOST_CHECK_EQUAL( overBudget.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+
+    nlohmann::json overBudgetPayload = resultPayload( overBudget );
+    BOOST_CHECK_EQUAL( overBudgetPayload["max_operation_count"].get<uint64_t>(),
+                       257 );
+    BOOST_CHECK_EQUAL( overBudgetPayload["runtime_cap"].get<uint64_t>(), 256 );
+}
+
+
 BOOST_AUTO_TEST_CASE( LiveBoardQueryPrefersLiveBoardSeederOverContextSnapshot )
 {
     SEEDED_SESSION_SHADOW_BOARD_SEEDER seeder( 3 );

@@ -62,4 +62,8 @@ public:
     static AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT ValidateRunScriptArguments(
             const nlohmann::json& aArguments,
             const AI_SCRIPT_RUN_ARGUMENT_POLICY& aPolicy );
+
+    static nlohmann::json ValidationFailurePayload(
+            const wxString& aToolName,
+            const AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT& aResult );
 };

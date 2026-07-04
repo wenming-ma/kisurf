@@ -23,6 +23,13 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
+std::string toUtf8String( const wxString& aText )
+{
+    wxScopedCharBuffer buffer = aText.ToUTF8();
+    return buffer.data() ? std::string( buffer.data(), buffer.length() ) : std::string();
+}
+
+
 bool positiveUint64( const nlohmann::json& aValue, uint64_t& aOut )
 {
     if( !aValue.is_number_unsigned() && !aValue.is_number_integer() )
@@ -212,4 +219,35 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
     }
 
     return result;
+}
+
+
+nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::ValidationFailurePayload(
+        const wxString& aToolName,
+        const AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT& aResult )
+{
+    nlohmann::json payload =
+            { { "tool", toUtf8String( aToolName ) },
+              { "status", toUtf8String( aResult.m_ErrorCode ) },
+              { "accepted_parameters", aResult.m_AcceptedParameters } };
+
+    if( !aResult.m_ExpectedArgument.IsEmpty() )
+        payload["expected_argument"] =
+                toUtf8String( aResult.m_ExpectedArgument );
+
+    if( !aResult.m_ExpectedLanguage.IsEmpty() )
+        payload["expected_language"] =
+                toUtf8String( aResult.m_ExpectedLanguage );
+
+    if( !aResult.m_UnsupportedArgument.IsEmpty() )
+        payload["unsupported_argument"] =
+                toUtf8String( aResult.m_UnsupportedArgument );
+
+    if( aResult.m_RuntimeCap != 0 && aResult.m_MaxOperationCount != 0 )
+    {
+        payload["max_operation_count"] = aResult.m_MaxOperationCount;
+        payload["runtime_cap"] = aResult.m_RuntimeCap;
+    }
+
+    return payload;
 }

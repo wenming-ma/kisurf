@@ -14142,30 +14142,8 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         if( !scriptArguments.m_Ok )
         {
             nlohmann::json errorPayload =
-                    { { "tool", toolName },
-                      { "status", toUtf8String( scriptArguments.m_ErrorCode ) },
-                      { "accepted_parameters",
-                        scriptArguments.m_AcceptedParameters } };
-
-            if( !scriptArguments.m_ExpectedArgument.IsEmpty() )
-                errorPayload["expected_argument"] =
-                        toUtf8String( scriptArguments.m_ExpectedArgument );
-
-            if( !scriptArguments.m_ExpectedLanguage.IsEmpty() )
-                errorPayload["expected_language"] =
-                        toUtf8String( scriptArguments.m_ExpectedLanguage );
-
-            if( !scriptArguments.m_UnsupportedArgument.IsEmpty() )
-                errorPayload["unsupported_argument"] =
-                        toUtf8String( scriptArguments.m_UnsupportedArgument );
-
-            if( scriptArguments.m_RuntimeCap != 0
-                && scriptArguments.m_MaxOperationCount != 0 )
-            {
-                errorPayload["max_operation_count"] =
-                        scriptArguments.m_MaxOperationCount;
-                errorPayload["runtime_cap"] = scriptArguments.m_RuntimeCap;
-            }
+                    AI_SCRIPT_EXECUTION_SERVICE::ValidationFailurePayload(
+                            fromUtf8String( toolName ), scriptArguments );
 
             return makeResult( false, false, scriptArguments.m_ErrorCode,
                                scriptArguments.m_Message,
