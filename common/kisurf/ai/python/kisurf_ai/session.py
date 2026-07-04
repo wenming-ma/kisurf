@@ -387,7 +387,14 @@ class KiSurfSession:
         _set_optional(args, "filter", filter)
         self.emit("query.items", **args)
 
-    def query_unplaced_footprints(self) -> None:
+    def query_unplaced_footprints(self) -> Any:
+        preloaded = self._preloaded_query_result(
+            "query.unplaced_footprints", None
+        )
+
+        if preloaded is not None:
+            return preloaded
+
         self.emit("query.unplaced_footprints")
 
     def query_item(self, *, handle: Any = None, alias: str = "") -> None:

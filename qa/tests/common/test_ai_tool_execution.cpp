@@ -516,6 +516,18 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesQueryPrefetchSchema )
             wxS( "filter type does not accept 'tracks'" ) ) );
     BOOST_CHECK( aliasType.m_Message.Contains( wxS( "queries[0]" ) ) );
     BOOST_CHECK( !aliasType.m_Message.Lower().Contains( wxS( "retry" ) ) );
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT unplacedFootprints =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    { { "script", "pass" },
+                      { "queries",
+                        nlohmann::json::array(
+                                { { { "kind",
+                                      "query.unplaced_footprints" } } } ) } },
+                    policy );
+
+    BOOST_CHECK_MESSAGE( unplacedFootprints.m_Ok,
+                         unplacedFootprints.m_Message.ToStdString() );
 }
 
 
@@ -1948,6 +1960,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK( description.find( "session.create_via" ) != std::string::npos );
     BOOST_CHECK( description.find( "session.query_board_summary" )
                  != std::string::npos );
+    BOOST_CHECK( description.find( "session.query_unplaced_footprints" )
+                 != std::string::npos );
     BOOST_CHECK( description.find( "current board" ) != std::string::npos );
     BOOST_CHECK( description.find( "preloaded_facts" )
                  != std::string::npos );
@@ -2023,6 +2037,19 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
             "supports_target_positions", false ) );
     BOOST_CHECK( !sdkContract["method_details"]["move_items"].contains(
             "legacy_shortcuts_supported" ) );
+    BOOST_REQUIRE( sdkContract["method_details"].contains(
+            "query_unplaced_footprints" ) );
+    BOOST_CHECK_EQUAL(
+            sdkContract["method_details"]["query_unplaced_footprints"].value(
+                    "prefetch_kind", std::string() ),
+            "query.unplaced_footprints" );
+
+    const nlohmann::json& queryKinds =
+            ( *runCell )["parameters"]["properties"]["queries"]["items"]
+                    ["properties"]["kind"]["enum"];
+    BOOST_CHECK( std::find( queryKinds.begin(), queryKinds.end(),
+                            "query.unplaced_footprints" )
+                 != queryKinds.end() );
 }
 
 

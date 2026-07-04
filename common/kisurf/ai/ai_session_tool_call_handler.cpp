@@ -3624,12 +3624,16 @@ SESSION_OPERATION_QUERY_RESULT runSessionObservationOperation(
         {
             collectExpectedFootprintsFromContextArray( context["visible_objects"],
                                                        expectedByReference );
+            collectPlacedFootprintsFromContextArray( context["visible_objects"],
+                                                     placedByReference );
         }
 
         if( context.contains( "selected_objects" ) )
         {
             collectExpectedFootprintsFromContextArray( context["selected_objects"],
                                                        expectedByReference );
+            collectPlacedFootprintsFromContextArray( context["selected_objects"],
+                                                     placedByReference );
         }
 
         for( const AI_SHADOW_ITEM& item :
@@ -3879,6 +3883,19 @@ SESSION_OPERATION_QUERY_RESULT runSessionObservationOperation(
         result.m_Payload["message"] = toUtf8String( result.m_Message );
         return finish( std::move( result ) );
     }
+}
+
+
+AI_CURRENT_BOARD_TOOL_RESULT currentBoardResultFromSessionObservation(
+        const SESSION_OPERATION_QUERY_RESULT& aObservation )
+{
+    AI_CURRENT_BOARD_TOOL_RESULT result;
+    result.m_Ok = aObservation.m_Ok;
+    result.m_Executed = false;
+    result.m_ErrorCode = aObservation.m_ErrorCode;
+    result.m_Message = aObservation.m_Message;
+    result.m_ResultJson = fromJson( aObservation.m_Payload );
+    return result;
 }
 
 
@@ -4239,7 +4256,8 @@ void RegisterChatSessionRuntimeTools(
                      "session.create_track_segment(...), "
                      "session.create_track_polyline(...), session.move_items(...), "
                      "session.delete_items(...), session.query_items(...), and "
-                     "session.query_board_summary(). Use the tool's queries[] "
+                     "session.query_board_summary() or "
+                     "session.query_unplaced_footprints(). Use the tool's queries[] "
                      "argument to prefetch current-board facts before Python "
                      "execution when the script needs query results for loops, "
                      "sorting, or batch planning. Without queries[] or "
@@ -5326,6 +5344,22 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 {
                     queryResult = currentBoardAdapter->QueryCurrentBoardNets();
                 }
+                else if( kind == "query.unplaced_footprints" )
+                {
+                    AI_PYTHON_OPERATION_REQUEST queryOperation;
+                    queryOperation.m_Kind =
+                            AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints;
+                    queryOperation.m_ArgumentsJson = wxS( "{}" );
+
+                    SESSION_OPERATION_QUERY_RESULT observation =
+                            runSessionObservationOperation( *m_Session,
+                                                            queryOperation,
+                                                            m_PreviewService,
+                                                            aRequest );
+
+                    queryResult =
+                            currentBoardResultFromSessionObservation( observation );
+                }
                 else
                 {
                     return deniedForMode(
@@ -5521,6 +5555,19 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     else if( operation.m_Kind == AI_SESSION_OPERATION_KIND::QueryNets )
                     {
                         currentBoardResult = currentBoardAdapter->QueryCurrentBoardNets();
+                    }
+                    else if( operation.m_Kind
+                             == AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints )
+                    {
+                        SESSION_OPERATION_QUERY_RESULT observation =
+                                runSessionObservationOperation( *m_Session,
+                                                                operation,
+                                                                m_PreviewService,
+                                                                aRequest );
+
+                        currentBoardResult =
+                                currentBoardResultFromSessionObservation(
+                                        observation );
                     }
                     else if( isMutationOperation( operation.m_Kind )
                              || isMaintenanceOperation( operation.m_Kind ) )

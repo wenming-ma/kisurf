@@ -2091,6 +2091,63 @@ BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
 }
 
 
+BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+
+    auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
+    SCRIPTED_PYTHON_WORKER* worker = workerOwner.get();
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( workerOwner ), &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    nlohmann::json args = {
+        { "script", "unplaced = session.query_unplaced_footprints()" },
+        { "metadata", { { "script_id", "cell-unplaced-prefetch" } } },
+        { "queries",
+          nlohmann::json::array(
+                  { { { "kind", "query.unplaced_footprints" } } } ) }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithSchematicFootprintContext(),
+            toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( worker->m_RunCount, 1 );
+    BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 0 );
+    BOOST_CHECK_EQUAL( adapter.m_QuerySummaryCount, 0 );
+    BOOST_CHECK_EQUAL( adapter.m_QueryNetsCount, 0 );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    nlohmann::json preloaded = nlohmann::json::parse(
+            worker->m_LastPreloadedFactsJson.ToStdString() );
+    BOOST_REQUIRE( preloaded.contains( "queries" ) );
+    BOOST_REQUIRE_EQUAL( preloaded["queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( preloaded["queries"][0]["kind"].get<std::string>(),
+                       "query.unplaced_footprints" );
+    BOOST_CHECK_EQUAL( preloaded["queries"][0]["result"]["status"].get<std::string>(),
+                       "unplaced_footprints" );
+    BOOST_CHECK_EQUAL(
+            preloaded["queries"][0]["result"]["unplaced_count"].get<size_t>(), 1 );
+    BOOST_REQUIRE_EQUAL(
+            preloaded["queries"][0]["result"]["unplaced"].size(), 1 );
+    BOOST_CHECK_EQUAL(
+            preloaded["queries"][0]["result"]["unplaced"][0]["reference"]
+                    .get<std::string>(),
+            "U2" );
+
+    nlohmann::json payload = resultPayload( result );
+    BOOST_REQUIRE( payload.contains( "preloaded_queries" ) );
+    BOOST_REQUIRE_EQUAL( payload["preloaded_queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( payload["preloaded_queries"][0]["kind"].get<std::string>(),
+                       "query.unplaced_footprints" );
+    BOOST_CHECK_EQUAL( payload["preloaded_queries"][0]["status"].get<std::string>(),
+                       "unplaced_footprints" );
+}
+
+
 BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
 {
     AI_PYTHON_CELL_RESULT workerResult;
@@ -4756,6 +4813,48 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunCellDoesNotAutoRenderPreview )
                        "applied" );
     BOOST_CHECK_EQUAL( payload["current_board_apply"]["applied_operation_count"].get<size_t>(),
                        2 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectRunScriptSupportsUnplacedFootprintQueryOperation )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "inspect unplaced footprints" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints, wxS( "{}" ) } );
+
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    AI_SESSION_TOOL_CALL_HANDLER handler(
+            std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ), &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithSchematicFootprintContext(),
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.query_unplaced_footprints()\"}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 0 );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+    BOOST_CHECK( !handler.ActiveSession() );
+
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "cell_executed" );
+    BOOST_REQUIRE( payload.contains( "operation_results" ) );
+    BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
+    BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),
+                       "query.unplaced_footprints" );
+    BOOST_CHECK_EQUAL( payload["operation_results"][0]["status"].get<std::string>(),
+                       "unplaced_footprints" );
+    BOOST_CHECK_EQUAL(
+            payload["operation_results"][0]["unplaced_count"].get<size_t>(), 1 );
+    BOOST_REQUIRE_EQUAL( payload["operation_results"][0]["unplaced"].size(), 1 );
+    BOOST_CHECK_EQUAL(
+            payload["operation_results"][0]["unplaced"][0]["reference"]
+                    .get<std::string>(),
+            "U2" );
+    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
 }
 
 

@@ -225,7 +225,11 @@ bool runScriptPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
     }
 
     static const std::set<std::string> supportedKinds = {
-        "query.items", "query.item", "query.board_summary", "query.nets"
+        "query.items",
+        "query.item",
+        "query.board_summary",
+        "query.nets",
+        "query.unplaced_footprints"
     };
 
     for( size_t i = 0; i < aArguments["queries"].size(); ++i )

@@ -100,7 +100,8 @@ nlohmann::json runScriptQueriesSchemaJson()
                                    { "query.items",
                                      "query.item",
                                      "query.board_summary",
-                                     "query.nets" } ) } } },
+                                     "query.nets",
+                                     "query.unplaced_footprints" } ) } } },
                      { "filter", currentBoardQueryFilterSchemaJson() } } } } } };
 }
 
@@ -826,9 +827,10 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
                         "tool_result_envelope.payload" } ) },
             { "run_script_queries_argument",
               "Use kisurf_run_script.queries[] to prefetch current-board "
-              "query.items/query.board_summary/query.nets facts before "
-              "Python execution when the script needs those facts for "
-              "loops, sorting, or batch planning." },
+              "query.items/query.board_summary/query.nets/"
+              "query.unplaced_footprints facts before Python execution "
+              "when the script needs those facts for loops, sorting, or "
+              "batch planning." },
             { "model_workflow",
               "prefer kisurf_run_script.queries[] for same-call current-board "
               "facts; otherwise copy relevant observation tool results into "
@@ -853,6 +855,7 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
                     "run_validation",
                     "query_board_summary",
                     "query_items",
+                    "query_unplaced_footprints",
                     "query_item",
                     "query_selection",
                     "query_nets",
@@ -876,7 +879,12 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
               { { "supports_handles", true },
                 { "supports_filter", true },
                 { "example",
-                  "session.delete_items(filter={'type':'routing'})" } } } } },
+                  "session.delete_items(filter={'type':'routing'})" } } },
+            { "query_unplaced_footprints",
+              { { "prefetch_kind", "query.unplaced_footprints" },
+                { "returns_preloaded_fact", true },
+                { "example",
+                  "unplaced = session.query_unplaced_footprints()" } } } } },
         { "example",
           "for row in range(3):\n"
           "    for col in range(3):\n"
@@ -907,7 +915,8 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
                     "as session.create_via(...), session.create_track_segment(...), "
                     "session.create_track_polyline(...), session.move_items(...), "
                     "session.delete_items(...), session.query_items(...), and "
-                    "session.query_board_summary(). The runtime profile binds "
+                    "session.query_board_summary() or "
+                    "session.query_unplaced_footprints(). The runtime profile binds "
                     "this tool to the declared execution target; scripts never "
                     "receive raw board access. Use preloaded_facts, or queries[] "
                     "when the active profile allows query prefetch, if Python "

@@ -26,6 +26,63 @@
 namespace
 {
 
+void attachPcbDecisionCandidateToolResult(
+        const AI_PROVIDER_REQUEST& aRequest,
+        AI_PROVIDER_RESPONSE& aResponse )
+{
+    if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+        return;
+
+    nlohmann::json body =
+            nlohmann::json::parse( aResponse.m_Body.ToStdString(), nullptr,
+                                   false );
+
+    if( body.is_discarded() || !body.is_object()
+        || body.value( "decision_kind", std::string() ) != "attempt"
+        || body.contains( "provider_tool_results" ) )
+    {
+        return;
+    }
+
+    nlohmann::json candidate =
+            { { "source_tool", "placement.generate_via_pattern_candidates" },
+              { "title", "Preview via placement" },
+              { "body", "Tool-generated via placement candidate." },
+              { "context_kind", "placement" },
+              { "operation", "place_via_preview" },
+              { "arguments",
+                { { "operation", "place_via_preview" },
+                  { "net", "GND" },
+                  { "diameter", 600000 },
+                  { "drill", 300000 },
+                  { "position", { { "x", 1600 }, { "y", 820 } } },
+                  { "source_tool",
+                    "placement.generate_via_pattern_candidates" } } },
+              { "index", 0 },
+              { "preview_object_count", 1 },
+              { "edit_object_count", 1 } };
+
+    nlohmann::json toolResult =
+            { { "request_id", aRequest.m_RequestId },
+              { "tool_call_id", "call_pcb_decision_candidate" },
+              { "tool_name", "placement.generate_via_pattern_candidates" },
+              { "arguments_json", "{}" },
+              { "allowed", true },
+              { "executed", true },
+              { "error_code", "" },
+              { "message", "Candidates generated." },
+              { "result",
+                { { "tool", "placement.generate_via_pattern_candidates" },
+                  { "status", "candidates_generated" },
+                  { "candidate_count", 1 },
+                  { "candidates", nlohmann::json::array( { candidate } ) } } } };
+
+    body["provider_tool_results"] = nlohmann::json::array( { toolResult } );
+
+    aResponse.m_Body = wxString::FromUTF8( body.dump().c_str() );
+}
+
+
 class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -50,6 +107,7 @@ public:
 
         response.m_Body = m_Bodies.front();
         m_Bodies.pop_front();
+        attachPcbDecisionCandidateToolResult( aRequest, response );
         return response;
     }
 
