@@ -358,6 +358,61 @@ AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
 }
 
 
+AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
+        const std::vector<AI_AGENT_MESSAGE>& aMessages,
+        const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
+        size_t aMaxProviderInputChars )
+{
+    AI_PROVIDER_INPUT_BLOCK block;
+
+    if( aMessages.empty() || aProjectedMessages.size() >= aMessages.size() )
+        return block;
+
+    size_t originalChars = 0;
+    size_t sentMessageChars = 0;
+
+    for( const AI_AGENT_MESSAGE& message : aMessages )
+        originalChars += message.m_Text.length();
+
+    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message : aProjectedMessages )
+        sentMessageChars += message.m_Content.length();
+
+    const size_t omittedMessageCount =
+            aMessages.size() - aProjectedMessages.size();
+    const wxString summary = TranscriptSummary( aMessages );
+
+    wxString text;
+    text << wxS( "Chat context compaction notice: older chat messages were omitted "
+                 "because the active chat reached the provider input budget. "
+                 "Recent complete messages are still provided as role messages." );
+    text << wxS( "\nConversation summary: " ) << summary;
+    text << wxS( "\nOmitted message count: " )
+         << static_cast<unsigned long long>( omittedMessageCount );
+
+    nlohmann::json metadata = {
+        { "message_count", aMessages.size() },
+        { "sent_message_count", aProjectedMessages.size() },
+        { "omitted_message_count", omittedMessageCount },
+        { "original_message_chars", originalChars },
+        { "sent_message_chars", sentMessageChars },
+        { "max_provider_input_chars", aMaxProviderInputChars },
+        { "max_projected_chars",
+          recentTurnsTextBudget( aMaxProviderInputChars ) },
+        { "summary", toUtf8String( summary ) },
+        { "compression_policy", "message_list_budget_notice" }
+    };
+
+    block.m_Id = wxS( "chat.context_compaction" );
+    block.m_Kind = wxS( "chat_context_compaction" );
+    block.m_Source = wxS( "chat_session" );
+    block.m_Text = text;
+    block.m_OriginalChars = originalChars;
+    block.m_SentChars = text.length();
+    block.m_MetadataJson = fromUtf8String( metadata.dump() );
+    return block;
+}
+
+
 AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
         size_t aMaxProviderInputChars )

@@ -430,6 +430,18 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
             AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
                     priorMessages, request.m_MaxProviderInputChars );
 
+    if( m_ChatSessionRuntime.ShouldCompactMessages() )
+    {
+        AI_PROVIDER_INPUT_BLOCK compactionNotice =
+                AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
+                        priorMessages, request.m_ConversationMessages,
+                        request.m_MaxProviderInputChars );
+
+        if( !compactionNotice.m_Text.IsEmpty() )
+            request.m_ProviderInputBlocks.push_back(
+                    std::move( compactionNotice ) );
+    }
+
     AI_NEXT_ACTION_CONTEXT_VERSION ownershipContext;
     ownershipContext.m_ContextVersion = request.m_ContextVersion;
     ownershipContext.m_ProjectId = request.m_ContextSnapshot.m_ProjectId;

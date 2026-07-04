@@ -2150,6 +2150,59 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget 
             {
                 return aMessage.m_Content.Contains( wxS( "THIRD_CONTEXT_NEEDLE" ) );
             } ) );
+    BOOST_CHECK( std::none_of(
+            state.m_Request.m_ProviderInputBlocks.begin(),
+            state.m_Request.m_ProviderInputBlocks.end(),
+            []( const AI_PROVIDER_INPUT_BLOCK& aBlock )
+            {
+                return aBlock.m_Id == wxS( "chat.context_compaction" );
+            } ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( PreparedChatRequestReportsOmittedHistoryWhenContextBudgetReached )
+{
+    AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
+    model.SetModelContextLengthChars( 1000 );
+
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    model.SendUserText( wxS( "EARLIEST_CONTEXT_NEEDLE preserve in summary" ),
+                        AI_EDITOR_KIND::Pcb, snapshot );
+
+    wxString longTurn;
+    longTurn.Append( wxS( 'x' ), 900 );
+    model.SendUserText( longTurn, AI_EDITOR_KIND::Pcb, snapshot );
+
+    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
+            wxS( "continue from compacted context" ), AI_EDITOR_KIND::Pcb,
+            snapshot );
+
+    const auto blockIt = std::find_if(
+            state.m_Request.m_ProviderInputBlocks.begin(),
+            state.m_Request.m_ProviderInputBlocks.end(),
+            []( const AI_PROVIDER_INPUT_BLOCK& aBlock )
+            {
+                return aBlock.m_Id == wxS( "chat.context_compaction" );
+            } );
+
+    BOOST_REQUIRE( blockIt != state.m_Request.m_ProviderInputBlocks.end() );
+    BOOST_CHECK( blockIt->m_Text.Contains( wxS( "older chat messages were omitted" ) ) );
+    BOOST_CHECK( blockIt->m_Text.Contains( wxS( "EARLIEST_CONTEXT_NEEDLE" ) ) );
+    BOOST_CHECK( blockIt->m_MetadataJson.Contains(
+            wxS( "\"omitted_message_count\":" ) ) );
+    BOOST_CHECK( blockIt->m_MetadataJson.Contains(
+            wxS( "\"compression_policy\":\"message_list_budget_notice\"" ) ) );
+
+    BOOST_CHECK( std::none_of(
+            state.m_Request.m_ConversationMessages.begin(),
+            state.m_Request.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains(
+                        wxS( "EARLIEST_CONTEXT_NEEDLE" ) );
+            } ) );
 }
 
 

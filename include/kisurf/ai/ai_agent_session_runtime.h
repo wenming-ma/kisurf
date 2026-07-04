@@ -46,6 +46,10 @@ public:
     static AI_PROVIDER_INPUT_BLOCK BuildRecentTurnsBlock(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             size_t aMaxProviderInputChars );
+    static AI_PROVIDER_INPUT_BLOCK BuildCompactionNoticeBlock(
+            const std::vector<AI_AGENT_MESSAGE>& aMessages,
+            const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
+            size_t aMaxProviderInputChars );
     static std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> BuildProviderConversationMessages(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             size_t aMaxProviderInputChars );
