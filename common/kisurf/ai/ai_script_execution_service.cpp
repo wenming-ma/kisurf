@@ -371,3 +371,42 @@ nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
 
     return payload;
 }
+
+
+AI_SCRIPT_OPERATION_BUDGET_RESULT
+AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
+        const AI_SCRIPT_OPERATION_BUDGET_OPTIONS& aOptions )
+{
+    AI_SCRIPT_OPERATION_BUDGET_RESULT result;
+
+    if( aOptions.m_OperationCount <= aOptions.m_MaxOperationCount )
+        return result;
+
+    result.m_Ok = false;
+    result.m_ErrorCode = aOptions.m_ErrorCode.IsEmpty()
+                                 ? wxString( wxS( "script_budget_exceeded" ) )
+                                 : aOptions.m_ErrorCode;
+    result.m_Message = aOptions.m_Message.IsEmpty()
+                               ? wxString::Format(
+                                         wxS( "Python script produced %llu "
+                                              "operations, exceeding the "
+                                              "max_operation_count limit of "
+                                              "%llu." ),
+                                         static_cast<unsigned long long>(
+                                                 aOptions.m_OperationCount ),
+                                         static_cast<unsigned long long>(
+                                                 aOptions.m_MaxOperationCount ) )
+                               : aOptions.m_Message;
+
+    AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+    payloadOptions.m_ToolName = aOptions.m_ToolName;
+    payloadOptions.m_Status = result.m_ErrorCode;
+    payloadOptions.m_ExecutionTarget = aOptions.m_ExecutionTarget;
+    payloadOptions.m_OperationCount = aOptions.m_OperationCount;
+    payloadOptions.m_MaxOperationCount = aOptions.m_MaxOperationCount;
+    payloadOptions.m_BoardMutated = aOptions.m_BoardMutated;
+    payloadOptions.m_MutationApplied = aOptions.m_MutationApplied;
+
+    result.m_Payload = RunScriptResultPayload( payloadOptions );
+    return result;
+}

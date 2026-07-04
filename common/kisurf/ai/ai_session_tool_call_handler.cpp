@@ -5676,26 +5676,29 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 wxString       operationMessage;
                 const size_t   operationCount = workerResult.m_Operations.size();
 
-                if( operationCount > static_cast<size_t>( maxOperationCount ) )
-                {
-                    operationErrorCode = wxS( "script_operation_budget_exceeded" );
-                    operationMessage = wxString::Format(
-                            wxS( "Python cell produced %llu operations, exceeding the "
-                                 "max_operation_count limit of %llu." ),
-                            static_cast<unsigned long long>( operationCount ),
-                            static_cast<unsigned long long>( maxOperationCount ) );
+                AI_SCRIPT_OPERATION_BUDGET_OPTIONS budgetOptions;
+                budgetOptions.m_ErrorCode =
+                        wxS( "script_operation_budget_exceeded" );
+                budgetOptions.m_Message = wxString::Format(
+                        wxS( "Python cell produced %llu operations, exceeding the "
+                             "max_operation_count limit of %llu." ),
+                        static_cast<unsigned long long>( operationCount ),
+                        static_cast<unsigned long long>( maxOperationCount ) );
+                budgetOptions.m_OperationCount =
+                        static_cast<uint64_t>( operationCount );
+                budgetOptions.m_MaxOperationCount =
+                        static_cast<uint64_t>( maxOperationCount );
+                budgetOptions.m_BoardMutated = false;
 
-                    AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS budgetPayload;
-                    budgetPayload.m_Status =
-                            wxS( "script_operation_budget_exceeded" );
-                    budgetPayload.m_OperationCount =
-                            static_cast<uint64_t>( operationCount );
-                    budgetPayload.m_MaxOperationCount =
-                            static_cast<uint64_t>( maxOperationCount );
-                    budgetPayload.m_BoardMutated = false;
-                    operationResults.push_back(
-                            AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
-                                    budgetPayload ) );
+                AI_SCRIPT_OPERATION_BUDGET_RESULT budgetResult =
+                        AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
+                                budgetOptions );
+
+                if( !budgetResult.m_Ok )
+                {
+                    operationErrorCode = budgetResult.m_ErrorCode;
+                    operationMessage = budgetResult.m_Message;
+                    operationResults.push_back( budgetResult.m_Payload );
                 }
 
                 for( size_t operationIndex = 0;
@@ -5980,26 +5983,29 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             wxString operationMessage;
             const size_t operationCount = workerResult.m_Operations.size();
 
-            if( operationCount > static_cast<size_t>( maxOperationCount ) )
-            {
-                operationErrorCode = wxS( "script_operation_budget_exceeded" );
-                operationMessage = wxString::Format(
-                        wxS( "Python cell produced %llu operations, exceeding the "
-                             "max_operation_count limit of %llu." ),
-                        static_cast<unsigned long long>( operationCount ),
-                        static_cast<unsigned long long>( maxOperationCount ) );
+            AI_SCRIPT_OPERATION_BUDGET_OPTIONS budgetOptions;
+            budgetOptions.m_ErrorCode =
+                    wxS( "script_operation_budget_exceeded" );
+            budgetOptions.m_Message = wxString::Format(
+                    wxS( "Python cell produced %llu operations, exceeding the "
+                         "max_operation_count limit of %llu." ),
+                    static_cast<unsigned long long>( operationCount ),
+                    static_cast<unsigned long long>( maxOperationCount ) );
+            budgetOptions.m_OperationCount =
+                    static_cast<uint64_t>( operationCount );
+            budgetOptions.m_MaxOperationCount =
+                    static_cast<uint64_t>( maxOperationCount );
+            budgetOptions.m_BoardMutated = false;
 
-                AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS budgetPayload;
-                budgetPayload.m_Status =
-                        wxS( "script_operation_budget_exceeded" );
-                budgetPayload.m_OperationCount =
-                        static_cast<uint64_t>( operationCount );
-                budgetPayload.m_MaxOperationCount =
-                        static_cast<uint64_t>( maxOperationCount );
-                budgetPayload.m_BoardMutated = false;
-                operationResults.push_back(
-                        AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
-                                budgetPayload ) );
+            AI_SCRIPT_OPERATION_BUDGET_RESULT budgetResult =
+                    AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
+                            budgetOptions );
+
+            if( !budgetResult.m_Ok )
+            {
+                operationErrorCode = budgetResult.m_ErrorCode;
+                operationMessage = budgetResult.m_Message;
+                operationResults.push_back( budgetResult.m_Payload );
             }
 
             for( size_t operationIndex = 0;

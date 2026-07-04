@@ -501,6 +501,68 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsSharedRunScriptResultPayloads 
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceChecksSharedOperationBudgets )
+{
+    AI_SCRIPT_OPERATION_BUDGET_OPTIONS chatBudget;
+    chatBudget.m_ErrorCode = wxS( "script_operation_budget_exceeded" );
+    chatBudget.m_Message = wxS( "Python cell produced 3 operations, exceeding "
+                                "the max_operation_count limit of 2." );
+    chatBudget.m_OperationCount = 3;
+    chatBudget.m_MaxOperationCount = 2;
+    chatBudget.m_BoardMutated = false;
+
+    AI_SCRIPT_OPERATION_BUDGET_RESULT chatResult =
+            AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget( chatBudget );
+
+    BOOST_CHECK( !chatResult.m_Ok );
+    BOOST_CHECK_EQUAL( chatResult.m_ErrorCode,
+                       wxString( wxS( "script_operation_budget_exceeded" ) ) );
+    BOOST_CHECK( chatResult.m_Message.Contains( wxS( "3 operations" ) ) );
+    BOOST_CHECK_EQUAL( chatResult.m_Payload["status"].get<std::string>(),
+                       "script_operation_budget_exceeded" );
+    BOOST_CHECK_EQUAL( chatResult.m_Payload["operation_count"].get<size_t>(),
+                       3 );
+    BOOST_CHECK_EQUAL( chatResult.m_Payload["max_operation_count"].get<size_t>(),
+                       2 );
+    BOOST_CHECK( !chatResult.m_Payload["board_mutated"].get<bool>() );
+    BOOST_CHECK( !chatResult.m_Payload.contains( "retryable" ) );
+    BOOST_CHECK( !chatResult.m_Payload.contains( "retry_hint" ) );
+
+    AI_SCRIPT_OPERATION_BUDGET_OPTIONS nextActionBudget;
+    nextActionBudget.m_ErrorCode = wxS( "script_budget_exceeded" );
+    nextActionBudget.m_Message = wxS( "Python script produced more operations "
+                                      "than the requested Next Action limit." );
+    nextActionBudget.m_ExecutionTarget = wxS( "hidden_attempt" );
+    nextActionBudget.m_OperationCount = 4;
+    nextActionBudget.m_MaxOperationCount = 1;
+    nextActionBudget.m_MutationApplied = false;
+
+    AI_SCRIPT_OPERATION_BUDGET_RESULT nextActionResult =
+            AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
+                    nextActionBudget );
+
+    BOOST_CHECK( !nextActionResult.m_Ok );
+    BOOST_CHECK_EQUAL( nextActionResult.m_ErrorCode,
+                       wxString( wxS( "script_budget_exceeded" ) ) );
+    BOOST_CHECK_EQUAL(
+            nextActionResult.m_Payload["execution_target"].get<std::string>(),
+            "hidden_attempt" );
+    BOOST_CHECK( !nextActionResult.m_Payload["mutation_applied"].get<bool>() );
+    BOOST_CHECK( !nextActionResult.m_Payload.contains( "retryable" ) );
+    BOOST_CHECK( !nextActionResult.m_Payload.contains( "retry_hint" ) );
+
+    nextActionBudget.m_OperationCount = 1;
+    AI_SCRIPT_OPERATION_BUDGET_RESULT withinBudget =
+            AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
+                    nextActionBudget );
+
+    BOOST_CHECK( withinBudget.m_Ok );
+    BOOST_CHECK( withinBudget.m_ErrorCode.IsEmpty() );
+    BOOST_CHECK( withinBudget.m_Payload.is_object() );
+    BOOST_CHECK( withinBudget.m_Payload.empty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJournal )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;

@@ -91,6 +91,28 @@ struct KICOMMON_API AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS
 };
 
 
+struct KICOMMON_API AI_SCRIPT_OPERATION_BUDGET_OPTIONS
+{
+    wxString m_ToolName = wxS( "kisurf_run_script" );
+    wxString m_ErrorCode;
+    wxString m_Message;
+    wxString m_ExecutionTarget;
+    uint64_t m_OperationCount = 0;
+    uint64_t m_MaxOperationCount = 0;
+    std::optional<bool> m_BoardMutated;
+    std::optional<bool> m_MutationApplied;
+};
+
+
+struct KICOMMON_API AI_SCRIPT_OPERATION_BUDGET_RESULT
+{
+    bool           m_Ok = true;
+    wxString       m_ErrorCode;
+    wxString       m_Message;
+    nlohmann::json m_Payload = nlohmann::json::object();
+};
+
+
 class KICOMMON_API AI_SCRIPT_EXECUTION_SERVICE
 {
 public:
@@ -110,4 +132,7 @@ public:
 
     static nlohmann::json RunScriptResultPayload(
             const AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS& aOptions );
+
+    static AI_SCRIPT_OPERATION_BUDGET_RESULT CheckOperationBudget(
+            const AI_SCRIPT_OPERATION_BUDGET_OPTIONS& aOptions );
 };

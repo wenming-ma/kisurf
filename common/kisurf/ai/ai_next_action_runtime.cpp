@@ -14226,23 +14226,27 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             payloadOptions ) );
         }
 
-        if( workerResult.m_Operations.size() > maxOperationCount )
-        {
-            AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
-            payloadOptions.m_Status = wxS( "script_budget_exceeded" );
-            payloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
-            payloadOptions.m_OperationCount =
-                    static_cast<uint64_t>( workerResult.m_Operations.size() );
-            payloadOptions.m_MaxOperationCount =
-                    static_cast<uint64_t>( maxOperationCount );
-            payloadOptions.m_MutationApplied = false;
+        AI_SCRIPT_OPERATION_BUDGET_OPTIONS budgetOptions;
+        budgetOptions.m_ErrorCode = wxS( "script_budget_exceeded" );
+        budgetOptions.m_Message =
+                wxS( "Python script produced more operations than the "
+                     "requested Next Action limit." );
+        budgetOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+        budgetOptions.m_OperationCount =
+                static_cast<uint64_t>( workerResult.m_Operations.size() );
+        budgetOptions.m_MaxOperationCount =
+                static_cast<uint64_t>( maxOperationCount );
+        budgetOptions.m_MutationApplied = false;
 
-            return makeResult(
-                    true, false, wxS( "script_budget_exceeded" ),
-                    wxS( "Python script produced more operations than the "
-                         "requested Next Action limit." ),
-                    AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
-                            payloadOptions ) );
+        AI_SCRIPT_OPERATION_BUDGET_RESULT budgetResult =
+                AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
+                        budgetOptions );
+
+        if( !budgetResult.m_Ok )
+        {
+            return makeResult( true, false, budgetResult.m_ErrorCode,
+                               budgetResult.m_Message,
+                               std::move( budgetResult.m_Payload ) );
         }
 
         nlohmann::json operations = nlohmann::json::array();
