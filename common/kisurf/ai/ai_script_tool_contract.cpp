@@ -767,7 +767,6 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
           { { "move_items",
               { { "supports_handles", true },
                 { "supports_target_positions", true },
-                { "legacy_shortcuts_supported", false },
                 { "target_positions_shapes",
                   nlohmann::json::array(
                           { "single_point", "ordered_array", "keyed_map" } ) },

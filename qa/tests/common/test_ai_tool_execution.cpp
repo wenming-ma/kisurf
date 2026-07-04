@@ -1911,10 +1911,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_REQUIRE( sdkContract["method_details"].contains( "move_items" ) );
     BOOST_CHECK( sdkContract["method_details"]["move_items"].value(
             "supports_target_positions", false ) );
-    BOOST_CHECK_EQUAL(
-            sdkContract["method_details"]["move_items"].value(
-                    "legacy_shortcuts_supported", true ),
-            false );
+    BOOST_CHECK( !sdkContract["method_details"]["move_items"].contains(
+            "legacy_shortcuts_supported" ) );
 }
 
 
