@@ -1,9 +1,11 @@
 #!/usr/bin/env pwsh
 
+[CmdletBinding()]
 param(
     [string]$BuildDir = ".\out\build\x64-release",
     [ValidateSet("pcbnew", "eeschema", "kicad", "qa_common")]
     [string]$App = "pcbnew",
+    [string[]]$AppArgs = @(),
     [switch]$DryRun,
     [switch]$AsJson
 )
@@ -94,6 +96,28 @@ function Build-RuntimePathDirs {
     return $dirs
 }
 
+function Resolve-AppArgs {
+    param(
+        [string[]]$Arguments
+    )
+
+    $resolved = @()
+
+    foreach( $argument in $Arguments )
+    {
+        if( Test-Path -LiteralPath $argument )
+        {
+            $resolved += ( Resolve-Path -LiteralPath $argument ).Path
+        }
+        else
+        {
+            $resolved += $argument
+        }
+    }
+
+    return $resolved
+}
+
 $resolvedBuildDir = ( Resolve-Path -LiteralPath $BuildDir ).Path
 $executablePath = Resolve-AppPath -ResolvedBuildDir $resolvedBuildDir -AppName $App
 
@@ -103,6 +127,7 @@ if( -not ( Test-Path -LiteralPath $executablePath ) )
 }
 
 $runtimePathDirs = Build-RuntimePathDirs -ResolvedBuildDir $resolvedBuildDir
+$resolvedAppArgs = @( Resolve-AppArgs -Arguments $AppArgs )
 $previousPath = $env:PATH
 $hadPreviousRunFromBuild = Test-Path Env:KICAD_RUN_FROM_BUILD_DIR
 $previousRunFromBuild = $env:KICAD_RUN_FROM_BUILD_DIR
@@ -112,6 +137,7 @@ $result = [ordered]@{
     app = $App
     build_dir = $resolvedBuildDir
     executable = ( Resolve-Path -LiteralPath $executablePath ).Path
+    app_args = @( $resolvedAppArgs )
     kicad_run_from_build_dir = "1"
     path_dirs = $runtimePathDirs
 }
@@ -136,7 +162,18 @@ try
     }
 
     Write-Host "Launching $App from $resolvedBuildDir"
-    Start-Process -FilePath $executablePath -WorkingDirectory $resolvedBuildDir
+
+    $startProcessArgs = @{
+        FilePath = $executablePath
+        WorkingDirectory = $resolvedBuildDir
+    }
+
+    if( $resolvedAppArgs.Count -gt 0 )
+    {
+        $startProcessArgs.ArgumentList = $resolvedAppArgs
+    }
+
+    Start-Process @startProcessArgs
 }
 finally
 {

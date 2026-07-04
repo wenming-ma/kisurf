@@ -381,6 +381,12 @@ real desktop window. This branch has been checked by opening `AI -> Agent` from
 the build-tree PCB Editor and verifying that no missing-DLL/system-error modal is
 shown during launch.
 
+For a real-board smoke launch, pass the demo board as an app argument:
+
+```powershell
+.\tools\run_from_build.ps1 -BuildDir .\out\build\x64-release -App pcbnew -AppArgs .\demos\pic_programmer\pic_programmer.kicad_pcb
+```
+
 ## Relationship to KiCad
 
 KiSurf is built on the idea of extending and evolving the KiCad experience toward an
