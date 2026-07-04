@@ -634,7 +634,7 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
     AI_TOOL_INVOCATION_RESULT trackAliasQuery = handler.HandleToolCall(
             request,
             liveToolCall( wxS( "kisurf_query_items" ),
-                          { { "filter", { { "type", "tracks" } } } } ) );
+                          { { "filter", { { "type", "track_segment" } } } } ) );
     BOOST_REQUIRE_MESSAGE( trackAliasQuery.m_Allowed,
                            trackAliasQuery.m_ResultJson.ToStdString() );
     nlohmann::json trackAliasPayload = resultPayload( trackAliasQuery );
@@ -748,7 +748,7 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAn
     AI_TOOL_INVOCATION_RESULT queryFootprints = handler.HandleToolCall(
             liveToolRequest(),
             liveToolCall( wxS( "kisurf_query_items" ),
-                          { { "filter", { { "type", "footprints" } } } } ) );
+                          { { "filter", { { "type", "footprint" } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( queryFootprints.m_Allowed,
                            queryFootprints.m_ResultJson.ToStdString() );
@@ -1269,7 +1269,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllQueriedTracks )
             request,
             liveToolCall( wxS( "kisurf_query_items" ),
                           { { "filter",
-                              { { "type", "tracks" },
+                              { { "type", "track_segment" },
                                 { "max_items", 1000 } } } } ) );
     BOOST_REQUIRE_MESSAGE( queryTracks.m_Allowed,
                            queryTracks.m_ResultJson.ToStdString() );
