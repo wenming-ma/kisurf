@@ -4240,8 +4240,8 @@ nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
     if( aToolName == wxS( "kisurf_run_script" ) )
     {
         return {
-            { "kind", "wrapper" },
-            { "subtype", "script" },
+            { "capability_kind", "wrapper" },
+            { "wrapper_subtype", "script" },
             { "role", "edit_apply" },
             { "language", "python" },
             { "lowers_to", nlohmann::json::array( { "atomic" } ) },
@@ -4253,7 +4253,7 @@ nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
     if( aToolName == wxS( "kisurf_run_atomic_operation" ) )
     {
         return {
-            { "kind", "atomic" },
+            { "capability_kind", "atomic" },
             { "role", "edit_apply" },
             { "raw_board_access", false },
             { "direct_publish", false }
@@ -4263,7 +4263,7 @@ nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
     if( aToolName == wxS( "kisurf_run_validation" ) )
     {
         return {
-            { "kind", "atomic" },
+            { "capability_kind", "atomic" },
             { "role", "validation" },
             { "raw_board_access", false },
             { "direct_publish", false }
@@ -4271,7 +4271,7 @@ nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
     }
 
     return {
-        { "kind", "atomic" },
+        { "capability_kind", "atomic" },
         { "role", "observation" },
         { "raw_board_access", false },
         { "direct_publish", false }

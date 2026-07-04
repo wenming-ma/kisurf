@@ -1130,8 +1130,12 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_REQUIRE( runCell );
     BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "execution_id" ) ) );
     BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "diagnostics" ) ) );
-    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains( wxS( "\"kind\":\"wrapper\"" ) ) );
-    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\":\"script\"" ) ) );
+    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains(
+            wxS( "\"capability_kind\":\"wrapper\"" ) ) );
+    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains(
+            wxS( "\"wrapper_subtype\":\"script\"" ) ) );
+    BOOST_CHECK( !runCell->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
+    BOOST_CHECK( !runCell->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\"" ) ) );
     BOOST_CHECK( runCell->m_TargetRequirementsJson.Contains( wxS( "current_board" ) ) );
     BOOST_CHECK( runCell->m_PolicyRequirementsJson.Contains(
             wxS( "one_undo_commit_per_tool_execution" ) ) );
@@ -1141,14 +1145,18 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     const AI_MODEL_TOOL_PROJECTION* atomic =
             findTool( wxS( "kisurf_run_atomic_operation" ) );
     BOOST_REQUIRE( atomic );
-    BOOST_CHECK( atomic->m_CapabilityFlagsJson.Contains( wxS( "\"kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( atomic->m_CapabilityFlagsJson.Contains(
+            wxS( "\"capability_kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( !atomic->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
     BOOST_CHECK( atomic->m_PolicyRequirementsJson.Contains(
             wxS( "one_undo_commit_per_tool_execution" ) ) );
 
     const AI_MODEL_TOOL_PROJECTION* query =
             findTool( wxS( "kisurf_query_items" ) );
     BOOST_REQUIRE( query );
-    BOOST_CHECK( query->m_CapabilityFlagsJson.Contains( wxS( "\"kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( query->m_CapabilityFlagsJson.Contains(
+            wxS( "\"capability_kind\":\"atomic\"" ) ) );
+    BOOST_CHECK( !query->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
     BOOST_CHECK( query->m_CapabilityFlagsJson.Contains( wxS( "\"role\":\"observation\"" ) ) );
     BOOST_CHECK( !query->m_PolicyRequirementsJson.Contains(
             wxS( "one_undo_commit_per_tool_execution" ) ) );

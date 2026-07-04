@@ -1592,6 +1592,69 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatSessionRegistryProjectionUsesCapabilityKindMetadata )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    std::vector<AI_MODEL_TOOL_PROJECTION> projections =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::Chat );
+
+    auto projectionFor =
+            [&]( const wxString& aName ) -> const AI_MODEL_TOOL_PROJECTION*
+            {
+                for( const AI_MODEL_TOOL_PROJECTION& projection : projections )
+                {
+                    if( projection.m_Name == aName )
+                        return &projection;
+                }
+
+                return nullptr;
+            };
+
+    auto capabilityFlagsFor =
+            [&]( const wxString& aName )
+            {
+                const AI_MODEL_TOOL_PROJECTION* projection =
+                        projectionFor( aName );
+                BOOST_REQUIRE( projection );
+                BOOST_REQUIRE( !projection->m_CapabilityFlagsJson.IsEmpty() );
+
+                nlohmann::json flags = nlohmann::json::parse(
+                        projection->m_CapabilityFlagsJson.ToStdString(),
+                        nullptr, false );
+                BOOST_REQUIRE( flags.is_object() );
+                BOOST_CHECK( !flags.contains( "kind" ) );
+                BOOST_CHECK( !flags.contains( "subtype" ) );
+                return flags;
+            };
+
+    nlohmann::json scriptFlags =
+            capabilityFlagsFor( wxS( "kisurf_run_script" ) );
+    BOOST_CHECK_EQUAL( scriptFlags.value( "capability_kind",
+                                          std::string() ),
+                       "wrapper" );
+    BOOST_CHECK_EQUAL( scriptFlags.value( "wrapper_subtype",
+                                          std::string() ),
+                       "script" );
+
+    nlohmann::json atomicFlags =
+            capabilityFlagsFor( wxS( "kisurf_run_atomic_operation" ) );
+    BOOST_CHECK_EQUAL( atomicFlags.value( "capability_kind",
+                                          std::string() ),
+                       "atomic" );
+
+    nlohmann::json queryFlags =
+            capabilityFlagsFor( wxS( "kisurf_query_items" ) );
+    BOOST_CHECK_EQUAL( queryFlags.value( "capability_kind",
+                                         std::string() ),
+                       "atomic" );
+    BOOST_CHECK_EQUAL( queryFlags.value( "role", std::string() ),
+                       "observation" );
+}
+
+
 BOOST_AUTO_TEST_CASE( AtomicOperationContractsDoNotExposeMoveDeleteLegacyAliases )
 {
     nlohmann::json contracts =
