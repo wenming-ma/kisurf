@@ -1981,6 +1981,9 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
 
     const nlohmann::json& filter =
             parameters["properties"]["filter"];
+    BOOST_CHECK_EQUAL(
+            filter.dump(),
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::CurrentBoardQueryFilterSchemaJson().dump() );
     BOOST_REQUIRE( filter["properties"].contains( "type" ) );
     BOOST_CHECK_EQUAL(
             filter["properties"]["max_items"].value( "maximum", 0 ),

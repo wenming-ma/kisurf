@@ -863,71 +863,11 @@ wxString resultJson( const AI_TOOL_INVOCATION_RESULT& aResult,
 }
 
 
-nlohmann::json currentBoardItemTypeFilterEnumJson()
-{
-    return nlohmann::json::array(
-            { "routing", "route", "routes", "routed_items", "all_routing",
-              "track", "tracks", "trace", "traces", "track_segment",
-              "track_segments", "pcb_track", "pcb_tracks", "via", "vias",
-              "pcb_via", "pcb_vias", "zone", "zones", "footprint",
-              "footprints", "component", "components", "module", "modules",
-              "part", "parts", "pad", "pads", "shape", "shapes",
-              "drawing", "drawings", "item" } );
-}
-
-
-nlohmann::json currentBoardItemTypeFilterSchemaJson()
-{
-    const nlohmann::json typeEnum = currentBoardItemTypeFilterEnumJson();
-
-    return { { "description",
-               "Current-board item type filter. Use canonical PCB values from "
-               "the enum; do not pass natural-language labels." },
-             { "oneOf",
-               nlohmann::json::array(
-                       { { { "type", "string" }, { "enum", typeEnum } },
-                         { { "type", "array" },
-                           { "minItems", 1 },
-                           { "items",
-                             { { "type", "string" },
-                               { "enum", typeEnum } } } } } ) } };
-}
-
-
-nlohmann::json currentBoardQueryFilterSchemaJson()
-{
-    return { { "type", "object" },
-             { "description",
-               "Filter for current-board item queries. Omit filter to query all "
-               "bounded items." },
-             { "properties",
-               { { "type", currentBoardItemTypeFilterSchemaJson() },
-                 { "net", { { "type", "string" } } },
-                 { "layer", { { "type", "string" } } },
-                 { "alias", { { "type", "string" } } },
-                 { "handle",
-                   { { "oneOf",
-                       nlohmann::json::array(
-                               { { { "type", "string" } },
-                                 { { "type", "object" },
-                                   { "additionalProperties", true } } } ) } } },
-                 { "selection", { { "type", "boolean" } } },
-                 { "bbox",
-                   { { "type", "object" },
-                     { "additionalProperties", true } } },
-                 { "max_items",
-                   { { "type", "integer" },
-                     { "minimum", 1 },
-                     { "maximum", MAX_QUERY_ITEM_LIMIT } } },
-                 { "offset",
-                   { { "type", "integer" }, { "minimum", 0 } } } } },
-             { "additionalProperties", false } };
-}
-
-
 nlohmann::json currentBoardQueryItemsArgumentsSchemaJson()
 {
-    nlohmann::json filterSchema = currentBoardQueryFilterSchemaJson();
+    nlohmann::json filterSchema =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                    CurrentBoardQueryFilterSchemaJson();
 
     return { { "type", "object" },
              { "description",

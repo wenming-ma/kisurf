@@ -771,6 +771,12 @@ nlohmann::json OperationContractsJson()
 }
 
 
+nlohmann::json CurrentBoardQueryFilterSchemaJson()
+{
+    return currentBoardQueryFilterSchemaJson();
+}
+
+
 nlohmann::json RuntimeContractJson( const char* aExecutionTarget )
 {
     const std::string executionTarget =
