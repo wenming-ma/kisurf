@@ -27,6 +27,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
+#include <kisurf/ai/ai_token_budget_manager.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
 #include <algorithm>
@@ -1368,6 +1369,19 @@ bool shouldNormalizeNextActionToolTextField( const std::string& aKey )
     return aKey == "tool" || aKey == "candidate_tool"
            || aKey == "merged_from_tool" || aKey == "source_tool"
            || aKey == "tool_name" || aKey == "message";
+}
+
+
+void applyNextActionProviderBudgetDefaults( AI_PROVIDER_REQUEST& aRequest )
+{
+    const AI_TOKEN_BUDGET_POLICY policy =
+            AiProviderInputBudgetPolicyForRequestKind( aRequest.m_RequestKind );
+
+    aRequest.m_MaxToolResultChars = policy.m_MaxToolResultChars;
+    aRequest.m_MaxContextActivityRecords = policy.m_MaxContextActivityRecords;
+    aRequest.m_MaxRetrievedMemoryChars = policy.m_MaxRetrievedMemoryChars;
+    aRequest.m_MaxVisualDataUriChars = policy.m_MaxVisualDataUriChars;
+    aRequest.m_AllowVisualPixels = policy.m_AllowVisualPixels;
 }
 
 
@@ -15738,7 +15752,6 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     coreContext.m_PromptTraceStore = m_PromptTraceStore;
     coreContext.m_ArtifactStore = m_ArtifactStore;
     coreContext.m_AgentKind = wxS( "next_action" );
-    coreContext.m_ProviderReceivesCompiledInput = false;
     coreContext.m_AfterToolResult =
             [&]( AI_TOOL_CALL_RECORD& aToolCall,
                  AI_TOOL_INVOCATION_RESULT& aResult )
@@ -16801,6 +16814,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
+    applyNextActionProviderBudgetDefaults( request );
 
     const wxString callableCatalogJson = callableToolCatalogJson();
     nlohmann::json callableCatalog =
@@ -17009,6 +17023,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     request.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
+    applyNextActionProviderBudgetDefaults( request );
     request.m_UserText = fromUtf8String( reviewInput.dump() );
     request.m_ToolResults = aInitialToolResults;
     request.m_SystemPromptOverride =

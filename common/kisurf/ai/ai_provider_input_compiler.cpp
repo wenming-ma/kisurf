@@ -625,6 +625,25 @@ nlohmann::json semanticSummaryForCompressedToolResult(
             summary["sample_items"] = std::move( samples );
     }
 
+    if( root.contains( "payload" ) && root["payload"].is_object() )
+    {
+        const nlohmann::json& payload = root["payload"];
+
+        for( const char* field :
+             { "kind", "operation_count", "applied_operation_count",
+               "max_operation_count", "requested_tool", "valid_tools",
+               "valid_operations", "total_count", "returned_count",
+               "truncated", "filter", "summary", "board_mutated",
+               "shadow_board_mutated", "current_board_apply",
+               "patch_operation_count", "script_step_count" } )
+        {
+            copySemanticFieldIfPresent( summary, payload, field );
+        }
+
+        if( payload.contains( "status" ) && !payload["status"].is_null() )
+            summary["payload_status"] = payload["status"];
+    }
+
     return summary.empty() ? nlohmann::json() : summary;
 }
 

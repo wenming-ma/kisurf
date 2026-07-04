@@ -1109,7 +1109,7 @@ public:
 
             wxString toolName = wxS( "unknown_tool_" );
 
-            for( int i = 0; i < 6000; ++i )
+            for( int i = 0; i < 24000; ++i )
                 toolName << wxS( "x" );
 
             call.m_ToolName = toolName;
@@ -7320,6 +7320,32 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeDecisionProviderReceivesCompiledInput )
+{
+    auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { wxS( "{\"decision_kind\":\"abandon\","
+                   "\"reason_code\":\"compiled_input_probe\"}" ) } );
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
+
+    const AI_PROVIDER_REQUEST& request = provider->m_Requests.front();
+    BOOST_CHECK( request.m_ContextCompiled );
+    BOOST_CHECK_GE( request.m_MaxToolResultChars, 16384 );
+    BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
+            wxS( "\"callable_tool_names\"" ) ) );
+    BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
+            wxS( "\"observation_read\"" ) ) );
+    BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
+            wxS( "\"kisurf_run_script\"" ) ) );
+    BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+            wxS( "\"internal_tool_catalog\"" ) ) );
+    BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+            wxS( "\"observation.read\"" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsValidateSchemaThroughUnifiedExecutor )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
@@ -9324,23 +9350,30 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 1 ).m_ToolResults.size(), 1 );
 
-    nlohmann::json rawEnvelope = nlohmann::json::parse(
+    nlohmann::json compiledSummary = nlohmann::json::parse(
             provider->m_Requests.at( 1 ).m_ToolResults.front().m_ResultJson.ToStdString() );
-    nlohmann::json rawToolResult = toolResultPayloadJson(
+    nlohmann::json compiledToolResult = toolResultPayloadJson(
             provider->m_Requests.at( 1 ).m_ToolResults.front() );
-    BOOST_CHECK( rawEnvelope.contains( "execution_id" ) );
-    BOOST_CHECK_EQUAL( rawEnvelope["status"].get<std::string>(), "invalid" );
-    BOOST_CHECK_EQUAL( rawEnvelope["error_code"].get<std::string>(), "unknown_tool" );
-    BOOST_CHECK_EQUAL( rawEnvelope["blocking_state"].get<std::string>(),
+    BOOST_CHECK_EQUAL( compiledSummary["status"].get<std::string>(),
+                       "compressed_tool_result" );
+    BOOST_REQUIRE( compiledSummary.contains( "artifact_ref" ) );
+    BOOST_CHECK_EQUAL( compiledSummary["artifact_ref"]["kind"].get<std::string>(),
+                       "tool_result" );
+    BOOST_REQUIRE( compiledToolResult.contains( "semantic_summary" ) );
+    BOOST_CHECK( compiledToolResult["semantic_summary"].contains( "execution_id" ) );
+    BOOST_CHECK_EQUAL( compiledToolResult["semantic_summary"]["status"].get<std::string>(),
+                       "invalid" );
+    BOOST_CHECK_EQUAL( compiledToolResult["semantic_summary"]["error_code"].get<std::string>(),
                        "unknown_tool" );
-    BOOST_REQUIRE( rawEnvelope["diagnostics"].is_array() );
-    BOOST_CHECK_EQUAL( rawEnvelope["diagnostics"].front()["code"].get<std::string>(),
-                       "unknown_tool" );
-    BOOST_CHECK( !rawToolResult.contains( "artifact_ref" ) );
-    BOOST_REQUIRE( rawToolResult["requested_tool"].is_string() );
-    BOOST_CHECK( rawToolResult["requested_tool"].get<std::string>().find(
-                         "unknown_tool_" ) == 0 );
-    BOOST_REQUIRE( rawToolResult["valid_tools"].is_array() );
+    BOOST_CHECK_EQUAL(
+            compiledToolResult["semantic_summary"]["blocking_state"].get<std::string>(),
+            "unknown_tool" );
+    BOOST_REQUIRE( compiledToolResult["semantic_summary"]["diagnostics"].is_array() );
+    BOOST_CHECK_EQUAL(
+            compiledToolResult["semantic_summary"]["diagnostics"].front()["code"]
+                    .get<std::string>(),
+            "unknown_tool" );
+    BOOST_REQUIRE( compiledToolResult["semantic_summary"]["valid_tools"].is_array() );
 
     wxString error;
     std::vector<AI_ARTIFACT_RECORD> artifacts = artifactStore.LoadAll( error );
@@ -9401,10 +9434,15 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 1 );
 
-    nlohmann::json rawToolResult =
+    nlohmann::json compiledToolResult =
             toolResultPayloadJson( provider->m_Requests.back().m_ToolResults.front() );
-    BOOST_CHECK( !rawToolResult.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( rawToolResult["status"].get<std::string>(),
+    BOOST_CHECK_EQUAL( compiledToolResult["status"].get<std::string>(),
+                       "compressed_tool_result" );
+    BOOST_REQUIRE( compiledToolResult.contains( "artifact_ref" ) );
+    BOOST_CHECK_EQUAL( compiledToolResult["artifact_ref"]["kind"].get<std::string>(),
+                       "script_output" );
+    BOOST_REQUIRE( compiledToolResult.contains( "semantic_summary" ) );
+    BOOST_CHECK_EQUAL( compiledToolResult["semantic_summary"]["payload_status"].get<std::string>(),
                        "script_executed" );
 
     wxString error;
