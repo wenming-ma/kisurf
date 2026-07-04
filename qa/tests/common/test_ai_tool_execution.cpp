@@ -463,6 +463,45 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceRejectsProfileSpecificRunScriptArgum
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesQueryPrefetchSchema )
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY policy =
+            AI_SCRIPT_EXECUTION_SERVICE::ChatRunScriptArgumentPolicy();
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT invalidKind =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    { { "script", "pass" },
+                      { "queries",
+                        nlohmann::json::array(
+                                { { { "kind", "query.everything" } } } ) } },
+                    policy );
+
+    BOOST_CHECK( !invalidKind.m_Ok );
+    BOOST_CHECK_EQUAL( invalidKind.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK( invalidKind.m_Message.Contains(
+            wxS( "Unsupported kisurf_run_script query kind" ) ) );
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT invalidFilter =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    { { "script", "pass" },
+                      { "queries",
+                        nlohmann::json::array(
+                                { { { "kind", "query.items" },
+                                    { "filter",
+                                      { { "type", "footprint" },
+                                        { "legacy_type", "module" } } } } } ) } },
+                    policy );
+
+    BOOST_CHECK( !invalidFilter.m_Ok );
+    BOOST_CHECK_EQUAL( invalidFilter.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK( invalidFilter.m_Message.Contains(
+            wxS( "filter does not accept 'legacy_type'" ) ) );
+    BOOST_CHECK( invalidFilter.m_Message.Contains( wxS( "queries[0]" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsSharedRunScriptResultPayloads )
 {
     AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS chatPayloadOptions;

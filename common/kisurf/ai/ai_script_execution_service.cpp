@@ -9,6 +9,7 @@
  */
 
 #include <kisurf/ai/ai_script_execution_service.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 
 #include <set>
 #include <string>
@@ -86,6 +87,158 @@ void addJsonIfSet( nlohmann::json& aPayload, const char* aKey,
 {
     if( !aValue.is_null() )
         aPayload[aKey] = aValue;
+}
+
+
+std::set<std::string> currentBoardQueryFilterKeys()
+{
+    std::set<std::string> keys;
+    const nlohmann::json schema =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::CurrentBoardQueryFilterSchemaJson();
+
+    if( !schema.is_object() || !schema.contains( "properties" )
+        || !schema["properties"].is_object() )
+    {
+        return keys;
+    }
+
+    for( const auto& [key, value] : schema["properties"].items() )
+    {
+        wxUnusedVar( value );
+        keys.insert( key );
+    }
+
+    return keys;
+}
+
+
+bool runScriptQueryFilterIsCanonical( const nlohmann::json& aFilter,
+                                      wxString& aError )
+{
+    if( !aFilter.is_object() )
+    {
+        aError = wxS( "kisurf_run_script query filter must be a JSON object." );
+        return false;
+    }
+
+    const std::set<std::string> validKeys = currentBoardQueryFilterKeys();
+
+    for( const auto& [key, value] : aFilter.items() )
+    {
+        wxUnusedVar( value );
+
+        if( validKeys.count( key ) )
+            continue;
+
+        aError = wxString::Format(
+                wxS( "kisurf_query_items filter does not accept '%s'; "
+                     "use only the current filter schema." ),
+                fromUtf8String( key ) );
+        return false;
+    }
+
+    return true;
+}
+
+
+bool runScriptPrefetchQueriesAreCanonical( const nlohmann::json& aArguments,
+                                           wxString& aError )
+{
+    if( !aArguments.contains( "queries" ) )
+        return true;
+
+    if( !aArguments["queries"].is_array() )
+    {
+        aError = wxS( "kisurf_run_script queries must be an array." );
+        return false;
+    }
+
+    static const std::set<std::string> supportedKinds = {
+        "query.items", "query.item", "query.board_summary", "query.nets"
+    };
+
+    for( size_t i = 0; i < aArguments["queries"].size(); ++i )
+    {
+        const nlohmann::json& query = aArguments["queries"][i];
+        const wxString queryPath =
+                wxString::Format( wxS( "queries[%llu]" ),
+                                  static_cast<unsigned long long>( i ) );
+
+        if( !query.is_object() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_script %s must be a JSON object." ),
+                    queryPath );
+            return false;
+        }
+
+        if( !query.contains( "kind" ) || !query["kind"].is_string() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_script %s requires a string kind." ),
+                    queryPath );
+            return false;
+        }
+
+        const std::string kind = query["kind"].get<std::string>();
+
+        if( !supportedKinds.count( kind ) )
+        {
+            aError = wxString::Format(
+                    wxS( "Unsupported kisurf_run_script query kind '%s'." ),
+                    fromUtf8String( kind ) );
+            return false;
+        }
+
+        if( query.contains( "filter" ) && !query["filter"].is_object() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_script %s.filter must be a JSON object." ),
+                    queryPath );
+            return false;
+        }
+
+        if( kind == "query.items" || kind == "query.item" )
+        {
+            if( query.contains( "filter" ) )
+            {
+                wxString filterError;
+
+                if( !runScriptQueryFilterIsCanonical( query["filter"],
+                                                      filterError ) )
+                {
+                    aError = wxString::Format(
+                            wxS( "kisurf_run_script %s %s" ),
+                            queryPath, filterError );
+                    return false;
+                }
+            }
+        }
+        else if( query.contains( "filter" ) && !query["filter"].empty() )
+        {
+            aError = wxString::Format(
+                    wxS( "kisurf_run_script %s.filter is only valid for "
+                         "query.items and query.item." ),
+                    queryPath );
+            return false;
+        }
+
+        for( const auto& [key, value] : query.items() )
+        {
+            wxUnusedVar( value );
+
+            if( key == "kind" || key == "filter" )
+                continue;
+
+            aError = wxString::Format(
+                    wxS( "kisurf_run_script %s.%s is not part of the current "
+                         "query schema; put filters inside %s.filter." ),
+                    queryPath, fromUtf8String( key ), queryPath );
+            return false;
+        }
+    }
+
+    return true;
 }
 
 } // namespace
@@ -215,6 +368,18 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
         fail( result, wxS( "malformed_arguments" ),
               wxS( "kisurf_run_script queries must be an array." ) );
         return result;
+    }
+
+    if( aPolicy.m_AllowQueries )
+    {
+        wxString queryError;
+
+        if( !runScriptPrefetchQueriesAreCanonical( aArguments, queryError ) )
+        {
+            result.m_ExpectedArgument = wxS( "queries" );
+            fail( result, wxS( "malformed_arguments" ), queryError );
+            return result;
+        }
     }
 
     uint64_t maxOperationCount = aPolicy.m_DefaultMaxOperationCount;
