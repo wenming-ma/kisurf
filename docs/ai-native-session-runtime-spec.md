@@ -60,16 +60,32 @@ commands. The registry keeps the complete runtime definition; the provider sees
 only the model projection: name, description, parameters/schema, and limited
 constraints.
 
-Canonical model-facing PCB/chat tools:
+Current representative model-facing PCB/chat tools:
 
 - `kisurf_get_workspace_view`
+- `kisurf_query_board_summary`
 - `kisurf_query_items`
+- `kisurf_query_item`
+- `kisurf_query_selection`
+- `kisurf_query_nets`
+- `kisurf_query_layers`
+- `kisurf_query_design_rules`
+- `kisurf_query_viewport`
+- `kisurf_query_activity_timeline`
 - `kisurf_run_atomic_operation`
 - `kisurf_run_script`
 - `kisurf_run_validation`
 - `kisurf_inspect_execution`
 - `kisurf_revert_execution`
 - `kisurf_search_memory`
+
+This list is not a frozen compatibility contract. It documents the current
+profile projection shape. Read-only board queries are atomic observation
+capabilities, not a third tool layer. They may be separate projected tools when
+that gives the model a small, scoped way to fetch facts, or they may be reached
+through a broader observation tool such as `kisurf_get_workspace_view`. The
+hard boundary is still the C++ registry projection and unified executor, not a
+particular historical tool name.
 
 Chat Agent and Next Action Agent share the same tool definitions and script
 backend, but profile/policy controls the execution target. Chat tools execute

@@ -46,6 +46,14 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
     const std::string readme = readRepoFile( { "README.md" } );
 
     BOOST_CHECK_NE( spec.find( "kisurf_run_script" ), std::string::npos );
+    BOOST_CHECK_NE( spec.find( "Current representative model-facing PCB/chat tools" ),
+                    std::string::npos );
+    BOOST_CHECK_NE( spec.find( "kisurf_query_board_summary" ),
+                    std::string::npos );
+    BOOST_CHECK_NE( spec.find( "Read-only board queries are atomic observation" ),
+                    std::string::npos );
+    BOOST_CHECK_EQUAL( spec.find( "Canonical model-facing PCB/chat tools" ),
+                       std::string::npos );
     BOOST_CHECK_NE( readme.find( "kisurf_run_script" ), std::string::npos );
     BOOST_CHECK_EQUAL( spec.find( "kisurf_run_cell" ), std::string::npos );
     BOOST_CHECK_EQUAL( readme.find( "kisurf_run_cell" ), std::string::npos );
