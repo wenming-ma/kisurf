@@ -1840,59 +1840,6 @@ wxString cellStepLabel( const AI_PYTHON_CELL_RESULT& aWorkerResult,
 }
 
 
-bool validatePythonCellResultSessionContext( const AI_PYTHON_CELL_REQUEST& aRequest,
-                                             const AI_PYTHON_CELL_RESULT& aResult,
-                                             wxString& aErrorCode,
-                                             wxString& aMessage )
-{
-    if( !aResult.m_Ok && aResult.m_Operations.empty() && !aResult.m_HasSessionContext )
-        return true;
-
-    if( !aResult.m_HasSessionContext )
-    {
-        aErrorCode = wxS( "missing_python_session_context" );
-        aMessage = wxS( "Python worker result did not include session context." );
-        return false;
-    }
-
-    if( aResult.m_SessionId != aRequest.m_SessionId )
-    {
-        aErrorCode = wxS( "stale_python_cell_result" );
-        aMessage = wxString::Format(
-                wxS( "Python worker returned session %llu for active session %llu." ),
-                static_cast<unsigned long long>( aResult.m_SessionId ),
-                static_cast<unsigned long long>( aRequest.m_SessionId ) );
-        return false;
-    }
-
-    if( aResult.m_BoardId != aRequest.m_BoardId )
-    {
-        aErrorCode = wxS( "stale_python_cell_result" );
-        aMessage = wxS( "Python worker returned a result for a different board." );
-        return false;
-    }
-
-    if( aResult.m_BaseHash != aRequest.m_BaseHash )
-    {
-        aErrorCode = wxS( "stale_python_cell_result" );
-        aMessage = wxS( "Python worker returned a result for a stale base hash." );
-        return false;
-    }
-
-    if( aResult.m_Epoch != aRequest.m_Epoch )
-    {
-        aErrorCode = wxS( "stale_python_cell_result" );
-        aMessage = wxString::Format(
-                wxS( "Python worker returned epoch %llu for requested epoch %llu." ),
-                static_cast<unsigned long long>( aResult.m_Epoch ),
-                static_cast<unsigned long long>( aRequest.m_Epoch ) );
-        return false;
-    }
-
-    return true;
-}
-
-
 nlohmann::json operationIdsJson( const std::vector<uint64_t>& aIds )
 {
     nlohmann::json ids = nlohmann::json::array();
@@ -5631,16 +5578,15 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             AI_PYTHON_CELL_RESULT workerResult = std::move( invocation.m_Result );
             recordPythonCellResultEvents( cellId, workerResult.m_Events );
 
-            wxString sessionContextErrorCode;
-            wxString sessionContextMessage;
+            AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT targetValidation =
+                    AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+                            cellRequest, workerResult );
 
-            if( !validatePythonCellResultSessionContext( cellRequest, workerResult,
-                                                          sessionContextErrorCode,
-                                                          sessionContextMessage ) )
+            if( !targetValidation.m_Ok )
             {
                 workerResult.m_Ok = false;
-                workerResult.m_ErrorCode = sessionContextErrorCode;
-                workerResult.m_Message = sessionContextMessage;
+                workerResult.m_ErrorCode = targetValidation.m_ErrorCode;
+                workerResult.m_Message = targetValidation.m_Message;
                 workerResult.m_RollbackOnError = true;
                 workerResult.m_Operations.clear();
             }

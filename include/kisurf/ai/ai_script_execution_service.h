@@ -121,6 +121,14 @@ struct KICOMMON_API AI_SCRIPT_RUN_CELL_INVOCATION_RESULT
 };
 
 
+struct KICOMMON_API AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
+{
+    bool     m_Ok = true;
+    wxString m_ErrorCode;
+    wxString m_Message;
+};
+
+
 class KICOMMON_API AI_SCRIPT_EXECUTION_SERVICE
 {
 public:
@@ -152,4 +160,8 @@ public:
             AI_PYTHON_WORKER& aWorker,
             const AI_EXECUTION_SESSION& aSession,
             const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
+
+    static AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
+    ValidatePythonCellResultTarget( const AI_PYTHON_CELL_REQUEST& aRequest,
+                                    const AI_PYTHON_CELL_RESULT& aResult );
 };

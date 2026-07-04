@@ -14174,22 +14174,24 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         AI_PYTHON_CELL_REQUEST cellRequest = invocation.m_Request;
         AI_PYTHON_CELL_RESULT workerResult = std::move( invocation.m_Result );
 
-        if( !workerResult.m_HasSessionContext
-            || workerResult.m_SessionId != cellRequest.m_SessionId
-            || workerResult.m_BoardId != cellRequest.m_BoardId
-            || workerResult.m_BaseHash != cellRequest.m_BaseHash
-            || workerResult.m_Epoch != cellRequest.m_Epoch )
+        AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT targetValidation =
+                AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+                        cellRequest, workerResult );
+
+        if( !targetValidation.m_Ok )
         {
+            AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+            payloadOptions.m_Status = targetValidation.m_ErrorCode;
+            payloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+            payloadOptions.m_MutationApplied = false;
+            payloadOptions.m_CheckpointFirst = false;
+            payloadOptions.m_JournalFirst = false;
+
             return makeResult(
-                    true, false, wxS( "stale_python_cell_result" ),
-                    wxS( "Python worker returned a result for a stale hidden "
-                         "attempt session." ),
-                    { { "tool", toolName },
-                      { "status", "stale_python_cell_result" },
-                      { "execution_target", "hidden_attempt" },
-                      { "mutation_applied", false },
-                      { "checkpoint_first", false },
-                      { "journal_first", false } } );
+                    true, false, targetValidation.m_ErrorCode,
+                    targetValidation.m_Message,
+                    AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                            payloadOptions ) );
         }
 
         if( !workerResult.m_Ok )
