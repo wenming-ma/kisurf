@@ -127,6 +127,18 @@ Agent-facing tool projection 只给模型必要信息。Execution runtime / poli
 
 因此，KiSurf 对模型仍然只暴露两类 capability：atomic capability 和 wrapper capability。Execution runtime / policy plane 不作为模型可选工具出现，也不由模型显式开关 session、checkpoint、undo commit 或 busy-state arbitration。模型只选择工具和解释 tool result；runtime 自动创建 execution context、绑定 live/speculative target、打开或拒绝 KiCad transaction、记录 execution id / attempt id、标准化失败语义，并在 Chat profile 下把一次工具执行收束成一次 undoable edit boundary。
 
+最终 Tool 模块规范以 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 线程末尾讨论为准：
+
+- model-facing tool taxonomy 只有 atomic capability 和 wrapper capability；
+- execution runtime / policy 是内部执行平面，不是第三个模型可见工具层；
+- Chat Agent 和 Next Action Agent 共享 C++ tool base、registry、projection、executor、script backend、Python capability facade、atomic operation contract 和 result envelope；
+- 两个 Agent 的差异来自 Agent Profile / workflow policy：Chat 绑定 live board 并直接形成 undoable commit，Next Action 绑定 hidden attempt 并通过 preview / accept gate；
+- 模型不负责 open/close session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership；这些都由 runtime 管理；
+- 每次 provider tool call 只能通过 `AI_TOOL_EXECUTOR` 执行，新增工具不能修改 Agent Core，也不能恢复 handler chain / dispatcher fallback；
+- `kisurf_run_script` 是脚本执行的 canonical wrapper tool；脚本内部可以 lower 多个 atomic operation，但从外部看仍是一次工具调用和一次 execution boundary；
+- 工具失败只返回事实性 envelope，不在 tool description 或 failure payload 写 retry、retryable、retry_hint、correction 或 fallback strategy；
+- 不保留旧 schema / 旧工具名 / 旧参数快捷写法的兼容分支，schema 变更时按当前 registry projection 直接替换。
+
 KiCad IPC / Python API 可以作为 schema 和 stable-id contract 的参考，但不是 KiSurf 的执行边界。KiSurf 不应把 raw `BOARD*`、`BOARD_ITEM*`、`pcbnew.GetBoard()` 或旧 Python action-plugin 式直接对象访问暴露给模型或脚本；这些路径难以统一 undo、policy、target binding 和 result envelope。KiSurf 的优势是 in-process native integration，但 model-facing surface 必须仍然是 typed、stable-handle、versionable capability surface。
 
 当前实现状态：PCB current-board execution boundary 已经接入 native busy-state gate。`KISURF_AI_PCB_SESSION_APPLY_ADAPTER` 在真实 `PCB_EDIT_FRAME` 装配路径中通过 `PCB_EDIT_FRAME::CanAcceptApiCommands()` 判断当前编辑器是否能接受 AI/API command；打开 Chat live-board transaction、Accept replay transaction 或 current-board atomic operation 前都会先经过 `canOpenLiveBoardTransaction()`。这意味着模型工具失败时会得到事实性的 busy / unavailable 结果，而不是绕过 KiCad 当前工具、对话框、undo 或长任务状态直接写板。
