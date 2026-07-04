@@ -1999,11 +1999,13 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
             "synchronous_preloaded_facts", false ) );
     BOOST_CHECK( !scriptContract["query_result_contract"].value(
             "live_cxx_query_rpc", true ) );
-    BOOST_CHECK_EQUAL( scriptContract["query_result_contract"].value(
-                               "model_workflow", std::string() ),
-                       "copy relevant observation tool results into "
-                       "kisurf_run_script.preloaded_facts when Python logic "
-                       "needs item facts" );
+    BOOST_CHECK( !scriptContract["query_result_contract"].contains(
+            "model_workflow" ) );
+    const std::string queryContractText =
+            scriptContract["query_result_contract"].dump();
+    BOOST_CHECK_EQUAL( queryContractText.find( "prefer" ), std::string::npos );
+    BOOST_CHECK_EQUAL( queryContractText.find( "fallback" ), std::string::npos );
+    BOOST_CHECK_EQUAL( queryContractText.find( "retry" ), std::string::npos );
     BOOST_REQUIRE( scriptContract["query_result_contract"].contains(
             "accepted_preloaded_fact_shapes" ) );
     BOOST_REQUIRE( scriptContract.contains( "atomic_operation_entries" ) );

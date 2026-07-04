@@ -799,11 +799,7 @@ nlohmann::json RuntimeContractJson( const char* aExecutionTarget )
                    nlohmann::json::array(
                            { "queries[]",
                              "query_tool_payload",
-                             "tool_result_envelope.payload" } ) },
-                 { "model_workflow",
-                   "copy relevant observation tool results into "
-                   "kisurf_run_script.preloaded_facts when Python logic "
-                   "needs item facts" } } },
+                             "tool_result_envelope.payload" } ) } } },
              { "atomic_operation_entries", AtomicOperationEntriesJson() } };
 }
 
@@ -830,12 +826,7 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
               "query.items/query.board_summary/query.nets/"
               "query.unplaced_footprints facts before Python execution "
               "when the script needs those facts for loops, sorting, or "
-              "batch planning." },
-            { "model_workflow",
-              "prefer kisurf_run_script.queries[] for same-call current-board "
-              "facts; otherwise copy relevant observation tool results into "
-              "kisurf_run_script.preloaded_facts when Python logic needs "
-              "item facts" } } },
+              "batch planning." } } },
         { "common_methods",
           nlohmann::json::array(
                   { "create_via",
