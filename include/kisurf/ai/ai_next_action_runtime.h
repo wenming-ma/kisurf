@@ -529,7 +529,7 @@ public:
             wxString aParametersSchemaJson,
             AI_TOOL_EFFECT_CLASS aEffectClass,
             const AI_NEXT_ACTION_TOOL_REGISTRY& aTools,
-            bool aAcceptsRawArguments = true,
+            bool aAcceptsRawArguments = false,
             bool aVisibleToModel = true );
 
     wxString Name() const override;

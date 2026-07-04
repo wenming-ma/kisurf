@@ -12293,7 +12293,7 @@ void RegisterNextActionRuntimeTools(
 
         aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
                 fromUtf8String( name ), fromUtf8String( description ),
-                fromUtf8String( parameters.dump() ), effect, aTools, true,
+                fromUtf8String( parameters.dump() ), effect, aTools, false,
                 visibleToModel ) );
     }
 }
@@ -13347,7 +13347,7 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                                 "Optional surface revision captured during observation; "
                                 "accept replay rejects the patch if the live surface revision "
                                 "has changed." },
-                              { "oneOf",
+                              { "anyOf",
                                 nlohmann::json::array(
                                         { { { "type", "integer" } },
                                           { { "type", "number" } },

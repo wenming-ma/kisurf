@@ -7274,6 +7274,17 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsValidateSchemaThroughUnifiedExecutor
     AI_TOOL_REGISTRY registry;
     RegisterNextActionRuntimeTools( registry, nextActionTools );
 
+    for( const AI_MODEL_TOOL_PROJECTION& tool :
+         registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction ) )
+    {
+        const AI_TOOL_BASE* runtimeTool = registry.Find( tool.m_Name );
+        BOOST_REQUIRE( runtimeTool );
+        BOOST_CHECK_MESSAGE( !runtimeTool->AcceptsRawArguments(),
+                             "Next Action model-visible tool must use unified "
+                             "executor schema validation: "
+                                     << tool.m_Name.ToStdString() );
+    }
+
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
                                executorLog );
@@ -7310,6 +7321,22 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsValidateSchemaThroughUnifiedExecutor
                        "invalid_arguments" );
     BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
                        "no_state_change" );
+
+    AI_TOOL_CALL_RECORD placementCall;
+    placementCall.m_RequestId = request.m_RequestId;
+    placementCall.m_ToolCallId = wxS( "call_bad_placement" );
+    placementCall.m_ToolName = wxS( "placement_create_via" );
+    placementCall.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT placementResult =
+            executor.HandleToolCall( request, placementCall );
+
+    BOOST_CHECK( !placementResult.m_Allowed );
+    BOOST_CHECK( !placementResult.m_Executed );
+    BOOST_CHECK_EQUAL( placementResult.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( !placementResult.m_Message.Contains(
+            wxS( "bound observation context" ) ) );
 }
 
 
@@ -11271,9 +11298,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedRenderToolArgumentsBeforeService )
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+            wxS( "\"status\":\"invalid\"" ) ) );
     BOOST_CHECK_EQUAL( services.m_Preview.m_RenderCount, 1 );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK_EQUAL( runtime.Attempts().front().m_BudgetCounters.m_RenderCount, 1 );
@@ -11305,8 +11332,8 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRenderToolArgumentsBeforeService 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK( result.m_Message.Contains( wxS( "valid JSON" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "JSON object" ) ) );
     BOOST_CHECK_EQUAL( services.m_Preview.m_RenderCount, 1 );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK_EQUAL( runtime.Attempts().front().m_BudgetCounters.m_RenderCount, 1 );
@@ -11338,9 +11365,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedValidationToolArgumentsBeforeServic
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+            wxS( "\"status\":\"invalid\"" ) ) );
     BOOST_CHECK_EQUAL( services.m_Validation.m_RunCount, 1 );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK_EQUAL( runtime.Attempts().front().m_BudgetCounters.m_ValidationCount,
@@ -11373,8 +11400,8 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonValidationToolArgumentsBeforeServ
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK( result.m_Message.Contains( wxS( "valid JSON" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "JSON object" ) ) );
     BOOST_CHECK_EQUAL( services.m_Validation.m_RunCount, 1 );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK_EQUAL( runtime.Attempts().front().m_BudgetCounters.m_ValidationCount,
@@ -14420,9 +14447,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRollbackToolWithoutRollingBack )
     BOOST_CHECK( !rollbackResult.m_Allowed );
     BOOST_CHECK( !rollbackResult.m_Executed );
     BOOST_CHECK_EQUAL( rollbackResult.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
     BOOST_CHECK( rollbackResult.m_ResultJson.Contains(
-            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+            wxS( "\"status\":\"invalid\"" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK( runtime.Attempts().front().m_JournalJson.Contains(
@@ -14585,10 +14612,10 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonShadowApplyCandidateBeforeMutatio
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK( result.m_Message.Contains( wxS( "valid JSON" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "JSON object" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+            wxS( "\"status\":\"invalid\"" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK( !runtime.Attempts().front().m_JournalJson.Contains(
             wxS( "\"tool\":\"shadow.apply_candidate\"" ) ) );
