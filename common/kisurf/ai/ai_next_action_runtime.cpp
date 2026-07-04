@@ -11994,6 +11994,65 @@ AI_TOOL_EFFECT_CLASS AI_NEXT_ACTION_RUNTIME_TOOL::EffectClass() const
 }
 
 
+wxString AI_NEXT_ACTION_RUNTIME_TOOL::CapabilityFlagsJson() const
+{
+    const std::string name = toUtf8String( m_Name );
+
+    auto namespaceForSafeName =
+            []( const std::string& aName )
+            {
+                if( aName.rfind( "placement_", 0 ) == 0 )
+                    return std::string( "placement" );
+
+                if( aName.rfind( "routing_", 0 ) == 0 )
+                    return std::string( "routing" );
+
+                if( aName.rfind( "surface_", 0 ) == 0 )
+                    return std::string( "surface" );
+
+                if( aName.rfind( "observation_", 0 ) == 0 )
+                    return std::string( "observation" );
+
+                if( aName.rfind( "atomic_", 0 ) == 0 )
+                    return std::string( "atomic" );
+
+                if( aName == "kisurf_run_script"
+                    || aName.rfind( "script_", 0 ) == 0 )
+                {
+                    return std::string( "script" );
+                }
+
+                return std::string( "runtime" );
+            };
+
+    auto isAtomicCapability =
+            []( const std::string& aName )
+            {
+                return aName == "observation_read"
+                       || aName == "observation_resolve_visual_reference"
+                       || aName == "shadow_apply_candidate"
+                       || aName == "atomic_run_operation"
+                       || aName == "render_hidden_attempt"
+                       || aName == "validate_hidden_attempt"
+                       || aName == "rollback_attempt";
+            };
+
+    nlohmann::json flags = {
+        { "namespace", namespaceForSafeName( name ) },
+        { "capability_kind",
+          isAtomicCapability( name ) ? "atomic" : "wrapper" }
+    };
+
+    if( flags["capability_kind"] == "wrapper" )
+    {
+        flags["wrapper_subtype"] =
+                name == "kisurf_run_script" ? "script" : "edit";
+    }
+
+    return fromUtf8String( flags.dump() );
+}
+
+
 bool AI_NEXT_ACTION_RUNTIME_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
 {
     return aProfile == AI_AGENT_PROFILE_KIND::NextAction;

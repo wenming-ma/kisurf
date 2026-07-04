@@ -537,6 +537,7 @@ public:
     wxString ParametersSchemaJson() const override;
     wxString ResultSchemaJson() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
+    wxString CapabilityFlagsJson() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
     bool VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const override;
     bool AcceptsRawArguments() const override;

@@ -6664,6 +6664,83 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
 }
 
 
+BOOST_AUTO_TEST_CASE( NextActionRegistryProjectionUsesCapabilityKindMetadata )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY             registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+
+    std::vector<AI_MODEL_TOOL_PROJECTION> projections =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction );
+
+    auto projectionFor =
+            [&]( const wxString& aName ) -> const AI_MODEL_TOOL_PROJECTION*
+            {
+                for( const AI_MODEL_TOOL_PROJECTION& projection : projections )
+                {
+                    if( projection.m_Name == aName )
+                        return &projection;
+                }
+
+                return nullptr;
+            };
+
+    auto capabilityFlagsFor =
+            [&]( const wxString& aName )
+            {
+                const AI_MODEL_TOOL_PROJECTION* projection =
+                        projectionFor( aName );
+                BOOST_REQUIRE( projection );
+                BOOST_REQUIRE( !projection->m_CapabilityFlagsJson.IsEmpty() );
+
+                nlohmann::json flags = nlohmann::json::parse(
+                        projection->m_CapabilityFlagsJson.ToStdString(),
+                        nullptr, false );
+                BOOST_REQUIRE( flags.is_object() );
+                BOOST_CHECK( !flags.contains( "layer" ) );
+                return flags;
+            };
+
+    nlohmann::json observationFlags =
+            capabilityFlagsFor( wxS( "observation_read" ) );
+    BOOST_CHECK_EQUAL( observationFlags.value( "capability_kind",
+                                               std::string() ),
+                       "atomic" );
+    BOOST_CHECK_EQUAL( observationFlags.value( "namespace", std::string() ),
+                       "observation" );
+
+    nlohmann::json atomicFlags =
+            capabilityFlagsFor( wxS( "atomic_run_operation" ) );
+    BOOST_CHECK_EQUAL( atomicFlags.value( "capability_kind",
+                                          std::string() ),
+                       "atomic" );
+    BOOST_CHECK_EQUAL( atomicFlags.value( "namespace", std::string() ),
+                       "atomic" );
+
+    nlohmann::json scriptFlags =
+            capabilityFlagsFor( wxS( "kisurf_run_script" ) );
+    BOOST_CHECK_EQUAL( scriptFlags.value( "capability_kind",
+                                          std::string() ),
+                       "wrapper" );
+    BOOST_CHECK_EQUAL( scriptFlags.value( "wrapper_subtype",
+                                          std::string() ),
+                       "script" );
+    BOOST_CHECK_EQUAL( scriptFlags.value( "namespace", std::string() ),
+                       "script" );
+
+    nlohmann::json placementFlags =
+            capabilityFlagsFor( wxS( "placement_create_via" ) );
+    BOOST_CHECK_EQUAL( placementFlags.value( "capability_kind",
+                                             std::string() ),
+                       "wrapper" );
+    BOOST_CHECK_EQUAL( placementFlags.value( "wrapper_subtype",
+                                             std::string() ),
+                       "edit" );
+    BOOST_CHECK_EQUAL( placementFlags.value( "namespace", std::string() ),
+                       "placement" );
+}
+
+
 BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedOperationContracts )
 {
     nlohmann::json callable =
