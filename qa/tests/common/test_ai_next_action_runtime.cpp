@@ -6949,6 +6949,52 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsLegacyCandidateGenerationToolsAtCallBoundary
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeRejectsInternalDottedToolNamesAtCallBoundary )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY registry;
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 531;
+    AI_OBSERVATION_PACKET observation;
+
+    const std::vector<wxString> internalToolNames = {
+        wxS( "observation.read" ),
+        wxS( "observation.resolve_visual_reference" ),
+        wxS( "shadow.apply_candidate" ),
+        wxS( "atomic.run_operation" ),
+        wxS( "render.hidden_attempt" ),
+        wxS( "validate.hidden_attempt" ),
+        wxS( "rollback.attempt" ),
+        wxS( "placement.create_via" ),
+        wxS( "placement.move_items" ),
+        wxS( "placement.set_footprint_orientation" ),
+        wxS( "routing.create_segment" ),
+        wxS( "routing.create_polyline" ),
+        wxS( "routing.create_bus_segments" ),
+        wxS( "surface.apply_patch" )
+    };
+
+    for( const wxString& toolName : internalToolNames )
+    {
+        AI_TOOL_CALL_RECORD call;
+        call.m_ToolCallId = wxS( "call_internal_dotted_tool" );
+        call.m_ToolName = toolName;
+        call.m_ArgumentsJson = wxS( "{}" );
+
+        AI_TOOL_INVOCATION_RESULT result =
+                registry.HandleToolCall( request, call, observation );
+
+        BOOST_CHECK_MESSAGE( !result.m_Allowed,
+                             "internal dotted tool should be rejected: "
+                                     << toolName.ToStdString() );
+        BOOST_CHECK_MESSAGE( !result.m_Executed,
+                             "internal dotted tool should not execute: "
+                                     << toolName.ToStdString() );
+        BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                           wxString( wxS( "unknown_tool" ) ) );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeRecognizesRunScriptAsPythonScriptContract )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY registry;

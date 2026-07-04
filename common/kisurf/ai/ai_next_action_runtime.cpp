@@ -13815,84 +13815,72 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             {
                 const std::string name = toUtf8String( aProviderName );
 
-                if( name == "observation_read" || name == "observation.read" )
+                if( name == "observation_read" )
                     return std::string( "observation.read" );
 
-                if( name == "observation_resolve_visual_reference"
-                    || name == "observation.resolve_visual_reference" )
+                if( name == "observation_resolve_visual_reference" )
                 {
                     return std::string( "observation.resolve_visual_reference" );
                 }
 
-                if( name == "shadow_apply_candidate"
-                    || name == "shadow.apply_candidate" )
+                if( name == "shadow_apply_candidate" )
                 {
                     return std::string( "shadow.apply_candidate" );
                 }
 
-                if( name == "atomic_run_operation"
-                    || name == "atomic.run_operation" )
+                if( name == "atomic_run_operation" )
                 {
                     return std::string( "atomic.run_operation" );
                 }
 
-                if( name == "render_hidden_attempt"
-                    || name == "render.hidden_attempt" )
+                if( name == "render_hidden_attempt" )
                 {
                     return std::string( "render.hidden_attempt" );
                 }
 
-                if( name == "validate_hidden_attempt"
-                    || name == "validate.hidden_attempt" )
+                if( name == "validate_hidden_attempt" )
                 {
                     return std::string( "validate.hidden_attempt" );
                 }
 
-                if( name == "rollback_attempt" || name == "rollback.attempt" )
+                if( name == "rollback_attempt" )
                     return std::string( "rollback.attempt" );
 
                 if( name == "kisurf_run_script" )
                     return std::string( "kisurf_run_script" );
 
-                if( name == "placement_create_via"
-                    || name == "placement.create_via" )
+                if( name == "placement_create_via" )
                 {
                     return std::string( "placement.create_via" );
                 }
 
-                if( name == "placement_move_items"
-                    || name == "placement.move_items" )
+                if( name == "placement_move_items" )
                 {
                     return std::string( "placement.move_items" );
                 }
 
-                if( name == "placement_set_footprint_orientation"
-                    || name == "placement.set_footprint_orientation" )
+                if( name == "placement_set_footprint_orientation" )
                 {
                     return std::string(
                             "placement.set_footprint_orientation" );
                 }
 
-                if( name == "routing_create_segment"
-                    || name == "routing.create_segment" )
+                if( name == "routing_create_segment" )
                 {
                     return std::string( "routing.create_segment" );
                 }
 
-                if( name == "routing_create_polyline"
-                    || name == "routing.create_polyline" )
+                if( name == "routing_create_polyline" )
                 {
                     return std::string( "routing.create_polyline" );
                 }
 
-                if( name == "routing_create_bus_segments"
-                    || name == "routing.create_bus_segments" )
+                if( name == "routing_create_bus_segments" )
                 {
                     return std::string( "routing.create_bus_segments" );
                 }
 
-                if( name == "surface_apply_patch"
-                    || name == "surface.apply_patch" )
+                if( name == "surface_apply_patch" )
                 {
                     return std::string( "surface.apply_patch" );
                 }
