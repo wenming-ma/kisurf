@@ -17,6 +17,9 @@
 namespace
 {
 
+constexpr uint64_t CHAT_SCRIPT_OPERATION_LIMIT = 256;
+constexpr uint64_t NEXT_ACTION_SCRIPT_OPERATION_LIMIT = 32;
+
 wxString fromUtf8String( const std::string& aText )
 {
     return wxString::FromUTF8( aText.c_str() );
@@ -54,6 +57,32 @@ void fail( AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT& aResult,
 }
 
 } // namespace
+
+
+AI_SCRIPT_RUN_ARGUMENT_POLICY
+AI_SCRIPT_EXECUTION_SERVICE::ChatRunScriptArgumentPolicy()
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
+    policy.m_AllowQueries = true;
+    policy.m_DefaultMaxOperationCount = CHAT_SCRIPT_OPERATION_LIMIT;
+    policy.m_MaxOperationCountCap = CHAT_SCRIPT_OPERATION_LIMIT;
+    return policy;
+}
+
+
+AI_SCRIPT_RUN_ARGUMENT_POLICY
+AI_SCRIPT_EXECUTION_SERVICE::NextActionRunScriptArgumentPolicy()
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
+    policy.m_AllowQueries = false;
+    policy.m_DefaultMaxOperationCount = NEXT_ACTION_SCRIPT_OPERATION_LIMIT;
+    policy.m_MaxOperationCountCap = NEXT_ACTION_SCRIPT_OPERATION_LIMIT;
+    policy.m_OperationLimitExceededErrorCode = wxS( "script_budget_exceeded" );
+    policy.m_OperationLimitExceededMessage =
+            wxS( "kisurf_run_script max_operation_count exceeded the "
+                 "Next Action hidden attempt cap." );
+    return policy;
+}
 
 
 nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::AcceptedRunScriptArgumentNamesJson(

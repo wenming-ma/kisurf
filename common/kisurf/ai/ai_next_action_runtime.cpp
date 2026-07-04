@@ -14125,15 +14125,8 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "message", toUtf8String( argumentError ) } } );
         }
 
-        AI_SCRIPT_RUN_ARGUMENT_POLICY scriptPolicy;
-        scriptPolicy.m_AllowQueries = false;
-        scriptPolicy.m_DefaultMaxOperationCount = 32;
-        scriptPolicy.m_MaxOperationCountCap = 32;
-        scriptPolicy.m_OperationLimitExceededErrorCode =
-                wxS( "script_budget_exceeded" );
-        scriptPolicy.m_OperationLimitExceededMessage =
-                wxS( "kisurf_run_script max_operation_count exceeded the "
-                     "Next Action hidden-attempt cap." );
+        AI_SCRIPT_RUN_ARGUMENT_POLICY scriptPolicy =
+                AI_SCRIPT_EXECUTION_SERVICE::NextActionRunScriptArgumentPolicy();
 
         AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT scriptArguments =
                 AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(

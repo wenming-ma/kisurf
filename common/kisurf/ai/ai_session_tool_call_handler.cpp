@@ -5463,10 +5463,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
     if( aToolCall.m_ToolName == wxS( "kisurf_run_script" ) )
     {
-        AI_SCRIPT_RUN_ARGUMENT_POLICY scriptPolicy;
-        scriptPolicy.m_AllowQueries = true;
-        scriptPolicy.m_DefaultMaxOperationCount = DEFAULT_SCRIPT_OPERATION_LIMIT;
-        scriptPolicy.m_MaxOperationCountCap = DEFAULT_SCRIPT_OPERATION_LIMIT;
+        AI_SCRIPT_RUN_ARGUMENT_POLICY scriptPolicy =
+                AI_SCRIPT_EXECUTION_SERVICE::ChatRunScriptArgumentPolicy();
 
         AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT scriptArguments =
                 AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(

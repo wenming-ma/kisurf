@@ -56,6 +56,9 @@ struct KICOMMON_API AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT
 class KICOMMON_API AI_SCRIPT_EXECUTION_SERVICE
 {
 public:
+    static AI_SCRIPT_RUN_ARGUMENT_POLICY ChatRunScriptArgumentPolicy();
+    static AI_SCRIPT_RUN_ARGUMENT_POLICY NextActionRunScriptArgumentPolicy();
+
     static nlohmann::json AcceptedRunScriptArgumentNamesJson(
             const AI_SCRIPT_RUN_ARGUMENT_POLICY& aPolicy );
 

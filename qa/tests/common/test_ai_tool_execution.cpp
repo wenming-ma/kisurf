@@ -346,6 +346,28 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeDefaultsToCanonicalRunScriptToolName
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceProvidesProfileRunScriptPolicies )
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY chatPolicy =
+            AI_SCRIPT_EXECUTION_SERVICE::ChatRunScriptArgumentPolicy();
+    BOOST_CHECK( chatPolicy.m_AllowQueries );
+    BOOST_CHECK_EQUAL( chatPolicy.m_DefaultMaxOperationCount, 256 );
+    BOOST_CHECK_EQUAL( chatPolicy.m_MaxOperationCountCap, 256 );
+    BOOST_CHECK_EQUAL( chatPolicy.m_OperationLimitExceededErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+
+    AI_SCRIPT_RUN_ARGUMENT_POLICY nextActionPolicy =
+            AI_SCRIPT_EXECUTION_SERVICE::NextActionRunScriptArgumentPolicy();
+    BOOST_CHECK( !nextActionPolicy.m_AllowQueries );
+    BOOST_CHECK_EQUAL( nextActionPolicy.m_DefaultMaxOperationCount, 32 );
+    BOOST_CHECK_EQUAL( nextActionPolicy.m_MaxOperationCountCap, 32 );
+    BOOST_CHECK_EQUAL( nextActionPolicy.m_OperationLimitExceededErrorCode,
+                       wxString( wxS( "script_budget_exceeded" ) ) );
+    BOOST_CHECK( nextActionPolicy.m_OperationLimitExceededMessage.Contains(
+            wxS( "hidden attempt" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments )
 {
     AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
