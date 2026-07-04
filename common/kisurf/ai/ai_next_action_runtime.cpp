@@ -21,6 +21,7 @@
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_python_worker.h>
 #include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_script_execution_service.h>
 #include <kisurf/ai/ai_script_operation_runtime.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
@@ -14124,91 +14125,56 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "message", toUtf8String( argumentError ) } } );
         }
 
-        if( !args.contains( "script" ) || !args["script"].is_string()
-            || args["script"].get_ref<const std::string&>().empty() )
+        AI_SCRIPT_RUN_ARGUMENT_POLICY scriptPolicy;
+        scriptPolicy.m_AllowQueries = false;
+        scriptPolicy.m_DefaultMaxOperationCount = 32;
+        scriptPolicy.m_MaxOperationCountCap = 32;
+        scriptPolicy.m_OperationLimitExceededErrorCode =
+                wxS( "script_budget_exceeded" );
+        scriptPolicy.m_OperationLimitExceededMessage =
+                wxS( "kisurf_run_script max_operation_count exceeded the "
+                     "Next Action hidden-attempt cap." );
+
+        AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT scriptArguments =
+                AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                        args, scriptPolicy );
+
+        if( !scriptArguments.m_Ok )
         {
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ),
-                    wxS( "kisurf_run_script requires non-empty script." ),
+            nlohmann::json errorPayload =
                     { { "tool", toolName },
-                      { "status", "malformed_arguments" },
-                      { "expected_argument", "script" },
+                      { "status", toUtf8String( scriptArguments.m_ErrorCode ) },
                       { "accepted_parameters",
-                        nlohmann::json::array( { "script", "language",
-                                                 "metadata",
-                                                 "max_operation_count" } ) } } );
-        }
+                        scriptArguments.m_AcceptedParameters } };
 
-        if( args.contains( "language" )
-            && ( !args["language"].is_string()
-                 || args["language"].get_ref<const std::string&>() != "python" ) )
-        {
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ),
-                    wxS( "kisurf_run_script language must be python." ),
-                    { { "tool", toolName },
-                      { "status", "malformed_arguments" },
-                      { "expected_language", "python" } } );
-        }
+            if( !scriptArguments.m_ExpectedArgument.IsEmpty() )
+                errorPayload["expected_argument"] =
+                        toUtf8String( scriptArguments.m_ExpectedArgument );
 
-        static const std::set<std::string> validScriptArgumentKeys = {
-            "script", "language", "metadata", "preloaded_facts",
-            "max_operation_count"
-        };
+            if( !scriptArguments.m_ExpectedLanguage.IsEmpty() )
+                errorPayload["expected_language"] =
+                        toUtf8String( scriptArguments.m_ExpectedLanguage );
 
-        for( const auto& [key, value] : args.items() )
-        {
-            wxUnusedVar( value );
+            if( !scriptArguments.m_UnsupportedArgument.IsEmpty() )
+                errorPayload["unsupported_argument"] =
+                        toUtf8String( scriptArguments.m_UnsupportedArgument );
 
-            if( validScriptArgumentKeys.count( key ) )
-                continue;
+            if( scriptArguments.m_RuntimeCap != 0
+                && scriptArguments.m_MaxOperationCount != 0 )
+            {
+                errorPayload["max_operation_count"] =
+                        scriptArguments.m_MaxOperationCount;
+                errorPayload["runtime_cap"] = scriptArguments.m_RuntimeCap;
+            }
 
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ),
-                    wxString::Format(
-                            wxS( "kisurf_run_script does not accept '%s'; "
-                                 "use only the current script schema." ),
-                            fromUtf8String( key ) ),
-                    { { "tool", toolName },
-                      { "status", "malformed_arguments" },
-                      { "unsupported_argument", key } } );
-        }
-
-        if( args.contains( "metadata" ) && !args["metadata"].is_object() )
-        {
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ),
-                    wxS( "kisurf_run_script metadata must be an object." ),
-                    { { "tool", toolName },
-                      { "status", "malformed_arguments" },
-                      { "expected_argument", "metadata" } } );
-        }
-
-        if( args.contains( "preloaded_facts" )
-            && !args["preloaded_facts"].is_object() )
-        {
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ),
-                    wxS( "kisurf_run_script preloaded_facts must be an object." ),
-                    { { "tool", toolName },
-                      { "status", "malformed_arguments" },
-                      { "expected_argument", "preloaded_facts" } } );
+            return makeResult( false, false, scriptArguments.m_ErrorCode,
+                               scriptArguments.m_Message,
+                               std::move( errorPayload ) );
         }
 
         const size_t maxOperationCount =
-                optionalSizeField( args, "max_operation_count" ).value_or( 32 );
-
-        if( maxOperationCount == 0 || maxOperationCount > 32 )
-        {
-            return makeResult(
-                    false, false, wxS( "script_budget_exceeded" ),
-                    wxS( "kisurf_run_script max_operation_count exceeded the "
-                         "Next Action hidden-attempt cap." ),
-                    { { "tool", toolName },
-                      { "status", "script_budget_exceeded" },
-                      { "max_operation_count", maxOperationCount },
-                      { "runtime_cap", 32 } } );
-        }
+                static_cast<size_t>(
+                        scriptArguments.m_Arguments.m_MaxOperationCount );
 
         if( !aAttemptSession )
         {
@@ -14239,30 +14205,16 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "journal_first", false } } );
         }
 
-        wxString cellId;
-
-        if( args.contains( "metadata" ) && args["metadata"].is_object() )
-        {
-            const nlohmann::json& metadata = args["metadata"];
-
-            if( metadata.contains( "script_id" ) && metadata["script_id"].is_string() )
-                cellId = fromUtf8String( metadata["script_id"].get<std::string>() );
-            else if( metadata.contains( "id" ) && metadata["id"].is_string() )
-                cellId = fromUtf8String( metadata["id"].get<std::string>() );
-        }
-
         AI_PYTHON_CELL_REQUEST cellRequest;
         cellRequest.m_SessionId = aAttemptSession->SessionId();
         cellRequest.m_BoardId = aAttemptSession->BoardId();
         cellRequest.m_BaseHash = aAttemptSession->BaseHash();
         cellRequest.m_Epoch = aAttemptSession->Epoch();
-        cellRequest.m_CellText = fromUtf8String( args["script"].get<std::string>() );
-        cellRequest.m_CellId = cellId;
+        cellRequest.m_CellText = scriptArguments.m_Arguments.m_Script;
+        cellRequest.m_CellId = scriptArguments.m_Arguments.m_CellId;
         cellRequest.m_PreloadedFactsJson =
-                args.contains( "preloaded_facts" )
-                && args["preloaded_facts"].is_object()
-                        ? fromUtf8String( args["preloaded_facts"].dump() )
-                        : wxString( wxS( "{}" ) );
+                fromUtf8String(
+                        scriptArguments.m_Arguments.m_PreloadedFacts.dump() );
 
         AI_PYTHON_CELL_RESULT workerResult =
                 m_PythonWorker->RunCell( *aAttemptSession, cellRequest );
@@ -14418,11 +14370,11 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
         planOptions.m_ToolName = wxS( "kisurf_run_script" );
         planOptions.m_CheckpointName =
-                cellId.IsEmpty()
+                cellRequest.m_CellId.IsEmpty()
                         ? wxString( wxS( "before_next_action_python_script" ) )
                         : wxString::Format(
                                   wxS( "before_next_action_python_script %s" ),
-                                  cellId );
+                                  cellRequest.m_CellId );
         planOptions.m_StepLabel =
                 workerResult.m_StepLabel.IsEmpty()
                         ? wxString( wxS( "next action python script" ) )

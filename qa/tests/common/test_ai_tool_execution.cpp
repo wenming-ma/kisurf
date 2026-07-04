@@ -7,6 +7,7 @@
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_runtime.h>
 #include <kisurf/ai/ai_script_operation_runtime.h>
+#include <kisurf/ai/ai_script_execution_service.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_tool_execution.h>
@@ -342,6 +343,72 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeDefaultsToCanonicalRunScriptToolName
                        wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_NE( options.m_ToolName,
                     wxString( wxS( "script_run_bounded_plan" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments )
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
+    policy.m_AllowQueries = true;
+    policy.m_DefaultMaxOperationCount = 256;
+    policy.m_MaxOperationCountCap = 256;
+
+    nlohmann::json args = {
+        { "script", "session.query_board_summary()" },
+        { "language", "python" },
+        { "metadata", { { "script_id", "cell-shared-args" } } },
+        { "preloaded_facts", { { "queries", nlohmann::json::array() } } },
+        { "queries", nlohmann::json::array() },
+        { "max_operation_count", 12 }
+    };
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT result =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    args, policy );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_Message.ToStdString() );
+    BOOST_CHECK_EQUAL( result.m_Arguments.m_Script,
+                       wxString( wxS( "session.query_board_summary()" ) ) );
+    BOOST_CHECK_EQUAL( result.m_Arguments.m_CellId,
+                       wxString( wxS( "cell-shared-args" ) ) );
+    BOOST_CHECK_EQUAL( result.m_Arguments.m_MaxOperationCount, 12 );
+    BOOST_CHECK( result.m_Arguments.m_PreloadedFacts.contains( "queries" ) );
+    BOOST_CHECK( result.m_Arguments.m_Queries.is_array() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceRejectsProfileSpecificRunScriptArguments )
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY nextActionPolicy;
+    nextActionPolicy.m_AllowQueries = false;
+    nextActionPolicy.m_DefaultMaxOperationCount = 32;
+    nextActionPolicy.m_MaxOperationCountCap = 32;
+    nextActionPolicy.m_OperationLimitExceededErrorCode =
+            wxS( "script_budget_exceeded" );
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT queriesResult =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    { { "script", "pass" },
+                      { "queries", nlohmann::json::array() } },
+                    nextActionPolicy );
+
+    BOOST_CHECK( !queriesResult.m_Ok );
+    BOOST_CHECK_EQUAL( queriesResult.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK_EQUAL( queriesResult.m_UnsupportedArgument,
+                       wxString( wxS( "queries" ) ) );
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT limitResult =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    { { "script", "pass" },
+                      { "max_operation_count", 33 } },
+                    nextActionPolicy );
+
+    BOOST_CHECK( !limitResult.m_Ok );
+    BOOST_CHECK_EQUAL( limitResult.m_ErrorCode,
+                       wxString( wxS( "script_budget_exceeded" ) ) );
+    BOOST_CHECK_EQUAL( limitResult.m_MaxOperationCount, 33 );
+    BOOST_CHECK_EQUAL( limitResult.m_RuntimeCap, 32 );
 }
 
 

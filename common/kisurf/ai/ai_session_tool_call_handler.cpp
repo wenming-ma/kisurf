@@ -11,6 +11,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_accept_applier.h>
 #include <kisurf/ai/ai_atomic_operation_executor.h>
+#include <kisurf/ai/ai_script_execution_service.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_shadow_board.h>
 
@@ -5486,66 +5487,23 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
     if( aToolCall.m_ToolName == wxS( "kisurf_run_script" ) )
     {
-        if( !arguments.contains( "script" ) || !arguments["script"].is_string()
-            || arguments["script"].get_ref<const std::string&>().empty() )
+        AI_SCRIPT_RUN_ARGUMENT_POLICY scriptPolicy;
+        scriptPolicy.m_AllowQueries = true;
+        scriptPolicy.m_DefaultMaxOperationCount = DEFAULT_SCRIPT_OPERATION_LIMIT;
+        scriptPolicy.m_MaxOperationCountCap = DEFAULT_SCRIPT_OPERATION_LIMIT;
+
+        AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT scriptArguments =
+                AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                        arguments, scriptPolicy );
+
+        if( !scriptArguments.m_Ok )
         {
-            return deniedForMode( wxS( "malformed_arguments" ),
-                                 wxS( "kisurf_run_script requires non-empty script." ) );
+            return deniedForMode( scriptArguments.m_ErrorCode,
+                                  scriptArguments.m_Message );
         }
 
-        static const std::set<std::string> validScriptArgumentKeys = {
-            "script", "language", "metadata", "queries",
-            "preloaded_facts", "max_operation_count"
-        };
-
-        for( const auto& [key, value] : arguments.items() )
-        {
-            wxUnusedVar( value );
-
-            if( validScriptArgumentKeys.count( key ) )
-                continue;
-
-            return deniedForMode(
-                    wxS( "malformed_arguments" ),
-                    wxString::Format(
-                            wxS( "kisurf_run_script does not accept '%s'; "
-                                 "use only the current script schema." ),
-                            wxString::FromUTF8( key.c_str() ) ) );
-        }
-
-        if( arguments.contains( "language" )
-            && ( !arguments["language"].is_string()
-                 || arguments["language"].get<std::string>() != "python" ) )
-        {
-            return deniedForMode( wxS( "malformed_arguments" ),
-                                 wxS( "kisurf_run_script language must be python." ) );
-        }
-
-        if( arguments.contains( "metadata" ) && !arguments["metadata"].is_object() )
-        {
-            return deniedForMode( wxS( "malformed_arguments" ),
-                                 wxS( "kisurf_run_script metadata must be an object." ) );
-        }
-
-        uint64_t maxOperationCount = DEFAULT_SCRIPT_OPERATION_LIMIT;
-
-        if( arguments.contains( "max_operation_count" )
-            && !jsonIntegerToUint64( arguments["max_operation_count"],
-                                     maxOperationCount ) )
-        {
-            return deniedForMode( wxS( "malformed_arguments" ),
-                                 wxS( "max_operation_count must be a positive integer." ) );
-        }
-
-        if( maxOperationCount > DEFAULT_SCRIPT_OPERATION_LIMIT )
-        {
-            return deniedForMode(
-                    wxS( "malformed_arguments" ),
-                    wxString::Format(
-                            wxS( "max_operation_count cannot exceed the runtime cap of %llu." ),
-                            static_cast<unsigned long long>(
-                                    DEFAULT_SCRIPT_OPERATION_LIMIT ) ) );
-        }
+        uint64_t maxOperationCount =
+                scriptArguments.m_Arguments.m_MaxOperationCount;
 
         wxString queryArgumentsError;
 
@@ -5567,30 +5525,10 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                       "session was opened." ) );
         }
 
-        wxString cellId;
-
-        if( arguments.contains( "metadata" ) && arguments["metadata"].is_object() )
-        {
-            const nlohmann::json& metadata = arguments["metadata"];
-
-            if( metadata.contains( "script_id" ) && metadata["script_id"].is_string() )
-            {
-                cellId = wxString::FromUTF8(
-                        metadata["script_id"].get<std::string>().c_str() );
-            }
-            else if( metadata.contains( "id" ) && metadata["id"].is_string() )
-            {
-                cellId = wxString::FromUTF8(
-                        metadata["id"].get<std::string>().c_str() );
-            }
-        }
-
-        wxString cellText = optionalString( arguments, "script" );
+        wxString cellId = scriptArguments.m_Arguments.m_CellId;
+        wxString cellText = scriptArguments.m_Arguments.m_Script;
         nlohmann::json preloadedFacts =
-                arguments.contains( "preloaded_facts" )
-                && arguments["preloaded_facts"].is_object()
-                        ? arguments["preloaded_facts"]
-                        : nlohmann::json::object();
+                scriptArguments.m_Arguments.m_PreloadedFacts;
         nlohmann::json preloadedQuerySummaries = nlohmann::json::array();
 
         if( arguments.contains( "queries" ) )

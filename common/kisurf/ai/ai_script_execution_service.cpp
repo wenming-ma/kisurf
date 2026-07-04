@@ -1,0 +1,215 @@
+/*
+ * This program source code file is part of KiCad, a free EDA CAD application.
+ *
+ * Copyright The KiCad Developers, see AUTHORS.txt for contributors.
+ *
+ * This program is free software: you can redistribute it and/or modify it under
+ * the terms of the GNU General Public License as published by the Free Software
+ * Foundation, either version 3 of the License, or (at your option) any later version.
+ */
+
+#include <kisurf/ai/ai_script_execution_service.h>
+
+#include <set>
+#include <string>
+
+
+namespace
+{
+
+wxString fromUtf8String( const std::string& aText )
+{
+    return wxString::FromUTF8( aText.c_str() );
+}
+
+
+bool positiveUint64( const nlohmann::json& aValue, uint64_t& aOut )
+{
+    if( !aValue.is_number_unsigned() && !aValue.is_number_integer() )
+        return false;
+
+    const int64_t value = aValue.get<int64_t>();
+
+    if( value <= 0 )
+        return false;
+
+    aOut = static_cast<uint64_t>( value );
+    return true;
+}
+
+
+void fail( AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT& aResult,
+           const wxString& aErrorCode, const wxString& aMessage )
+{
+    aResult.m_Ok = false;
+    aResult.m_ErrorCode = aErrorCode;
+    aResult.m_Message = aMessage;
+}
+
+} // namespace
+
+
+nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::AcceptedRunScriptArgumentNamesJson(
+        const AI_SCRIPT_RUN_ARGUMENT_POLICY& aPolicy )
+{
+    nlohmann::json accepted =
+            nlohmann::json::array( { "script", "language", "metadata",
+                                     "preloaded_facts",
+                                     "max_operation_count" } );
+
+    if( aPolicy.m_AllowQueries )
+        accepted.push_back( "queries" );
+
+    return accepted;
+}
+
+
+AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT
+AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+        const nlohmann::json& aArguments,
+        const AI_SCRIPT_RUN_ARGUMENT_POLICY& aPolicy )
+{
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT result;
+    result.m_AcceptedParameters = AcceptedRunScriptArgumentNamesJson( aPolicy );
+    result.m_RuntimeCap = aPolicy.m_MaxOperationCountCap;
+    result.m_Arguments.m_MaxOperationCount = aPolicy.m_DefaultMaxOperationCount;
+
+    if( !aArguments.is_object() )
+    {
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script requires an arguments object." ) );
+        return result;
+    }
+
+    if( !aArguments.contains( "script" ) || !aArguments["script"].is_string()
+        || aArguments["script"].get_ref<const std::string&>().empty() )
+    {
+        result.m_ExpectedArgument = wxS( "script" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script requires non-empty script." ) );
+        return result;
+    }
+
+    std::set<std::string> validKeys =
+            { "script", "language", "metadata", "preloaded_facts",
+              "max_operation_count" };
+
+    if( aPolicy.m_AllowQueries )
+        validKeys.insert( "queries" );
+
+    for( const auto& [key, value] : aArguments.items() )
+    {
+        wxUnusedVar( value );
+
+        if( validKeys.count( key ) )
+            continue;
+
+        result.m_UnsupportedArgument = fromUtf8String( key );
+        fail( result, wxS( "malformed_arguments" ),
+              wxString::Format(
+                      wxS( "kisurf_run_script does not accept '%s'; "
+                           "use only the current script schema." ),
+                      result.m_UnsupportedArgument ) );
+        return result;
+    }
+
+    if( aArguments.contains( "language" )
+        && ( !aArguments["language"].is_string()
+             || aArguments["language"].get_ref<const std::string&>() != "python" ) )
+    {
+        result.m_ExpectedLanguage = wxS( "python" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script language must be python." ) );
+        return result;
+    }
+
+    if( aArguments.contains( "metadata" ) && !aArguments["metadata"].is_object() )
+    {
+        result.m_ExpectedArgument = wxS( "metadata" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script metadata must be an object." ) );
+        return result;
+    }
+
+    if( aArguments.contains( "preloaded_facts" )
+        && !aArguments["preloaded_facts"].is_object() )
+    {
+        result.m_ExpectedArgument = wxS( "preloaded_facts" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script preloaded_facts must be an object." ) );
+        return result;
+    }
+
+    if( aPolicy.m_AllowQueries && aArguments.contains( "queries" )
+        && !aArguments["queries"].is_array() )
+    {
+        result.m_ExpectedArgument = wxS( "queries" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script queries must be an array." ) );
+        return result;
+    }
+
+    uint64_t maxOperationCount = aPolicy.m_DefaultMaxOperationCount;
+
+    if( aArguments.contains( "max_operation_count" )
+        && !positiveUint64( aArguments["max_operation_count"], maxOperationCount ) )
+    {
+        result.m_ExpectedArgument = wxS( "max_operation_count" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "max_operation_count must be a positive integer." ) );
+        return result;
+    }
+
+    if( maxOperationCount > aPolicy.m_MaxOperationCountCap )
+    {
+        result.m_MaxOperationCount = maxOperationCount;
+        wxString message = aPolicy.m_OperationLimitExceededMessage;
+
+        if( message.IsEmpty() )
+        {
+            message = wxString::Format(
+                    wxS( "max_operation_count cannot exceed the runtime cap of %llu." ),
+                    static_cast<unsigned long long>(
+                            aPolicy.m_MaxOperationCountCap ) );
+        }
+
+        fail( result, aPolicy.m_OperationLimitExceededErrorCode, message );
+        return result;
+    }
+
+    result.m_Ok = true;
+    result.m_Arguments.m_Script =
+            fromUtf8String( aArguments["script"].get_ref<const std::string&>() );
+    result.m_Arguments.m_MaxOperationCount = maxOperationCount;
+    result.m_MaxOperationCount = maxOperationCount;
+
+    if( aArguments.contains( "metadata" ) && aArguments["metadata"].is_object() )
+    {
+        const nlohmann::json& metadata = aArguments["metadata"];
+
+        if( metadata.contains( "script_id" ) && metadata["script_id"].is_string() )
+        {
+            result.m_Arguments.m_CellId =
+                    fromUtf8String( metadata["script_id"].get<std::string>() );
+        }
+        else if( metadata.contains( "id" ) && metadata["id"].is_string() )
+        {
+            result.m_Arguments.m_CellId =
+                    fromUtf8String( metadata["id"].get<std::string>() );
+        }
+    }
+
+    if( aArguments.contains( "preloaded_facts" )
+        && aArguments["preloaded_facts"].is_object() )
+    {
+        result.m_Arguments.m_PreloadedFacts = aArguments["preloaded_facts"];
+    }
+
+    if( aPolicy.m_AllowQueries && aArguments.contains( "queries" )
+        && aArguments["queries"].is_array() )
+    {
+        result.m_Arguments.m_Queries = aArguments["queries"];
+    }
+
+    return result;
+}

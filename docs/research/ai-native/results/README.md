@@ -90,9 +90,12 @@ on one script backend, one Python capability facade, one atomic operation
 registry, and one result envelope. The canonical target is a shared
 `AI_SCRIPT_EXECUTION_SERVICE` exposed through a tool such as
 `kisurf_run_script`; Chat and Next Action now use that canonical model-facing
-tool name. Next Action still uses bounded hidden-attempt operation lowering
-internally, but the old bounded-plan names are not model-facing tool contracts
-and should not be kept as compatibility aliases.
+tool name, and the service now owns the shared run-script argument contract /
+validation / extraction layer. Next Action still uses bounded hidden-attempt
+operation lowering internally, and Chat / Next Action worker invocation and
+result assembly are still being converged into the service, but the old
+bounded-plan names are not model-facing tool contracts and should not be kept
+as compatibility aliases.
 Tool results remain factual: they report status, errors, handles, validation,
 diagnostics, and execution ids, but do not encode retry policy.
 For Chat profile, each mutation-capable `AI_TOOL_EXECUTOR` execution is the

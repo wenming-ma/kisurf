@@ -157,6 +157,7 @@ set( KICOMMON_SRCS
     kisurf/ai/ai_python_local_worker.cpp
     kisurf/ai/ai_python_worker_protocol.cpp
     kisurf/ai/ai_runtime.cpp
+    kisurf/ai/ai_script_execution_service.cpp
     kisurf/ai/ai_script_operation_runtime.cpp
     kisurf/ai/ai_script_tool_contract.cpp
     kisurf/ai/ai_semantic_ui.cpp
