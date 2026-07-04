@@ -2064,6 +2064,84 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesEnvelopeSummaryInLargeToolRe
 }
 
 
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesPayloadExpectedArgumentsInLargeFailures )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 87;
+    request.m_UserText = wxS( "continue after invalid tool call" );
+    request.m_MaxToolResultChars = 220;
+
+    nlohmann::json typeEnum = nlohmann::json::array(
+            { "routing", "track_segment", "via", "zone", "footprint" } );
+
+    nlohmann::json expectedArguments = nlohmann::json::object();
+    expectedArguments["type"] = "object";
+    expectedArguments["properties"] = nlohmann::json::object();
+    expectedArguments["properties"]["filter"] = nlohmann::json::object();
+    expectedArguments["properties"]["filter"]["type"] = "object";
+    expectedArguments["properties"]["filter"]["properties"] = nlohmann::json::object();
+    expectedArguments["properties"]["filter"]["properties"]["type"] =
+            nlohmann::json::object();
+    expectedArguments["properties"]["filter"]["properties"]["type"]["oneOf"] =
+            nlohmann::json::array(
+                    { { { "type", "string" }, { "enum", typeEnum } },
+                      { { "type", "array" },
+                        { "items",
+                          { { "type", "string" }, { "enum", typeEnum } } } } } );
+
+    nlohmann::json payload = {
+        { "ok", false },
+        { "status", "invalid" },
+        { "error_code", "invalid_arguments" },
+        { "message", "filter.type does not accept tracks" },
+        { "payload",
+          { { "invalid_field", "filter.type" },
+            { "expected_arguments", expectedArguments },
+            { "large_diagnostic_blob", std::string( 4000, 'x' ) } } }
+    };
+
+    AI_TOOL_CALL_RECORD result;
+    result.m_RequestId = 87;
+    result.m_ToolCallId = wxS( "call_invalid_query" );
+    result.m_ToolName = wxS( "kisurf_query_items" );
+    result.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"tracks\"}}" );
+    result.m_ResultJson = wxString::FromUTF8( payload.dump().c_str() );
+    result.m_Allowed = false;
+    result.m_Executed = false;
+    result.m_ErrorCode = wxS( "invalid_arguments" );
+    result.m_Message = wxS( "filter.type does not accept tracks" );
+    request.m_ToolResults.push_back( result );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
+    nlohmann::json compressed = nlohmann::json::parse(
+            compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
+
+    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
+                       "compressed_tool_result" );
+    BOOST_REQUIRE( compressed.contains( "semantic_summary" ) );
+    const nlohmann::json& summary = compressed["semantic_summary"];
+    BOOST_CHECK_EQUAL( summary["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( summary["error_code"].get<std::string>(),
+                       "invalid_arguments" );
+    BOOST_CHECK_EQUAL( summary["invalid_field"].get<std::string>(),
+                       "filter.type" );
+
+    const nlohmann::json& scalarEnum =
+            summary["expected_arguments"]["properties"]["filter"]
+                   ["properties"]["type"]["oneOf"][0]["enum"];
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "routing" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "track_segment" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "tracks" )
+                 == scalarEnum.end() );
+    BOOST_CHECK( !summary.contains( "retryable" ) );
+    BOOST_CHECK( !summary.contains( "retry_hint" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesValidationSummaryInLargeToolResults )
 {
     AI_PROVIDER_REQUEST request;

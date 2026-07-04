@@ -454,9 +454,10 @@ nlohmann::json validationSummaryForCompressedToolResult(
 
 
 nlohmann::json boundedSemanticValue( const nlohmann::json& aValue,
-                                     size_t aDepth = 0 )
+                                     size_t aDepth = 0,
+                                     size_t aMaxDepth = 3 )
 {
-    if( aDepth >= 3 )
+    if( aDepth >= aMaxDepth )
         return nlohmann::json();
 
     if( aValue.is_null() || aValue.is_boolean() || aValue.is_number() )
@@ -479,7 +480,8 @@ nlohmann::json boundedSemanticValue( const nlohmann::json& aValue,
 
         for( size_t ii = 0; ii < limit; ++ii )
         {
-            nlohmann::json child = boundedSemanticValue( aValue[ii], aDepth + 1 );
+            nlohmann::json child = boundedSemanticValue( aValue[ii], aDepth + 1,
+                                                         aMaxDepth );
 
             if( !child.is_discarded() && !child.is_null() )
                 array.push_back( std::move( child ) );
@@ -504,7 +506,8 @@ nlohmann::json boundedSemanticValue( const nlohmann::json& aValue,
                 break;
             }
 
-            nlohmann::json child = boundedSemanticValue( value, aDepth + 1 );
+            nlohmann::json child = boundedSemanticValue( value, aDepth + 1,
+                                                         aMaxDepth );
 
             if( !child.is_discarded() && !child.is_null() )
             {
@@ -522,12 +525,13 @@ nlohmann::json boundedSemanticValue( const nlohmann::json& aValue,
 
 void copySemanticFieldIfPresent( nlohmann::json& aSummary,
                                  const nlohmann::json& aRoot,
-                                 const char* aField )
+                                 const char* aField,
+                                 size_t aMaxDepth = 3 )
 {
     if( !aRoot.is_object() || !aRoot.contains( aField ) )
         return;
 
-    nlohmann::json value = boundedSemanticValue( aRoot[aField] );
+    nlohmann::json value = boundedSemanticValue( aRoot[aField], 0, aMaxDepth );
 
     if( !value.is_discarded() && !value.is_null() )
         aSummary[aField] = std::move( value );
@@ -603,14 +607,15 @@ nlohmann::json semanticSummaryForCompressedToolResult(
          { "status", "ok", "allowed", "executed", "error_code", "message",
            "execution_id", "attempt_id", "effect", "details", "diagnostics",
            "blocking_state", "state_changed", "board_changed",
-           "expected_arguments", "valid_tools",
-           "valid_operations", "total_count", "returned_count", "truncated",
+           "valid_tools", "valid_operations", "total_count", "returned_count", "truncated",
            "filter", "summary", "board_mutated", "shadow_board_mutated",
            "current_board_apply", "applied_operation_count", "operation_count",
            "max_operation_count", "kind" } )
     {
         copySemanticFieldIfPresent( summary, root, field );
     }
+
+    copySemanticFieldIfPresent( summary, root, "expected_arguments", 12 );
 
     if( root.contains( "items" ) && root["items"].is_array() )
     {
@@ -635,10 +640,14 @@ nlohmann::json semanticSummaryForCompressedToolResult(
                "valid_operations", "total_count", "returned_count",
                "truncated", "filter", "summary", "board_mutated",
                "shadow_board_mutated", "current_board_apply",
-               "patch_operation_count", "script_step_count" } )
+               "patch_operation_count", "script_step_count",
+               "invalid_field", "invalid_fields", "missing_field",
+               "missing_fields", "unsupported_argument" } )
         {
             copySemanticFieldIfPresent( summary, payload, field );
         }
+
+        copySemanticFieldIfPresent( summary, payload, "expected_arguments", 12 );
 
         if( payload.contains( "status" ) && !payload["status"].is_null() )
             summary["payload_status"] = payload["status"];

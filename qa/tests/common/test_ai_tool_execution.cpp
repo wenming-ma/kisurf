@@ -1868,6 +1868,58 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorValidatesRequiredArgumentsBeforeDispatch )
 }
 
 
+BOOST_AUTO_TEST_CASE( RegistryExecutorQueryItemsInvalidTypeReportsCanonicalEnum )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 50;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_query_tracks" );
+    call.m_ToolName = wxS( "kisurf_query_items" );
+    call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"tracks\"}}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( !result.m_ResultJson.Lower().Contains( wxS( "retry" ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_query_items" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(), "invalid_arguments" );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_REQUIRE( envelope["payload"]["expected_arguments"].is_object() );
+
+    const nlohmann::json& typeContract =
+            envelope["payload"]["expected_arguments"]["properties"]["filter"]
+                    ["properties"]["type"];
+    const nlohmann::json& scalarEnum = typeContract["oneOf"][0]["enum"];
+
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "routing" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "track_segment" )
+                 != scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "tracks" )
+                 == scalarEnum.end() );
+    BOOST_CHECK( !envelope["payload"].contains( "retryable" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "retry_hint" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract )
 {
     AI_TOOL_REGISTRY registry;
