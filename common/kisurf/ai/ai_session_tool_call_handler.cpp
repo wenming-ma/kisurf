@@ -5621,14 +5621,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             runArguments.m_Script = cellText;
             runArguments.m_CellId = cellId;
             runArguments.m_PreloadedFacts = preloadedFacts;
-            const AI_PYTHON_CELL_REQUEST cellRequest =
-                    AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
-                            *m_Session, runArguments );
             beginPythonEventCapture( cellId );
             m_PythonWorker->SetEventSink( this );
-            AI_PYTHON_CELL_RESULT workerResult =
-                    m_PythonWorker->RunCell( *m_Session, cellRequest );
+            AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation =
+                    AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+                            *m_PythonWorker, *m_Session, runArguments );
             m_PythonWorker->SetEventSink( nullptr );
+            AI_PYTHON_CELL_REQUEST cellRequest = invocation.m_Request;
+            AI_PYTHON_CELL_RESULT workerResult = std::move( invocation.m_Result );
             recordPythonCellResultEvents( cellId, workerResult.m_Events );
 
             wxString sessionContextErrorCode;

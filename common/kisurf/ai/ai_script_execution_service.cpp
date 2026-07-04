@@ -429,3 +429,16 @@ AI_PYTHON_CELL_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
                     : wxString( wxS( "{}" ) );
     return request;
 }
+
+
+AI_SCRIPT_RUN_CELL_INVOCATION_RESULT
+AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+        AI_PYTHON_WORKER& aWorker,
+        const AI_EXECUTION_SESSION& aSession,
+        const AI_SCRIPT_RUN_ARGUMENTS& aArguments )
+{
+    AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation;
+    invocation.m_Request = BuildRunCellRequest( aSession, aArguments );
+    invocation.m_Result = aWorker.RunCell( aSession, invocation.m_Request );
+    return invocation;
+}

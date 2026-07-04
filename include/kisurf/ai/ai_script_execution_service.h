@@ -114,6 +114,13 @@ struct KICOMMON_API AI_SCRIPT_OPERATION_BUDGET_RESULT
 };
 
 
+struct KICOMMON_API AI_SCRIPT_RUN_CELL_INVOCATION_RESULT
+{
+    AI_PYTHON_CELL_REQUEST m_Request;
+    AI_PYTHON_CELL_RESULT  m_Result;
+};
+
+
 class KICOMMON_API AI_SCRIPT_EXECUTION_SERVICE
 {
 public:
@@ -138,6 +145,11 @@ public:
             const AI_SCRIPT_OPERATION_BUDGET_OPTIONS& aOptions );
 
     static AI_PYTHON_CELL_REQUEST BuildRunCellRequest(
+            const AI_EXECUTION_SESSION& aSession,
+            const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
+
+    static AI_SCRIPT_RUN_CELL_INVOCATION_RESULT RunPythonCell(
+            AI_PYTHON_WORKER& aWorker,
             const AI_EXECUTION_SESSION& aSession,
             const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
 };

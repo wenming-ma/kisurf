@@ -58,6 +58,33 @@ wxString delegatedEnvelopeJson( const wxString& aToolName,
             && aStateChanged;
     return envelope.ToJsonString();
 }
+
+
+class CAPTURING_SCRIPT_PYTHON_WORKER : public AI_PYTHON_WORKER
+{
+public:
+    explicit CAPTURING_SCRIPT_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+            m_Result( std::move( aResult ) )
+    {
+    }
+
+    bool IsConnected() const override
+    {
+        return true;
+    }
+
+    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION&,
+                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    {
+        ++m_RunCount;
+        m_LastRequest = aRequest;
+        return m_Result;
+    }
+
+    int                    m_RunCount = 0;
+    AI_PYTHON_CELL_REQUEST m_LastRequest;
+    AI_PYTHON_CELL_RESULT  m_Result;
+};
 }
 
 class FAKE_REGISTERED_TOOL : public AI_TOOL_BASE
@@ -595,6 +622,47 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonCellRequestFromSessionTa
                        wxString( wxS( "cell-target-binding" ) ) );
     BOOST_CHECK( request.m_PreloadedFactsJson.Contains(
             wxS( "query.board_summary" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundCellRequest )
+{
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 88;
+    options.m_BoardId = wxS( "script-worker-board" );
+    options.m_BaseHash = wxS( "script-worker-base" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+
+    AI_SCRIPT_RUN_ARGUMENTS arguments;
+    arguments.m_Script = wxS( "session.query_nets()" );
+    arguments.m_CellId = wxS( "cell-worker-invocation" );
+    arguments.m_PreloadedFacts = { { "source", "unit-test" } };
+
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_Stdout = wxS( "worker stdout" );
+    workerResult.m_HasSessionContext = true;
+    workerResult.m_SessionId = session.SessionId();
+    workerResult.m_BoardId = session.BoardId();
+    workerResult.m_BaseHash = session.BaseHash();
+    workerResult.m_Epoch = session.Epoch();
+
+    CAPTURING_SCRIPT_PYTHON_WORKER worker( workerResult );
+
+    AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation =
+            AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+                    worker, session, arguments );
+
+    BOOST_CHECK_EQUAL( worker.m_RunCount, 1 );
+    BOOST_CHECK_EQUAL( worker.m_LastRequest.m_CellId,
+                       wxString( wxS( "cell-worker-invocation" ) ) );
+    BOOST_CHECK_EQUAL( invocation.m_Request.m_SessionId, session.SessionId() );
+    BOOST_CHECK_EQUAL( invocation.m_Request.m_CellText,
+                       wxString( wxS( "session.query_nets()" ) ) );
+    BOOST_CHECK_EQUAL( invocation.m_Result.m_Stdout,
+                       wxString( wxS( "worker stdout" ) ) );
+    BOOST_CHECK( invocation.m_Result.m_HasSessionContext );
 }
 
 

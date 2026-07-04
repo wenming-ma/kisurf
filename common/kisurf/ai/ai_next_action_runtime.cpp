@@ -14167,12 +14167,12 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             payloadOptions ) );
         }
 
-        AI_PYTHON_CELL_REQUEST cellRequest =
-                AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
-                        *aAttemptSession, scriptArguments.m_Arguments );
-
-        AI_PYTHON_CELL_RESULT workerResult =
-                m_PythonWorker->RunCell( *aAttemptSession, cellRequest );
+        AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation =
+                AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+                        *m_PythonWorker, *aAttemptSession,
+                        scriptArguments.m_Arguments );
+        AI_PYTHON_CELL_REQUEST cellRequest = invocation.m_Request;
+        AI_PYTHON_CELL_RESULT workerResult = std::move( invocation.m_Result );
 
         if( !workerResult.m_HasSessionContext
             || workerResult.m_SessionId != cellRequest.m_SessionId
