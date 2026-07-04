@@ -128,37 +128,7 @@ bool isSessionTool( const wxString& aToolName )
 }
 
 
-nlohmann::json sessionToolNamesJson()
-{
-    return nlohmann::json::array(
-            { "kisurf_open_session",
-              "kisurf_close_session",
-              "kisurf_run_script",
-              "kisurf_run_atomic_operation",
-              "kisurf_begin_step",
-              "kisurf_end_step",
-              "kisurf_checkpoint",
-              "kisurf_rollback_to",
-              "kisurf_cancel_session",
-              "kisurf_reject_session",
-              "kisurf_accept_session",
-              "kisurf_observe_step",
-              "kisurf_query_board_summary",
-              "kisurf_query_items",
-              "kisurf_query_item",
-              "kisurf_query_unplaced_footprints",
-              "kisurf_query_selection",
-              "kisurf_query_nets",
-              "kisurf_query_layers",
-              "kisurf_query_design_rules",
-              "kisurf_query_viewport",
-              "kisurf_query_activity_timeline",
-              "kisurf_render_preview",
-              "kisurf_run_validation" } );
-}
-
-
-nlohmann::json chatDirectToolNamesJson()
+nlohmann::json modelFacingSessionToolNamesJson()
 {
     return nlohmann::json::array(
             { "kisurf_run_script",
@@ -174,6 +144,12 @@ nlohmann::json chatDirectToolNamesJson()
               "kisurf_query_viewport",
               "kisurf_query_activity_timeline",
               "kisurf_run_validation" } );
+}
+
+
+nlohmann::json chatDirectToolNamesJson()
+{
+    return modelFacingSessionToolNamesJson();
 }
 
 
@@ -1099,7 +1075,7 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
             resultJson( result,
                         { { "status", "denied" },
                           { "message", toUtf8String( aMessage ) },
-                          { "valid_tools", sessionToolNamesJson() },
+                          { "valid_tools", modelFacingSessionToolNamesJson() },
                           { "expected_arguments",
                             expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
                           { "valid_operations", sessionAtomicOperationSetJson() } } );
@@ -1178,7 +1154,7 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
         aPayload["status"] = "denied";
 
     aPayload["message"] = toUtf8String( aMessage );
-    aPayload["valid_tools"] = sessionToolNamesJson();
+    aPayload["valid_tools"] = modelFacingSessionToolNamesJson();
     aPayload["expected_arguments"] =
             expectedSessionArgumentsJson( aToolCall.m_ToolName );
     aPayload["valid_operations"] = sessionAtomicOperationSetJson();
