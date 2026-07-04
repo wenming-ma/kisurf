@@ -63,10 +63,11 @@ small queries to multi-step PCB edits.
 
 This workflow is similar to using Codex for code, but the target environment is a
 schematic or PCB editor instead of a source tree. The Chat Agent can inspect the
-workspace, open an AI execution session, run Python-first cells, lower composite
-helpers into typed atomic operations, preview intermediate results, validate the
-session, roll back when needed, and submit the accepted journal as one undoable
-editor commit.
+workspace on demand, call Python script tools, and lower composite helpers into
+typed atomic operations. Mutating Chat tools act directly on the live board
+through a runtime-owned undoable boundary, so the engineer sees the work happen
+in the editor and can use normal KiCad undo or an explicit execution revert by
+`execution_id`.
 
 ### Next Action Agent
 
