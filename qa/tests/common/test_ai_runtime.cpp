@@ -505,6 +505,39 @@ public:
 };
 
 
+class FAKE_TOOL_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
+{
+public:
+    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                         const AI_TOOL_BASE& aTool, wxString& aError ) override
+    {
+        wxUnusedVar( aError );
+        m_Events.push_back( wxS( "begin:" ) + aTool.Name() );
+        m_LastExecutionId = aContext.m_ExecutionId;
+        return true;
+    }
+
+    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                          const AI_TOOL_BASE& aTool, wxString& aError ) override
+    {
+        wxUnusedVar( aError );
+        m_Events.push_back( wxS( "commit:" ) + aTool.Name() );
+        m_LastExecutionId = aContext.m_ExecutionId;
+        return true;
+    }
+
+    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                            const AI_TOOL_BASE& aTool ) override
+    {
+        m_Events.push_back( wxS( "rollback:" ) + aTool.Name() );
+        m_LastExecutionId = aContext.m_ExecutionId;
+    }
+
+    std::vector<wxString> m_Events;
+    uint64_t              m_LastExecutionId = 0;
+};
+
+
 class RUNTIME_REGISTERED_TOOL : public AI_TOOL_BASE
 {
 public:
@@ -1994,6 +2027,102 @@ BOOST_AUTO_TEST_CASE( MarshalledToolCallHandlerQueuesAndWaitsOffTargetThread )
     BOOST_CHECK( result->m_Executed );
     BOOST_CHECK_EQUAL( target.m_CallCount, 1 );
     BOOST_CHECK_EQUAL( target.m_LastToolCallId, wxString( wxS( "call_queued" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( MarshalledToolExecutionBoundaryQueuesAndWaitsOffTargetThread )
+{
+    FAKE_TOOL_EXECUTION_BOUNDARY target;
+    RUNTIME_REGISTERED_TOOL      tool( wxS( "kisurf_run_script" ) );
+    std::mutex                   mutex;
+    std::condition_variable      queued;
+    std::vector<std::function<void()>> tasks;
+
+    AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY boundary(
+            target,
+            [&]( std::function<void()> aTask )
+            {
+                {
+                    std::lock_guard<std::mutex> lock( mutex );
+                    tasks.push_back( std::move( aTask ) );
+                }
+
+                queued.notify_one();
+            },
+            []()
+            {
+                return false;
+            } );
+
+    AI_TOOL_EXECUTION_CONTEXT context;
+    context.m_ExecutionId = 123;
+
+    auto runQueuedBool =
+            [&]( const std::function<bool()>& aCall ) -> bool
+            {
+                std::optional<bool> result;
+                std::thread worker( [&]() { result = aCall(); } );
+
+                std::function<void()> task;
+
+                {
+                    std::unique_lock<std::mutex> lock( mutex );
+                    BOOST_REQUIRE( queued.wait_for(
+                            lock, std::chrono::seconds( 5 ),
+                            [&]() { return !tasks.empty(); } ) );
+                    task = std::move( tasks.front() );
+                    tasks.clear();
+                }
+
+                BOOST_CHECK( !result.has_value() );
+
+                task();
+                worker.join();
+
+                BOOST_REQUIRE( result.has_value() );
+                return *result;
+            };
+
+    wxString beginError;
+    BOOST_CHECK( runQueuedBool(
+            [&]() { return boundary.BeginExecution( context, tool, beginError ); } ) );
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 1 );
+    BOOST_CHECK_EQUAL( target.m_Events.front(),
+                       wxString( wxS( "begin:kisurf_run_script" ) ) );
+    BOOST_CHECK_EQUAL( target.m_LastExecutionId, 123 );
+
+    wxString commitError;
+    BOOST_CHECK( runQueuedBool(
+            [&]() { return boundary.CommitExecution( context, tool, commitError ); } ) );
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 2 );
+    BOOST_CHECK_EQUAL( target.m_Events.back(),
+                       wxString( wxS( "commit:kisurf_run_script" ) ) );
+
+    std::thread rollbackWorker(
+            [&]()
+            {
+                boundary.RollbackExecution( context, tool );
+            } );
+
+    std::function<void()> rollbackTask;
+
+    {
+        std::unique_lock<std::mutex> lock( mutex );
+        BOOST_REQUIRE( queued.wait_for(
+                lock, std::chrono::seconds( 5 ),
+                [&]() { return !tasks.empty(); } ) );
+        rollbackTask = std::move( tasks.front() );
+        tasks.clear();
+    }
+
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 2 );
+
+    rollbackTask();
+    rollbackWorker.join();
+
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 3 );
+    BOOST_CHECK_EQUAL( target.m_Events.back(),
+                       wxString( wxS( "rollback:kisurf_run_script" ) ) );
 }
 
 

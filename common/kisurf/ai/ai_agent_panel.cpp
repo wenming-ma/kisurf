@@ -1442,10 +1442,12 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     m_Model->SetToolRegistry( nullptr, AI_AGENT_PROFILE_KIND::Chat );
     m_MarshalledNextActionPreviewService.reset();
     m_MarshalledNextActionValidationService.reset();
+    m_MarshalledChatExecutionBoundary.reset();
 
     AI_SESSION_PREVIEW_SERVICE* nextActionPreviewService = aPreviewService;
     AI_SESSION_VALIDATION_SERVICE* nextActionValidationService =
             aValidationService;
+    AI_TOOL_EXECUTION_BOUNDARY* chatExecutionBoundary = aExecutionBoundary;
 
     auto dispatchToMainThread =
             [this]( std::function<void()> aTask )
@@ -1478,6 +1480,14 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                         *aValidationService, dispatchToMainThread, isMainThread );
         nextActionValidationService =
                 m_MarshalledNextActionValidationService.get();
+    }
+
+    if( aExecutionBoundary )
+    {
+        m_MarshalledChatExecutionBoundary =
+                std::make_unique<AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY>(
+                        *aExecutionBoundary, dispatchToMainThread, isMainThread );
+        chatExecutionBoundary = m_MarshalledChatExecutionBoundary.get();
     }
 
     m_Model->ConfigureNextActionServices( nextActionPreviewService,
@@ -1547,7 +1557,7 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     m_Model->RegisterMemorySearchTool( *m_ToolRegistry );
     m_ToolExecutor = std::make_unique<AI_TOOL_EXECUTOR>(
             *m_ToolRegistry, AI_AGENT_PROFILE_KIND::Chat, m_ToolActivityLog );
-    m_ToolExecutor->SetExecutionBoundary( aExecutionBoundary );
+    m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary );
     m_Model->SetToolRegistry( m_ToolRegistry.get(), AI_AGENT_PROFILE_KIND::Chat );
     m_Model->SetToolExecutor( m_ToolExecutor.get() );
     m_Model->SetToolSessionCancelHandler(

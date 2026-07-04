@@ -642,23 +642,25 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerReportsUnknownTypeFilterAsToolFailure )
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "invalid_filter_type" ) ) );
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "布线" ) ) );
+    BOOST_CHECK( result.m_Message.Contains(
+            wxS( "use only the current filter schema" ) ) );
 
     nlohmann::json envelope =
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( envelope["ok"].get<bool>(), false );
     BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
-                       "invalid_filter_type" );
+                       "malformed_arguments" );
 
     nlohmann::json payload = toolPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
-                       "invalid_filter_type" );
-    BOOST_CHECK_EQUAL( payload["unsupported_type"].get<std::string>(),
-                       "布线" );
-    BOOST_REQUIRE( payload["valid_types"].is_array() );
-    BOOST_CHECK( std::find( payload["valid_types"].begin(),
-                            payload["valid_types"].end(),
-                            "routing" ) != payload["valid_types"].end() );
+                       "malformed_arguments" );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    BOOST_REQUIRE( payload["expected_arguments"].is_object() );
+    BOOST_REQUIRE( payload["expected_arguments"]["properties"].is_object() );
+    BOOST_REQUIRE( payload["expected_arguments"]["properties"]["filter"].is_object() );
 }
 
 

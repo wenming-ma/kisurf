@@ -48,6 +48,19 @@ static std::string readAiSessionToolCallHandlerSource()
 }
 
 
+static std::string readRepoRelativeFile( const std::string& aPath )
+{
+    const std::string path = std::string( QA_SRC_ROOT ) + "/" + aPath;
+    std::ifstream     in( path, std::ios::binary );
+
+    BOOST_REQUIRE_MESSAGE( in.good(), "Unable to read source file: " << path );
+
+    std::ostringstream buffer;
+    buffer << in.rdbuf();
+    return buffer.str();
+}
+
+
 static std::string sourceFunctionBody( const std::string& aSource,
                                        const std::string& aFunctionName,
                                        const std::string& aNextFunctionName )
@@ -863,6 +876,31 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
 }
 
 
+BOOST_AUTO_TEST_CASE( AgentPanelWrapsChatExecutionBoundaryForMainThread )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string header =
+            readRepoRelativeFile( "include/kisurf/ai/ai_agent_panel.h" );
+    const std::string configureBody = sourceFunctionBody(
+            source,
+            "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
+            "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
+
+    BOOST_CHECK( header.find( "m_MarshalledChatExecutionBoundary" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find(
+            "AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find(
+            "m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary )" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL(
+            configureBody.find(
+                    "m_ToolExecutor->SetExecutionBoundary( aExecutionBoundary )" ),
+            std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelInstallsRegistryExecutorForRuntimeTools )
 {
     const std::string source = readAiAgentPanelSource();
@@ -875,7 +913,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelInstallsRegistryExecutorForRuntimeTools )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find( "std::make_unique<AI_TOOL_EXECUTOR>" )
                  != std::string::npos );
-    BOOST_CHECK( configureBody.find( "m_ToolExecutor->SetExecutionBoundary( aExecutionBoundary )" )
+    BOOST_CHECK( configureBody.find( "m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary )" )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find( "m_Model->SetToolExecutor( m_ToolExecutor.get() )" )
                  != std::string::npos );
@@ -893,7 +931,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersRuntimeToolsWithParameterSchemas )
 
     BOOST_CHECK( sessionToolSource.find( "expectedSessionArgumentsJson( const wxString& aToolName )" )
                  != std::string::npos );
-    BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"script\" } )" )
+    BOOST_CHECK( sessionToolSource.find( "KISURF_AI_SCRIPT_TOOL_CONTRACT::RunScriptParametersJson" )
+                 != std::string::npos );
+    BOOST_CHECK( sessionToolSource.find( "\"current_board\", true, DEFAULT_SCRIPT_OPERATION_LIMIT" )
                  != std::string::npos );
     BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"kind\", \"arguments\" } )" )
                  != std::string::npos );

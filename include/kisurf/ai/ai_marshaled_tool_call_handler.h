@@ -3,6 +3,7 @@
 #include <kicommon.h>
 #include <kisurf/ai/ai_runtime.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <functional>
 
@@ -23,6 +24,32 @@ public:
 
 private:
     AI_TOOL_CALL_HANDLER&       m_Target;
+    DISPATCH_TO_TARGET_THREAD   m_DispatchToTargetThread;
+    IS_TARGET_THREAD            m_IsTargetThread;
+};
+
+class KICOMMON_API AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY :
+        public AI_TOOL_EXECUTION_BOUNDARY
+{
+public:
+    using DISPATCH_TO_TARGET_THREAD =
+            AI_MARSHALLED_TOOL_CALL_HANDLER::DISPATCH_TO_TARGET_THREAD;
+    using IS_TARGET_THREAD = AI_MARSHALLED_TOOL_CALL_HANDLER::IS_TARGET_THREAD;
+
+    AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY(
+            AI_TOOL_EXECUTION_BOUNDARY& aTarget,
+            DISPATCH_TO_TARGET_THREAD aDispatchToTargetThread,
+            IS_TARGET_THREAD aIsTargetThread );
+
+    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                         const AI_TOOL_BASE& aTool, wxString& aError ) override;
+    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                          const AI_TOOL_BASE& aTool, wxString& aError ) override;
+    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                            const AI_TOOL_BASE& aTool ) override;
+
+private:
+    AI_TOOL_EXECUTION_BOUNDARY& m_Target;
     DISPATCH_TO_TARGET_THREAD   m_DispatchToTargetThread;
     IS_TARGET_THREAD            m_IsTargetThread;
 };

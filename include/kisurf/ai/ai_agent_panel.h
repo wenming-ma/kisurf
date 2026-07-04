@@ -174,6 +174,8 @@ private:
             m_MarshalledNextActionPreviewService;
     std::unique_ptr<AI_SESSION_VALIDATION_SERVICE>
             m_MarshalledNextActionValidationService;
+    std::unique_ptr<AI_TOOL_EXECUTION_BOUNDARY>
+            m_MarshalledChatExecutionBoundary;
     AI_SESSION_TOOL_CALL_HANDLER*             m_SessionToolCallHandler = nullptr;
     bool                                      m_HasSessionPreviewService = false;
     bool                                      m_HasSessionAcceptAdapter = false;
