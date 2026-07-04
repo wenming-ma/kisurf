@@ -49,6 +49,7 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
     BOOST_CHECK_NE( readme.find( "kisurf_run_script" ), std::string::npos );
     BOOST_CHECK_EQUAL( spec.find( "kisurf_run_cell" ), std::string::npos );
     BOOST_CHECK_EQUAL( readme.find( "kisurf_run_cell" ), std::string::npos );
+    BOOST_CHECK_EQUAL( readme.find( "kisurf_run_action" ), std::string::npos );
 }
 
 BOOST_AUTO_TEST_SUITE_END()

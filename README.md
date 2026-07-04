@@ -229,9 +229,10 @@ Currently implemented:
   those events are recorded in the Agent activity timeline for inspection.
 - Python SDK composite helpers such as via rings and annular zones lower into
   typed atomic operations instead of model-facing bespoke PCB tools.
-- Model-facing tools for actions, context snapshots, workspace view, visual
-  frame metadata/pixels when available, activity timeline, AI execution session
-  control/query/render/validation, and guarded semantic UI actions.
+- Model-facing tools for on-demand workspace observation, current-board item
+  queries, canonical atomic operations, Python script execution, validation,
+  execution inspection/revert, local text memory search, and guarded semantic UI
+  actions.
 - Legacy model-facing composite/script tools such as
   `script_run_operation_bundle`, `pcb_fill_via_matrix`, and direct
   `pcb_create_*` tools are no longer exposed; complex editing goes through
@@ -240,9 +241,10 @@ Currently implemented:
   merge into shadow-board state, invalid zone property patches are rejected
   before journal append, and accepted via/track/zone/shape property changes use
   native KiCad setters instead of geometry patching.
-- Model-originated `kisurf_run_action` calls are preview-first: allowed action
-  requests create a pending preview suggestion, and the native action runner is
-  invoked only after explicit user Accept.
+- Chat Agent mutations execute directly against the live board through a
+  runtime-owned undoable tool boundary. Next Action remains preview/accept
+  gated: hidden attempts are reviewed before publication, and user-visible
+  edits are applied only through runtime accept.
 - LLM-mediated Next Action runtime for activity-triggered suggestions. Raw editor
   events are first coalesced into semantic events; every semantic Next Action
   episode then runs through decision, hidden attempt, render/validation, LLM
