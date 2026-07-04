@@ -255,6 +255,14 @@ Next Action execution context：
 
 Execution runtime / policy plane 是系统内部平面，不是第三类 model-facing 工具。它负责创建 execution context、绑定 live 或 hidden target、分配 execution id / attempt id、打开或拒绝 KiCad transaction、做 busy-state gate、checkpoint / rollback、preview publish、accept replay、undo grouping、failure normalization 和 observability。模型不显式打开 session、checkpoint、undo commit 或 hidden attempt；模型只调用工具并读取事实性 tool result。换句话说，工具对模型是两类，运行架构对实现是 registry / executor / runtime / atomic kernel 的组合。
 
+Wrapper capability 的准入要比 atomic capability 更克制。线程末尾确认的判断是：wrapper 只保留三类长期稳定入口：
+
+- **control-flow wrapper**：例如 `kisurf_run_script`，让模型用 Python 变量、循环、分支和批量逻辑组合 atomic capability；
+- **runtime workflow wrapper**：例如 inspect / revert execution、preview accept / dismiss 这类引用型工作流入口，它们表达产品工作流，但真实生命周期仍由 runtime gate 管理；
+- **stable reusable capability wrapper**：确实高频、跨任务复用、能显著降低模型负担、且内部仍完整 lower 到 atomic operation / runtime envelope 的能力。
+
+不属于这三类的组合动作，即使当前看起来方便，也不能继续增加成 model-facing tool。它应作为脚本示例、recipe、internal helper 或候选生成算法存在，由模型通过 atomic capability / script wrapper 组合调用。
+
 脚本执行必须统一。目标架构中，Chat Agent 和 Next Action Agent 使用同一个 `AI_SCRIPT_EXECUTION_SERVICE`、同一套 Python SDK / capability facade、同一套 operation lowering、同一套 atomic operation registry 和同一套 result envelope。模型侧 canonical wrapper tool 应收敛为 `kisurf_run_script`：
 
 ```json
@@ -418,6 +426,7 @@ Session Runtime 管理运行生命周期，模型不显式管理 session。
 - 模型不管理 open session、checkpoint、commit 或 hidden attempt。Runtime 自动创建 execution context、绑定 board/editor/surface、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record；模型只能通过 inspect / revert / observation 等工具引用这些事实。
 - 工具成功或失败只返回事实。Result envelope 说明 status、error code、invalid field、blocked reason、changed state、handles、validation facts、diagnostics、execution id / attempt id；不写 retry、fallback 或“应该改用某工具”的策略。
 - 不保留旧 tool contract 兼容。旧工具名、旧参数形状、handler-side fallback 和隐式归一化在替换时直接删除；模型只按当前 registry projection 和 schema 调用工具。
+- Wrapper tool 准入必须克制：脚本执行、引用型 runtime workflow、稳定高频可复用 capability 可以作为 wrapper；一次性组合动作、特定布局/布线习惯、临时算法结果不能直接变成 provider-facing tool，应沉到 script / recipe / internal helper / candidate generator。
 
 ### 5.1 AI_TOOL_BASE / AI_TOOL_DEFINITION
 
