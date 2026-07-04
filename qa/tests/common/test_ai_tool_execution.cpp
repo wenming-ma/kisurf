@@ -1918,6 +1918,37 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatRunScriptProjectionUsesSharedParameterContract )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    const nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    const nlohmann::json* runScript = nullptr;
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        if( tool["function"].value( "name", std::string() ) == "kisurf_run_script" )
+        {
+            runScript = &tool["function"];
+            break;
+        }
+    }
+
+    BOOST_REQUIRE( runScript );
+    BOOST_REQUIRE( runScript->contains( "parameters" ) );
+
+    const nlohmann::json expected =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::RunScriptParametersJson(
+                    "current_board", true, 256 );
+
+    BOOST_CHECK_EQUAL( ( *runScript )["parameters"].dump(), expected.dump() );
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
 {
     AI_TOOL_REGISTRY registry;

@@ -12,6 +12,8 @@
 
 #include <kicommon.h>
 
+#include <cstdint>
+
 #include <nlohmann/json_fwd.hpp>
 
 namespace KISURF_AI_SCRIPT_TOOL_CONTRACT
@@ -21,5 +23,9 @@ KICOMMON_API nlohmann::json AtomicOperationEntriesJson();
 KICOMMON_API nlohmann::json OperationContractsJson();
 KICOMMON_API nlohmann::json RuntimeContractJson( const char* aExecutionTarget );
 KICOMMON_API nlohmann::json PythonSdkContractJson( const char* aExecutionTarget );
+KICOMMON_API nlohmann::json RunScriptParametersJson(
+        const char* aExecutionTarget,
+        bool        aAllowQueryPrefetch,
+        uint64_t    aMaxOperationCount );
 
 }

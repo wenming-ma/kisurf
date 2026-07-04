@@ -6849,6 +6849,12 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptProjectionUsesCanonicalScriptArguments 
                  != required.end() );
     BOOST_CHECK( std::find( required.begin(), required.end(), "plan" )
                  == required.end() );
+
+    const nlohmann::json expected =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::RunScriptParametersJson(
+                    "hidden_attempt", false, 32 );
+
+    BOOST_CHECK_EQUAL( parameters.dump(), expected.dump() );
 }
 
 

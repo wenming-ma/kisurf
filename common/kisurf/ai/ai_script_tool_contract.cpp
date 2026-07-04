@@ -10,6 +10,8 @@
 
 #include <kisurf/ai/ai_script_tool_contract.h>
 
+#include <cstdint>
+
 #include <nlohmann/json.hpp>
 
 namespace KISURF_AI_SCRIPT_TOOL_CONTRACT
@@ -17,6 +19,96 @@ namespace KISURF_AI_SCRIPT_TOOL_CONTRACT
 
 namespace
 {
+
+constexpr int RUN_SCRIPT_QUERY_ITEM_LIMIT = 1000;
+
+
+nlohmann::json currentBoardItemTypeFilterEnumJson()
+{
+    return nlohmann::json::array(
+            { "routing", "route", "routes", "routed_items", "all_routing",
+              "track", "tracks", "trace", "traces", "track_segment",
+              "track_segments", "pcb_track", "pcb_tracks", "via", "vias",
+              "pcb_via", "pcb_vias", "zone", "zones", "footprint",
+              "footprints", "component", "components", "module", "modules",
+              "part", "parts", "pad", "pads", "shape", "shapes",
+              "drawing", "drawings", "item" } );
+}
+
+
+nlohmann::json currentBoardItemTypeFilterSchemaJson()
+{
+    const nlohmann::json typeEnum = currentBoardItemTypeFilterEnumJson();
+
+    return { { "description",
+               "Current-board item type filter. Use canonical PCB values from "
+               "the enum; do not pass natural-language labels." },
+             { "oneOf",
+               nlohmann::json::array(
+                       { { { "type", "string" }, { "enum", typeEnum } },
+                         { { "type", "array" },
+                           { "minItems", 1 },
+                           { "items",
+                             { { "type", "string" },
+                               { "enum", typeEnum } } } } } ) } };
+}
+
+
+nlohmann::json currentBoardQueryFilterSchemaJson()
+{
+    return { { "type", "object" },
+             { "description",
+               "Filter for current-board item queries. Omit filter to query all "
+               "bounded items." },
+             { "properties",
+               { { "type", currentBoardItemTypeFilterSchemaJson() },
+                 { "net", { { "type", "string" } } },
+                 { "layer", { { "type", "string" } } },
+                 { "alias", { { "type", "string" } } },
+                 { "handle",
+                   { { "oneOf",
+                       nlohmann::json::array(
+                               { { { "type", "string" } },
+                                 { { "type", "object" },
+                                   { "additionalProperties", true } } } ) } } },
+                 { "selection", { { "type", "boolean" } } },
+                 { "bbox",
+                   { { "type", "object" },
+                     { "additionalProperties", true } } },
+                 { "max_items",
+                   { { "type", "integer" },
+                     { "minimum", 1 },
+                     { "maximum", RUN_SCRIPT_QUERY_ITEM_LIMIT } } },
+                 { "offset",
+                   { { "type", "integer" }, { "minimum", 0 } } } } },
+             { "additionalProperties", false } };
+}
+
+
+nlohmann::json runScriptQueriesSchemaJson()
+{
+    return { { "type", "array" },
+             { "description",
+               "Optional same-call current-board query prefetches. Use this "
+               "when script needs session.query_items(...) or "
+               "session.query_board_summary() results for Python loops, "
+               "sorting, or batch planning. Results are injected into the "
+               "Python capability facade as preloaded facts." },
+             { "items",
+               { { "type", "object" },
+                 { "required", nlohmann::json::array( { "kind" } ) },
+                 { "properties",
+                   { { "kind",
+                       { { "type", "string" },
+                         { "enum",
+                           nlohmann::json::array(
+                                   { "query.items",
+                                     "query.item",
+                                     "query.board_summary",
+                                     "query.nets" } ) } } },
+                     { "filter", currentBoardQueryFilterSchemaJson() } } } } } };
+}
+
 
 nlohmann::json pointSchema( const char* aDescription )
 {
@@ -787,6 +879,77 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
           "'y': 2000 + row * 1000}, net='GND', diameter=600000, "
           "drill=300000, alias=f'via_{row}_{col}')" }
     };
+}
+
+
+nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
+                                        bool        aAllowQueryPrefetch,
+                                        uint64_t    aMaxOperationCount )
+{
+    nlohmann::json runtimeContract = RuntimeContractJson( aExecutionTarget );
+    const std::string executionTarget =
+            aExecutionTarget ? aExecutionTarget : "";
+
+    if( executionTarget == "hidden_attempt" )
+        runtimeContract["live_board_touched_before_accept"] = false;
+
+    nlohmann::json properties =
+            { { "script",
+                { { "type", "string" },
+                  { "description",
+                    "Python code executed by the KiSurf script runtime. "
+                    "The script entry object is session; call methods such "
+                    "as session.create_via(...), session.create_track_segment(...), "
+                    "session.create_track_polyline(...), session.move_items(...), "
+                    "session.delete_items(...), session.query_items(...), and "
+                    "session.query_board_summary(). The runtime profile binds "
+                    "this tool to the declared execution target; scripts never "
+                    "receive raw board access. Use preloaded_facts, or queries[] "
+                    "when the active profile allows query prefetch, if Python "
+                    "logic needs observed facts for loops, sorting, or batch "
+                    "planning." } } },
+              { "preloaded_facts",
+                { { "type", "object" },
+                  { "description",
+                    "Optional facts copied from prior observation tool results. "
+                    "Use {\"queries\":[{\"kind\":\"query.items\","
+                    "\"filter\":{...},\"result\":{...}}]} to let "
+                    "session.query_items(...) synchronously return data inside "
+                    "this script. This does not grant raw board access." },
+                  { "additionalProperties", true } } },
+              { "language",
+                { { "type", "string" },
+                  { "enum", nlohmann::json::array( { "python" } ) },
+                  { "description",
+                    "Script language. The current KiSurf runtime supports only "
+                    "python." } } },
+              { "metadata",
+                { { "type", "object" },
+                  { "description",
+                    "Optional factual metadata for observability, such as "
+                    "script_id. It does not affect tool permissions or runtime "
+                    "policy." },
+                  { "additionalProperties", true } } },
+              { "max_operation_count",
+                { { "type", "integer" },
+                  { "minimum", 1 },
+                  { "maximum", aMaxOperationCount },
+                  { "description",
+                    "Optional cap on operations emitted by this script within "
+                    "the active execution target." } } } };
+
+    if( aAllowQueryPrefetch )
+        properties["queries"] = runScriptQueriesSchemaJson();
+
+    return { { "type", "object" },
+             { "required", nlohmann::json::array( { "script" } ) },
+             { "$defs",
+               { { "operation_contracts", OperationContractsJson() },
+                 { "script_runtime_contract", runtimeContract },
+                 { "python_sdk_contract",
+                   PythonSdkContractJson( aExecutionTarget ) } } },
+             { "properties", properties },
+             { "additionalProperties", false } };
 }
 
 }

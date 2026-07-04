@@ -186,20 +186,6 @@ nlohmann::json sessionAtomicOperationSetJson()
 }
 
 
-nlohmann::json scriptRuntimeContractJson( const char* aExecutionTarget )
-{
-    return KISURF_AI_SCRIPT_TOOL_CONTRACT::RuntimeContractJson(
-            aExecutionTarget );
-}
-
-
-nlohmann::json pythonSdkContractJson( const char* aExecutionTarget )
-{
-    return KISURF_AI_SCRIPT_TOOL_CONTRACT::PythonSdkContractJson(
-            aExecutionTarget );
-}
-
-
 nlohmann::json catalogPointSchema( const char* aDescription )
 {
     auto directPoint =
@@ -956,82 +942,8 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
 {
     if( aToolName == wxS( "kisurf_run_script" ) )
     {
-        return { { "type", "object" },
-                 { "required", nlohmann::json::array( { "script" } ) },
-                 { "$defs",
-                   { { "script_runtime_contract",
-                       scriptRuntimeContractJson( "current_board" ) },
-                     { "python_sdk_contract",
-                       pythonSdkContractJson( "current_board" ) } } },
-                 { "properties",
-                   { { "script",
-                       { { "type", "string" },
-                         { "description",
-                            "Python code executed by the KiSurf script runtime. "
-                            "The script entry object is session; call methods such "
-                            "as session.create_via(...), "
-                            "session.create_track_segment(...), "
-                            "session.move_items(...), "
-                            "session.delete_items(...), "
-                            "session.query_items(...), and "
-                            "session.query_board_summary(). When Python needs "
-                            "current-board facts in the same tool call, pass "
-                            "queries[] so the runtime prefetches those facts "
-                            "before worker execution. Without queries[] or "
-                            "preloaded_facts, "
-                            "a script query helper emits a query operation; with "
-                            "preloaded_facts from a prior observation tool result, "
-                            "the helper can synchronously return matching facts for "
-                            "Python loops, sorting, and batch planning." } } },
-                     { "queries",
-                       { { "type", "array" },
-                         { "description",
-                           "Optional same-call current-board query prefetches. "
-                           "Use this when script needs session.query_items(...) "
-                           "or session.query_board_summary() results for Python "
-                           "loops, sorting, or batch planning. Results are injected "
-                           "into the Python capability facade as preloaded facts." },
-                         { "items",
-                           { { "type", "object" },
-                             { "required",
-                               nlohmann::json::array( { "kind" } ) },
-                             { "properties",
-                               { { "kind",
-                                   { { "type", "string" },
-                                     { "enum",
-                                       nlohmann::json::array(
-                                               { "query.items",
-                                                 "query.item",
-                                                 "query.board_summary",
-                                                 "query.nets" } ) } } },
-                                 { "filter",
-                                   currentBoardQueryFilterSchemaJson() } } } } } } },
-                     { "preloaded_facts",
-                       { { "type", "object" },
-                         { "description",
-                           "Optional facts copied from prior observation tool results. "
-                           "Use {\"queries\":[{\"kind\":\"query.items\","
-                           "\"filter\":{...},\"result\":{...}}]} to let "
-                           "session.query_items(...) synchronously return data inside "
-                           "this script. This does not grant raw board access." },
-                         { "additionalProperties", true } } },
-                     { "language",
-                       { { "type", "string" },
-                         { "enum", nlohmann::json::array( { "python" } ) },
-                         { "description",
-                           "Script language. The current KiSurf runtime supports "
-                           "only python." } } },
-                     { "metadata",
-                       { { "type", "object" },
-                         { "description",
-                           "Optional factual metadata for observability, such as "
-                           "script_id. It does not affect tool permissions or "
-                           "runtime policy." },
-                         { "additionalProperties", true } } },
-                     { "max_operation_count",
-                       { { "type", "integer" }, { "minimum", 1 },
-                         { "maximum", DEFAULT_SCRIPT_OPERATION_LIMIT } } } } },
-                 { "additionalProperties", false } };
+        return KISURF_AI_SCRIPT_TOOL_CONTRACT::RunScriptParametersJson(
+                "current_board", true, DEFAULT_SCRIPT_OPERATION_LIMIT );
     }
 
     if( aToolName == wxS( "kisurf_run_atomic_operation" ) )

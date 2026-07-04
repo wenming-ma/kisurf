@@ -13377,61 +13377,10 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                 }
                 else if( aName == "kisurf_run_script" )
                 {
-                    parameters["properties"]["script"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Python code executed by the KiSurf script runtime. "
-                                "The script entry object is session; call methods such "
-                                "as session.create_via(...), "
-                                "session.create_track_segment(...), "
-                                "session.create_track_polyline(...), "
-                                "session.move_items(...), "
-                                "session.delete_items(...), "
-                                "session.query_items(...), and "
-                                "session.query_board_summary(). In Next Action this "
-                                "runs against the hidden attempt target and cannot "
-                                "touch the live board before Accept." } };
-                    parameters["properties"]["language"] =
-                            { { "type", "string" },
-                              { "enum", nlohmann::json::array( { "python" } ) },
-                              { "description",
-                                "Script language. The current KiSurf runtime supports "
-                                "only python." } };
-                    parameters["properties"]["preloaded_facts"] =
-                            { { "type", "object" },
-                              { "description",
-                                "Optional scoped facts copied from prior observation or "
-                                "review tool results. This does not grant raw board "
-                                "access." },
-                              { "additionalProperties", true } };
-                    parameters["properties"]["metadata"] =
-                            { { "type", "object" },
-                              { "description",
-                                "Optional factual metadata for observability, such as "
-                                "script_id. It does not affect tool permissions or "
-                                "runtime policy." },
-                              { "additionalProperties", true } };
-                    parameters["properties"]["max_operation_count"] =
-                            { { "type", "integer" },
-                              { "minimum", 1 },
-                              { "maximum", 32 },
-                              { "description",
-                                "Optional cap on operations emitted by this script within "
-                                "the hidden attempt." } };
-                    parameters["$defs"] =
-                            { { "operation_contracts", atomicOperationContracts() },
-                              { "script_runtime_contract",
-                                KISURF_AI_SCRIPT_TOOL_CONTRACT::
-                                        RuntimeContractJson(
-                                                "hidden_attempt" ) },
-                              { "python_sdk_contract",
-                                KISURF_AI_SCRIPT_TOOL_CONTRACT::
-                                        PythonSdkContractJson(
-                                                "hidden_attempt" ) } };
-                    parameters["$defs"]["script_runtime_contract"]
-                              ["live_board_touched_before_accept"] = false;
-                    parameters["required"] =
-                            nlohmann::json::array( { "script" } );
+                    parameters =
+                            KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                                    RunScriptParametersJson(
+                                            "hidden_attempt", false, 32 );
                 }
 
                 return parameters;
