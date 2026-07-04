@@ -13,6 +13,7 @@
 #include <kicommon.h>
 
 #include <cstdint>
+#include <optional>
 
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
@@ -53,6 +54,43 @@ struct KICOMMON_API AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT
 };
 
 
+struct KICOMMON_API AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS
+{
+    wxString m_ToolName = wxS( "kisurf_run_script" );
+    wxString m_Status;
+    wxString m_Mode;
+    wxString m_ExecutionTarget;
+    wxString m_CellId;
+    wxString m_PythonWorker;
+    wxString m_ScriptRuntimeBackend;
+    wxString m_ErrorCode;
+    wxString m_Message;
+    wxString m_Stdout;
+    wxString m_Stderr;
+
+    std::optional<uint64_t> m_OperationCount;
+    std::optional<uint64_t> m_MaxOperationCount;
+    std::optional<uint64_t> m_AppliedOperationCount;
+    std::optional<uint64_t> m_JournaledOperationCount;
+
+    std::optional<bool> m_ScriptArgumentRecognized;
+    std::optional<bool> m_RawBoardAccess;
+    std::optional<bool> m_DirectPublish;
+    std::optional<bool> m_MutationApplied;
+    std::optional<bool> m_CheckpointFirst;
+    std::optional<bool> m_JournalFirst;
+    std::optional<bool> m_BoardMutated;
+
+    nlohmann::json m_Sdk = nullptr;
+    nlohmann::json m_OperationResults = nullptr;
+    nlohmann::json m_PreloadedQueries = nullptr;
+    nlohmann::json m_Events = nullptr;
+    nlohmann::json m_RecordedEvents = nullptr;
+    nlohmann::json m_CurrentBoardApply = nullptr;
+    nlohmann::json m_ExtraFields = nlohmann::json::object();
+};
+
+
 class KICOMMON_API AI_SCRIPT_EXECUTION_SERVICE
 {
 public:
@@ -69,4 +107,7 @@ public:
     static nlohmann::json ValidationFailurePayload(
             const wxString& aToolName,
             const AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT& aResult );
+
+    static nlohmann::json RunScriptResultPayload(
+            const AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS& aOptions );
 };

@@ -5684,11 +5684,18 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                  "max_operation_count limit of %llu." ),
                             static_cast<unsigned long long>( operationCount ),
                             static_cast<unsigned long long>( maxOperationCount ) );
+
+                    AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS budgetPayload;
+                    budgetPayload.m_Status =
+                            wxS( "script_operation_budget_exceeded" );
+                    budgetPayload.m_OperationCount =
+                            static_cast<uint64_t>( operationCount );
+                    budgetPayload.m_MaxOperationCount =
+                            static_cast<uint64_t>( maxOperationCount );
+                    budgetPayload.m_BoardMutated = false;
                     operationResults.push_back(
-                            { { "status", "script_operation_budget_exceeded" },
-                              { "operation_count", operationCount },
-                              { "max_operation_count", maxOperationCount },
-                              { "board_mutated", false } } );
+                            AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                                    budgetPayload ) );
                 }
 
                 for( size_t operationIndex = 0;
@@ -5879,28 +5886,40 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                                        "running the cell." ) )
                                       : workerResult.m_Message;
 
-                nlohmann::json payload = {
-                    { "status", failed ? "cell_failed" : "cell_executed" },
-                    { "mode", "chat_direct" },
-                    { "cell_id", toUtf8String( cellId ) },
-                    { "python_worker", "connected" },
-                    { "script_runtime_backend", "current_board_operation_loop" },
-                    { "sdk", pythonSdkJson( workerResult ) },
-                    { "applied_operation_count", appliedOperationCount },
-                    { "journaled_operation_count", 0 },
-                    { "operation_count", operationCount },
-                    { "max_operation_count", maxOperationCount },
-                    { "operation_results", operationResults },
-                    { "preloaded_queries", preloadedQuerySummaries },
-                    { "events", pythonEventsJson( workerResult.m_Events ) },
-                    { "recorded_events", recordedPythonEvents },
-                    { "stdout", toUtf8String( workerResult.m_Stdout ) },
-                    { "stderr", toUtf8String( workerResult.m_Stderr ) },
-                    { "current_board_apply",
-                      { { "status", failed ? "failed" : "applied" },
-                        { "applied_operation_count", appliedOperationCount } } },
-                    { "board_mutated", !failed && appliedOperationCount > 0 }
-                };
+                AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+                payloadOptions.m_Status =
+                        failed ? wxString( wxS( "cell_failed" ) )
+                               : wxString( wxS( "cell_executed" ) );
+                payloadOptions.m_Mode = wxS( "chat_direct" );
+                payloadOptions.m_ExecutionTarget = wxS( "current_board" );
+                payloadOptions.m_CellId = cellId;
+                payloadOptions.m_PythonWorker = wxS( "connected" );
+                payloadOptions.m_ScriptRuntimeBackend =
+                        wxS( "current_board_operation_loop" );
+                payloadOptions.m_Sdk = pythonSdkJson( workerResult );
+                payloadOptions.m_AppliedOperationCount =
+                        static_cast<uint64_t>( appliedOperationCount );
+                payloadOptions.m_JournaledOperationCount = 0;
+                payloadOptions.m_OperationCount =
+                        static_cast<uint64_t>( operationCount );
+                payloadOptions.m_MaxOperationCount =
+                        static_cast<uint64_t>( maxOperationCount );
+                payloadOptions.m_OperationResults = operationResults;
+                payloadOptions.m_PreloadedQueries = preloadedQuerySummaries;
+                payloadOptions.m_Events =
+                        pythonEventsJson( workerResult.m_Events );
+                payloadOptions.m_RecordedEvents = recordedPythonEvents;
+                payloadOptions.m_Stdout = workerResult.m_Stdout;
+                payloadOptions.m_Stderr = workerResult.m_Stderr;
+                payloadOptions.m_CurrentBoardApply =
+                        { { "status", failed ? "failed" : "applied" },
+                          { "applied_operation_count", appliedOperationCount } };
+                payloadOptions.m_BoardMutated =
+                        !failed && appliedOperationCount > 0;
+
+                nlohmann::json payload =
+                        AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                                payloadOptions );
 
                 if( failed )
                 {
@@ -5969,11 +5988,18 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                              "max_operation_count limit of %llu." ),
                         static_cast<unsigned long long>( operationCount ),
                         static_cast<unsigned long long>( maxOperationCount ) );
+
+                AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS budgetPayload;
+                budgetPayload.m_Status =
+                        wxS( "script_operation_budget_exceeded" );
+                budgetPayload.m_OperationCount =
+                        static_cast<uint64_t>( operationCount );
+                budgetPayload.m_MaxOperationCount =
+                        static_cast<uint64_t>( maxOperationCount );
+                budgetPayload.m_BoardMutated = false;
                 operationResults.push_back(
-                        { { "status", "script_operation_budget_exceeded" },
-                          { "operation_count", operationCount },
-                          { "max_operation_count", maxOperationCount },
-                          { "board_mutated", false } } );
+                        AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                                budgetPayload ) );
             }
 
             for( size_t operationIndex = 0;

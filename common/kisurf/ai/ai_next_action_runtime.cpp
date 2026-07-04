@@ -14149,19 +14149,22 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         if( !m_PythonWorker || !m_PythonWorker->IsConnected() )
         {
+            AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+            payloadOptions.m_Status = wxS( "python_worker_unavailable" );
+            payloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+            payloadOptions.m_ScriptArgumentRecognized = true;
+            payloadOptions.m_RawBoardAccess = false;
+            payloadOptions.m_DirectPublish = false;
+            payloadOptions.m_MutationApplied = false;
+            payloadOptions.m_CheckpointFirst = false;
+            payloadOptions.m_JournalFirst = false;
+
             return makeResult(
                     false, false, wxS( "python_worker_unavailable" ),
                     wxS( "Next Action kisurf_run_script requires a shared Python "
                          "script execution backend before it can run a script." ),
-                    { { "tool", toolName },
-                      { "status", "python_worker_unavailable" },
-                      { "script_argument_recognized", true },
-                      { "execution_target", "hidden_attempt" },
-                      { "raw_board_access", false },
-                      { "direct_publish", false },
-                      { "mutation_applied", false },
-                      { "checkpoint_first", false },
-                      { "journal_first", false } } );
+                    AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                            payloadOptions ) );
         }
 
         AI_PYTHON_CELL_REQUEST cellRequest;
@@ -14207,30 +14210,39 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             ? wxString( wxS( "Python script execution failed." ) )
                             : workerResult.m_Message;
 
+            AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+            payloadOptions.m_Status = wxS( "python_worker_failed" );
+            payloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+            payloadOptions.m_ErrorCode = errorCode;
+            payloadOptions.m_Stdout = workerResult.m_Stdout;
+            payloadOptions.m_Stderr = workerResult.m_Stderr;
+            payloadOptions.m_MutationApplied = false;
+            payloadOptions.m_CheckpointFirst = false;
+            payloadOptions.m_JournalFirst = false;
+
             return makeResult(
                     true, false, errorCode, message,
-                    { { "tool", toolName },
-                      { "status", "python_worker_failed" },
-                      { "execution_target", "hidden_attempt" },
-                      { "error_code", toUtf8String( errorCode ) },
-                      { "stdout", toUtf8String( workerResult.m_Stdout ) },
-                      { "stderr", toUtf8String( workerResult.m_Stderr ) },
-                      { "mutation_applied", false },
-                      { "checkpoint_first", false },
-                      { "journal_first", false } } );
+                    AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                            payloadOptions ) );
         }
 
         if( workerResult.m_Operations.size() > maxOperationCount )
         {
+            AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+            payloadOptions.m_Status = wxS( "script_budget_exceeded" );
+            payloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+            payloadOptions.m_OperationCount =
+                    static_cast<uint64_t>( workerResult.m_Operations.size() );
+            payloadOptions.m_MaxOperationCount =
+                    static_cast<uint64_t>( maxOperationCount );
+            payloadOptions.m_MutationApplied = false;
+
             return makeResult(
                     true, false, wxS( "script_budget_exceeded" ),
                     wxS( "Python script produced more operations than the "
                          "requested Next Action limit." ),
-                    { { "tool", toolName },
-                      { "status", "script_budget_exceeded" },
-                      { "operation_count", workerResult.m_Operations.size() },
-                      { "max_operation_count", maxOperationCount },
-                      { "mutation_applied", false } } );
+                    AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                            payloadOptions ) );
         }
 
         nlohmann::json operations = nlohmann::json::array();
@@ -14307,23 +14319,27 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         if( operations.empty() )
         {
+            AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+            payloadOptions.m_Status = wxS( "script_executed" );
+            payloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+            payloadOptions.m_OperationCount = 0;
+            payloadOptions.m_RawBoardAccess = false;
+            payloadOptions.m_DirectPublish = false;
+            payloadOptions.m_MutationApplied = false;
+            payloadOptions.m_CheckpointFirst = false;
+            payloadOptions.m_JournalFirst = true;
+            payloadOptions.m_Stdout = workerResult.m_Stdout;
+            payloadOptions.m_Stderr = workerResult.m_Stderr;
+            payloadOptions.m_ExtraFields =
+                    { { "attempt_id", aAttempt->m_Id },
+                      { "hidden_session_id", aAttempt->m_HiddenSessionId },
+                      { "session_journal", activeJournal } };
+
             return makeResult(
                     true, true, wxString(),
                     wxS( "Python script executed without hidden mutations." ),
-                    { { "tool", toolName },
-                      { "status", "script_executed" },
-                      { "attempt_id", aAttempt->m_Id },
-                      { "hidden_session_id", aAttempt->m_HiddenSessionId },
-                      { "operation_count", 0 },
-                      { "session_journal", activeJournal },
-                      { "execution_target", "hidden_attempt" },
-                      { "raw_board_access", false },
-                      { "direct_publish", false },
-                      { "mutation_applied", false },
-                      { "checkpoint_first", false },
-                      { "journal_first", true },
-                      { "stdout", toUtf8String( workerResult.m_Stdout ) },
-                      { "stderr", toUtf8String( workerResult.m_Stderr ) } } );
+                    AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                            payloadOptions ) );
         }
 
         AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;

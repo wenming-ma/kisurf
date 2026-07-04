@@ -56,6 +56,38 @@ void fail( AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT& aResult,
     aResult.m_Message = aMessage;
 }
 
+
+void addStringIfSet( nlohmann::json& aPayload, const char* aKey,
+                     const wxString& aValue )
+{
+    if( !aValue.IsEmpty() )
+        aPayload[aKey] = toUtf8String( aValue );
+}
+
+
+void addUintIfSet( nlohmann::json& aPayload, const char* aKey,
+                   const std::optional<uint64_t>& aValue )
+{
+    if( aValue.has_value() )
+        aPayload[aKey] = *aValue;
+}
+
+
+void addBoolIfSet( nlohmann::json& aPayload, const char* aKey,
+                   const std::optional<bool>& aValue )
+{
+    if( aValue.has_value() )
+        aPayload[aKey] = *aValue;
+}
+
+
+void addJsonIfSet( nlohmann::json& aPayload, const char* aKey,
+                   const nlohmann::json& aValue )
+{
+    if( !aValue.is_null() )
+        aPayload[aKey] = aValue;
+}
+
 } // namespace
 
 
@@ -276,6 +308,65 @@ nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::ValidationFailurePayload(
     {
         payload["max_operation_count"] = aResult.m_MaxOperationCount;
         payload["runtime_cap"] = aResult.m_RuntimeCap;
+    }
+
+    return payload;
+}
+
+
+nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+        const AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS& aOptions )
+{
+    const wxString toolName = aOptions.m_ToolName.IsEmpty()
+                                      ? wxString( wxS( "kisurf_run_script" ) )
+                                      : aOptions.m_ToolName;
+
+    nlohmann::json payload =
+            { { "tool", toUtf8String( toolName ) } };
+
+    addStringIfSet( payload, "status", aOptions.m_Status );
+    addStringIfSet( payload, "mode", aOptions.m_Mode );
+    addStringIfSet( payload, "execution_target", aOptions.m_ExecutionTarget );
+    addStringIfSet( payload, "cell_id", aOptions.m_CellId );
+    addStringIfSet( payload, "python_worker", aOptions.m_PythonWorker );
+    addStringIfSet( payload, "script_runtime_backend",
+                    aOptions.m_ScriptRuntimeBackend );
+    addStringIfSet( payload, "error_code", aOptions.m_ErrorCode );
+    addStringIfSet( payload, "message", aOptions.m_Message );
+    addStringIfSet( payload, "stdout", aOptions.m_Stdout );
+    addStringIfSet( payload, "stderr", aOptions.m_Stderr );
+
+    addUintIfSet( payload, "operation_count", aOptions.m_OperationCount );
+    addUintIfSet( payload, "max_operation_count",
+                  aOptions.m_MaxOperationCount );
+    addUintIfSet( payload, "applied_operation_count",
+                  aOptions.m_AppliedOperationCount );
+    addUintIfSet( payload, "journaled_operation_count",
+                  aOptions.m_JournaledOperationCount );
+
+    addBoolIfSet( payload, "script_argument_recognized",
+                  aOptions.m_ScriptArgumentRecognized );
+    addBoolIfSet( payload, "raw_board_access", aOptions.m_RawBoardAccess );
+    addBoolIfSet( payload, "direct_publish", aOptions.m_DirectPublish );
+    addBoolIfSet( payload, "mutation_applied", aOptions.m_MutationApplied );
+    addBoolIfSet( payload, "checkpoint_first", aOptions.m_CheckpointFirst );
+    addBoolIfSet( payload, "journal_first", aOptions.m_JournalFirst );
+    addBoolIfSet( payload, "board_mutated", aOptions.m_BoardMutated );
+
+    addJsonIfSet( payload, "sdk", aOptions.m_Sdk );
+    addJsonIfSet( payload, "operation_results",
+                  aOptions.m_OperationResults );
+    addJsonIfSet( payload, "preloaded_queries",
+                  aOptions.m_PreloadedQueries );
+    addJsonIfSet( payload, "events", aOptions.m_Events );
+    addJsonIfSet( payload, "recorded_events", aOptions.m_RecordedEvents );
+    addJsonIfSet( payload, "current_board_apply",
+                  aOptions.m_CurrentBoardApply );
+
+    if( aOptions.m_ExtraFields.is_object() )
+    {
+        for( const auto& [key, value] : aOptions.m_ExtraFields.items() )
+            payload[key] = value;
     }
 
     return payload;

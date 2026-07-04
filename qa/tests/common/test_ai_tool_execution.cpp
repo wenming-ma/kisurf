@@ -434,6 +434,73 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceRejectsProfileSpecificRunScriptArgum
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsSharedRunScriptResultPayloads )
+{
+    AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS chatPayloadOptions;
+    chatPayloadOptions.m_Status = wxS( "cell_executed" );
+    chatPayloadOptions.m_Mode = wxS( "chat_direct" );
+    chatPayloadOptions.m_ExecutionTarget = wxS( "current_board" );
+    chatPayloadOptions.m_CellId = wxS( "cell-shared-result" );
+    chatPayloadOptions.m_PythonWorker = wxS( "connected" );
+    chatPayloadOptions.m_ScriptRuntimeBackend =
+            wxS( "current_board_operation_loop" );
+    chatPayloadOptions.m_OperationCount = 2;
+    chatPayloadOptions.m_MaxOperationCount = 256;
+    chatPayloadOptions.m_AppliedOperationCount = 2;
+    chatPayloadOptions.m_JournaledOperationCount = 0;
+    chatPayloadOptions.m_BoardMutated = true;
+    chatPayloadOptions.m_OperationResults =
+            nlohmann::json::array( { { { "status", "success" } } } );
+    chatPayloadOptions.m_CurrentBoardApply =
+            { { "status", "applied" }, { "applied_operation_count", 2 } };
+
+    nlohmann::json chatPayload =
+            AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                    chatPayloadOptions );
+
+    BOOST_CHECK_EQUAL( chatPayload["tool"].get<std::string>(),
+                       "kisurf_run_script" );
+    BOOST_CHECK_EQUAL( chatPayload["status"].get<std::string>(),
+                       "cell_executed" );
+    BOOST_CHECK_EQUAL( chatPayload["mode"].get<std::string>(),
+                       "chat_direct" );
+    BOOST_CHECK_EQUAL( chatPayload["execution_target"].get<std::string>(),
+                       "current_board" );
+    BOOST_CHECK_EQUAL( chatPayload["operation_count"].get<size_t>(), 2 );
+    BOOST_CHECK_EQUAL( chatPayload["max_operation_count"].get<size_t>(), 256 );
+    BOOST_CHECK( chatPayload["board_mutated"].get<bool>() );
+    BOOST_CHECK( !chatPayload.contains( "retryable" ) );
+    BOOST_CHECK( !chatPayload.contains( "retry_hint" ) );
+
+    AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS hiddenPayloadOptions;
+    hiddenPayloadOptions.m_Status = wxS( "python_worker_unavailable" );
+    hiddenPayloadOptions.m_ExecutionTarget = wxS( "hidden_attempt" );
+    hiddenPayloadOptions.m_ScriptArgumentRecognized = true;
+    hiddenPayloadOptions.m_RawBoardAccess = false;
+    hiddenPayloadOptions.m_DirectPublish = false;
+    hiddenPayloadOptions.m_MutationApplied = false;
+    hiddenPayloadOptions.m_CheckpointFirst = false;
+    hiddenPayloadOptions.m_JournalFirst = false;
+
+    nlohmann::json hiddenPayload =
+            AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
+                    hiddenPayloadOptions );
+
+    BOOST_CHECK_EQUAL( hiddenPayload["tool"].get<std::string>(),
+                       "kisurf_run_script" );
+    BOOST_CHECK_EQUAL( hiddenPayload["status"].get<std::string>(),
+                       "python_worker_unavailable" );
+    BOOST_CHECK_EQUAL( hiddenPayload["execution_target"].get<std::string>(),
+                       "hidden_attempt" );
+    BOOST_CHECK( hiddenPayload["script_argument_recognized"].get<bool>() );
+    BOOST_CHECK( !hiddenPayload["raw_board_access"].get<bool>() );
+    BOOST_CHECK( !hiddenPayload["direct_publish"].get<bool>() );
+    BOOST_CHECK( !hiddenPayload["mutation_applied"].get<bool>() );
+    BOOST_CHECK( !hiddenPayload.contains( "retryable" ) );
+    BOOST_CHECK( !hiddenPayload.contains( "retry_hint" ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJournal )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
