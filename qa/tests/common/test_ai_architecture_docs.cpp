@@ -1,0 +1,54 @@
+#include <boost/test/unit_test.hpp>
+
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <sstream>
+#include <string>
+
+namespace
+{
+
+std::filesystem::path repoRoot()
+{
+    return std::filesystem::absolute( std::filesystem::path( __FILE__ ) )
+            .parent_path()
+            .parent_path()
+            .parent_path()
+            .parent_path();
+}
+
+
+std::string readRepoFile( std::initializer_list<const char*> aParts )
+{
+    std::filesystem::path path = repoRoot();
+
+    for( const char* part : aParts )
+        path /= part;
+
+    std::ifstream input( path, std::ios::binary );
+    BOOST_REQUIRE_MESSAGE( input.is_open(), "Could not open " << path.string() );
+
+    std::ostringstream buffer;
+    buffer << input.rdbuf();
+    return buffer.str();
+}
+
+} // namespace
+
+
+BOOST_AUTO_TEST_SUITE( AiArchitectureDocs )
+
+BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
+{
+    const std::string spec = readRepoFile( {
+            "docs", "ai-native-session-runtime-spec.md" } );
+    const std::string readme = readRepoFile( { "README.md" } );
+
+    BOOST_CHECK_NE( spec.find( "kisurf_run_script" ), std::string::npos );
+    BOOST_CHECK_NE( readme.find( "kisurf_run_script" ), std::string::npos );
+    BOOST_CHECK_EQUAL( spec.find( "kisurf_run_cell" ), std::string::npos );
+    BOOST_CHECK_EQUAL( readme.find( "kisurf_run_cell" ), std::string::npos );
+}
+
+BOOST_AUTO_TEST_SUITE_END()

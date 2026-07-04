@@ -58,6 +58,7 @@ set( QA_COMMON_SRCS
     test_ai_context_anchor_provider.cpp
     test_ai_visual_snapshot.cpp
     test_ai_accept_applier.cpp
+    test_ai_architecture_docs.cpp
     test_ai_execution_session.cpp
     test_ai_shadow_board.cpp
     test_ai_preview_manager.cpp

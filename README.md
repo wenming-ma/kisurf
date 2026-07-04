@@ -235,7 +235,7 @@ Currently implemented:
 - Legacy model-facing composite/script tools such as
   `script_run_operation_bundle`, `pcb_fill_via_matrix`, and direct
   `pcb_create_*` tools are no longer exposed; complex editing goes through
-  `kisurf_run_cell` and the session control tools.
+  `kisurf_run_script` and the shared runtime-managed atomic operation tools.
 - Session typed properties are inspectable and replayable: property patches
   merge into shadow-board state, invalid zone property patches are rejected
   before journal append, and accepted via/track/zone/shape property changes use

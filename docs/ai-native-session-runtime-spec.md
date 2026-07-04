@@ -54,26 +54,29 @@ Python SDK / Agent cells
 
 ## Model-Facing Tool Surface
 
-The model should see session-level tools and bounded observation tools, not an
-ever-growing list of composite PCB commands.
+The model should see the current Agent Profile's projected C++ tool catalog,
+not raw session plumbing and not an ever-growing list of composite PCB
+commands. The registry keeps the complete runtime definition; the provider sees
+only the model projection: name, description, parameters/schema, and limited
+constraints.
 
-Primary session/control tools:
+Canonical model-facing PCB/chat tools:
 
-- `kisurf_open_session`
-- `kisurf_close_session`
-- `kisurf_run_cell`
-- `kisurf_begin_step`
-- `kisurf_end_step`
-- `kisurf_checkpoint`
-- `kisurf_rollback_to`
-- `kisurf_cancel_session`
-- `kisurf_reject_session`
-- `kisurf_accept_session`
-- `kisurf_observe_step`
-- `kisurf_query_board_summary`
+- `kisurf_get_workspace_view`
 - `kisurf_query_items`
-- `kisurf_render_preview`
+- `kisurf_run_atomic_operation`
+- `kisurf_run_script`
 - `kisurf_run_validation`
+- `kisurf_inspect_execution`
+- `kisurf_revert_execution`
+- `kisurf_search_memory`
+
+Chat Agent and Next Action Agent share the same tool definitions and script
+backend, but profile/policy controls the execution target. Chat tools execute
+directly against the live board through one undoable tool boundary. Next Action
+uses hidden attempts, render/validation review, publish, and accept replay.
+The model does not open sessions, manage checkpoints, or commit/rollback
+transactions directly.
 
 Direct model-facing PCB mutation or preview-composite tools are not the
 composition mechanism. Composite helpers such as via rings, fanout, stitching,
@@ -293,7 +296,7 @@ callers. Accept also checks the same policy: if the live selection revision has
 changed while the board base hash still matches, `kisurf_accept_session` refuses
 with `selection_conflict` and leaves the session open for re-observation,
 rollback, or rejection. Pure view revision changes do not block accept.
-`kisurf_run_cell` applies the same guard before invoking Python: when the live
+`kisurf_run_script` applies the same guard before invoking Python: when the live
 selection revision has changed since session open, the cell is rejected with
 `selection_conflict` and the worker is not called. Query tools, rollback,
 reject, and validation remain available so the agent can inspect and recover.
@@ -318,11 +321,12 @@ Required behavior:
 - no raw board access;
 - SDK calls create typed session operations.
 
-The C++ integration point is the durable interface: `kisurf_run_cell` creates
-an `AI_PYTHON_CELL_REQUEST`, sends it to an `AI_PYTHON_WORKER`, receives typed
-operation requests, and applies them through `AI_ATOMIC_OPERATION_EXECUTOR`.
-The subprocess/local IPC transport is an implementation of that interface, not
-the architectural boundary itself.
+The C++ integration point is the durable script execution interface:
+`kisurf_run_script` creates an `AI_PYTHON_CELL_REQUEST`, sends an internal
+RunCell request to an `AI_PYTHON_WORKER`, receives typed operation requests,
+and applies them through `AI_ATOMIC_OPERATION_EXECUTOR`. The subprocess/local
+IPC transport is an implementation of that interface, not the architectural
+boundary itself.
 
 Current worker IPC uses a length-prefixed frame:
 `KISURF_AI_FRAME_V1 <byte_length>\n<payload>`. The payload is the strict
@@ -439,8 +443,8 @@ Implemented in the current C++ common layer:
   issue metadata into the operation result, and is wired into the PCB editor
   Agent Panel session handler. This gives Chat Agent sessions a native DRC
   feedback path while keeping common session code independent of pcbnew types.
-- `AI_PYTHON_WORKER` is introduced as the `RunCell` bridge. When a connected
-  worker returns typed operation requests, `kisurf_run_cell` creates a
+- `AI_PYTHON_WORKER` is introduced as the internal RunCell bridge. When a
+  connected worker returns typed operation requests, `kisurf_run_script` creates a
   checkpoint, lowers mutation requests through `AI_ATOMIC_OPERATION_EXECUTOR`,
   records them in the journal/shadow board, executes non-mutating query,
   observe, and render-preview requests at their sequence point, records those
@@ -450,7 +454,7 @@ Implemented in the current C++ common layer:
   malformed, the handler rolls back to the pre-cell checkpoint and leaves the
   live board untouched.
 - When a Python cell creates or changes shadow-board content but does not
-  explicitly request validation or preview, `kisurf_run_cell` now appends
+  explicitly request validation or preview, `kisurf_run_script` now appends
   automatic step feedback before closing the step: geometry validation through
   the connected editor validation service and native preview rendering through
   the connected preview service. These automatic feedback records are journaled
@@ -510,7 +514,7 @@ Implemented in the current C++ common layer:
   CMake install rules. The SDK exports `__version__` and `PROTOCOL_VERSION`,
   and every Python cell result includes `sdk.name`, `sdk.version`, and
   `sdk.protocol`; C++ decodes and returns this metadata through
-  `kisurf_run_cell` so agents can audit which local runtime executed a script.
+  `kisurf_run_script` so agents can audit which local runtime executed a script.
 - Python-emitted `session.checkpoint(name)` creates a C++ session checkpoint at
   its sequence point and returns the authoritative checkpoint id in
   `operation_results`. Python-emitted `session.rollback_to(checkpoint_id)`
@@ -566,7 +570,7 @@ Implemented in the current C++ common layer:
   `BOARD_COMMIT::Push()` when the adapter has staged changes.
 - The Chat Agent dispatcher now constructs the session handler with the
   default local Python worker and the PCB session preview service when the PCB
-  editor has an active board/view, so UI-triggered `kisurf_run_cell` can
+  editor has an active board/view, so UI-triggered `kisurf_run_script` can
   execute Python SDK cells and render native preview in the development build
   when `python` is on `PATH`.
 - Session base hash selection now prefers an editor-provided `base_hash`,
@@ -575,9 +579,10 @@ Implemented in the current C++ common layer:
   sorted content hash over footprints, tracks/vias, zones, and drawings.
 - Model-facing legacy `script_run_operation_bundle` and `pcb_fill_via_matrix`
   are removed.
-- Session tools include open/close/run-cell/begin/end/observe/checkpoint/
-  rollback/accept/reject/cancel/query summary/query items/render preview/run
-  validation.
+- Model-facing session tools are collapsed into `kisurf_run_script`,
+  `kisurf_run_atomic_operation`, canonical query/validation tools, and
+  runtime-managed execution inspection/revert tools. Session/checkpoint/
+  rollback/accept/reject/cancel plumbing remains owned by the runtime and SDK.
 - `AI_SHADOW_BOARD::QueryItems` supports selection-scoped filtering via
   `{"selection": true}` over the selected metadata seeded from pcbnew or set by
   controlled session metadata operations.
@@ -595,10 +600,10 @@ Implemented in the current C++ common layer:
   during `RunCell`, de-duplicates matching final cell-result events, returns the
   per-cell `recorded_events` delta, and exposes the accumulated `python_events`
   stream through `QueryActivityTimeline()`.
-- `AI_RUNTIME` projects `recorded_events` from a `kisurf_run_cell` tool result
+- `AI_RUNTIME` projects `recorded_events` from a `kisurf_run_script` tool result
   into separate activity records. Those records keep the originating tool call
-  id, use action names such as `kisurf_run_cell.progress` or
-  `kisurf_run_cell.inspection`, preserve the event JSON payload, and enter the
+  id, use action names such as `kisurf_run_script.progress` or
+  `kisurf_run_script.inspection`, preserve the event JSON payload, and enter the
   same activity log used by Agent Panel observability and the next model
   context snapshot. This is the default presentation-independent path for
   script progress and intermediate inspection signals.
@@ -630,7 +635,7 @@ Not implemented yet:
   true})` for reconstructed tracks, vias, zones, shapes, footprints, and pads,
   `QuerySelection()` reports session/current selection revisions when the live
   selection changes mid-session, selection-filtered `QueryItems` responses carry
-  the same revision/conflict block, `kisurf_run_cell` refuses to execute new
+  the same revision/conflict block, `kisurf_run_script` refuses to execute new
   Python cells under a changed selection, and accept refuses the changed
   selection with `selection_conflict`. Automatic selected-handle invalidation or
   rebase still needs a product policy;
