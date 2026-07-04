@@ -410,3 +410,22 @@ AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
     result.m_Payload = RunScriptResultPayload( payloadOptions );
     return result;
 }
+
+
+AI_PYTHON_CELL_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+        const AI_EXECUTION_SESSION& aSession,
+        const AI_SCRIPT_RUN_ARGUMENTS& aArguments )
+{
+    AI_PYTHON_CELL_REQUEST request;
+    request.m_SessionId = aSession.SessionId();
+    request.m_BoardId = aSession.BoardId();
+    request.m_BaseHash = aSession.BaseHash();
+    request.m_Epoch = aSession.Epoch();
+    request.m_CellText = aArguments.m_Script;
+    request.m_CellId = aArguments.m_CellId;
+    request.m_PreloadedFactsJson =
+            aArguments.m_PreloadedFacts.is_object()
+                    ? fromUtf8String( aArguments.m_PreloadedFacts.dump() )
+                    : wxString( wxS( "{}" ) );
+    return request;
+}

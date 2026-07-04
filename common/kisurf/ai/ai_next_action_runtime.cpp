@@ -14167,16 +14167,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             payloadOptions ) );
         }
 
-        AI_PYTHON_CELL_REQUEST cellRequest;
-        cellRequest.m_SessionId = aAttemptSession->SessionId();
-        cellRequest.m_BoardId = aAttemptSession->BoardId();
-        cellRequest.m_BaseHash = aAttemptSession->BaseHash();
-        cellRequest.m_Epoch = aAttemptSession->Epoch();
-        cellRequest.m_CellText = scriptArguments.m_Arguments.m_Script;
-        cellRequest.m_CellId = scriptArguments.m_Arguments.m_CellId;
-        cellRequest.m_PreloadedFactsJson =
-                fromUtf8String(
-                        scriptArguments.m_Arguments.m_PreloadedFacts.dump() );
+        AI_PYTHON_CELL_REQUEST cellRequest =
+                AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+                        *aAttemptSession, scriptArguments.m_Arguments );
 
         AI_PYTHON_CELL_RESULT workerResult =
                 m_PythonWorker->RunCell( *aAttemptSession, cellRequest );

@@ -1822,25 +1822,6 @@ nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
 }
 
 
-AI_PYTHON_CELL_REQUEST pythonCellRequest( const AI_EXECUTION_SESSION& aSession,
-                                          const wxString& aCellText,
-                                          const wxString& aCellId,
-                                          const nlohmann::json& aPreloadedFacts )
-{
-    AI_PYTHON_CELL_REQUEST request;
-    request.m_SessionId = aSession.SessionId();
-    request.m_BoardId = aSession.BoardId();
-    request.m_BaseHash = aSession.BaseHash();
-    request.m_Epoch = aSession.Epoch();
-    request.m_CellText = aCellText;
-    request.m_CellId = aCellId;
-    request.m_PreloadedFactsJson =
-            aPreloadedFacts.is_object() ? fromJson( aPreloadedFacts )
-                                        : wxString( wxS( "{}" ) );
-    return request;
-}
-
-
 wxString cellCheckpointName( const wxString& aCellId )
 {
     return aCellId.IsEmpty() ? wxString( wxS( "before python cell" ) )
@@ -5635,9 +5616,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             const uint64_t checkpointId =
                     m_Session->Checkpoint( cellCheckpointName( cellId ) );
             rememberCheckpointPreviewState( checkpointId );
+            AI_SCRIPT_RUN_ARGUMENTS runArguments =
+                    scriptArguments.m_Arguments;
+            runArguments.m_Script = cellText;
+            runArguments.m_CellId = cellId;
+            runArguments.m_PreloadedFacts = preloadedFacts;
             const AI_PYTHON_CELL_REQUEST cellRequest =
-                    pythonCellRequest( *m_Session, cellText, cellId,
-                                       preloadedFacts );
+                    AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+                            *m_Session, runArguments );
             beginPythonEventCapture( cellId );
             m_PythonWorker->SetEventSink( this );
             AI_PYTHON_CELL_RESULT workerResult =

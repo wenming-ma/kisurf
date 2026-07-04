@@ -11,6 +11,7 @@
 #pragma once
 
 #include <kicommon.h>
+#include <kisurf/ai/ai_python_worker.h>
 
 #include <cstdint>
 #include <optional>
@@ -135,4 +136,8 @@ public:
 
     static AI_SCRIPT_OPERATION_BUDGET_RESULT CheckOperationBudget(
             const AI_SCRIPT_OPERATION_BUDGET_OPTIONS& aOptions );
+
+    static AI_PYTHON_CELL_REQUEST BuildRunCellRequest(
+            const AI_EXECUTION_SESSION& aSession,
+            const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
 };

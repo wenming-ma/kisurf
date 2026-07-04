@@ -563,6 +563,41 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceChecksSharedOperationBudgets )
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonCellRequestFromSessionTarget )
+{
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 77;
+    options.m_BoardId = wxS( "script-target-board" );
+    options.m_BaseHash = wxS( "script-target-base" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+
+    AI_SCRIPT_RUN_ARGUMENTS arguments;
+    arguments.m_Script = wxS( "session.query_board_summary()" );
+    arguments.m_CellId = wxS( "cell-target-binding" );
+    arguments.m_PreloadedFacts =
+            { { "queries",
+                nlohmann::json::array(
+                        { { { "kind", "query.board_summary" },
+                            { "result", { { "status", "success" } } } } } ) } };
+
+    AI_PYTHON_CELL_REQUEST request =
+            AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+                    session, arguments );
+
+    BOOST_CHECK_EQUAL( request.m_SessionId, session.SessionId() );
+    BOOST_CHECK_EQUAL( request.m_BoardId, session.BoardId() );
+    BOOST_CHECK_EQUAL( request.m_BaseHash, session.BaseHash() );
+    BOOST_CHECK_EQUAL( request.m_Epoch, session.Epoch() );
+    BOOST_CHECK_EQUAL( request.m_CellText,
+                       wxString( wxS( "session.query_board_summary()" ) ) );
+    BOOST_CHECK_EQUAL( request.m_CellId,
+                       wxString( wxS( "cell-target-binding" ) ) );
+    BOOST_CHECK( request.m_PreloadedFactsJson.Contains(
+            wxS( "query.board_summary" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJournal )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
