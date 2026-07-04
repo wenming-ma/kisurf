@@ -1283,19 +1283,9 @@ wxString normalizedDirectTypeFilterValue( wxString aType )
 const std::vector<wxString>& validDirectTypeFilterValues()
 {
     static const std::vector<wxString> values = {
-        wxS( "routing" ), wxS( "route" ), wxS( "routes" ),
-        wxS( "routed_items" ), wxS( "all_routing" ),
-        wxS( "track" ), wxS( "tracks" ), wxS( "trace" ),
-        wxS( "traces" ), wxS( "track_segment" ),
-        wxS( "track_segments" ), wxS( "pcb_track" ),
-        wxS( "pcb_tracks" ), wxS( "via" ), wxS( "vias" ),
-        wxS( "pcb_via" ), wxS( "pcb_vias" ), wxS( "zone" ),
-        wxS( "zones" ), wxS( "footprint" ), wxS( "footprints" ),
-        wxS( "component" ), wxS( "components" ), wxS( "module" ),
-        wxS( "modules" ), wxS( "part" ), wxS( "parts" ),
-        wxS( "pad" ), wxS( "pads" ), wxS( "shape" ),
-        wxS( "shapes" ), wxS( "drawing" ), wxS( "drawings" ),
-        wxS( "item" )
+        wxS( "routing" ), wxS( "track_segment" ), wxS( "via" ),
+        wxS( "zone" ), wxS( "footprint" ), wxS( "pad" ),
+        wxS( "shape" ), wxS( "drawing" ), wxS( "item" )
     };
 
     return values;
@@ -1718,54 +1708,14 @@ std::vector<wxString> directTypeAliases( wxString aType )
             types.push_back( aValue );
     };
 
-    if( aType == wxS( "routing" ) || aType == wxS( "route" )
-        || aType == wxS( "routes" ) || aType == wxS( "routed_items" )
-        || aType == wxS( "all_routing" ) )
+    if( aType == wxS( "routing" ) )
     {
         add( wxS( "track_segment" ) );
         add( wxS( "via" ) );
         return types;
     }
 
-    if( aType == wxS( "track" ) || aType == wxS( "tracks" )
-        || aType == wxS( "trace" ) || aType == wxS( "traces" )
-        || aType == wxS( "track_segments" ) || aType == wxS( "pcb_track" )
-        || aType == wxS( "pcb_tracks" ) )
-    {
-        add( wxS( "track_segment" ) );
-        return types;
-    }
-
-    if( aType == wxS( "vias" ) || aType == wxS( "pcb_via" )
-        || aType == wxS( "pcb_vias" ) )
-    {
-        add( wxS( "via" ) );
-        return types;
-    }
-
-    if( aType == wxS( "zones" ) )
-    {
-        add( wxS( "zone" ) );
-        return types;
-    }
-
-    if( aType == wxS( "footprints" ) || aType == wxS( "component" )
-        || aType == wxS( "components" ) || aType == wxS( "module" )
-        || aType == wxS( "modules" ) || aType == wxS( "part" )
-        || aType == wxS( "parts" ) )
-    {
-        add( wxS( "footprint" ) );
-        return types;
-    }
-
-    if( aType == wxS( "pads" ) )
-    {
-        add( wxS( "pad" ) );
-        return types;
-    }
-
-    if( aType == wxS( "shapes" ) || aType == wxS( "drawing" )
-        || aType == wxS( "drawings" ) )
+    if( aType == wxS( "drawing" ) )
     {
         add( wxS( "shape" ) );
         return types;
@@ -3328,9 +3278,9 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::QueryCurrentBoardSummary()
 
     BOARD& board = *m_Board;
     const size_t trackSegments =
-            queryDirectBoardItems( board, { { "type", "tracks" } } ).size();
+            queryDirectBoardItems( board, { { "type", "track_segment" } } ).size();
     const size_t vias =
-            queryDirectBoardItems( board, { { "type", "vias" } } ).size();
+            queryDirectBoardItems( board, { { "type", "via" } } ).size();
     size_t namedNets = 0;
 
     for( NETINFO_ITEM* net : board.GetNetInfo() )

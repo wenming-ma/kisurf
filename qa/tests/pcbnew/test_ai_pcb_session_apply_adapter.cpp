@@ -561,22 +561,17 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsSeesExistingRoutingItems )
     BOOST_CHECK( routingTypes.contains( "track_segment" ) );
     BOOST_CHECK( routingTypes.contains( "via" ) );
 
-    AI_CURRENT_BOARD_TOOL_RESULT tracks =
+    AI_CURRENT_BOARD_TOOL_RESULT trackAlias =
             adapter.QueryCurrentBoardItems( wxS( "{\"type\":\"tracks\"}" ) );
-    BOOST_REQUIRE_MESSAGE( tracks.m_Ok, tracks.m_ResultJson.ToStdString() );
-    nlohmann::json tracksPayload =
-            nlohmann::json::parse( tracks.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( tracksPayload["returned_count"].get<size_t>(), 1 );
-    BOOST_CHECK_EQUAL( tracksPayload["items"][0]["type"].get<std::string>(),
-                       "track_segment" );
+    BOOST_CHECK( !trackAlias.m_Ok );
+    BOOST_CHECK_EQUAL( trackAlias.m_ErrorCode,
+                       wxString( wxS( "invalid_filter_type" ) ) );
 
-    AI_CURRENT_BOARD_TOOL_RESULT vias =
+    AI_CURRENT_BOARD_TOOL_RESULT viaAlias =
             adapter.QueryCurrentBoardItems( wxS( "{\"type\":\"vias\"}" ) );
-    BOOST_REQUIRE_MESSAGE( vias.m_Ok, vias.m_ResultJson.ToStdString() );
-    nlohmann::json viasPayload =
-            nlohmann::json::parse( vias.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( viasPayload["returned_count"].get<size_t>(), 1 );
-    BOOST_CHECK_EQUAL( viasPayload["items"][0]["type"].get<std::string>(), "via" );
+    BOOST_CHECK( !viaAlias.m_Ok );
+    BOOST_CHECK_EQUAL( viaAlias.m_ErrorCode,
+                       wxString( wxS( "invalid_filter_type" ) ) );
 }
 
 
@@ -612,10 +607,16 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsRejectsUnknownTypeFilters )
                             "routing" ) != payload["valid_types"].end() );
     BOOST_CHECK( std::find( payload["valid_types"].begin(),
                             payload["valid_types"].end(),
-                            "tracks" ) != payload["valid_types"].end() );
+                            "tracks" ) == payload["valid_types"].end() );
     BOOST_CHECK( std::find( payload["valid_types"].begin(),
                             payload["valid_types"].end(),
-                            "vias" ) != payload["valid_types"].end() );
+                            "vias" ) == payload["valid_types"].end() );
+    BOOST_CHECK( std::find( payload["valid_types"].begin(),
+                            payload["valid_types"].end(),
+                            "footprints" ) == payload["valid_types"].end() );
+    BOOST_CHECK( std::find( payload["valid_types"].begin(),
+                            payload["valid_types"].end(),
+                            "routes" ) == payload["valid_types"].end() );
 }
 
 
@@ -682,7 +683,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsBoundsLargeBoardResults )
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
 
     AI_CURRENT_BOARD_TOOL_RESULT defaultBounded =
-            adapter.QueryCurrentBoardItems( wxS( "{\"type\":\"tracks\"}" ) );
+            adapter.QueryCurrentBoardItems( wxS( "{\"type\":\"track_segment\"}" ) );
     BOOST_REQUIRE_MESSAGE( defaultBounded.m_Ok,
                            defaultBounded.m_ResultJson.ToStdString() );
     nlohmann::json defaultPayload =
@@ -694,7 +695,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsBoundsLargeBoardResults )
 
     AI_CURRENT_BOARD_TOOL_RESULT explicitBounded =
             adapter.QueryCurrentBoardItems(
-                    wxS( "{\"type\":\"tracks\",\"max_items\":3}" ) );
+                    wxS( "{\"type\":\"track_segment\",\"max_items\":3}" ) );
     BOOST_REQUIRE_MESSAGE( explicitBounded.m_Ok,
                            explicitBounded.m_ResultJson.ToStdString() );
     nlohmann::json explicitPayload =
@@ -706,7 +707,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardQueryItemsBoundsLargeBoardResults )
 
     AI_CURRENT_BOARD_TOOL_RESULT secondPage =
             adapter.QueryCurrentBoardItems(
-                    wxS( "{\"type\":\"tracks\",\"max_items\":3,\"offset\":2}" ) );
+                    wxS( "{\"type\":\"track_segment\",\"max_items\":3,\"offset\":2}" ) );
     BOOST_REQUIRE_MESSAGE( secondPage.m_Ok,
                            secondPage.m_ResultJson.ToStdString() );
     nlohmann::json secondPagePayload =

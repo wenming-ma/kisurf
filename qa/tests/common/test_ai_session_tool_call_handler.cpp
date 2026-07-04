@@ -4939,7 +4939,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
     nlohmann::json deleteArgs = {
         { "kind", "pcb.delete_items" },
         { "arguments",
-          { { "filter", { { "type", "vias" } } },
+          { { "filter", { { "type", "via" } } },
             { "session_only", true },
             { "live_board", true } } }
     };

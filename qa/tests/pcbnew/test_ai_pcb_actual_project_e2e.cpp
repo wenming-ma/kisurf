@@ -1459,7 +1459,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedTo
             liveToolCall(
                     wxS( "kisurf_run_atomic_operation" ),
                     { { "kind", "pcb.delete_items" },
-                      { "arguments", { { "filter", { { "type", "vias" } } } } } } ) );
+                      { "arguments", { { "filter", { { "type", "via" } } } } } } ) );
 
     BOOST_CHECK( !deleteResult.m_Allowed );
     BOOST_CHECK( !deleteResult.m_Executed );
