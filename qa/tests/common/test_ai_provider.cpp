@@ -755,14 +755,19 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "pcb.delete_items with filter" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "{\"type\":\"tracks\"}" )
+                BOOST_CHECK( systemContent.find( "{\"type\":\"routing\"}" )
                              != std::string::npos );
+                BOOST_CHECK_EQUAL( systemContent.find( "{\"type\":\"tracks\"}" ),
+                                   std::string::npos );
                 BOOST_CHECK( systemContent.find( "returns zero items" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "kisurf_query_board_summary" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "{\"filter\":{\"type\":\"route\"}}" )
+                BOOST_CHECK( systemContent.find( "{\"filter\":{\"type\":\"track_segment\"}}" )
                              != std::string::npos );
+                BOOST_CHECK_EQUAL(
+                        systemContent.find( "{\"filter\":{\"type\":\"route\"}}" ),
+                        std::string::npos );
                 BOOST_CHECK_EQUAL( systemContent.find(
                                            "kisurf_query_items({\"type\"" ),
                                    std::string::npos );

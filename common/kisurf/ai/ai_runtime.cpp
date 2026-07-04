@@ -512,8 +512,8 @@ AI_PROVIDER_INPUT_BLOCK routingAbsenceVerificationRetryBlock()
                  "or vias after only inconclusive item-query results. Before making "
                  "that claim, call kisurf_query_board_summary to verify "
                  "track_segments and vias. If the summary reports nonzero routing "
-                  "objects, use canonical filters such as {\"type\":\"tracks\"}, "
-                 "{\"type\":\"vias\"}, or {\"type\":\"routing\"}; do not tell the "
+                  "objects, use canonical filters such as {\"type\":\"track_segment\"}, "
+                 "{\"type\":\"via\"}, or {\"type\":\"routing\"}; do not tell the "
                  "user that no action is needed from a narrow or ambiguous zero-count "
                  "query." );
     return block;
@@ -695,12 +695,8 @@ bool itemTypeIsRouting( const nlohmann::json& aType )
     type.Replace( wxS( "-" ), wxS( "_" ) );
     type.Replace( wxS( " " ), wxS( "_" ) );
 
-    return type == wxS( "track_segment" ) || type == wxS( "track" )
-           || type == wxS( "tracks" ) || type == wxS( "trace" )
-           || type == wxS( "traces" ) || type == wxS( "via" )
-           || type == wxS( "vias" ) || type == wxS( "route" )
-           || type == wxS( "routes" ) || type == wxS( "routing" )
-           || type == wxS( "routed_items" );
+    return type == wxS( "track_segment" ) || type == wxS( "via" )
+           || type == wxS( "routing" );
 }
 
 

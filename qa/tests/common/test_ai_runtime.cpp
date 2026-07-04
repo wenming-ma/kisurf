@@ -1112,7 +1112,7 @@ public:
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_query_tracks" );
             call.m_ToolName = wxS( "kisurf_query_items" );
-            call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"tracks\"}}" );
+            call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"routing\"}}" );
             response.m_ToolCalls.push_back( call );
             return response;
         }
