@@ -1851,6 +1851,60 @@ bool selectionFilterRequested( const nlohmann::json& aFilter )
 }
 
 
+std::set<std::string> currentBoardQueryFilterTypes()
+{
+    std::set<std::string> types;
+    const nlohmann::json values =
+            KISURF_AI_SCRIPT_TOOL_CONTRACT::
+                    CurrentBoardQueryItemTypeFilterEnumJson();
+
+    if( !values.is_array() )
+        return types;
+
+    for( const nlohmann::json& value : values )
+    {
+        if( value.is_string() )
+            types.insert( value.get<std::string>() );
+    }
+
+    return types;
+}
+
+
+bool queryFilterTypeValueIsCanonical( const nlohmann::json& aValue,
+                                      const std::set<std::string>& aValidTypes,
+                                      std::string& aRejectedValue )
+{
+    if( aValue.is_array() )
+    {
+        for( const nlohmann::json& entry : aValue )
+        {
+            if( !queryFilterTypeValueIsCanonical( entry, aValidTypes,
+                                                  aRejectedValue ) )
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    if( !aValue.is_string() )
+    {
+        aRejectedValue = aValue.dump();
+        return false;
+    }
+
+    const std::string type = aValue.get<std::string>();
+
+    if( aValidTypes.count( type ) )
+        return true;
+
+    aRejectedValue = type;
+    return false;
+}
+
+
 nlohmann::json queryItemsFilterFromArguments( const nlohmann::json& aArguments )
 {
     if( aArguments.is_object() && aArguments.contains( "filter" )
@@ -1895,6 +1949,24 @@ bool queryItemsArgumentsAreCanonical( const nlohmann::json& aArguments,
                          "use only the current filter schema." ),
                     wxString::FromUTF8( key.c_str() ) );
             return false;
+        }
+
+        if( aArguments["filter"].contains( "type" ) )
+        {
+            static const std::set<std::string> validTypes =
+                    currentBoardQueryFilterTypes();
+            std::string rejectedValue;
+
+            if( !queryFilterTypeValueIsCanonical(
+                        aArguments["filter"]["type"], validTypes,
+                        rejectedValue ) )
+            {
+                aError = wxString::Format(
+                        wxS( "kisurf_query_items filter type does not accept '%s'; "
+                             "use only the current filter schema." ),
+                        wxString::FromUTF8( rejectedValue.c_str() ) );
+                return false;
+            }
         }
     }
 

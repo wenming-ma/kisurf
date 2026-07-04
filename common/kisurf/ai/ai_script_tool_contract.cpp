@@ -26,13 +26,8 @@ constexpr int RUN_SCRIPT_QUERY_ITEM_LIMIT = 1000;
 nlohmann::json currentBoardItemTypeFilterEnumJson()
 {
     return nlohmann::json::array(
-            { "routing", "route", "routes", "routed_items", "all_routing",
-              "track", "tracks", "trace", "traces", "track_segment",
-              "track_segments", "pcb_track", "pcb_tracks", "via", "vias",
-              "pcb_via", "pcb_vias", "zone", "zones", "footprint",
-              "footprints", "component", "components", "module", "modules",
-              "part", "parts", "pad", "pads", "shape", "shapes",
-              "drawing", "drawings", "item" } );
+            { "routing", "track_segment", "via", "zone", "footprint",
+              "pad", "shape", "drawing", "item" } );
 }
 
 
@@ -355,10 +350,7 @@ nlohmann::json queryItemsFilterSchema()
              { "additionalProperties", false },
              { "properties",
                { { "type",
-                   { { "type", "string" },
-                     { "description",
-                       "Item type or common alias. Examples: tracks, vias, "
-                       "routing, footprints, components, pads, zones, shapes." } } },
+                   currentBoardItemTypeFilterSchemaJson() },
                  { "net", { { "type", "string" } } },
                  { "layer", { { "type", "string" } } },
                  { "alias", { { "type", "string" } } },
@@ -676,7 +668,8 @@ nlohmann::json OperationContractsJson()
                 { "filter",
                   { { "description",
                       "Bulk delete matching current-board items. Prefer "
-                      "{\"type\":\"tracks\"} for deleting all track segments "
+                      "{\"type\":\"routing\"} for deleting all routed objects, "
+                      "or {\"type\":\"track_segment\"} for track segments only, "
                       "instead of enumerating every handle." },
                     { "allOf", nlohmann::json::array( { queryItemsFilterSchema() } ) } } } } },
             { "required", nlohmann::json::array() } } },
@@ -774,6 +767,12 @@ nlohmann::json OperationContractsJson()
 nlohmann::json CurrentBoardQueryFilterSchemaJson()
 {
     return currentBoardQueryFilterSchemaJson();
+}
+
+
+nlohmann::json CurrentBoardQueryItemTypeFilterEnumJson()
+{
+    return currentBoardItemTypeFilterEnumJson();
 }
 
 

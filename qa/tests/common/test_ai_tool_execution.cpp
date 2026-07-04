@@ -499,6 +499,23 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesQueryPrefetchSchema )
     BOOST_CHECK( invalidFilter.m_Message.Contains(
             wxS( "filter does not accept 'legacy_type'" ) ) );
     BOOST_CHECK( invalidFilter.m_Message.Contains( wxS( "queries[0]" ) ) );
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT aliasType =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    { { "script", "pass" },
+                      { "queries",
+                        nlohmann::json::array(
+                                { { { "kind", "query.items" },
+                                    { "filter", { { "type", "tracks" } } } } } ) } },
+                    policy );
+
+    BOOST_CHECK( !aliasType.m_Ok );
+    BOOST_CHECK_EQUAL( aliasType.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK( aliasType.m_Message.Contains(
+            wxS( "filter type does not accept 'tracks'" ) ) );
+    BOOST_CHECK( aliasType.m_Message.Contains( wxS( "queries[0]" ) ) );
+    BOOST_CHECK( !aliasType.m_Message.Lower().Contains( wxS( "retry" ) ) );
 }
 
 
@@ -2033,21 +2050,26 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
     BOOST_REQUIRE( itemType.contains( "oneOf" ) );
 
     const nlohmann::json& scalarEnum = itemType["oneOf"][0]["enum"];
-    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "routing" )
-                 != scalarEnum.end() );
+    const nlohmann::json canonicalTypes = nlohmann::json::array(
+            { "routing", "track_segment", "via", "zone", "footprint",
+              "pad", "shape", "drawing", "item" } );
+    BOOST_CHECK_EQUAL( scalarEnum.dump(), canonicalTypes.dump() );
     BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "tracks" )
-                 != scalarEnum.end() );
+                 == scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "routes" )
+                 == scalarEnum.end() );
     BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "vias" )
-                 != scalarEnum.end() );
+                 == scalarEnum.end() );
     BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "footprints" )
-                 != scalarEnum.end() );
+                 == scalarEnum.end() );
+    BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "components" )
+                 == scalarEnum.end() );
     BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "布线" )
                  == scalarEnum.end() );
 
     const nlohmann::json& arrayEnum =
             itemType["oneOf"][1]["items"]["enum"];
-    BOOST_CHECK( std::find( arrayEnum.begin(), arrayEnum.end(), "routing" )
-                 != arrayEnum.end() );
+    BOOST_CHECK_EQUAL( arrayEnum.dump(), canonicalTypes.dump() );
 }
 
 

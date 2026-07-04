@@ -1434,6 +1434,53 @@ BOOST_AUTO_TEST_CASE( QueryItemsRejectsTopLevelFilterArguments )
 }
 
 
+BOOST_AUTO_TEST_CASE( QueryItemsRejectsNonCanonicalTypeAliases )
+{
+    AI_SESSION_TOOL_CALL_HANDLER handler;
+
+    struct MALFORMED_TYPE_FILTER_CALL
+    {
+        AI_TOOL_CALL_RECORD m_Call;
+        std::string         m_RejectedValue;
+    };
+
+    const std::vector<MALFORMED_TYPE_FILTER_CALL> calls = {
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":\"tracks\"}}" ) ),
+          "tracks" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":\"routes\"}}" ) ),
+          "routes" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":\"footprints\"}}" ) ),
+          "footprints" },
+        { toolCall( wxS( "kisurf_query_items" ),
+                    wxS( "{\"filter\":{\"type\":[\"routing\",\"vias\"]}}" ) ),
+          "vias" }
+    };
+
+    for( const MALFORMED_TYPE_FILTER_CALL& malformed : calls )
+    {
+        AI_TOOL_INVOCATION_RESULT result =
+                handler.HandleToolCall( requestWithContext(), malformed.m_Call );
+
+        BOOST_CHECK_MESSAGE( !result.m_Allowed,
+                             "query_items accepted non-canonical type: "
+                                     << malformed.m_RejectedValue );
+        BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                           wxString( wxS( "malformed_arguments" ) ) );
+        BOOST_CHECK( result.m_Message.Contains(
+                wxS( "filter type does not accept" ) ) );
+        BOOST_CHECK( result.m_Message.Contains(
+                wxString::FromUTF8( malformed.m_RejectedValue.c_str() ) ) );
+
+        const wxString resultJson = result.m_ResultJson.Lower();
+        BOOST_CHECK( !resultJson.Contains( wxS( "retryable" ) ) );
+        BOOST_CHECK( !resultJson.Contains( wxS( "retry_hint" ) ) );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;

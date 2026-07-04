@@ -630,7 +630,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
     request.m_PreloadedFactsJson =
             wxS( "{\"tool\":\"kisurf_query_items\",\"ok\":true,"
                  "\"payload\":{\"status\":\"items\","
-                 "\"filter\":{\"type\":\"footprints\"},"
+                 "\"filter\":{\"type\":\"footprint\"},"
                  "\"returned_count\":2,\"items\":["
                  "{\"handle\":{\"uuid\":\"U2\"},\"properties\":{\"area\":40}},"
                  "{\"handle\":{\"uuid\":\"U1\"},\"properties\":{\"area\":10}}"

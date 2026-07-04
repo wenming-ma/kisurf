@@ -638,32 +638,8 @@ def _clean(value: Any) -> Any:
     return value
 
 
-def _normalize_query_type(value: Any) -> Any:
-    if not isinstance(value, str):
-        return value
-
-    normalized = value.strip().lower()
-    aliases = {
-        "footprints": "footprint",
-        "tracks": "track",
-        "track_segments": "track",
-        "segments": "track",
-        "vias": "via",
-        "routes": "routing",
-        "route": "routing",
-        "routing_objects": "routing",
-    }
-    return aliases.get(normalized, normalized)
-
-
 def _normalize_query_filter(filter_value: Any) -> Any:
-    cleaned = _clean(filter_value or {})
-
-    if isinstance(cleaned, dict) and "type" in cleaned:
-        cleaned = dict(cleaned)
-        cleaned["type"] = _normalize_query_type(cleaned.get("type"))
-
-    return cleaned
+    return _clean(filter_value or {})
 
 
 def _query_kind_for_payload(payload: dict[str, Any]) -> str:

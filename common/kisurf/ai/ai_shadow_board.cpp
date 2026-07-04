@@ -63,57 +63,10 @@ std::vector<wxString> canonicalItemTypeFilters( const nlohmann::json& aValue )
     type.Replace( wxS( "-" ), wxS( "_" ) );
     type.Replace( wxS( " " ), wxS( "_" ) );
 
-    if( type == wxS( "route" ) || type == wxS( "routes" )
-        || type == wxS( "routing" ) || type == wxS( "all_routing" )
-        || type == wxS( "routed_items" ) )
+    if( type == wxS( "routing" ) )
     {
         appendUniqueType( types, wxS( "track_segment" ) );
         appendUniqueType( types, wxS( "via" ) );
-        return types;
-    }
-
-    if( type == wxS( "track" ) || type == wxS( "tracks" )
-        || type == wxS( "trace" ) || type == wxS( "traces" )
-        || type == wxS( "pcb_track" )
-        || type == wxS( "pcb_tracks" ) || type == wxS( "track_segments" ) )
-    {
-        appendUniqueType( types, wxS( "track_segment" ) );
-        return types;
-    }
-
-    if( type == wxS( "vias" ) || type == wxS( "pcb_via" )
-        || type == wxS( "pcb_vias" ) )
-    {
-        appendUniqueType( types, wxS( "via" ) );
-        return types;
-    }
-
-    if( type == wxS( "footprints" ) || type == wxS( "component" )
-        || type == wxS( "components" ) || type == wxS( "part" )
-        || type == wxS( "parts" ) )
-    {
-        appendUniqueType( types, wxS( "footprint" ) );
-        return types;
-    }
-
-    if( type == wxS( "pads" ) )
-    {
-        appendUniqueType( types, wxS( "pad" ) );
-        return types;
-    }
-
-    if( type == wxS( "zones" ) || type == wxS( "copper_zone" )
-        || type == wxS( "copper_zones" ) || type == wxS( "copper_pour" )
-        || type == wxS( "copper_pours" ) )
-    {
-        appendUniqueType( types, wxS( "zone" ) );
-        return types;
-    }
-
-    if( type == wxS( "shapes" ) || type == wxS( "graphic" )
-        || type == wxS( "graphics" ) )
-    {
-        appendUniqueType( types, wxS( "shape" ) );
         return types;
     }
 
