@@ -1058,8 +1058,11 @@ Can this be expressed as a registered C++ tool plus an Agent Profile policy?
 Tool 模块还必须遵守下面的最终规则：
 
 - 模型可见工具只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 不是第三类工具，不进入 provider catalog。
+- 所有 provider-facing 工具都必须来自 C++ `AI_TOOL_BASE` / `AI_TOOL_DEFINITION` 的 runtime definition，经 `AI_TOOL_REGISTRY` 按 Agent Profile 投影给模型；不能在 prompt、provider request、handler 或 workflow 里手写另一套工具协议。
+- Agent Core 不依赖任何具体工具类。Core 只维护 message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只能交给 `AI_TOOL_EXECUTOR`。
 - Atomic capability 只定义一份；Chat 和 Next Action 通过 profile projection 暴露不同子集和不同 target，不复制两套原子操作定义。
 - `kisurf_run_script` 是 canonical script wrapper tool；Chat 和 Next Action 共用同一个脚本执行服务、Python SDK facade、operation lowering 和 result envelope，只由 profile 绑定 live board 或 hidden attempt。
+- Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、人类可见的 runtime workflow，以及高频跨任务复用的 stable capability；普通几步组合只能进入 script、recipe、internal helper 或 candidate generator。
 - 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并提供少量引用型工具如 inspect / revert / accept / dismiss。
 - Chat profile 下，一次产生状态变化的 tool execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不制造空 undo。
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
