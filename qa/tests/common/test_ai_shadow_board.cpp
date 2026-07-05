@@ -225,6 +225,43 @@ BOOST_AUTO_TEST_CASE( ApplySurfacePatchRejectsLegacyOperationAliases )
 }
 
 
+BOOST_AUTO_TEST_CASE( ApplySurfacePatchRejectsLegacyWritePolicyAlias )
+{
+    AI_EXECUTION_SESSION session = makeSession();
+    session.BeginStep( wxS( "reject surface patch write policy alias" ) );
+
+    AI_ATOMIC_EXECUTION_RESULT topLevelAlias = AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+            session, AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+            wxS( "{\"surface_id\":\"board_setup.clearance\","
+                 "\"fill_policy\":\"allow_overwrite\","
+                 "\"patch\":{\"kind\":\"SurfacePatch\","
+                 "\"operations\":[{\"op\":\"set_field\","
+                 "\"field_id\":\"default_clearance\","
+                 "\"value\":\"0.20mm\"}]}}" ) );
+
+    BOOST_CHECK( !topLevelAlias.m_Ok );
+    BOOST_CHECK_EQUAL( topLevelAlias.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( topLevelAlias.m_Message.Contains( wxS( "write_policy" ) ) );
+    BOOST_CHECK( session.Journal().Operations().empty() );
+
+    AI_ATOMIC_EXECUTION_RESULT patchAlias = AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+            session, AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+            wxS( "{\"surface_id\":\"board_setup.clearance\","
+                 "\"patch\":{\"kind\":\"SurfacePatch\","
+                 "\"fill_policy\":\"allow_overwrite\","
+                 "\"operations\":[{\"op\":\"set_field\","
+                 "\"field_id\":\"default_clearance\","
+                 "\"value\":\"0.20mm\"}]}}" ) );
+
+    BOOST_CHECK( !patchAlias.m_Ok );
+    BOOST_CHECK_EQUAL( patchAlias.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( patchAlias.m_Message.Contains( wxS( "write_policy" ) ) );
+    BOOST_CHECK( session.Journal().Operations().empty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( CreateZoneRejectsInvalidTypedPropertiesBeforeJournalAppend )
 {
     AI_EXECUTION_SESSION session = makeSession();

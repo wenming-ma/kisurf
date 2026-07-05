@@ -1594,6 +1594,16 @@ bool surfacePatchHasLegacyOperationAlias( const nlohmann::json& aPatch )
 }
 
 
+bool surfacePatchHasLegacyWritePolicyAlias( const nlohmann::json& aArgs )
+{
+    if( aArgs.contains( "fill_policy" ) )
+        return true;
+
+    return aArgs.contains( "patch" ) && aArgs["patch"].is_object()
+           && aArgs["patch"].contains( "fill_policy" );
+}
+
+
 AI_ATOMIC_EXECUTION_RESULT applySurfacePatch( AI_EXECUTION_SESSION& aSession,
                                               const nlohmann::json& aArgs )
 {
@@ -1607,6 +1617,13 @@ AI_ATOMIC_EXECUTION_RESULT applySurfacePatch( AI_EXECUTION_SESSION& aSession,
     {
         return errorResult( wxS( "invalid_arguments" ),
                             wxS( "ApplySurfacePatch requires a patch object." ) );
+    }
+
+    if( surfacePatchHasLegacyWritePolicyAlias( aArgs ) )
+    {
+        return errorResult(
+                wxS( "invalid_arguments" ),
+                wxS( "ApplySurfacePatch requires write_policy, not fill_policy." ) );
     }
 
     const nlohmann::json& patch = aArgs["patch"];

@@ -55,6 +55,16 @@ bool patchHasLegacyOperationAlias( const nlohmann::json& aPatch )
 }
 
 
+bool hasLegacyWritePolicyAlias( const nlohmann::json& aArgs )
+{
+    if( aArgs.contains( "fill_policy" ) )
+        return true;
+
+    return aArgs.contains( "patch" ) && aArgs["patch"].is_object()
+           && aArgs["patch"].contains( "fill_policy" );
+}
+
+
 std::string stringField( const nlohmann::json& aObject, const char* aKey )
 {
     if( !aObject.is_object() || !aObject.contains( aKey )
@@ -74,19 +84,12 @@ std::string surfacePatchWritePolicy( const nlohmann::json& aArgs )
     if( !policy.empty() )
         return policy;
 
-    policy = stringField( aArgs, "fill_policy" );
-
-    if( !policy.empty() )
-        return policy;
-
     if( aArgs.contains( "patch" ) && aArgs["patch"].is_object() )
     {
         policy = stringField( aArgs["patch"], "write_policy" );
 
         if( !policy.empty() )
             return policy;
-
-        policy = stringField( aArgs["patch"], "fill_policy" );
     }
 
     return policy;
@@ -1719,6 +1722,12 @@ bool AI_STRUCTURED_SURFACE_APPLY_ADAPTER::applySurfacePatch(
     if( !args.contains( "patch" ) || !args["patch"].is_object() )
     {
         aError = wxS( "SurfacePatch replay requires a patch object." );
+        return false;
+    }
+
+    if( hasLegacyWritePolicyAlias( args ) )
+    {
+        aError = wxS( "SurfacePatch replay requires write_policy, not fill_policy." );
         return false;
     }
 
