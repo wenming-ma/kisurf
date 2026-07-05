@@ -909,9 +909,9 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 已有 handler 能力只能迁移为具体 `AI_TOOL_BASE` implementation，或作为某个 tool 的内部 target；model-facing 工具定义必须来自统一 registry projection。
 
-## 12. Required Source Spikes Before Full Migration
+## 12. Source Spike Status And Remaining Verification
 
-在把现有 handler 全面迁移到统一 tool registry / executor 前，必须先做几组源码 spike。它们不是产品功能，而是验证 execution runtime / policy plane 是否能稳定承载 Chat live execution 和 Next Action speculative execution。
+统一 tool registry / executor 已经成为 Chat production path 和 Next Action provider loop 的主入口。本节不再描述“迁移前置条件”，而是保留必须持续验证的源码 spike 主题：它们用于证明 execution runtime / policy plane 能稳定承载 Chat live execution 和 Next Action speculative execution，并指导后续新增工具不要绕开当前边界。
 
 1. **Speculative state representation**
    - 验证 hidden attempt 应先采用 full board clone、copy-on-write overlay，还是 journaled delta replay。
@@ -943,11 +943,11 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 验证工具失败、blocked、partial、clamped、no_change、validation issue、artifact reference、affected handles、execution id / attempt id 是否足够模型继续推理。
    - 工具结果只返回事实，不写 retry / correction / fallback 策略。
 
-这些 spike 的结论必须回写到实现文档和测试里。不能在没有源码验证的情况下，把 full clone、overlay、journal replay、Python embedding、preview promote 或 busy-state handling 当成已经成立的长期事实。
+这些 spike 的结论必须继续回写到实现文档和测试里。不能在没有源码验证的情况下，把新的 full clone、overlay、journal replay、Python embedding、preview promote 或 busy-state handling 假设当成已经成立的长期事实。
 
-## 13. Implementation Direction
+## 13. Implementation Direction And Current Status
 
-下一步实现顺序：
+实现顺序和当前落地状态：
 
 1. **C++ tool base class**
    - 定义 `AI_TOOL_BASE` / `AI_TOOL_DEFINITION`、effect class、capability flags、parameter schema、Execute contract。
