@@ -810,7 +810,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
                                        "positions, then use pcb.move_items or kisurf_run_script "
                                        "to move the footprints on the current board. When a "
                                        "Python script needs those observed facts inside the "
-                                       "cell, copy the relevant observation tool result into "
+                                       "script, copy the relevant observation tool result into "
                                        "kisurf_run_script.preloaded_facts as its capability "
                                        "facade; scripts do not receive raw board objects. "
                                       "If a broad query for tracks, vias, or routing "

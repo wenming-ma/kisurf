@@ -781,6 +781,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "copy the relevant observation" )
                              != std::string::npos );
+                BOOST_CHECK( systemContent.find( "inside the script" )
+                             != std::string::npos );
+                BOOST_CHECK_EQUAL( systemContent.find( "inside the cell" ),
+                                   std::string::npos );
                 BOOST_CHECK_EQUAL(
                         systemContent.find( "script can read raw board objects" ),
                         std::string::npos );
