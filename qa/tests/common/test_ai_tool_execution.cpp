@@ -1604,6 +1604,57 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatLiveMutationInExecutionBoundary )
 }
 
 
+BOOST_AUTO_TEST_CASE( RegistryExecutorBoundaryBlockedReportsStructuredFacts )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "pcb.create_via" ), wxS( "Create a via." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"created\":[\"via-1\"]}" ) );
+    tool->m_StateChanged = true;
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    FAKE_EXECUTION_BOUNDARY boundary;
+    boundary.m_BeginSucceeds = false;
+    executor.SetExecutionBoundary( &boundary );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 4601;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call_create_blocked" );
+    call.m_ToolName = wxS( "pcb.create_via" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "blocked" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
+                       "execution_boundary_blocked" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "execution_boundary_blocked" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["requested_tool"].get<std::string>(),
+                       "pcb.create_via" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["blocked_reason"].get<std::string>(),
+                       "editor busy" );
+    BOOST_REQUIRE( envelope["payload"]["valid_tools"].is_array() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["valid_tools"].at( 0 ).get<std::string>(),
+                       "pcb.create_via" );
+    BOOST_REQUIRE( envelope["details"].is_object() );
+    BOOST_CHECK_EQUAL( envelope["details"]["blocked_reason"].get<std::string>(),
+                       "editor busy" );
+}
+
+
 BOOST_AUTO_TEST_CASE( RegistryExecutorReportsSuccessfulLiveMutationNoChangeAsNoStateChange )
 {
     AI_ACTIVITY_LOG log( 16 );

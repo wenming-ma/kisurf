@@ -1595,10 +1595,17 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
                     boundaryError.IsEmpty()
                             ? wxString( wxS( "Execution boundary rejected the tool call." ) )
                             : boundaryError;
+            nlohmann::json payload = {
+                { "status", "execution_boundary_blocked" },
+                { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
+                { "blocked_reason", toUtf8String( result.m_Message ) },
+                { "valid_tools", validToolNamesJson( *m_Registry, m_Profile ) }
+            };
             result.m_ResultJson = modelVisibleEnvelopeJson(
                     aToolCall.m_ToolName, wxS( "blocked" ), false,
                     tool->EffectClass(), context.m_ExecutionId, result.m_Message,
-                    result.m_ErrorCode, wxString(), false );
+                    result.m_ErrorCode, wxString::FromUTF8( payload.dump().c_str() ),
+                    false );
             recordResult( AI_ACTIVITY_KIND::ToolResult, result );
             return result;
         }
