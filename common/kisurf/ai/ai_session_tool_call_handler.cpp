@@ -4261,8 +4261,11 @@ void RegisterChatSessionRuntimeTools(
                      "session.query_board_summary() or "
                      "session.query_unplaced_footprints(). Use the tool's queries[] "
                      "argument to prefetch current-board facts before Python "
-                     "execution when the script needs query results for loops, "
-                     "sorting, or batch planning. Without queries[] or "
+                     "execution when the script needs query.items results for loops, "
+                     "sorting, or batch planning. Use this wrapper for multi-item "
+                     "current-board edits such as a via array, deleting or moving "
+                     "groups, and sort footprints by size then moving them to "
+                     "computed target positions. Without queries[] or "
                      "preloaded_facts, a "
                      "script query helper emits an operation; with preloaded_facts "
                      "copied from a prior observation tool result, query helpers "
@@ -4278,7 +4281,13 @@ void RegisterChatSessionRuntimeTools(
                 wxS( "Query the current board summary." ),
                 AI_TOOL_EFFECT_CLASS::ReadOnly },
               { wxS( "kisurf_query_items" ),
-                wxS( "Query current-board items." ),
+                wxS( "Query current-board items with a canonical filter object, "
+                     "for example {\"filter\":{\"type\":\"routing\"}}, "
+                     "{\"filter\":{\"type\":\"track_segment\"}}, "
+                     "{\"filter\":{\"type\":\"via\"}}, or "
+                     "{\"filter\":{\"type\":\"footprint\"}}. Returns item "
+                     "handles and typed geometry facts for later atomic or "
+                     "script edits." ),
                 AI_TOOL_EFFECT_CLASS::ReadOnly },
               { wxS( "kisurf_query_item" ),
                 wxS( "Query one current-board item." ),

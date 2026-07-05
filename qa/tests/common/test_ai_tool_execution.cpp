@@ -2014,10 +2014,18 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK( description.find( "session.query_unplaced_footprints" )
                  != std::string::npos );
     BOOST_CHECK( description.find( "current board" ) != std::string::npos );
+    BOOST_CHECK( description.find( "multi-item" ) != std::string::npos );
+    BOOST_CHECK( description.find( "via array" ) != std::string::npos );
+    BOOST_CHECK( description.find( "sort footprints by size" )
+                 != std::string::npos );
     BOOST_CHECK( description.find( "preloaded_facts" )
                  != std::string::npos );
+    BOOST_CHECK( description.find( "queries[]" ) != std::string::npos );
+    BOOST_CHECK( description.find( "query.items" ) != std::string::npos );
     BOOST_CHECK( description.find( "synchronously return matching facts" )
                  != std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "manual KiCad" ), std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "retry" ), std::string::npos );
     BOOST_CHECK_EQUAL( description.find( "shadow board" ), std::string::npos );
 
     const nlohmann::json& scriptText =
@@ -2158,6 +2166,19 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
     }
 
     BOOST_REQUIRE( queryItems );
+
+    const std::string description =
+            ( *queryItems ).value( "description", std::string() );
+    BOOST_CHECK( description.find( "canonical filter" ) != std::string::npos );
+    BOOST_CHECK( description.find( "{\"filter\":{\"type\":\"routing\"}}" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "{\"filter\":{\"type\":\"track_segment\"}}" )
+                 != std::string::npos );
+    BOOST_CHECK( description.find( "{\"filter\":{\"type\":\"footprint\"}}" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "tracks" ), std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "footprints" ), std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "retry" ), std::string::npos );
 
     const nlohmann::json& parameters = ( *queryItems )["parameters"];
     BOOST_CHECK_EQUAL( parameters.value( "type", std::string() ), "object" );
