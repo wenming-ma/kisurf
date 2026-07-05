@@ -1054,18 +1054,23 @@ Can this be expressed as a registered C++ tool plus an Agent Profile policy?
 
 Tool 模块还必须遵守下面的最终规则：
 
-这一组规则来自 Codex 线程 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 最后部分关于 Tool 模块的讨论。若本文前文的历史描述、阶段性实现说明或调研摘录与下面规则冲突，以这里为准。
+这一组规则来自 Codex 线程 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 最后部分关于 Tool 模块的讨论。它是本文档的最新收敛版本。若本文前文的历史描述、阶段性实现说明或调研摘录与下面规则冲突，以这里为准。
 
 - 模型可见工具只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 不是第三类工具，不进入 provider catalog。
-- 所有 provider-facing 工具都必须来自 C++ `AI_TOOL_BASE` / `AI_TOOL_DEFINITION` 的 runtime definition，经 `AI_TOOL_REGISTRY` 按 Agent Profile 投影给模型；不能在 prompt、provider request、handler 或 workflow 里手写另一套工具协议。
-- Agent Core 不依赖任何具体工具类。Core 只维护 message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只能交给 `AI_TOOL_EXECUTOR`。
+- 所有工具都是 C++ runtime module，必须继承统一 tool base class 或等价 definition type。完整定义只注册在 `AI_TOOL_REGISTRY`；定义了工具不等于暴露给模型，模型只能看到 Agent Profile 过滤后的 `AI_MODEL_TOOL_PROJECTION`。
+- Provider-facing projection 只包含模型调用所需的信息：tool name、description、parameter schema、必要 effect / result 语义和少量约束。不得把 C++ handler、UI renderer、permission implementation、raw pointer、undo/journal implementation、runtime target binding、preview / accept gate 或 internal policy metadata 暴露给模型。
+- 不能在 prompt、provider request、handler 或 workflow 里手写另一套工具协议。Provider catalog 必须由 registry projection 生成。
+- Agent Core 不依赖任何具体工具类。Core 只维护 system prompt、message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只能交给 `AI_TOOL_EXECUTOR`。
+- `AI_TOOL_EXECUTOR` 是唯一执行入口。每次 provider tool call 固定经过 lookup、schema validation、profile/policy check、target binding、execution context binding、C++ `Execute()`、result normalization 和 logging。
 - Atomic capability 只定义一份；Chat 和 Next Action 通过 profile projection 暴露不同子集和不同 target，不复制两套原子操作定义。
-- `kisurf_run_script` 是 canonical script wrapper tool；Chat 和 Next Action 共用同一个脚本执行服务、Python SDK facade、operation lowering 和 result envelope，只由 profile 绑定 live board 或 hidden attempt。
-- Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、人类可见的 runtime workflow，以及高频跨任务复用的 stable capability；普通几步组合只能进入 script、recipe、internal helper 或 candidate generator。
+- `kisurf_run_script` 是 canonical script wrapper tool；Chat 和 Next Action 共用同一个脚本执行服务、Python SDK facade、operation lowering、atomic operation contract 和 result envelope，只由 profile 绑定 live board 或 hidden attempt。
+- Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、引用型 runtime workflow，以及高频跨任务复用的 stable capability；普通几步组合只能进入 script、recipe、internal helper 或 candidate generator。
 - 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只向模型投影必要的引用型工具，例如 inspect / revert execution。Next Action accept / dismiss 默认由用户 UI/runtime command 触发，不能被当成普通 provider-facing mutation tool。
-- Chat profile 下，一次产生状态变化的 tool execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不制造空 undo。
+- Chat profile 下，一次产生状态变化的 `AI_TOOL_EXECUTOR` execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不制造空 undo。
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
+- Tool result 必须由 executor 包装成统一 `AI_TOOL_RESULT_ENVELOPE`。成功、失败、blocked、invalid、conflict、partial、no_change、changed handles、validation facts、diagnostics、execution id / attempt id 都是事实；工具内部不得绕过 envelope 形成第二套模型可见结果协议。
+- 上下文主干是 `system prompt + message list + tools projection`。Board state、visual frame、activity timeline、DRC、memory search 等能力通过工具按需获取，作为 tool result 进入 message list；context 接近预算时优化 message list，而不是重建或持续注入巨大 board packet。
 - 不做旧 schema、旧工具名、旧参数快捷写法的兼容层。规范变化时按最新 registry projection 直接替换。
 
 这就是 KiSurf 后续开发需要遵守的边界。
