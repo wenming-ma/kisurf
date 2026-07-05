@@ -172,15 +172,11 @@ Provider 只拿模型执行工具所需的信息：
 - name；
 - description；
 - parameters/schema；
-- effect class；
+- 必要的 effect / result 语义；
 - result schema / result kind；
-- capability flags；
-- target requirements；
-- policy requirements；
-- observability metadata；
 - 少量使用约束。
 
-这里的“最小投影”不是只给函数名和参数，而是只给模型完成一次正确工具调用所需的信息。模型需要知道工具会不会改状态、作用于 live board 还是 hidden target、结果 envelope 大致包含什么、哪些 target / policy 条件会阻塞调用；但模型不应该看到 runtime handler、UI renderer、权限实现、raw KiCad pointer、undo/journal 实现细节、preview / accept gate 内部状态或具体 target binding。
+这里的“最小投影”不是只给函数名和参数，而是只给模型完成一次正确工具调用所需的信息。模型可以看到必要的状态影响、结果 envelope 形状和短使用约束；但不应该看到 runtime handler、UI renderer、权限实现、raw KiCad pointer、undo/journal 实现细节、preview / accept gate 内部状态、具体 target binding，或 raw `capability_flags`、`target_requirements`、`policy_requirements`、`observability_metadata`。这些 runtime metadata 可以保留在 C++ registry / internal projection 中供 executor、profile filtering、测试和审计使用，不直接进入 provider function catalog。
 
 #### AI_TOOL_EXECUTOR
 

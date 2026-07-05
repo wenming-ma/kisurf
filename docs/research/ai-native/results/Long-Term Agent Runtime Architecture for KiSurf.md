@@ -419,7 +419,7 @@ Session Runtime 管理运行生命周期，模型不显式管理 session。
 线程 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 末尾确认的 Tool 模块规范如下，后续实现和评审以这一组规则为准：
 
 - Model-facing tool surface 只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 是内部运行平面，负责 live/speculative target、undo、rollback、preview、accept、execution id、attempt id 和 profile filtering；它不是第三类模型可见工具。
-- 所有工具都是 C++ runtime module。完整定义只注册到 `AI_TOOL_REGISTRY`；模型只接收 profile 过滤后的 projection，包括 name、description、parameter schema、effect/result semantics、capability flags、target/policy requirements、observability metadata 和必要使用约束。
+- 所有工具都是 C++ runtime module。完整定义只注册到 `AI_TOOL_REGISTRY`；模型只接收 profile 过滤后的 provider projection，包括 name、description、parameter schema、必要 effect / result 语义和少量调用约束。`capability flags`、target / policy requirements、observability metadata 等 runtime metadata 默认留在 C++ registry / internal projection，不直接进入 provider function catalog。
 - Agent Core 与具体工具实现无关。Core 只维护 system prompt、message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只调用 `AI_TOOL_EXECUTOR`。
 - `AI_TOOL_EXECUTOR` 是唯一执行入口。一次 provider tool call 固定经过 lookup、schema validation、profile/policy check、target binding、execution context binding、C++ `Execute()`、result normalization 和 logging。
 - 脚本执行是 wrapper tool，canonical model-facing name 是 `kisurf_run_script`。Chat Agent 和 Next Action Agent 必须共享同一个 script backend、Python capability facade、atomic operation registry 和 result envelope；差异只来自 profile policy。
@@ -470,12 +470,8 @@ Registry 支持按 `Agent Profile` 过滤。例如 Chat profile 可拿到 live-b
 - name；
 - description；
 - parameters/schema；
-- effect class；
+- 必要的 effect / result 语义；
 - result schema；
-- capability flags；
-- target requirements；
-- policy requirements；
-- observability metadata；
 - 少量使用约束。
 
 它不暴露：
@@ -488,9 +484,9 @@ Registry 支持按 `Agent Profile` 过滤。例如 Chat profile 可拿到 live-b
 - undo/journal 细节；
 - retry 策略。
 
-模型只需要知道“这个工具叫什么、能做什么、参数怎么填、结果大概是什么语义”。
+模型只需要知道“这个工具叫什么、能做什么、参数怎么填、结果大概是什么语义”。完整 runtime metadata 可以存在于 internal projection 中供 executor、测试、审计和 profile filtering 使用；provider function catalog 不应直接暴露 `capability_flags`、`target_requirements`、`policy_requirements`、`observability_metadata`、handler、journal、publish / accept gate 或 target binding 细节。
 
-当前实现状态：`AI_TOOL_REGISTRY::ProjectTools()` 会从 C++ tool instance 投影 effect class、result schema、use constraints、capability flags、target requirements、policy requirements 和 observability metadata；`ProjectToolCatalogJson()` 会把这些内容追加到 provider function description 中。provider 仍然只看到模型调用需要的信息，不会看到 runtime handler、permission implementation 或 raw KiCad pointer。
+当前实现状态：`AI_TOOL_REGISTRY::ProjectTools()` 会从 C++ tool instance 投影 effect class、result schema、use constraints、capability flags、target requirements、policy requirements 和 observability metadata，供 runtime、profile、测试和审计使用；`ProjectToolCatalogJson()` 生成 provider function catalog 时不会把这些 runtime metadata 追加到 description 中。provider 只看到模型调用需要的信息，不会看到 runtime handler、permission implementation、raw KiCad pointer、journal / accept / publish gate 或 target binding 细节。
 
 ### 5.4 AI_TOOL_EXECUTOR
 
@@ -546,7 +542,7 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 
 当前实现状态补充：Next Action internal tool catalog 已从旧的 `layer=integrated/script` 语义收敛到 `capability_kind=atomic|wrapper`。脚本、edit、candidate 这类差异通过 `wrapper_subtype` / namespace / role 表达，不再作为第三个并列工具层暴露；publication policy 仍然是 runtime gate 记录，不带普通工具 metadata。
 
-当前实现状态补充：Chat session runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括 `kisurf_run_script`、`kisurf_run_atomic_operation` 和 current-board query / validation tools。它们现在会投影统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_script` 被标注为 script wrapper，`kisurf_run_atomic_operation` 被标注为 atomic edit/apply，query tools 被标注为 observation/read-only；live mutation 工具明确 `one_undo_commit_per_tool_execution`，但该 policy 由 executor / editor boundary 执行，不要求模型管理 session 或 commit。
+当前实现状态补充：Chat session runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括 `kisurf_run_script`、`kisurf_run_atomic_operation` 和 current-board query / validation tools。它们在 internal projection 中保留统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_script` 被标注为 script wrapper，`kisurf_run_atomic_operation` 被标注为 atomic edit/apply，query tools 被标注为 observation/read-only；live mutation 工具明确 `one_undo_commit_per_tool_execution`，但该 policy 由 executor / editor boundary 执行，不要求模型管理 session 或 commit，也不作为 raw policy metadata 暴露到 provider function catalog。
 
 ### 5.6 Tool Contract Implementation Checklist
 

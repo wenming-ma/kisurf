@@ -26,10 +26,12 @@ Pi-inspired loop principle, but it is not the detailed implementation
 contract. Agent Core handles provider turns, message flow, and tool-call
 dispatch; KiSurf tools live in a C++ registry and are projected to the model
 only as minimal callable contracts: names, descriptions, parameter schemas,
-effect/result semantics, capability flags, target/policy requirements,
-observability metadata, and short usage constraints. Runtime handlers, UI
-renderers, permissions implementation, raw KiCad pointers, undo/journal
-internals, and target binding details stay inside C++.
+necessary effect/result semantics, result schemas, and short usage
+constraints. Runtime handlers, UI renderers, permissions implementation, raw
+KiCad pointers, undo/journal internals, target binding details, raw capability
+flags, target/policy requirements, and observability metadata stay inside C++
+registry / internal projection unless intentionally summarized as model-useful
+constraints.
 
 Detailed implementation roadmap and absorbed research notes:
 
