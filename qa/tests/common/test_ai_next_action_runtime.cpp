@@ -5512,6 +5512,10 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "try again" ) ) );
     BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !callableCatalog.Lower().Contains( wxS( "repair" ) ) );
+    BOOST_CHECK( !callableCatalog.Contains( wxS( "accept_preview" ) ) );
+    BOOST_CHECK( !callableCatalog.Contains( wxS( "dismiss_preview" ) ) );
+    BOOST_CHECK( !callableCatalog.Contains( wxS( "kisurf_accept_session" ) ) );
+    BOOST_CHECK( !callableCatalog.Contains( wxS( "kisurf_render_preview" ) ) );
 
     bool sawScriptTool = false;
     bool sawScriptRuntimeContract = false;
