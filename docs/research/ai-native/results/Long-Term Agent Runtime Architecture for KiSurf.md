@@ -968,6 +968,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 统一 success/failure/partial/artifact/handle/execution id/attempt id 语义。
    - 工具失败必须返回事实，不写 retry 策略。
    - 当前已落地公开 `AI_TOOL_RESULT_ENVELOPE` 类型，executor 使用它生成统一 model-visible result JSON；后续新增工具不得绕过 executor 自行定义另一套 tool result envelope。executor 已支持从 tool output 提升顶层 `attempt_id`，Next Action review / hidden-attempt 工具在绑定 attempt frame 时会把数字 attempt id 写入 model-visible envelope，避免模型只能从 payload 中猜测 attempt provenance。当前 Chat workspace observation 的 nested 参数错误已统一成 `kisurf_get_workspace_view` 语义，避免 model-visible failure 里出现不再暴露的 legacy 工具名。Next Action observation context access 只引用其 callable catalog 中存在的 `observation_read`。
+   - 当前 Chat live execution boundary 被 busy-state gate 或 command-acceptance gate 拒绝时，executor 返回 `execution_boundary_blocked` / no-state-change envelope，并在 payload / details 中保留 `requested_tool`、`blocked_reason` 和当前 profile 可用工具名。模型只能看到事实性阻断原因，不会收到 retry / fallback 策略。
 
 5. **Agent Core extraction**
    - 从现有 runtime 中抽出 provider loop、tool-call loop、message append、cancellation、prompt trace。
