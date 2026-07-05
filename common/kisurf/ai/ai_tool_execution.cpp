@@ -21,6 +21,12 @@ std::string toUtf8String( const wxString& aText )
 }
 
 
+wxString fromUtf8String( const std::string& aText )
+{
+    return wxString::FromUTF8( aText.c_str() );
+}
+
+
 const char* effectClassName( AI_TOOL_EFFECT_CLASS aEffectClass )
 {
     switch( aEffectClass )
@@ -35,8 +41,75 @@ const char* effectClassName( AI_TOOL_EFFECT_CLASS aEffectClass )
 }
 
 
+wxString boundedText( wxString aText, size_t aMaxChars )
+{
+    if( aMaxChars == 0 || static_cast<size_t>( aText.length() ) <= aMaxChars )
+        return aText;
+
+    if( aMaxChars <= 3 )
+        return aText.Left( aMaxChars );
+
+    return aText.Left( aMaxChars - 3 ) + wxS( "..." );
+}
+
+
+wxString jsonValueForSummary( const nlohmann::json& aValue, size_t aMaxChars )
+{
+    if( aValue.is_string() )
+        return boundedText( fromUtf8String( aValue.get<std::string>() ), aMaxChars );
+
+    if( aValue.is_boolean() )
+        return aValue.get<bool>() ? wxS( "true" ) : wxS( "false" );
+
+    if( aValue.is_number_integer() || aValue.is_number_unsigned()
+        || aValue.is_number_float() )
+    {
+        return fromUtf8String( aValue.dump() );
+    }
+
+    if( aValue.is_null() )
+        return wxS( "null" );
+
+    return boundedText( fromUtf8String( aValue.dump() ), aMaxChars );
+}
+
+
+void appendSummaryField( std::vector<wxString>& aParts,
+                         const nlohmann::json& aObject,
+                         const char* aKey,
+                         size_t aMaxValueChars = 120 )
+{
+    if( !aObject.is_object() || !aObject.contains( aKey ) )
+        return;
+
+    const nlohmann::json& value = aObject[aKey];
+
+    if( value.is_null() )
+        return;
+
+    aParts.push_back( fromUtf8String( aKey ) + wxS( "=" )
+                      + jsonValueForSummary( value, aMaxValueChars ) );
+}
+
+
+wxString joinSummaryParts( const std::vector<wxString>& aParts )
+{
+    wxString text;
+
+    for( const wxString& part : aParts )
+    {
+        if( !text.IsEmpty() )
+            text += wxS( "; " );
+
+        text += part;
+    }
+
+    return text;
+}
+
+
 nlohmann::json diagnosticsJson( bool aOk, const wxString& aStatus,
-                                const wxString& aErrorCode,
+                                 const wxString& aErrorCode,
                                 const wxString& aMessage )
 {
     nlohmann::json diagnostics = nlohmann::json::array();
@@ -367,6 +440,68 @@ wxString AI_TOOL_RESULT_ENVELOPE::ToJsonString() const
 {
     const std::string text = ToJson().dump();
     return wxString::FromUTF8( text.c_str() );
+}
+
+
+wxString AiSummarizeToolCallResultForProviderFailure(
+        const AI_TOOL_CALL_RECORD& aToolCall, size_t aMaxChars )
+{
+    std::vector<wxString> parts;
+    parts.push_back( wxS( "tool=" ) + aToolCall.m_ToolName );
+    parts.push_back( wxS( "allowed=" )
+                     + wxString( aToolCall.m_Allowed ? wxS( "true" )
+                                                      : wxS( "false" ) ) );
+    parts.push_back( wxS( "executed=" )
+                     + wxString( aToolCall.m_Executed ? wxS( "true" )
+                                                       : wxS( "false" ) ) );
+
+    nlohmann::json result = nlohmann::json::parse(
+            toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    if( result.is_object() )
+    {
+        static const std::vector<const char*> topLevelKeys = {
+            "ok", "status", "effect", "execution_id", "attempt_id",
+            "error_code", "message", "state_changed", "board_changed",
+            "board_mutated"
+        };
+
+        for( const char* key : topLevelKeys )
+            appendSummaryField( parts, result, key );
+
+        if( result.contains( "payload" ) && result["payload"].is_object() )
+        {
+            const nlohmann::json& payload = result["payload"];
+
+            static const std::vector<const char*> payloadKeys = {
+                "status", "effect", "execution_id", "attempt_id",
+                "error_code", "message", "state_changed", "board_changed",
+                "board_mutated", "created_handles", "affected_handles",
+                "created", "modified", "deleted", "operation_count"
+            };
+
+            for( const char* key : payloadKeys )
+                appendSummaryField( parts, payload, key );
+        }
+        else if( result.contains( "payload" ) )
+        {
+            appendSummaryField( parts, result, "payload" );
+        }
+    }
+    else if( !aToolCall.m_ResultJson.IsEmpty() )
+    {
+        parts.push_back( wxS( "result=" )
+                         + boundedText( aToolCall.m_ResultJson, 160 ) );
+    }
+
+    if( !aToolCall.m_ErrorCode.IsEmpty() )
+        parts.push_back( wxS( "error_code=" ) + aToolCall.m_ErrorCode );
+
+    if( !aToolCall.m_Message.IsEmpty() )
+        parts.push_back( wxS( "tool_message=" )
+                         + boundedText( aToolCall.m_Message, 160 ) );
+
+    return boundedText( joinSummaryParts( parts ), aMaxChars );
 }
 
 

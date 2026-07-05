@@ -1547,8 +1547,18 @@ void preserveToolCompletionWhenProviderFailsAfterStateChange(
     aResponse.m_Title = wxS( "KiSurf Runtime" );
     aResponse.m_Body =
             wxS( "Tool execution completed, but the provider follow-up failed. "
-                 "The board-changing tool result is recorded in the log with its "
-                 "execution_id." );
+                 "Recorded tool result facts:" );
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aHandledToolCalls )
+    {
+        if( !toolResultIndicatesStateChange( toolCall ) )
+            continue;
+
+        aResponse.m_Body += wxS( "\n- " )
+                            + AiSummarizeToolCallResultForProviderFailure(
+                                    toolCall );
+    }
+
     aResponse.m_ToolCalls.clear();
 }
 

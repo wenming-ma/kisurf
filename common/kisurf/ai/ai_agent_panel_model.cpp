@@ -1,6 +1,7 @@
 #include <kisurf/ai/ai_agent_panel_model.h>
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <nlohmann/json.hpp>
 
@@ -218,7 +219,17 @@ void preserveLiveToolCompletionForProviderFailure(
     aResponse.m_Title = wxS( "KiSurf Runtime" );
     aResponse.m_Body =
             wxS( "Tool execution completed, but the provider follow-up failed. "
-                 "The board-changing result is recorded in the log." );
+                 "Recorded tool result facts:" );
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aResponse.m_ToolCalls )
+    {
+        if( !toolCallResultIndicatesLiveBoardChange( toolCall ) )
+            continue;
+
+        aResponse.m_Body += wxS( "\n- " )
+                            + AiSummarizeToolCallResultForProviderFailure(
+                                    toolCall );
+    }
 }
 
 

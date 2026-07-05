@@ -5000,6 +5000,10 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProvider
             wxS( "Tool execution completed" ) ) );
     BOOST_CHECK( response.m_Body.Contains(
             wxS( "provider follow-up failed" ) ) );
+    BOOST_CHECK( response.m_Body.Contains(
+            wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "board_mutated=true" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "via:chat-live-via" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "re-run" ) ) );
     BOOST_CHECK( !response.m_Body.Contains(
@@ -5010,6 +5014,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProvider
                        wxString( wxS( "assistant" ) ) );
     BOOST_CHECK( model.Messages().back().m_Text.Contains(
             wxS( "Tool execution completed" ) ) );
+    BOOST_CHECK( model.Messages().back().m_Text.Contains(
+            wxS( "kisurf_run_atomic_operation" ) ) );
 }
 
 
@@ -5047,6 +5053,11 @@ BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProvider
             wxS( "Tool execution completed" ) ) );
     BOOST_CHECK( finished.m_Body.Contains(
             wxS( "provider follow-up failed" ) ) );
+    BOOST_CHECK( finished.m_Body.Contains(
+            wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( finished.m_Body.Contains( wxS( "execution_id=123" ) ) );
+    BOOST_CHECK( finished.m_Body.Contains( wxS( "effect=live_mutation" ) ) );
+    BOOST_CHECK( finished.m_Body.Contains( wxS( "state_changed=true" ) ) );
     BOOST_CHECK( !finished.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !finished.m_Body.Lower().Contains( wxS( "re-run" ) ) );
     BOOST_CHECK( !finished.m_Body.Contains(
@@ -5057,6 +5068,8 @@ BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProvider
                        wxString( wxS( "assistant" ) ) );
     BOOST_CHECK( model.Messages().back().m_Text.Contains(
             wxS( "Tool execution completed" ) ) );
+    BOOST_CHECK( model.Messages().back().m_Text.Contains(
+            wxS( "execution_id=123" ) ) );
 }
 
 

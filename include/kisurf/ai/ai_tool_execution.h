@@ -86,6 +86,8 @@ struct KICOMMON_API AI_TOOL_RESULT_ENVELOPE
 };
 
 KICOMMON_API wxString AiToolResultEnvelopeSchemaJson( nlohmann::json aPayloadSchema );
+KICOMMON_API wxString AiSummarizeToolCallResultForProviderFailure(
+        const AI_TOOL_CALL_RECORD& aToolCall, size_t aMaxChars = 512 );
 
 struct KICOMMON_API AI_EXECUTION_REVERT_RESULT
 {

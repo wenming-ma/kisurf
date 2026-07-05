@@ -2477,6 +2477,14 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
 
     BOOST_CHECK( response.m_Body.Contains( wxS( "Tool execution completed" ) ) );
     BOOST_CHECK( response.m_Body.Contains( wxS( "provider follow-up failed" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "execution_id" ) ) );
+    BOOST_CHECK( response.m_Body.Contains(
+            wxString::Format( wxS( "%llu" ),
+                              static_cast<unsigned long long>(
+                                      envelope["execution_id"].get<uint64_t>() ) ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "effect=live_mutation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "state_changed=true" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "re-run" ) ) );
     BOOST_CHECK( !response.m_Body.Contains(
