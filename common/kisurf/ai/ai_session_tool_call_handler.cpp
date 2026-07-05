@@ -1674,21 +1674,23 @@ nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
 }
 
 
-wxString cellCheckpointName( const wxString& aCellId )
+wxString scriptCheckpointName( const wxString& aScriptId )
 {
-    return aCellId.IsEmpty() ? wxString( wxS( "before python cell" ) )
-                             : wxString::Format( wxS( "before python cell %s" ), aCellId );
+    return aScriptId.IsEmpty()
+                   ? wxString( wxS( "before python script" ) )
+                   : wxString::Format( wxS( "before python script %s" ), aScriptId );
 }
 
 
-wxString cellStepLabel( const AI_PYTHON_CELL_RESULT& aWorkerResult,
-                        const wxString& aCellId )
+wxString scriptStepLabel( const AI_PYTHON_CELL_RESULT& aWorkerResult,
+                          const wxString& aScriptId )
 {
     if( !aWorkerResult.m_StepLabel.IsEmpty() )
         return aWorkerResult.m_StepLabel;
 
-    return aCellId.IsEmpty() ? wxString( wxS( "python cell" ) )
-                             : wxString::Format( wxS( "python cell %s" ), aCellId );
+    return aScriptId.IsEmpty() ? wxString( wxS( "python script" ) )
+                               : wxString::Format( wxS( "python script %s" ),
+                                                   aScriptId );
 }
 
 
@@ -5416,7 +5418,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         if( m_PythonWorker && m_PythonWorker->IsConnected() )
         {
             const uint64_t checkpointId =
-                    m_Session->Checkpoint( cellCheckpointName( cellId ) );
+                    m_Session->Checkpoint( scriptCheckpointName( cellId ) );
             rememberCheckpointPreviewState( checkpointId );
             AI_SCRIPT_RUN_ARGUMENTS runArguments =
                     scriptArguments.m_Arguments;
@@ -5767,8 +5769,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                         if( hadOpenStep )
                             return false;
 
-                        stepId = m_Session->BeginStep( cellStepLabel( workerResult,
-                                                                      cellId ) );
+                        stepId = m_Session->BeginStep( scriptStepLabel( workerResult,
+                                                                        cellId ) );
                         return stepId != 0;
                     };
 

@@ -2054,6 +2054,51 @@ BOOST_AUTO_TEST_CASE( RunScriptWithConnectedWorkerAppliesLoweredAtomicOps )
 }
 
 
+BOOST_AUTO_TEST_CASE( RunScriptDefaultExecutionRecordsUseScriptTerminology )
+{
+    AI_PYTHON_CELL_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia,
+              wxS( "{\"alias\":\"py-default-label\",\"net\":\"GND\","
+                   "\"position\":{\"x\":25,\"y\":50}}" ) } );
+
+    AI_SESSION_TOOL_CALL_HANDLER handler(
+            std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ) );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.create_via(...)\","
+                           "\"metadata\":{\"script_id\":\"script-default-label\"}}" ) ) );
+
+    BOOST_REQUIRE( result.m_Allowed );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_REQUIRE( handler.ActiveSession() );
+
+    const std::vector<AI_SESSION_STEP_RECORD>& steps =
+            handler.ActiveSession()->Steps();
+    BOOST_REQUIRE_EQUAL( steps.size(), 1 );
+    BOOST_CHECK_EQUAL( steps.front().m_Label,
+                       wxString( wxS( "python script script-default-label" ) ) );
+    BOOST_CHECK_EQUAL( steps.front().m_Label.Find( wxS( "python cell" ) ),
+                       wxNOT_FOUND );
+
+    const std::vector<AI_SESSION_CHECKPOINT>& checkpoints =
+            handler.ActiveSession()->Checkpoints();
+    BOOST_REQUIRE_EQUAL( checkpoints.size(), 1 );
+    BOOST_CHECK_EQUAL(
+            checkpoints.front().m_Name,
+            wxString( wxS( "before python script script-default-label" ) ) );
+    BOOST_CHECK_EQUAL( checkpoints.front().m_Name.Find( wxS( "python cell" ) ),
+                       wxNOT_FOUND );
+
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK_EQUAL( payload.dump().find( "python cell" ),
+                       std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
 {
     AI_PYTHON_CELL_RESULT workerResult;
@@ -3192,7 +3237,7 @@ BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
     workerResult.m_Ok = false;
     workerResult.m_ErrorCode = wxS( "python_exception" );
     workerResult.m_Message = wxS( "spacing variable was undefined" );
-    workerResult.m_StepLabel = wxS( "bad python cell" );
+    workerResult.m_StepLabel = wxS( "bad python script" );
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::CreateVia,
               wxS( "{\"alias\":\"bad-via\",\"net\":\"GND\","
