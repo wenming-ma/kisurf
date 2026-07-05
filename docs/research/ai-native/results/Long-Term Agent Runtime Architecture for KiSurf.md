@@ -743,7 +743,7 @@ Status 语义必须稳定，不能由各工具自行发明一套成功/失败词
 
 不要在工具描述或失败结果里写“请重试”“你应该改用某工具”。retry、correction、fallback 属于 system prompt、profile policy 或 Agent Loop 行为，不属于单个工具合同。
 
-当前实现状态补充：Chat profile 的 final-answer guard 已把 failed mutation tool result 视为未完成 mutation。判断不再只看 `Allowed && Executed`，还会检查顶层 `error_code`、result envelope / payload 的 `error_code`、`ok=false`，以及 `status=failed|invalid|blocked|conflict`。因此，provider 即使在工具失败后返回“用 KiCad 手动步骤完成”的文本，runtime 也会拦截为 `Required mutation tool missing`。这个阻断响应只陈述事实：没有成功的 mutation-capable KiSurf tool execution 被记录，已有 factual tool result 才是可信结果；它不把 retry / correction / fallback 策略写入工具失败结果或最终失败语义。
+当前实现状态补充：Chat profile 的 final-answer guard 已把 failed mutation tool result 视为未完成 mutation。成功修改不按具体工具名判断，而是要求统一 result envelope 显示 `effect=live_mutation` 且 `state_changed` 或 `board_changed` 为 true；失败判断会检查顶层 `error_code`、result envelope / payload 的 `error_code`、`ok=false`，以及 `status=failed|invalid|blocked|conflict`。因此，provider 即使在工具失败后返回“用 KiCad 手动步骤完成”的文本，runtime 也会拦截为 `Required mutation tool missing`。这个阻断响应只陈述事实：没有成功的 state-changing live mutation tool execution 被记录，已有 factual tool result 才是可信结果；它不把 retry / correction / fallback 策略写入工具失败结果或最终失败语义。
 
 ## 8. Context And Memory
 
