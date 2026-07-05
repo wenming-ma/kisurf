@@ -13418,15 +13418,23 @@ wxString nextActionRuntimeCallableToolCatalogJson()
             continue;
 
         const std::string safeName = safeFunctionName( name );
-        const std::string description =
-                "KiSurf Next Action callable tool: " + safeName + ". Layer="
-                + tool.value( "layer", std::string( "unknown" ) )
-                + ", namespace="
-                + tool.value( "namespace", std::string( "unknown" ) )
-                + ", role=" + tool.value( "role", std::string( "unknown" ) )
-                + ", side_effect="
-                + tool.value( "side_effect", std::string( "unknown" ) )
-                + ". This tool cannot publish a user-visible preview.";
+        std::string       description =
+                "KiSurf Next Action callable tool: " + safeName
+                + ". Use this tool inside the hidden-attempt observe, act, "
+                  "render, validate, and review loop. Tool results are "
+                  "returned as factual AI_TOOL_RESULT_ENVELOPE records.";
+
+        if( tool.value( "can_publish", false ) )
+        {
+            description +=
+                    " User-visible preview publication is still controlled "
+                    "by the Next Action runtime gate.";
+        }
+        else
+        {
+            description +=
+                    " This tool cannot publish a user-visible preview.";
+        }
 
         callable.push_back(
                 { { "type", "function" },

@@ -5566,9 +5566,6 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     bool sawAtomicRunRelativePointExpressionContract = false;
     bool sawPlacementMoveHandleSchema = false;
     bool sawPlacementOrientationHandleSchema = false;
-    bool sawRoutingNamespaceDescription = false;
-    bool sawScriptNamespaceDescription = false;
-    bool sawSurfaceNamespaceDescription = false;
     bool sawRenderHiddenAttemptTypedArgs = false;
     bool sawValidateHiddenAttemptTypedArgs = false;
 
@@ -5858,24 +5855,6 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
         const std::string functionName = function["name"].get<std::string>();
         const std::string description =
                 function.value( "description", std::string() );
-
-        if( functionName == "routing_create_segment"
-            && description.find( "namespace=routing" ) != std::string::npos )
-        {
-            sawRoutingNamespaceDescription = true;
-        }
-
-        if( functionName == "kisurf_run_script"
-            && description.find( "namespace=script" ) != std::string::npos )
-        {
-            sawScriptNamespaceDescription = true;
-        }
-
-        if( functionName == "surface_apply_patch"
-            && description.find( "namespace=surface" ) != std::string::npos )
-        {
-            sawSurfaceNamespaceDescription = true;
-        }
 
         if( functionName == "atomic_run_operation" )
         {
@@ -6598,9 +6577,6 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawRoutingBusSegmentPointSchema );
     BOOST_CHECK( sawPlacementMoveHandleSchema );
     BOOST_CHECK( sawPlacementOrientationHandleSchema );
-    BOOST_CHECK( sawRoutingNamespaceDescription );
-    BOOST_CHECK( sawScriptNamespaceDescription );
-    BOOST_CHECK( sawSurfaceNamespaceDescription );
     BOOST_CHECK( sawRenderHiddenAttemptTypedArgs );
     BOOST_CHECK( sawValidateHiddenAttemptTypedArgs );
     BOOST_CHECK( sawSurfaceApplyRequiredPatch );
@@ -7246,6 +7222,48 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsCanExecuteThroughUnifiedExecutor )
     BOOST_CHECK_EQUAL( envelope["payload"]["observation"]["observation_packet_id"]
                                .get<uint64_t>(),
                        17 );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionProviderCatalogDescriptionsHideRuntimeMetadata )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+
+    const nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
+
+    BOOST_REQUIRE( catalog.is_array() );
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        BOOST_REQUIRE( tool.contains( "function" ) );
+        BOOST_REQUIRE( tool["function"].is_object() );
+
+        const std::string name =
+                tool["function"].value( "name", std::string() );
+        const std::string description =
+                tool["function"].value( "description", std::string() );
+
+        BOOST_TEST_CONTEXT( name )
+        {
+            BOOST_CHECK_EQUAL( description.find( "Layer=" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( description.find( "role=" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( description.find( "side_effect=" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( description.find( "requires_journal" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( description.find( "requires_checkpoint" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( description.find( "publication_policy" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( description.find( "publish_is_callable_tool" ),
+                               std::string::npos );
+        }
+    }
 }
 
 
