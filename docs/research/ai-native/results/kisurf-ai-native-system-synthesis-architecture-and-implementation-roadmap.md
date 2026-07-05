@@ -126,7 +126,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 每一次 Agent action 都应运行在 runtime 创建的 execution context 中。Chat execution context 默认绑定 live board；一次产生状态变化的 executor execution 形成一个 KiCad undoable commit；脚本执行本身也是一个工具，因此脚本内部多条 atomic operation 也只形成一个用户可理解的 undo step。只读工具不创建 `BOARD_COMMIT`，但仍返回 execution id 和事实性 result envelope。Next Action execution context 默认绑定 hidden / speculative target，内部可以多轮尝试、观察、验证和回滚；render 只产生 internal artifact，publish 是 runtime promotion，Accept 经 lease / token / fingerprint / validation gate 后 replay 或 promote 到 live board。
 
-Atomic capability 和 wrapper capability 只是工具颗粒度分类。Wrapper 只有在提供 control flow、human-facing workflow 或 cross-operation reuse 时才应存在；少量 atomic capability 的普通组合应优先用 script / recipe / bounded plan 表达，而不是继续增加一次性 model-facing 工具。
+Atomic capability 和 wrapper capability 只是工具颗粒度分类。Wrapper 只有在提供 control flow、human-facing workflow 或 cross-operation reuse 时才应存在；少量 atomic capability 的普通组合应优先用 script / recipe / internal helper 表达，而不是继续增加一次性 model-facing 工具。
 
 Provider-callable tool 还必须满足 in-process runtime 准入条件：它能由 C++ registry 投影，能由统一 executor 执行，能在 stable handle 或明确 scope 上工作，能被 live commit 或 hidden attempt journal 回滚/审计，并且能返回标准 tool result envelope。不能满足这些条件的封装只能作为内部 helper，不能暴露给模型。
 
@@ -205,7 +205,7 @@ Atomic capability 应基于 stable handle 或明确 scope，能返回 created / 
 
 Atomic capability 的覆盖范围应按能力家族评审，而不是按当前已有工具名倒推。长期 vocabulary 至少覆盖四类：query / observation、mutation、validation、rendering。Query / observation 负责 selection、item lookup、bbox、neighbor、net membership、connectivity、visibility、design rules、layers、stackup 等事实；mutation 负责 create、update、delete、move / rotate、assign net / layer / class、selection change、rule change、controlled route / fill / refill 等可回滚编辑；validation 负责 DRC / ERC subset、connectivity rebuild、collision / clearance check、rule parsing、manufacturability check 等客观反馈；rendering 负责 2D snapshot、layer-filtered snapshot、selection / region render、diff overlay，以及必要时的 3D / export render。工具清单是否足够，不看是否枚举了所有组合动作，而看这四类是否能通过 stable handle、scope、typed patch 和 script composition 支撑模型完成任务。
 
-Wrapper capability 也不能成为无限增长的组合工具集合。只有当封装提供 control flow、human-facing workflow 或 cross-operation reuse 时，才值得成为 dedicated wrapper；普通的几步 atomic 组合应优先通过 script / recipe / bounded plan 表达。脚本执行本身就是 wrapper tool，但脚本只能拿 capability facade，并 lower 成 operation log / journal；它不能拿 raw `BOARD*`、`BOARD_ITEM*`、`pcbnew.GetBoard()` 或 unrestricted editor globals，也不能绕过 executor 直接写内存。
+Wrapper capability 也不能成为无限增长的组合工具集合。只有当封装提供 control flow、human-facing workflow 或 cross-operation reuse 时，才值得成为 dedicated wrapper；普通的几步 atomic 组合应优先通过 script / recipe / internal helper 表达。脚本执行本身就是 wrapper tool，但脚本只能拿 capability facade，并 lower 成 operation log / journal；它不能拿 raw `BOARD*`、`BOARD_ITEM*`、`pcbnew.GetBoard()` 或 unrestricted editor globals，也不能绕过 executor 直接写内存。
 
 因此后续评审新工具时，问题顺序应是：它是否能通过 C++ registry 投影，是否能由统一 executor 执行，是否有明确 execution context，是否能进入 commit / rollback / journal boundary，是否返回事实性 `AI_TOOL_RESULT_ENVELOPE`。只有这些都成立后，再讨论它是 atomic capability 还是 wrapper capability。
 
