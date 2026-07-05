@@ -264,19 +264,19 @@ public:
 class SCRIPTED_PCB_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
-    explicit SCRIPTED_PCB_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+    explicit SCRIPTED_PCB_PYTHON_WORKER( AI_PYTHON_SCRIPT_RESULT aResult ) :
             m_Result( std::move( aResult ) )
     {
     }
 
     bool IsConnected() const override { return true; }
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                       const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
     {
         ++m_RunCount;
 
-        AI_PYTHON_CELL_RESULT result = m_Result;
+        AI_PYTHON_SCRIPT_RESULT result = m_Result;
         result.m_HasSessionContext = true;
         result.m_SessionId = aSession.SessionId();
         result.m_BoardId = aRequest.m_BoardId;
@@ -285,7 +285,7 @@ public:
         return result;
     }
 
-    AI_PYTHON_CELL_RESULT m_Result;
+    AI_PYTHON_SCRIPT_RESULT m_Result;
     size_t                m_RunCount = 0;
 };
 
@@ -955,7 +955,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesPythonViaArrayToCurrentBoard )
     TOOL_MANAGER toolManager;
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "create 3x3 via array" );
 
@@ -1042,7 +1042,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptMoveItemsDoesNotSeedShadowBoard )
     TOOL_MANAGER toolManager;
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "move footprints by size" );
     const wxString moveOperationsJson = wxString::Format(

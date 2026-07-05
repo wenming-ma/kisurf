@@ -2703,7 +2703,7 @@ BOOST_AUTO_TEST_CASE( RunScriptReturnsWorkerEventsForAgentInspection )
             requestWithContext(),
             toolCall( wxS( "kisurf_run_script" ),
                       wxS( "{\"script\":\"session.event(...)\","
-                           "\"metadata\":{\"script_id\":\"cell-events\"}}" ) ) );
+                           "\"metadata\":{\"script_id\":\"script-events\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2749,7 +2749,7 @@ BOOST_AUTO_TEST_CASE( RunScriptRecordsStreamedWorkerEventsForTimeline )
             requestWithContext(),
             toolCall( wxS( "kisurf_run_script" ),
                       wxS( "{\"script\":\"session.event(...)\","
-                           "\"metadata\":{\"script_id\":\"cell-streamed-events\"}}" ) ) );
+                           "\"metadata\":{\"script_id\":\"script-streamed-events\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2762,7 +2762,7 @@ BOOST_AUTO_TEST_CASE( RunScriptRecordsStreamedWorkerEventsForTimeline )
     BOOST_CHECK_EQUAL( payload["recorded_events"][0]["source"].get<std::string>(),
                        "stream" );
     BOOST_CHECK_EQUAL( payload["recorded_events"][0]["script_id"].get<std::string>(),
-                       "cell-streamed-events" );
+                       "script-streamed-events" );
     BOOST_CHECK_EQUAL( payload["recorded_events"][0]["sequence"].get<uint64_t>(), 1 );
 
     AI_TOOL_INVOCATION_RESULT timelineResult = handler.HandleToolCall(
@@ -2795,7 +2795,7 @@ BOOST_AUTO_TEST_CASE( RunScriptReturnsPythonSdkRuntimeMetadata )
             requestWithContext(),
             toolCall( wxS( "kisurf_run_script" ),
                       wxS( "{\"script\":\"pass\","
-                           "\"metadata\":{\"script_id\":\"cell-runtime\"}}" ) ) );
+                           "\"metadata\":{\"script_id\":\"script-runtime\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
@@ -2831,7 +2831,7 @@ BOOST_AUTO_TEST_CASE( RunScriptRejectsMismatchedWorkerSessionBeforeApplyingOps )
             requestWithContext(),
             toolCall( wxS( "kisurf_run_script" ),
                       wxS( "{\"script\":\"session.create_via(...)\","
-                           "\"metadata\":{\"script_id\":\"cell-wrong-session\"}}" ) ) );
+                           "\"metadata\":{\"script_id\":\"script-wrong-session\"}}" ) ) );
 
     BOOST_REQUIRE( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );

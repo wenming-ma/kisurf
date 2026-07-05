@@ -740,7 +740,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundScriptRe
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonScriptResultTarget )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = 99;
