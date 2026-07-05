@@ -12,7 +12,7 @@ if os.name == "nt":
 from google.protobuf.message import DecodeError
 
 from . import session_pb2
-from .session import PROTOCOL_VERSION, run_cell
+from .session import PROTOCOL_VERSION, run_script
 
 
 FRAME_PREFIX = b"KISURF_AI_FRAME_V1 "
@@ -37,7 +37,7 @@ def main(argv: list[str] | None = None) -> int:
     response_path = pathlib.Path(args.response)
 
     request_json = request_path.read_text(encoding="utf-8")
-    response_json = run_cell(request_json)
+    response_json = run_script(request_json)
     response_path.write_text(response_json, encoding="utf-8")
     return 0
 
@@ -121,22 +121,22 @@ def handle_worker_request(
         response.cancel_session_ack.reason = request.cancel_session.reason
         return response, False
 
-    if request_type != "run_cell":
+    if request_type != "run_script":
         return _error_response(
             "unsupported_worker_request",
             f"Unsupported worker request type: {request_type!r}",
         ), False
 
-    session_id = str(request.run_cell.session.id)
+    session_id = str(request.run_script.session.id)
     namespace = namespaces.setdefault(session_id, {})
-    run_cell_payload = _run_cell_request_payload(request.run_cell)
+    run_script_payload = _run_script_request_payload(request.run_script)
 
     if control_state:
-        control_state.begin_cell(session_id)
+        control_state.begin_script(session_id)
 
     try:
-        response_json = run_cell(
-            json.dumps(run_cell_payload, separators=(",", ":")),
+        response_json = run_script(
+            json.dumps(run_script_payload, separators=(",", ":")),
             namespace=namespace,
             event_sink=(
                 lambda event: _write_event(event_stream, event)
@@ -146,9 +146,9 @@ def handle_worker_request(
         )
     finally:
         if control_state:
-            control_state.end_cell(session_id)
+            control_state.end_script(session_id)
 
-    return _cell_result_response(json.loads(response_json)), False
+    return _script_result_response(json.loads(response_json)), False
 
 
 def _read_frame(stream) -> bytes | None:
@@ -215,11 +215,11 @@ class _ControlState:
         self._running = True
         self._lock = threading.Lock()
 
-    def begin_cell(self, session_id: str) -> None:
+    def begin_script(self, session_id: str) -> None:
         with self._lock:
             self._current_session_id = session_id
 
-    def end_cell(self, session_id: str) -> None:
+    def end_script(self, session_id: str) -> None:
         with self._lock:
             if self._current_session_id == session_id:
                 self._current_session_id = None
@@ -331,7 +331,7 @@ def _raise_async_exception(thread_id: int, exception_type: type[BaseException]) 
     return True
 
 
-def _run_cell_request_payload(request: session_pb2.RunCellRequest) -> dict[str, object]:
+def _run_script_request_payload(request: session_pb2.RunScriptRequest) -> dict[str, object]:
     preloaded_facts: object = {}
 
     if request.preloaded_facts_json:
@@ -344,19 +344,19 @@ def _run_cell_request_payload(request: session_pb2.RunCellRequest) -> dict[str, 
 
     return {
         "protocol": PROTOCOL_VERSION,
-        "type": "run_cell",
+        "type": "run_script",
         "session": _session_context_to_dict(request.session),
-        "cell": {
-            "id": request.cell.id,
-            "text": request.cell.text,
+        "script": {
+            "id": request.script.id,
+            "text": request.script.text,
         },
         "preloaded_facts": preloaded_facts,
     }
 
 
-def _cell_result_response(payload: dict[str, object]) -> session_pb2.WorkerResponse:
+def _script_result_response(payload: dict[str, object]) -> session_pb2.WorkerResponse:
     response = session_pb2.WorkerResponse(protocol=PROTOCOL_VERSION)
-    result = response.cell_result
+    result = response.script_result
     result.ok = bool(payload.get("ok", False))
     result.error_code = str(payload.get("error_code", ""))
     result.message = str(payload.get("message", ""))

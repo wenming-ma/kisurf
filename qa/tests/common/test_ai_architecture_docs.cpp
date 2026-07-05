@@ -128,6 +128,30 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionCppApiDoesNotExposeCellFieldNames )
 }
 
 
+BOOST_AUTO_TEST_CASE( PythonWorkerWireProtocolUsesScriptTerminology )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "api", "proto", "ai", "session.proto" },
+        { "common", "kisurf", "ai", "ai_python_worker_protocol.cpp" },
+        { "common", "kisurf", "ai", "python", "kisurf_ai", "__init__.py" },
+        { "common", "kisurf", "ai", "python", "kisurf_ai", "worker.py" },
+        { "common", "kisurf", "ai", "python", "kisurf_ai", "session.py" },
+        { "common", "kisurf", "ai", "python", "kisurf_ai", "session_pb2.py" }
+    };
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+
+        BOOST_CHECK_EQUAL( source.find( "RunCell" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "CellResult" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "message Cell" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "run_cell" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "cell_result" ), std::string::npos );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeCppApiUsesBatchTerminology )
 {
     const std::initializer_list<std::initializer_list<const char*>> files = {

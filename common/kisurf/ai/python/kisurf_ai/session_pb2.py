@@ -13,41 +13,41 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\rsession.proto\x12\x10kiapi.ai.session\"P\n\x0eSessionContext\x12\n\n\x02id\x18\x01 \x01(\x04\x12\x10\n\x08\x62oard_id\x18\x02 \x01(\t\x12\x11\n\tbase_hash\x18\x03 \x01(\t\x12\r\n\x05\x65poch\x18\x04 \x01(\x04\" \n\x04\x43\x65ll\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0c\n\x04text\x18\x02 \x01(\t\">\n\x0bSdkMetadata\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x10\n\x08protocol\x18\x03 \x01(\t\"Y\n\x10OperationRequest\x12-\n\x04kind\x18\x01 \x01(\x0e\x32\x1f.kiapi.ai.session.OperationKind\x12\x16\n\x0e\x61rguments_json\x18\x02 \x01(\t\"B\n\x0bWorkerEvent\x12\x0c\n\x04kind\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x14\n\x0cpayload_json\x18\x03 \x01(\t\"\x87\x01\n\x0eRunCellRequest\x12\x31\n\x07session\x18\x01 \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12$\n\x04\x63\x65ll\x18\x02 \x01(\x0b\x32\x16.kiapi.ai.session.Cell\x12\x1c\n\x14preloaded_facts_json\x18\x03 \x01(\t\"Y\n\x14\x43\x61ncelSessionRequest\x12\x31\n\x07session\x18\x01 \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\x11\n\x0fShutdownRequest\"\xdb\x01\n\rWorkerRequest\x12\x10\n\x08protocol\x18\x01 \x01(\t\x12\x34\n\x08run_cell\x18\x02 \x01(\x0b\x32 .kiapi.ai.session.RunCellRequestH\x00\x12@\n\x0e\x63\x61ncel_session\x18\x03 \x01(\x0b\x32&.kiapi.ai.session.CancelSessionRequestH\x00\x12\x35\n\x08shutdown\x18\x04 \x01(\x0b\x32!.kiapi.ai.session.ShutdownRequestH\x00\x42\t\n\x07request\"\xdc\x02\n\nCellResult\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\x12\n\nerror_code\x18\x02 \x01(\t\x12\x0f\n\x07message\x18\x03 \x01(\t\x12\x13\n\x0bstdout_text\x18\x04 \x01(\t\x12\x13\n\x0bstderr_text\x18\x05 \x01(\t\x12\x12\n\nstep_label\x18\x06 \x01(\t\x12\x19\n\x11rollback_on_error\x18\x07 \x01(\x08\x12*\n\x03sdk\x18\x08 \x01(\x0b\x32\x1d.kiapi.ai.session.SdkMetadata\x12\x31\n\x07session\x18\t \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12-\n\x06\x65vents\x18\n \x03(\x0b\x32\x1d.kiapi.ai.session.WorkerEvent\x12\x36\n\noperations\x18\x0b \x03(\x0b\x32\".kiapi.ai.session.OperationRequest\"U\n\x10\x43\x61ncelSessionAck\x12\x31\n\x07session\x18\x01 \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\r\n\x0bShutdownAck\"M\n\x0bWorkerError\x12\x12\n\nerror_code\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x19\n\x11rollback_on_error\x18\x03 \x01(\x08\"\x8c\x02\n\x0eWorkerResponse\x12\x10\n\x08protocol\x18\x01 \x01(\t\x12\x33\n\x0b\x63\x65ll_result\x18\x02 \x01(\x0b\x32\x1c.kiapi.ai.session.CellResultH\x00\x12@\n\x12\x63\x61ncel_session_ack\x18\x03 \x01(\x0b\x32\".kiapi.ai.session.CancelSessionAckH\x00\x12\x35\n\x0cshutdown_ack\x18\x04 \x01(\x0b\x32\x1d.kiapi.ai.session.ShutdownAckH\x00\x12.\n\x05\x65rror\x18\x05 \x01(\x0b\x32\x1d.kiapi.ai.session.WorkerErrorH\x00\x42\n\n\x08response*\xea\x05\n\rOperationKind\x12\x1e\n\x1aOPERATION_KIND_UNSPECIFIED\x10\x00\x12\x16\n\x12SESSION_CHECKPOINT\x10\x01\x12\x17\n\x13SESSION_ROLLBACK_TO\x10\x02\x12\x17\n\x13QUERY_BOARD_SUMMARY\x10\n\x12\x0f\n\x0bQUERY_ITEMS\x10\x0b\x12\x0e\n\nQUERY_ITEM\x10\x0c\x12\x13\n\x0fQUERY_SELECTION\x10\r\x12\x0e\n\nQUERY_NETS\x10\x0e\x12\x10\n\x0cQUERY_LAYERS\x10\x0f\x12\x16\n\x12QUERY_DESIGN_RULES\x10\x10\x12\x12\n\x0eQUERY_VIEWPORT\x10\x11\x12\x1b\n\x17QUERY_ACTIVITY_TIMELINE\x10\x12\x12\x12\n\x0eRENDER_PREVIEW\x10\x13\x12\x10\n\x0cOBSERVE_STEP\x10\x14\x12\x1d\n\x19QUERY_UNPLACED_FOOTPRINTS\x10\x15\x12\x12\n\x0ePCB_CREATE_VIA\x10\x64\x12\x1c\n\x18PCB_CREATE_TRACK_SEGMENT\x10\x65\x12\x1d\n\x19PCB_CREATE_TRACK_POLYLINE\x10\x66\x12\x13\n\x0fPCB_CREATE_ZONE\x10g\x12\x14\n\x10PCB_CREATE_SHAPE\x10h\x12\x12\n\x0ePCB_MOVE_ITEMS\x10i\x12\x14\n\x10PCB_DELETE_ITEMS\x10j\x12\x1c\n\x18PCB_UPDATE_ITEM_GEOMETRY\x10k\x12\x14\n\x10PCB_SET_ITEM_NET\x10l\x12\x16\n\x12PCB_SET_ITEM_LAYER\x10m\x12\x1b\n\x17PCB_SET_ITEM_PROPERTIES\x10n\x12\x14\n\x10PCB_SET_METADATA\x10o\x12\x14\n\x10PCB_REFILL_ZONES\x10p\x12\x1c\n\x18PCB_REBUILD_CONNECTIVITY\x10q\x12\x16\n\x12PCB_RUN_VALIDATION\x10r\x12\x18\n\x13SURFACE_APPLY_PATCH\x10\xc8\x01\x62\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\rsession.proto\x12\x10kiapi.ai.session\"P\n\x0eSessionContext\x12\n\n\x02id\x18\x01 \x01(\x04\x12\x10\n\x08\x62oard_id\x18\x02 \x01(\t\x12\x11\n\tbase_hash\x18\x03 \x01(\t\x12\r\n\x05\x65poch\x18\x04 \x01(\x04\"\"\n\x06Script\x12\n\n\x02id\x18\x01 \x01(\t\x12\x0c\n\x04text\x18\x02 \x01(\t\">\n\x0bSdkMetadata\x12\x0c\n\x04name\x18\x01 \x01(\t\x12\x0f\n\x07version\x18\x02 \x01(\t\x12\x10\n\x08protocol\x18\x03 \x01(\t\"Y\n\x10OperationRequest\x12-\n\x04kind\x18\x01 \x01(\x0e\x32\x1f.kiapi.ai.session.OperationKind\x12\x16\n\x0e\x61rguments_json\x18\x02 \x01(\t\"B\n\x0bWorkerEvent\x12\x0c\n\x04kind\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x14\n\x0cpayload_json\x18\x03 \x01(\t\"\x8d\x01\n\x10RunScriptRequest\x12\x31\n\x07session\x18\x01 \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12(\n\x06script\x18\x02 \x01(\x0b\x32\x18.kiapi.ai.session.Script\x12\x1c\n\x14preloaded_facts_json\x18\x03 \x01(\t\"Y\n\x14\x43\x61ncelSessionRequest\x12\x31\n\x07session\x18\x01 \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\x11\n\x0fShutdownRequest\"\xdf\x01\n\rWorkerRequest\x12\x10\n\x08protocol\x18\x01 \x01(\t\x12\x38\n\nrun_script\x18\x02 \x01(\x0b\x32\".kiapi.ai.session.RunScriptRequestH\x00\x12@\n\x0e\x63\x61ncel_session\x18\x03 \x01(\x0b\x32&.kiapi.ai.session.CancelSessionRequestH\x00\x12\x35\n\x08shutdown\x18\x04 \x01(\x0b\x32!.kiapi.ai.session.ShutdownRequestH\x00\x42\t\n\x07request\"\xde\x02\n\x0cScriptResult\x12\n\n\x02ok\x18\x01 \x01(\x08\x12\x12\n\nerror_code\x18\x02 \x01(\t\x12\x0f\n\x07message\x18\x03 \x01(\t\x12\x13\n\x0bstdout_text\x18\x04 \x01(\t\x12\x13\n\x0bstderr_text\x18\x05 \x01(\t\x12\x12\n\nstep_label\x18\x06 \x01(\t\x12\x19\n\x11rollback_on_error\x18\x07 \x01(\x08\x12*\n\x03sdk\x18\x08 \x01(\x0b\x32\x1d.kiapi.ai.session.SdkMetadata\x12\x31\n\x07session\x18\t \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12-\n\x06\x65vents\x18\n \x03(\x0b\x32\x1d.kiapi.ai.session.WorkerEvent\x12\x36\n\noperations\x18\x0b \x03(\x0b\x32\".kiapi.ai.session.OperationRequest\"U\n\x10\x43\x61ncelSessionAck\x12\x31\n\x07session\x18\x01 \x01(\x0b\x32 .kiapi.ai.session.SessionContext\x12\x0e\n\x06reason\x18\x02 \x01(\t\"\r\n\x0bShutdownAck\"M\n\x0bWorkerError\x12\x12\n\nerror_code\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x19\n\x11rollback_on_error\x18\x03 \x01(\x08\"\x90\x02\n\x0eWorkerResponse\x12\x10\n\x08protocol\x18\x01 \x01(\t\x12\x37\n\rscript_result\x18\x02 \x01(\x0b\x32\x1e.kiapi.ai.session.ScriptResultH\x00\x12@\n\x12\x63\x61ncel_session_ack\x18\x03 \x01(\x0b\x32\".kiapi.ai.session.CancelSessionAckH\x00\x12\x35\n\x0cshutdown_ack\x18\x04 \x01(\x0b\x32\x1d.kiapi.ai.session.ShutdownAckH\x00\x12.\n\x05\x65rror\x18\x05 \x01(\x0b\x32\x1d.kiapi.ai.session.WorkerErrorH\x00\x42\n\n\x08response*\xea\x05\n\rOperationKind\x12\x1e\n\x1aOPERATION_KIND_UNSPECIFIED\x10\x00\x12\x16\n\x12SESSION_CHECKPOINT\x10\x01\x12\x17\n\x13SESSION_ROLLBACK_TO\x10\x02\x12\x17\n\x13QUERY_BOARD_SUMMARY\x10\n\x12\x0f\n\x0bQUERY_ITEMS\x10\x0b\x12\x0e\n\nQUERY_ITEM\x10\x0c\x12\x13\n\x0fQUERY_SELECTION\x10\r\x12\x0e\n\nQUERY_NETS\x10\x0e\x12\x10\n\x0cQUERY_LAYERS\x10\x0f\x12\x16\n\x12QUERY_DESIGN_RULES\x10\x10\x12\x12\n\x0eQUERY_VIEWPORT\x10\x11\x12\x1b\n\x17QUERY_ACTIVITY_TIMELINE\x10\x12\x12\x12\n\x0eRENDER_PREVIEW\x10\x13\x12\x10\n\x0cOBSERVE_STEP\x10\x14\x12\x1d\n\x19QUERY_UNPLACED_FOOTPRINTS\x10\x15\x12\x12\n\x0ePCB_CREATE_VIA\x10\x64\x12\x1c\n\x18PCB_CREATE_TRACK_SEGMENT\x10\x65\x12\x1d\n\x19PCB_CREATE_TRACK_POLYLINE\x10\x66\x12\x13\n\x0fPCB_CREATE_ZONE\x10g\x12\x14\n\x10PCB_CREATE_SHAPE\x10h\x12\x12\n\x0ePCB_MOVE_ITEMS\x10i\x12\x14\n\x10PCB_DELETE_ITEMS\x10j\x12\x1c\n\x18PCB_UPDATE_ITEM_GEOMETRY\x10k\x12\x14\n\x10PCB_SET_ITEM_NET\x10l\x12\x16\n\x12PCB_SET_ITEM_LAYER\x10m\x12\x1b\n\x17PCB_SET_ITEM_PROPERTIES\x10n\x12\x14\n\x10PCB_SET_METADATA\x10o\x12\x14\n\x10PCB_REFILL_ZONES\x10p\x12\x1c\n\x18PCB_REBUILD_CONNECTIVITY\x10q\x12\x16\n\x12PCB_RUN_VALIDATION\x10r\x12\x18\n\x13SURFACE_APPLY_PATCH\x10\xc8\x01\x62\x06proto3')
 
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, globals())
 _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'session_pb2', globals())
 if _descriptor._USE_C_DESCRIPTORS == False:
 
   DESCRIPTOR._options = None
-  _OPERATIONKIND._serialized_start=1648
-  _OPERATIONKIND._serialized_end=2394
+  _OPERATIONKIND._serialized_start=1666
+  _OPERATIONKIND._serialized_end=2412
   _SESSIONCONTEXT._serialized_start=35
   _SESSIONCONTEXT._serialized_end=115
-  _CELL._serialized_start=117
-  _CELL._serialized_end=149
-  _SDKMETADATA._serialized_start=151
-  _SDKMETADATA._serialized_end=213
-  _OPERATIONREQUEST._serialized_start=215
-  _OPERATIONREQUEST._serialized_end=304
-  _WORKEREVENT._serialized_start=306
-  _WORKEREVENT._serialized_end=372
-  _RUNCELLREQUEST._serialized_start=375
-  _RUNCELLREQUEST._serialized_end=510
-  _CANCELSESSIONREQUEST._serialized_start=512
-  _CANCELSESSIONREQUEST._serialized_end=601
-  _SHUTDOWNREQUEST._serialized_start=603
-  _SHUTDOWNREQUEST._serialized_end=620
-  _WORKERREQUEST._serialized_start=623
-  _WORKERREQUEST._serialized_end=842
-  _CELLRESULT._serialized_start=845
-  _CELLRESULT._serialized_end=1193
-  _CANCELSESSIONACK._serialized_start=1195
-  _CANCELSESSIONACK._serialized_end=1280
-  _SHUTDOWNACK._serialized_start=1282
-  _SHUTDOWNACK._serialized_end=1295
-  _WORKERERROR._serialized_start=1297
-  _WORKERERROR._serialized_end=1374
-  _WORKERRESPONSE._serialized_start=1377
-  _WORKERRESPONSE._serialized_end=1645
+  _SCRIPT._serialized_start=117
+  _SCRIPT._serialized_end=151
+  _SDKMETADATA._serialized_start=153
+  _SDKMETADATA._serialized_end=215
+  _OPERATIONREQUEST._serialized_start=217
+  _OPERATIONREQUEST._serialized_end=306
+  _WORKEREVENT._serialized_start=308
+  _WORKEREVENT._serialized_end=374
+  _RUNSCRIPTREQUEST._serialized_start=377
+  _RUNSCRIPTREQUEST._serialized_end=518
+  _CANCELSESSIONREQUEST._serialized_start=520
+  _CANCELSESSIONREQUEST._serialized_end=609
+  _SHUTDOWNREQUEST._serialized_start=611
+  _SHUTDOWNREQUEST._serialized_end=628
+  _WORKERREQUEST._serialized_start=631
+  _WORKERREQUEST._serialized_end=854
+  _SCRIPTRESULT._serialized_start=857
+  _SCRIPTRESULT._serialized_end=1207
+  _CANCELSESSIONACK._serialized_start=1209
+  _CANCELSESSIONACK._serialized_end=1294
+  _SHUTDOWNACK._serialized_start=1296
+  _SHUTDOWNACK._serialized_end=1309
+  _WORKERERROR._serialized_start=1311
+  _WORKERERROR._serialized_end=1388
+  _WORKERRESPONSE._serialized_start=1391
+  _WORKERRESPONSE._serialized_end=1663
 # @@protoc_insertion_point(module_scope)

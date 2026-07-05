@@ -20,7 +20,7 @@ message SessionContext
   uint64 epoch = 4;
 }
 
-message Cell
+message Script
 {
   string id = 1;
   string text = 2;
@@ -85,10 +85,10 @@ message WorkerEvent
   string payload_json = 3;
 }
 
-message RunCellRequest
+message RunScriptRequest
 {
   SessionContext session = 1;
-  Cell cell = 2;
+  Script script = 2;
   string preloaded_facts_json = 3;
 }
 
@@ -108,13 +108,13 @@ message WorkerRequest
 
   oneof request
   {
-    RunCellRequest run_cell = 2;
+    RunScriptRequest run_script = 2;
     CancelSessionRequest cancel_session = 3;
     ShutdownRequest shutdown = 4;
   }
 }
 
-message CellResult
+message ScriptResult
 {
   bool ok = 1;
   string error_code = 2;
@@ -152,7 +152,7 @@ message WorkerResponse
 
   oneof response
   {
-    CellResult cell_result = 2;
+    ScriptResult script_result = 2;
     CancelSessionAck cancel_session_ack = 3;
     ShutdownAck shutdown_ack = 4;
     WorkerError error = 5;

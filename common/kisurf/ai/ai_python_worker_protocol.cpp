@@ -190,10 +190,12 @@ std::string AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest(
 {
     kiapi::ai::session::WorkerRequest payload;
     payload.set_protocol( "kisurf.ai.session.v1" );
-    fillSessionContext( payload.mutable_run_cell()->mutable_session(), aRequest );
-    payload.mutable_run_cell()->mutable_cell()->set_id( toUtf8String( aRequest.m_ScriptId ) );
-    payload.mutable_run_cell()->mutable_cell()->set_text( toUtf8String( aRequest.m_ScriptText ) );
-    payload.mutable_run_cell()->set_preloaded_facts_json(
+    fillSessionContext( payload.mutable_run_script()->mutable_session(), aRequest );
+    payload.mutable_run_script()->mutable_script()->set_id(
+            toUtf8String( aRequest.m_ScriptId ) );
+    payload.mutable_run_script()->mutable_script()->set_text(
+            toUtf8String( aRequest.m_ScriptText ) );
+    payload.mutable_run_script()->set_preloaded_facts_json(
             toUtf8String( aRequest.m_PreloadedFactsJson ) );
     return payload.SerializeAsString();
 }
@@ -247,32 +249,32 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeScriptResult(
                               fromUtf8( payload.error().message() ), aError );
     }
 
-    if( !payload.has_cell_result() )
+    if( !payload.has_script_result() )
     {
         return protocolError( wxS( "malformed_python_response" ),
                               wxS( "Python worker response type must be script result." ),
                               aError );
     }
 
-    const kiapi::ai::session::CellResult& cellResult = payload.cell_result();
+    const kiapi::ai::session::ScriptResult& scriptResult = payload.script_result();
 
     AI_PYTHON_SCRIPT_RESULT result;
-    result.m_Ok = cellResult.ok();
-    result.m_ErrorCode = fromUtf8( cellResult.error_code() );
-    result.m_Message = fromUtf8( cellResult.message() );
-    result.m_Stdout = fromUtf8( cellResult.stdout_text() );
-    result.m_Stderr = fromUtf8( cellResult.stderr_text() );
-    result.m_StepLabel = fromUtf8( cellResult.step_label() );
-    result.m_RollbackOnError = cellResult.rollback_on_error();
-    result.m_SdkName = fromUtf8( cellResult.sdk().name() );
-    result.m_SdkVersion = fromUtf8( cellResult.sdk().version() );
-    result.m_SdkProtocol = fromUtf8( cellResult.sdk().protocol() );
-    result.m_SessionId = cellResult.session().id();
-    result.m_Epoch = cellResult.session().epoch();
+    result.m_Ok = scriptResult.ok();
+    result.m_ErrorCode = fromUtf8( scriptResult.error_code() );
+    result.m_Message = fromUtf8( scriptResult.message() );
+    result.m_Stdout = fromUtf8( scriptResult.stdout_text() );
+    result.m_Stderr = fromUtf8( scriptResult.stderr_text() );
+    result.m_StepLabel = fromUtf8( scriptResult.step_label() );
+    result.m_RollbackOnError = scriptResult.rollback_on_error();
+    result.m_SdkName = fromUtf8( scriptResult.sdk().name() );
+    result.m_SdkVersion = fromUtf8( scriptResult.sdk().version() );
+    result.m_SdkProtocol = fromUtf8( scriptResult.sdk().protocol() );
+    result.m_SessionId = scriptResult.session().id();
+    result.m_Epoch = scriptResult.session().epoch();
 
     result.m_HasSessionContext = true;
-    result.m_BoardId = fromUtf8( cellResult.session().board_id() );
-    result.m_BaseHash = fromUtf8( cellResult.session().base_hash() );
+    result.m_BoardId = fromUtf8( scriptResult.session().board_id() );
+    result.m_BaseHash = fromUtf8( scriptResult.session().base_hash() );
 
     if( result.m_BoardId.IsEmpty() || result.m_BaseHash.IsEmpty() )
     {
@@ -282,7 +284,7 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeScriptResult(
                 aError );
     }
 
-    for( const kiapi::ai::session::WorkerEvent& event : cellResult.events() )
+    for( const kiapi::ai::session::WorkerEvent& event : scriptResult.events() )
     {
         if( event.kind().empty() )
         {
@@ -300,7 +302,7 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeScriptResult(
     }
 
     for( const kiapi::ai::session::OperationRequest& operation :
-         cellResult.operations() )
+         scriptResult.operations() )
     {
         const AI_SESSION_OPERATION_KIND kind = operationKindFromProto( operation.kind() );
 

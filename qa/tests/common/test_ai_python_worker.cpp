@@ -50,12 +50,12 @@ private:
 };
 
 
-kiapi::ai::session::WorkerResponse makeCellResponse()
+kiapi::ai::session::WorkerResponse makeScriptResponse()
 {
     kiapi::ai::session::WorkerResponse response;
     response.set_protocol( "kisurf.ai.session.v1" );
 
-    kiapi::ai::session::CellResult* result = response.mutable_cell_result();
+    kiapi::ai::session::ScriptResult* result = response.mutable_script_result();
     result->set_ok( true );
     result->set_rollback_on_error( true );
     result->mutable_session()->set_id( 42 );
@@ -73,7 +73,7 @@ std::string serialize( const kiapi::ai::session::WorkerResponse& aResponse )
 }
 
 
-void addOperation( kiapi::ai::session::CellResult* aResult,
+void addOperation( kiapi::ai::session::ScriptResult* aResult,
                    kiapi::ai::session::OperationKind aKind,
                    const std::string& aArgumentsJson = "{}" )
 {
@@ -121,14 +121,14 @@ private:
 BOOST_AUTO_TEST_SUITE( AiPythonWorkerProtocol )
 
 
-BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesSessionAndCellContext )
+BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesSessionAndScriptContext )
 {
     AI_PYTHON_SCRIPT_REQUEST request;
     request.m_SessionId = 42;
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "doc:10/sel:2/view:4" );
     request.m_Epoch = 7;
-    request.m_ScriptId = wxS( "cell-1" );
+    request.m_ScriptId = wxS( "script-1" );
     request.m_ScriptText = wxS( "session.create_via(position=(1, 2), net='GND')" );
 
     kiapi::ai::session::WorkerRequest payload;
@@ -136,14 +136,14 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesSessionAndCellContext )
             AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest( request ) ) );
 
     BOOST_CHECK_EQUAL( payload.protocol(), "kisurf.ai.session.v1" );
-    BOOST_REQUIRE( payload.has_run_cell() );
-    BOOST_CHECK_EQUAL( payload.run_cell().session().id(), 42 );
-    BOOST_CHECK_EQUAL( payload.run_cell().session().board_id(), "board-main" );
-    BOOST_CHECK_EQUAL( payload.run_cell().session().base_hash(),
+    BOOST_REQUIRE( payload.has_run_script() );
+    BOOST_CHECK_EQUAL( payload.run_script().session().id(), 42 );
+    BOOST_CHECK_EQUAL( payload.run_script().session().board_id(), "board-main" );
+    BOOST_CHECK_EQUAL( payload.run_script().session().base_hash(),
                        "doc:10/sel:2/view:4" );
-    BOOST_CHECK_EQUAL( payload.run_cell().session().epoch(), 7 );
-    BOOST_CHECK_EQUAL( payload.run_cell().cell().id(), "cell-1" );
-    BOOST_CHECK_EQUAL( payload.run_cell().cell().text(),
+    BOOST_CHECK_EQUAL( payload.run_script().session().epoch(), 7 );
+    BOOST_CHECK_EQUAL( payload.run_script().script().id(), "script-1" );
+    BOOST_CHECK_EQUAL( payload.run_script().script().text(),
                        "session.create_via(position=(1, 2), net='GND')" );
 }
 
@@ -155,7 +155,7 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesPreloadedFacts )
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "h0" );
     request.m_Epoch = 7;
-    request.m_ScriptId = wxS( "cell-preloaded-facts" );
+    request.m_ScriptId = wxS( "script-preloaded-facts" );
     request.m_ScriptText = wxS( "items = session.query_items()" );
     request.m_PreloadedFactsJson =
             wxS( "{\"queries\":[{\"kind\":\"query.items\","
@@ -165,9 +165,9 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesPreloadedFacts )
     BOOST_REQUIRE( payload.ParseFromString(
             AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest( request ) ) );
 
-    BOOST_REQUIRE( payload.has_run_cell() );
+    BOOST_REQUIRE( payload.has_run_script() );
     BOOST_CHECK_EQUAL(
-            payload.run_cell().preloaded_facts_json(),
+            payload.run_script().preloaded_facts_json(),
             "{\"queries\":[{\"kind\":\"query.items\","
             "\"result\":{\"returned_count\":1,\"items\":[]}}]}" );
 }
@@ -180,7 +180,7 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestUsesProtobufPayload )
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "doc:10/sel:2/view:4" );
     request.m_Epoch = 7;
-    request.m_ScriptId = wxS( "cell-1" );
+    request.m_ScriptId = wxS( "script-1" );
     request.m_ScriptText = wxS( "session.create_via(position=(1, 2), net='GND')" );
 
     const std::string payload = AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest( request );
@@ -191,13 +191,13 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestUsesProtobufPayload )
     kiapi::ai::session::WorkerRequest parsed;
     BOOST_REQUIRE( parsed.ParseFromString( payload ) );
     BOOST_CHECK_EQUAL( parsed.protocol(), "kisurf.ai.session.v1" );
-    BOOST_REQUIRE( parsed.has_run_cell() );
-    BOOST_CHECK_EQUAL( parsed.run_cell().session().id(), 42 );
-    BOOST_CHECK_EQUAL( parsed.run_cell().session().board_id(), "board-main" );
-    BOOST_CHECK_EQUAL( parsed.run_cell().session().base_hash(), "doc:10/sel:2/view:4" );
-    BOOST_CHECK_EQUAL( parsed.run_cell().session().epoch(), 7 );
-    BOOST_CHECK_EQUAL( parsed.run_cell().cell().id(), "cell-1" );
-    BOOST_CHECK_EQUAL( parsed.run_cell().cell().text(),
+    BOOST_REQUIRE( parsed.has_run_script() );
+    BOOST_CHECK_EQUAL( parsed.run_script().session().id(), 42 );
+    BOOST_CHECK_EQUAL( parsed.run_script().session().board_id(), "board-main" );
+    BOOST_CHECK_EQUAL( parsed.run_script().session().base_hash(), "doc:10/sel:2/view:4" );
+    BOOST_CHECK_EQUAL( parsed.run_script().session().epoch(), 7 );
+    BOOST_CHECK_EQUAL( parsed.run_script().script().id(), "script-1" );
+    BOOST_CHECK_EQUAL( parsed.run_script().script().text(),
                        "session.create_via(position=(1, 2), net='GND')" );
 }
 
@@ -251,12 +251,12 @@ BOOST_AUTO_TEST_CASE( DecodeFrameRejectsTruncatedPayload )
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsSdkOperationsToAtomicRequests )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
-    response.mutable_cell_result()->set_step_label( "python via ring" );
-    response.mutable_cell_result()->set_stdout_text( "placed" );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_CREATE_VIA,
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
+    response.mutable_script_result()->set_step_label( "python via ring" );
+    response.mutable_script_result()->set_stdout_text( "placed" );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_CREATE_VIA,
                   "{\"alias\":\"v0\",\"position\":{\"x\":1,\"y\":2},\"net\":\"GND\"}" );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_CREATE_TRACK_POLYLINE,
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_CREATE_TRACK_POLYLINE,
                   "{\"alias\":\"route\",\"points\":[{\"x\":0,\"y\":0},{\"x\":1,\"y\":1}]}" );
 
     wxString error;
@@ -286,15 +286,15 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsSdkOperationsToAtomicRequests )
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultCapturesWorkerEvents )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
     kiapi::ai::session::WorkerEvent* progress =
-            response.mutable_cell_result()->add_events();
+            response.mutable_script_result()->add_events();
     progress->set_kind( "progress" );
     progress->set_message( "placed guard ring" );
     progress->set_payload_json( "{\"step\":\"zone\",\"count\":1}" );
 
     kiapi::ai::session::WorkerEvent* inspection =
-            response.mutable_cell_result()->add_events();
+            response.mutable_script_result()->add_events();
     inspection->set_kind( "inspection" );
     inspection->set_message( "needs clearance review" );
     inspection->set_payload_json( "{\"severity\":\"warning\"}" );
@@ -322,11 +322,11 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultCapturesWorkerEvents )
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultCapturesSdkRuntimeMetadata )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
-    response.mutable_cell_result()->mutable_sdk()->set_name(
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
+    response.mutable_script_result()->mutable_sdk()->set_name(
             "kisurf-ai-session-sdk" );
-    response.mutable_cell_result()->mutable_sdk()->set_version( "0.1.0" );
-    response.mutable_cell_result()->mutable_sdk()->set_protocol(
+    response.mutable_script_result()->mutable_sdk()->set_version( "0.1.0" );
+    response.mutable_script_result()->mutable_sdk()->set_protocol(
             "kisurf.ai.session.v1" );
 
     wxString error;
@@ -345,20 +345,20 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultCapturesSdkRuntimeMetadata )
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsPrimitiveMutationAndMaintenanceRequests )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_CREATE_TRACK_SEGMENT );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_CREATE_ZONE );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_CREATE_SHAPE );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_MOVE_ITEMS );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_DELETE_ITEMS );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_UPDATE_ITEM_GEOMETRY );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_SET_ITEM_NET );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_SET_ITEM_LAYER );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_SET_ITEM_PROPERTIES );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_SET_METADATA );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_REFILL_ZONES );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_REBUILD_CONNECTIVITY );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::PCB_RUN_VALIDATION );
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_CREATE_TRACK_SEGMENT );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_CREATE_ZONE );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_CREATE_SHAPE );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_MOVE_ITEMS );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_DELETE_ITEMS );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_UPDATE_ITEM_GEOMETRY );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_SET_ITEM_NET );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_SET_ITEM_LAYER );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_SET_ITEM_PROPERTIES );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_SET_METADATA );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_REFILL_ZONES );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_REBUILD_CONNECTIVITY );
+    addOperation( response.mutable_script_result(), kiapi::ai::session::PCB_RUN_VALIDATION );
 
     wxString error;
     AI_PYTHON_SCRIPT_RESULT result =
@@ -391,9 +391,9 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsPrimitiveMutationAndMaintenanceReque
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsSurfacePatchRequest )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
     addOperation(
-            response.mutable_cell_result(),
+            response.mutable_script_result(),
             static_cast<kiapi::ai::session::OperationKind>( 200 ),
             "{\"surface_id\":\"board_setup.clearance\","
             "\"patch\":{\"kind\":\"SurfacePatch\","
@@ -444,7 +444,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsSurfacePatchFillHelpers )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-surface-fill-helpers" );
+    request.m_ScriptId = wxS( "script-surface-fill-helpers" );
     request.m_ScriptText = wxS(
             "ops = [\n"
             "    session.surface_fill_row_op(\n"
@@ -522,7 +522,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsQueryUnplacedFootprintsHelper )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-query-unplaced" );
+    request.m_ScriptId = wxS( "script-query-unplaced" );
     request.m_ScriptText = wxS( "session.query_unplaced_footprints()\n" );
 
     AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
@@ -537,7 +537,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsQueryUnplacedFootprintsHelper )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonCell )
+BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonScript )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -561,7 +561,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonCell )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-sort-from-preloaded-items" );
+    request.m_ScriptId = wxS( "script-sort-from-preloaded-items" );
     request.m_PreloadedFactsJson =
             wxS( "{\"queries\":[{\"kind\":\"query.items\","
                  "\"filter\":{\"type\":\"footprint\"},"
@@ -626,7 +626,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-sort-from-query-tool-result" );
+    request.m_ScriptId = wxS( "script-sort-from-query-tool-result" );
     request.m_PreloadedFactsJson =
             wxS( "{\"tool\":\"kisurf_query_items\",\"ok\":true,"
                  "\"payload\":{\"status\":\"items\","
@@ -664,10 +664,10 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsSdkControlRequests )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::SESSION_CHECKPOINT,
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
+    addOperation( response.mutable_script_result(), kiapi::ai::session::SESSION_CHECKPOINT,
                   "{\"name\":\"before trial\"}" );
-    addOperation( response.mutable_cell_result(), kiapi::ai::session::SESSION_ROLLBACK_TO,
+    addOperation( response.mutable_script_result(), kiapi::ai::session::SESSION_ROLLBACK_TO,
                   "{\"checkpoint_id\":3}" );
 
     wxString error;
@@ -694,7 +694,7 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsSdkControlRequests )
 BOOST_AUTO_TEST_CASE( DecodeScriptResultRejectsMissingProtocolAndSessionContext )
 {
     kiapi::ai::session::WorkerResponse response;
-    response.mutable_cell_result()->set_ok( true );
+    response.mutable_script_result()->set_ok( true );
 
     wxString error;
     AI_PYTHON_SCRIPT_RESULT result =
@@ -708,7 +708,7 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultRejectsMissingProtocolAndSessionContext 
 }
 
 
-BOOST_AUTO_TEST_CASE( DecodeScriptResultDoesNotExposeInternalCellResultName )
+BOOST_AUTO_TEST_CASE( DecodeScriptResultDoesNotExposeInternalScriptResultName )
 {
     kiapi::ai::session::WorkerResponse response;
     response.set_protocol( "kisurf.ai.session.v1" );
@@ -721,14 +721,14 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultDoesNotExposeInternalCellResultName )
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
                        wxString( wxS( "malformed_python_response" ) ) );
     BOOST_CHECK( error.Contains( wxS( "script result" ) ) );
-    BOOST_CHECK( !error.Contains( wxS( "cell_result" ) ) );
+    BOOST_CHECK( !error.Contains( wxS( "script_result" ) ) );
 }
 
 
 BOOST_AUTO_TEST_CASE( DecodeScriptResultRejectsUnknownOperationKind )
 {
-    kiapi::ai::session::WorkerResponse response = makeCellResponse();
-    addOperation( response.mutable_cell_result(),
+    kiapi::ai::session::WorkerResponse response = makeScriptResponse();
+    addOperation( response.mutable_script_result(),
                   static_cast<kiapi::ai::session::OperationKind>( 999 ) );
 
     wxString error;
@@ -742,7 +742,7 @@ BOOST_AUTO_TEST_CASE( DecodeScriptResultRejectsUnknownOperationKind )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerRunsSdkCellThroughPythonProcess )
+BOOST_AUTO_TEST_CASE( LocalWorkerRunsSdkScriptThroughPythonProcess )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -766,7 +766,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsSdkCellThroughPythonProcess )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-local" );
+    request.m_ScriptId = wxS( "script-local" );
     request.m_ScriptText = wxS(
             "with session.step('local process via'):\n"
             "    session.create_via(position={'x': 3, 'y': 4}, net='GND', alias='lv0')\n" );
@@ -822,7 +822,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerIgnoresInheritedPythonHome )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-ignore-pythonhome" );
+    request.m_ScriptId = wxS( "script-ignore-pythonhome" );
     request.m_ScriptText = wxS(
             "with session.step('python home isolation'):\n"
             "    session.create_via(position={'x': 7, 'y': 8}, alias='env_via')\n" );
@@ -838,7 +838,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerIgnoresInheritedPythonHome )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerRunsViaArrayLoopCell )
+BOOST_AUTO_TEST_CASE( LocalWorkerRunsViaArrayLoopScript )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -862,7 +862,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsViaArrayLoopCell )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-via-array" );
+    request.m_ScriptId = wxS( "script-via-array" );
     request.m_ScriptText = wxS(
             "with session.step('3x3 via array'):\n"
             "    pitch = 1.0\n"
@@ -896,7 +896,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsViaArrayLoopCell )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerRunsCompositeAnnularZoneCell )
+BOOST_AUTO_TEST_CASE( LocalWorkerRunsCompositeAnnularZoneScript )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -920,7 +920,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsCompositeAnnularZoneCell )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-annular" );
+    request.m_ScriptId = wxS( "script-annular" );
     request.m_ScriptText = wxS(
             "with session.step('annular copper with via stitching'):\n"
             "    session.create_annular_zone(\n"
@@ -952,7 +952,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsCompositeAnnularZoneCell )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerKeepsNamespaceAcrossCellsInOneProcess )
+BOOST_AUTO_TEST_CASE( LocalWorkerKeepsNamespaceAcrossScriptsInOneProcess )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -976,7 +976,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerKeepsNamespaceAcrossCellsInOneProcess )
     first.m_BoardId = session.BoardId();
     first.m_BaseHash = session.BaseHash();
     first.m_Epoch = session.Epoch();
-    first.m_ScriptId = wxS( "cell-define" );
+    first.m_ScriptId = wxS( "script-define" );
     first.m_ScriptText = wxS( "pitch = 41\n" );
 
     AI_PYTHON_SCRIPT_RESULT firstResult = worker.RunScript( session, first );
@@ -984,7 +984,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerKeepsNamespaceAcrossCellsInOneProcess )
     BOOST_CHECK( firstResult.m_Operations.empty() );
 
     AI_PYTHON_SCRIPT_REQUEST second = first;
-    second.m_ScriptId = wxS( "cell-use" );
+    second.m_ScriptId = wxS( "script-use" );
     second.m_ScriptText = wxS(
             "with session.step('persistent namespace'):\n"
             "    session.create_via(position={'x': pitch, 'y': pitch + 1}, alias='pv0')\n" );
@@ -1026,7 +1026,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerTimeoutHardKillsAndRestartsProcess )
     slow.m_BoardId = session.BoardId();
     slow.m_BaseHash = session.BaseHash();
     slow.m_Epoch = session.Epoch();
-    slow.m_ScriptId = wxS( "cell-timeout" );
+    slow.m_ScriptId = wxS( "script-timeout" );
     slow.m_ScriptText = wxS( "import time\ntime.sleep(20)\n" );
 
     wxStopWatch timer;
@@ -1039,7 +1039,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerTimeoutHardKillsAndRestartsProcess )
     BOOST_CHECK_LT( timer.Time(), 12000 );
 
     AI_PYTHON_SCRIPT_REQUEST afterTimeout = slow;
-    afterTimeout.m_ScriptId = wxS( "cell-after-timeout" );
+    afterTimeout.m_ScriptId = wxS( "script-after-timeout" );
     afterTimeout.m_ScriptText = wxS(
             "with session.step('after timeout'):\n"
             "    session.create_via(position={'x': 12, 'y': 13}, alias='after_timeout')\n" );
@@ -1056,7 +1056,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerTimeoutHardKillsAndRestartsProcess )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningCellWithoutTimeout )
+BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningScriptWithoutTimeout )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -1080,7 +1080,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningCellWithoutTimeout )
     slow.m_BoardId = session.BoardId();
     slow.m_BaseHash = session.BaseHash();
     slow.m_Epoch = session.Epoch();
-    slow.m_ScriptId = wxS( "cell-cancel" );
+    slow.m_ScriptId = wxS( "script-cancel" );
     slow.m_ScriptText = wxS(
             "import time\n"
             "session.event('progress', message='about to sleep')\n"
@@ -1107,7 +1107,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningCellWithoutTimeout )
     BOOST_CHECK( cancelled.m_Operations.empty() );
 
     AI_PYTHON_SCRIPT_REQUEST recovered = slow;
-    recovered.m_ScriptId = wxS( "cell-after-cancel" );
+    recovered.m_ScriptId = wxS( "script-after-cancel" );
     recovered.m_ScriptText = wxS(
             "with session.step('after cancel'):\n"
             "    session.create_via(position={'x': 14, 'y': 15}, alias='after_cancel')\n" );
@@ -1124,7 +1124,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningCellWithoutTimeout )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerStreamsEventsBeforeCellCompletes )
+BOOST_AUTO_TEST_CASE( LocalWorkerStreamsEventsBeforeScriptCompletes )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -1151,7 +1151,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerStreamsEventsBeforeCellCompletes )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "cell-stream-event" );
+    request.m_ScriptId = wxS( "script-stream-event" );
     request.m_ScriptText = wxS(
             "import time\n"
             "session.event('progress', message='streamed before completion',"

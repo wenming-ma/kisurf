@@ -555,7 +555,7 @@ class KiSurfSession:
                   stdout: str = "", stderr: str = "") -> dict[str, Any]:
         return {
             "protocol": PROTOCOL_VERSION,
-            "type": "cell_result",
+            "type": "script_result",
             "sdk": {
                 "name": SDK_NAME,
                 "version": __version__,
@@ -574,8 +574,8 @@ class KiSurfSession:
         }
 
 
-def run_cell(request_json: str, namespace: dict[str, Any] | None = None,
-             event_sink: Any | None = None) -> str:
+def run_script(request_json: str, namespace: dict[str, Any] | None = None,
+               event_sink: Any | None = None) -> str:
     request = json.loads(request_json)
     session = KiSurfSession(request, event_sink=event_sink)
     scope = namespace if namespace is not None else {}
@@ -586,9 +586,9 @@ def run_cell(request_json: str, namespace: dict[str, Any] | None = None,
     stderr = io.StringIO()
 
     try:
-        cell_text = request.get("cell", {}).get("text", "")
+        script_text = request.get("script", {}).get("text", "")
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
-            exec(cell_text, scope, scope)
+            exec(script_text, scope, scope)
     except KeyboardInterrupt:
         traceback.print_exc(file=stderr)
         return json.dumps(
