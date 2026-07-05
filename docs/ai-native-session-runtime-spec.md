@@ -116,7 +116,7 @@ Removed model-facing tools:
 
 - `OpenSession(board_id, base_hash, editor_context)`
 - `CloseSession(session_id)`
-- `RunCell(cell_text, cell_id)`
+- `RunScript(script_text, script_id)`
 - `BeginStep(label, options)`
 - `EndStep(step_id)`
 - `Checkpoint(name)`
@@ -328,7 +328,7 @@ Per-session out-of-process Python worker.
 
 Required behavior:
 
-- persistent namespace across cells;
+- persistent namespace across script executions;
 - protobuf/local IPC session service;
 - request/reply control path;
 - event/observation stream;
@@ -338,11 +338,11 @@ Required behavior:
 - SDK calls create typed session operations.
 
 The C++ integration point is the durable script execution interface:
-`kisurf_run_script` creates an `AI_PYTHON_CELL_REQUEST`, sends an internal
-RunCell request to an `AI_PYTHON_WORKER`, receives typed operation requests,
-and applies them through `AI_ATOMIC_OPERATION_EXECUTOR`. The subprocess/local
-IPC transport is an implementation of that interface, not the architectural
-boundary itself.
+`kisurf_run_script` creates an `AI_PYTHON_SCRIPT_REQUEST`, sends an internal
+script execution request to an `AI_PYTHON_WORKER`, receives typed operation
+requests, and applies them through `AI_ATOMIC_OPERATION_EXECUTOR`. The
+subprocess/local IPC transport is an implementation of that interface, not the
+architectural boundary itself.
 
 Current worker IPC uses a length-prefixed frame:
 `KISURF_AI_FRAME_V1 <byte_length>\n<payload>`. The payload is the strict
@@ -351,10 +351,10 @@ The current messages are `WorkerRequest` and `WorkerResponse`; operation
 arguments and event payloads remain JSON strings inside typed protobuf fields
 so the C++ atomic executor can keep using the existing typed JSON argument
 validators while the cross-process boundary is versioned protobuf. A successful
-cell response must include:
+script response must include:
 
 - `protocol: "kisurf.ai.session.v1"`;
-- `cell_result`;
+- the internal protobuf result field currently named `cell_result`;
 - `session.id`;
 - `session.board_id`;
 - `session.base_hash`;
@@ -459,7 +459,7 @@ Implemented in the current C++ common layer:
   issue metadata into the operation result, and is wired into the PCB editor
   Agent Panel session handler. This gives Chat Agent sessions a native DRC
   feedback path while keeping common session code independent of pcbnew types.
-- `AI_PYTHON_WORKER` is introduced as the internal RunCell bridge. When a
+- `AI_PYTHON_WORKER` is introduced as the internal script execution bridge. When a
   connected worker returns typed operation requests, `kisurf_run_script` creates a
   checkpoint, lowers mutation requests through `AI_ATOMIC_OPERATION_EXECUTOR`,
   records them in the journal/shadow board, executes non-mutating query,
@@ -467,9 +467,9 @@ Implemented in the current C++ common layer:
   observation results in the journal when a step is open, and returns both the
   step observation and per-operation `operation_results`. If the
   worker reports failure, an atomic op fails, or an observation request is
-  malformed, the handler rolls back to the pre-cell checkpoint and leaves the
+  malformed, the handler rolls back to the pre-script checkpoint and leaves the
   live board untouched.
-- When a Python cell creates or changes shadow-board content but does not
+- When a Python script creates or changes shadow-board content but does not
   explicitly request validation or preview, `kisurf_run_script` now appends
   automatic step feedback before closing the step: geometry validation through
   the connected editor validation service and native preview rendering through
@@ -528,7 +528,7 @@ Implemented in the current C++ common layer:
   exists for fast iteration; packaged builds fall back to
   `PATHS::GetStockScriptingPath()/kisurf_ai_session_sdk`, which is populated by
   CMake install rules. The SDK exports `__version__` and `PROTOCOL_VERSION`,
-  and every Python cell result includes `sdk.name`, `sdk.version`, and
+  and every Python script result includes `sdk.name`, `sdk.version`, and
   `sdk.protocol`; C++ decodes and returns this metadata through
   `kisurf_run_script` so agents can audit which local runtime executed a script.
 - Python-emitted `session.checkpoint(name)` creates a C++ session checkpoint at
@@ -613,8 +613,8 @@ Implemented in the current C++ common layer:
   installed `kisurf_ai_session_sdk` under stock scripting data for packaged
   builds.
 - `AI_SESSION_TOOL_CALL_HANDLER` consumes live `AI_PYTHON_EVENT_SINK` events
-  during `RunCell`, de-duplicates matching final cell-result events, returns the
-  per-cell `recorded_events` delta, and exposes the accumulated `python_events`
+  during script execution, de-duplicates matching final script-result events,
+  returns the per-script `recorded_events` delta, and exposes the accumulated `python_events`
   stream through `QueryActivityTimeline()`.
 - `AI_RUNTIME` projects `recorded_events` from a `kisurf_run_script` tool result
   into separate activity records. Those records keep the originating tool call
@@ -652,7 +652,7 @@ Not implemented yet:
   `QuerySelection()` reports session/current selection revisions when the live
   selection changes mid-session, selection-filtered `QueryItems` responses carry
   the same revision/conflict block, `kisurf_run_script` refuses to execute new
-  Python cells under a changed selection, and accept refuses the changed
+  Python scripts under a changed selection, and accept refuses the changed
   selection with `selection_conflict`. Automatic selected-handle invalidation or
   rebase still needs a product policy;
 - reconstructed-shadow-board native DRC. The current pcbnew validation service
@@ -820,12 +820,12 @@ Next Action Agent:
 7. Implement `AI_PREVIEW_MANAGER` and migrate synthetic previews into native
    provenance-aware preview lifecycle.
 8. Implement accept replay into one `BOARD_COMMIT::Push()`.
-9. Introduce the `AI_PYTHON_WORKER` bridge and connect `RunCell` to typed
+9. Introduce the `AI_PYTHON_WORKER` bridge and connect script execution to typed
    atomic-op lowering with rollback on worker/op failure.
 10. Implement concrete Python subprocess, protobuf/local IPC, session service,
-    cell-result events, dedicated worker event stream, cancel/hard kill, and
+    script-result events, dedicated worker event stream, cancel/hard kill, and
     Python SDK.
-11. Move Chat Agent complex editing to `RunCell` / `BeginStep`.
+11. Move Chat Agent complex editing to `RunScript` / `BeginStep`.
 12. Keep Next Action Agent read-only/lightweight until session core is
     proven.
 
