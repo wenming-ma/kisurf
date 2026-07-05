@@ -61,6 +61,7 @@ struct KICOMMON_API AI_TOOL_EXECUTION_OUTPUT
     wxString m_Message;
     wxString m_ErrorCode;
     wxString m_PayloadJson;
+    wxString m_ModelVisibleResultJson;
     bool     m_StateChanged = false;
     bool     m_HasAttemptId = false;
     uint64_t m_AttemptId = 0;

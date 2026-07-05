@@ -1649,10 +1649,15 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
             status = output.m_Succeeded ? wxString( wxS( "success" ) )
                                         : wxString( wxS( "failed" ) );
 
+        const wxString payloadJson =
+                output.m_ModelVisibleResultJson.IsEmpty()
+                        ? output.m_PayloadJson
+                        : output.m_ModelVisibleResultJson;
+
         result.m_ResultJson = modelVisibleEnvelopeJson(
                 aToolCall.m_ToolName, status, output.m_Succeeded,
                 tool->EffectClass(), context.m_ExecutionId, output.m_Message,
-                output.m_ErrorCode, output.m_PayloadJson, output.m_StateChanged,
+                output.m_ErrorCode, payloadJson, output.m_StateChanged,
                 output.m_HasAttemptId, output.m_AttemptId );
     }
     catch( const std::exception& e )

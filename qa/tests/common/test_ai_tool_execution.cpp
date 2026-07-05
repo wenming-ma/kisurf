@@ -171,6 +171,7 @@ public:
                                            : wxString( wxS( "registered tool failed" ) );
         output.m_ErrorCode = m_ShouldSucceed ? wxString() : wxString( wxS( "invalid_arguments" ) );
         output.m_PayloadJson = m_ResultPayloadJson;
+        output.m_ModelVisibleResultJson = m_ModelVisibleResultJson;
         output.m_StateChanged = m_StateChanged;
         return output;
     }
@@ -185,6 +186,7 @@ public:
     wxString             m_TargetRequirementsJson;
     wxString             m_PolicyRequirementsJson;
     wxString             m_ObservabilityMetadataJson;
+    wxString             m_ModelVisibleResultJson;
     bool                 m_ShouldSucceed = true;
     bool                 m_StateChanged = false;
     bool                 m_Executed = false;
@@ -1425,6 +1427,49 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorPassesProfileContextToRegisteredTool )
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK_EQUAL( toolPtr->m_LastProfileContext,
                        static_cast<const void*>( &profileContext ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsModelVisiblePayloadOverrideInEnvelope )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "test.model_payload" ), wxS( "Return model-visible payload." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly,
+            wxS( "{\"internal_payload\":\"not_projected\"}" ) );
+    tool->m_ModelVisibleResultJson =
+            wxS( "{\"model_visible\":{\"count\":2},\"status\":\"payload_ready\"}" );
+    BOOST_REQUIRE( registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 995;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_model_payload" );
+    call.m_ToolName = wxS( "test.model_payload" );
+    call.m_ArgumentsJson = wxS( "{\"value\":\"unit\"}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK( envelope.is_object() );
+    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "test.model_payload" );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "read_only" );
+    BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), 1 );
+    BOOST_REQUIRE( envelope["payload"].is_object() );
+    BOOST_CHECK( !envelope.contains( "model_visible" ) );
+    BOOST_CHECK( !envelope["payload"].contains( "internal_payload" ) );
+    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
+                       "payload_ready" );
+    BOOST_CHECK_EQUAL(
+            envelope["payload"]["model_visible"]["count"].get<int>(), 2 );
 }
 
 
