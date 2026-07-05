@@ -170,7 +170,7 @@ private:
     struct RECORDED_PYTHON_EVENT
     {
         uint64_t        m_Sequence = 0;
-        wxString        m_CellId;
+        wxString        m_ScriptId;
         wxString        m_Source;
         AI_PYTHON_EVENT m_Event;
     };
@@ -201,9 +201,9 @@ private:
     void rememberRenderedPreview( const wxString& aArgumentsJson );
     nlohmann::json restorePreviewForCheckpoint( uint64_t aCheckpointId );
     void clearPreviewState();
-    void beginPythonEventCapture( const wxString& aCellId );
+    void beginPythonEventCapture( const wxString& aScriptId );
     void finishPythonEventCapture();
-    void recordPythonScriptResultEvents( const wxString& aCellId,
+    void recordPythonScriptResultEvents( const wxString& aScriptId,
                                        const std::vector<AI_PYTHON_EVENT>& aEvents );
     nlohmann::json currentPythonEventsJson() const;
     nlohmann::json pythonEventTimelineJson() const;
@@ -222,7 +222,7 @@ private:
     std::map<uint64_t, PREVIEW_RESTORE_STATE> m_CheckpointPreviewStates;
     mutable std::mutex                  m_PythonEventMutex;
     uint64_t                            m_NextPythonEventSequence = 1;
-    wxString                            m_ActivePythonEventCellId;
+    wxString                            m_ActivePythonEventScriptId;
     std::vector<RECORDED_PYTHON_EVENT>  m_PythonEventTimeline;
     std::vector<RECORDED_PYTHON_EVENT>  m_CurrentPythonEvents;
     uint64_t                            m_ChatDirectMutationRequestId = 0;

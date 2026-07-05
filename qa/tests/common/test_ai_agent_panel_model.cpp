@@ -1954,21 +1954,21 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
     nlohmann::json catalog =
             nlohmann::json::parse( state.m_Request.m_ToolCatalogJson.ToStdString() );
 
-    const nlohmann::json* runCell = nullptr;
+    const nlohmann::json* runScript = nullptr;
 
     for( const nlohmann::json& tool : catalog )
     {
         if( tool["function"].value( "name", std::string() ) == "kisurf_run_script" )
         {
-            runCell = &tool["function"];
+            runScript = &tool["function"];
             break;
         }
     }
 
-    BOOST_REQUIRE( runCell );
+    BOOST_REQUIRE( runScript );
 
     const std::string description =
-            runCell->value( "description", std::string() );
+            runScript->value( "description", std::string() );
     BOOST_CHECK( description.find( "current board" ) != std::string::npos );
     BOOST_CHECK( description.find( "entry object is session" ) != std::string::npos );
     BOOST_CHECK( description.find( "session.create_via" ) != std::string::npos );
@@ -1976,12 +1976,12 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
                  != std::string::npos );
     BOOST_CHECK( description.find( "preloaded_facts" ) != std::string::npos );
 
-    const std::string cellTextDescription =
-            ( *runCell )["parameters"]["properties"]["script"]
+    const std::string scriptTextDescription =
+            ( *runScript )["parameters"]["properties"]["script"]
                     .value( "description", std::string() );
-    BOOST_CHECK( cellTextDescription.find( "Python code" ) != std::string::npos );
-    BOOST_CHECK( cellTextDescription.find( "session" ) != std::string::npos );
-    BOOST_REQUIRE( ( *runCell )["parameters"]["properties"].contains(
+    BOOST_CHECK( scriptTextDescription.find( "Python code" ) != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "session" ) != std::string::npos );
+    BOOST_REQUIRE( ( *runScript )["parameters"]["properties"].contains(
             "preloaded_facts" ) );
 }
 
@@ -4635,9 +4635,9 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeExecutesPythonScriptWorkerAfterProvi
     BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 5 );
     BOOST_CHECK_EQUAL( workerPtr->m_RunCount, 1 );
     BOOST_CHECK_GT( workerPtr->m_LastSessionId, 0 );
-    BOOST_CHECK_EQUAL( workerPtr->m_LastRequest.m_CellId,
+    BOOST_CHECK_EQUAL( workerPtr->m_LastRequest.m_ScriptId,
                        wxString( wxS( "panel_python_cell" ) ) );
-    BOOST_CHECK( workerPtr->m_LastRequest.m_CellText.Contains(
+    BOOST_CHECK( workerPtr->m_LastRequest.m_ScriptText.Contains(
             wxS( "session.create_via" ) ) );
     BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(

@@ -494,8 +494,8 @@ public:
     {
         ++m_RunCount;
         m_LastSessionId = aSession.SessionId();
-        m_LastCellId = aRequest.m_CellId;
-        m_LastCellText = aRequest.m_CellText;
+        m_LastCellId = aRequest.m_ScriptId;
+        m_LastCellText = aRequest.m_ScriptText;
         m_LastPreloadedFactsJson = aRequest.m_PreloadedFactsJson;
 
         if( m_EventSink )
@@ -1126,20 +1126,20 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
                 return nullptr;
             };
 
-    const AI_MODEL_TOOL_PROJECTION* runCell = findTool( wxS( "kisurf_run_script" ) );
-    BOOST_REQUIRE( runCell );
-    BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "execution_id" ) ) );
-    BOOST_CHECK( runCell->m_ResultSchemaJson.Contains( wxS( "diagnostics" ) ) );
-    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains(
+    const AI_MODEL_TOOL_PROJECTION* runScript = findTool( wxS( "kisurf_run_script" ) );
+    BOOST_REQUIRE( runScript );
+    BOOST_CHECK( runScript->m_ResultSchemaJson.Contains( wxS( "execution_id" ) ) );
+    BOOST_CHECK( runScript->m_ResultSchemaJson.Contains( wxS( "diagnostics" ) ) );
+    BOOST_CHECK( runScript->m_CapabilityFlagsJson.Contains(
             wxS( "\"capability_kind\":\"wrapper\"" ) ) );
-    BOOST_CHECK( runCell->m_CapabilityFlagsJson.Contains(
+    BOOST_CHECK( runScript->m_CapabilityFlagsJson.Contains(
             wxS( "\"wrapper_subtype\":\"script\"" ) ) );
-    BOOST_CHECK( !runCell->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
-    BOOST_CHECK( !runCell->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\"" ) ) );
-    BOOST_CHECK( runCell->m_TargetRequirementsJson.Contains( wxS( "current_board" ) ) );
-    BOOST_CHECK( runCell->m_PolicyRequirementsJson.Contains(
+    BOOST_CHECK( !runScript->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
+    BOOST_CHECK( !runScript->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\"" ) ) );
+    BOOST_CHECK( runScript->m_TargetRequirementsJson.Contains( wxS( "current_board" ) ) );
+    BOOST_CHECK( runScript->m_PolicyRequirementsJson.Contains(
             wxS( "one_undo_commit_per_tool_execution" ) ) );
-    BOOST_CHECK( runCell->m_ObservabilityMetadataJson.Contains(
+    BOOST_CHECK( runScript->m_ObservabilityMetadataJson.Contains(
             wxS( "records_execution_id" ) ) );
 
     const AI_MODEL_TOOL_PROJECTION* atomic =
@@ -3124,7 +3124,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
 
     AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ) );
 
-    const char* cellText =
+    const char* scriptText =
             "with session.step('annular copper with via stitching'):\n"
             "    session.create_annular_zone(\n"
             "        center={'x': 1000, 'y': 2000},\n"
@@ -3143,7 +3143,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
 
     nlohmann::json args = {
         { "metadata", { { "script_id", "guard-ring-script" } } },
-        { "script", cellText }
+        { "script", scriptText }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(

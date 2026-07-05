@@ -4671,10 +4671,10 @@ void AI_SESSION_TOOL_CALL_HANDLER::clearPreviewState()
 }
 
 
-void AI_SESSION_TOOL_CALL_HANDLER::beginPythonEventCapture( const wxString& aCellId )
+void AI_SESSION_TOOL_CALL_HANDLER::beginPythonEventCapture( const wxString& aScriptId )
 {
     std::lock_guard<std::mutex> lock( m_PythonEventMutex );
-    m_ActivePythonEventCellId = aCellId;
+    m_ActivePythonEventScriptId = aScriptId;
     m_CurrentPythonEvents.clear();
 }
 
@@ -4682,7 +4682,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::beginPythonEventCapture( const wxString& aCel
 void AI_SESSION_TOOL_CALL_HANDLER::finishPythonEventCapture()
 {
     std::lock_guard<std::mutex> lock( m_PythonEventMutex );
-    m_ActivePythonEventCellId.clear();
+    m_ActivePythonEventScriptId.clear();
 }
 
 
@@ -4692,7 +4692,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::OnPythonEvent( const AI_PYTHON_EVENT& aEvent 
 
     RECORDED_PYTHON_EVENT recorded;
     recorded.m_Sequence = m_NextPythonEventSequence++;
-    recorded.m_CellId = m_ActivePythonEventCellId;
+    recorded.m_ScriptId = m_ActivePythonEventScriptId;
     recorded.m_Source = wxS( "stream" );
     recorded.m_Event = aEvent;
     m_PythonEventTimeline.push_back( recorded );
@@ -4701,7 +4701,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::OnPythonEvent( const AI_PYTHON_EVENT& aEvent 
 
 
 void AI_SESSION_TOOL_CALL_HANDLER::recordPythonScriptResultEvents(
-        const wxString& aCellId, const std::vector<AI_PYTHON_EVENT>& aEvents )
+        const wxString& aScriptId, const std::vector<AI_PYTHON_EVENT>& aEvents )
 {
     std::lock_guard<std::mutex> lock( m_PythonEventMutex );
 
@@ -4711,7 +4711,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::recordPythonScriptResultEvents(
                 std::any_of( m_CurrentPythonEvents.begin(), m_CurrentPythonEvents.end(),
                              [&]( const RECORDED_PYTHON_EVENT& aRecorded )
                              {
-                                 return aRecorded.m_CellId == aCellId
+                                 return aRecorded.m_ScriptId == aScriptId
                                         && samePythonEvent( aRecorded.m_Event, event );
                              } );
 
@@ -4720,7 +4720,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::recordPythonScriptResultEvents(
 
         RECORDED_PYTHON_EVENT recorded;
         recorded.m_Sequence = m_NextPythonEventSequence++;
-        recorded.m_CellId = aCellId;
+        recorded.m_ScriptId = aScriptId;
         recorded.m_Source = wxS( "script_result" );
         recorded.m_Event = event;
         m_PythonEventTimeline.push_back( recorded );
@@ -4738,7 +4738,7 @@ nlohmann::json AI_SESSION_TOOL_CALL_HANDLER::currentPythonEventsJson() const
     {
         nlohmann::json event = pythonEventJson( recorded.m_Event );
         event["sequence"] = recorded.m_Sequence;
-        event["script_id"] = toUtf8String( recorded.m_CellId );
+        event["script_id"] = toUtf8String( recorded.m_ScriptId );
         event["source"] = toUtf8String( recorded.m_Source );
         events.push_back( std::move( event ) );
     }
@@ -4756,7 +4756,7 @@ nlohmann::json AI_SESSION_TOOL_CALL_HANDLER::pythonEventTimelineJson() const
     {
         nlohmann::json event = pythonEventJson( recorded.m_Event );
         event["sequence"] = recorded.m_Sequence;
-        event["script_id"] = toUtf8String( recorded.m_CellId );
+        event["script_id"] = toUtf8String( recorded.m_ScriptId );
         event["source"] = toUtf8String( recorded.m_Source );
         events.push_back( std::move( event ) );
     }
@@ -5281,8 +5281,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                       "session was opened." ) );
         }
 
-        wxString cellId = scriptArguments.m_Arguments.m_CellId;
-        wxString cellText = scriptArguments.m_Arguments.m_Script;
+        wxString scriptId = scriptArguments.m_Arguments.m_ScriptId;
+        wxString scriptText = scriptArguments.m_Arguments.m_Script;
         nlohmann::json preloadedFacts =
                 scriptArguments.m_Arguments.m_PreloadedFacts;
         nlohmann::json preloadedQuerySummaries = nlohmann::json::array();
@@ -5418,26 +5418,26 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         if( m_PythonWorker && m_PythonWorker->IsConnected() )
         {
             const uint64_t checkpointId =
-                    m_Session->Checkpoint( scriptCheckpointName( cellId ) );
+                    m_Session->Checkpoint( scriptCheckpointName( scriptId ) );
             rememberCheckpointPreviewState( checkpointId );
             AI_SCRIPT_RUN_ARGUMENTS runArguments =
                     scriptArguments.m_Arguments;
-            runArguments.m_Script = cellText;
-            runArguments.m_CellId = cellId;
+            runArguments.m_Script = scriptText;
+            runArguments.m_ScriptId = scriptId;
             runArguments.m_PreloadedFacts = preloadedFacts;
-            beginPythonEventCapture( cellId );
+            beginPythonEventCapture( scriptId );
             m_PythonWorker->SetEventSink( this );
             AI_SCRIPT_RUN_INVOCATION_RESULT invocation =
                     AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
                             *m_PythonWorker, *m_Session, runArguments );
             m_PythonWorker->SetEventSink( nullptr );
-            AI_PYTHON_SCRIPT_REQUEST cellRequest = invocation.m_Request;
+            AI_PYTHON_SCRIPT_REQUEST scriptRequest = invocation.m_Request;
             AI_PYTHON_SCRIPT_RESULT workerResult = std::move( invocation.m_Result );
-            recordPythonScriptResultEvents( cellId, workerResult.m_Events );
+            recordPythonScriptResultEvents( scriptId, workerResult.m_Events );
 
-            AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT targetValidation =
+            AI_SCRIPT_TARGET_VALIDATION_RESULT targetValidation =
                     AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
-                            cellRequest, workerResult );
+                            scriptRequest, workerResult );
 
             if( !targetValidation.m_Ok )
             {
@@ -5697,7 +5697,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                : wxString( wxS( "script_executed" ) );
                 payloadOptions.m_Mode = wxS( "chat_direct" );
                 payloadOptions.m_ExecutionTarget = wxS( "current_board" );
-                payloadOptions.m_CellId = cellId;
+                payloadOptions.m_ScriptId = scriptId;
                 payloadOptions.m_PythonWorker = wxS( "connected" );
                 payloadOptions.m_ScriptRuntimeBackend =
                         wxS( "current_board_operation_loop" );
@@ -5770,7 +5770,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                             return false;
 
                         stepId = m_Session->BeginStep( scriptStepLabel( workerResult,
-                                                                        cellId ) );
+                                                                        scriptId ) );
                         return stepId != 0;
                     };
 
@@ -6118,7 +6118,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 AI_TOOL_INVOCATION_RESULT result =
                         allowedResult( aRequest, aToolCall, false, message,
                                        { { "status", "script_failed" },
-                                         { "script_id", toUtf8String( cellId ) },
+                                         { "script_id", toUtf8String( scriptId ) },
                                          { "python_worker", "connected" },
                                          { "sdk", pythonSdkJson( workerResult ) },
                                          { "error_code", toUtf8String( errorCode ) },
@@ -6145,7 +6145,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 result.m_ResultJson = resultJson(
                         result,
                         { { "status", "script_failed" },
-                          { "script_id", toUtf8String( cellId ) },
+                          { "script_id", toUtf8String( scriptId ) },
                           { "python_worker", "connected" },
                           { "sdk", pythonSdkJson( workerResult ) },
                           { "error_code", toUtf8String( errorCode ) },
@@ -6189,7 +6189,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             AI_TOOL_INVOCATION_RESULT result = allowedResult(
                     aRequest, aToolCall, true, wxS( "Python script executed." ),
                     { { "status", "script_executed" },
-                      { "script_id", toUtf8String( cellId ) },
+                      { "script_id", toUtf8String( scriptId ) },
                       { "python_worker", "connected" },
                       { "sdk", pythonSdkJson( workerResult ) },
                       { "step_id", stepId },
@@ -6228,7 +6228,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 aRequest, aToolCall, false,
                 wxS( "Python script accepted by the session control plane." ),
                 { { "status", "script_received" },
-                  { "script_id", toUtf8String( cellId ) },
+                  { "script_id", toUtf8String( scriptId ) },
                   { "session", sessionJson( *m_Session ) },
                   { "python_worker", "not_connected" },
                   { "board_mutated", false } } );

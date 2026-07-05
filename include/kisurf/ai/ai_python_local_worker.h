@@ -61,6 +61,6 @@ private:
     long m_Pid = 0;
     std::atomic<uint64_t> m_LastSessionId{ 0 };
     std::atomic<uint64_t> m_CancelledSessionId{ 0 };
-    std::atomic_bool m_CellRunning{ false };
+    std::atomic_bool m_ScriptRunning{ false };
     std::atomic_bool m_CancelRequested{ false };
 };

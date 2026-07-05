@@ -411,7 +411,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments
     nlohmann::json args = {
         { "script", "session.query_board_summary()" },
         { "language", "python" },
-        { "metadata", { { "script_id", "cell-shared-args" } } },
+        { "metadata", { { "script_id", "script-shared-args" } } },
         { "preloaded_facts", { { "queries", nlohmann::json::array() } } },
         { "queries", nlohmann::json::array() },
         { "max_operation_count", 12 }
@@ -424,8 +424,8 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments
     BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_Message.ToStdString() );
     BOOST_CHECK_EQUAL( result.m_Arguments.m_Script,
                        wxString( wxS( "session.query_board_summary()" ) ) );
-    BOOST_CHECK_EQUAL( result.m_Arguments.m_CellId,
-                       wxString( wxS( "cell-shared-args" ) ) );
+    BOOST_CHECK_EQUAL( result.m_Arguments.m_ScriptId,
+                       wxString( wxS( "script-shared-args" ) ) );
     BOOST_CHECK_EQUAL( result.m_Arguments.m_MaxOperationCount, 12 );
     BOOST_CHECK( result.m_Arguments.m_PreloadedFacts.contains( "queries" ) );
     BOOST_CHECK( result.m_Arguments.m_Queries.is_array() );
@@ -541,7 +541,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsSharedRunScriptResultPayloads 
     chatPayloadOptions.m_Status = wxS( "script_executed" );
     chatPayloadOptions.m_Mode = wxS( "chat_direct" );
     chatPayloadOptions.m_ExecutionTarget = wxS( "current_board" );
-    chatPayloadOptions.m_CellId = wxS( "cell-shared-result" );
+    chatPayloadOptions.m_ScriptId = wxS( "script-shared-result" );
     chatPayloadOptions.m_PythonWorker = wxS( "connected" );
     chatPayloadOptions.m_ScriptRuntimeBackend =
             wxS( "current_board_operation_loop" );
@@ -664,7 +664,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceChecksSharedOperationBudgets )
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonCellRequestFromSessionTarget )
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonScriptRequestFromSessionTarget )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = 77;
@@ -675,7 +675,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonCellRequestFromSessionTa
 
     AI_SCRIPT_RUN_ARGUMENTS arguments;
     arguments.m_Script = wxS( "session.query_board_summary()" );
-    arguments.m_CellId = wxS( "cell-target-binding" );
+    arguments.m_ScriptId = wxS( "script-target-binding" );
     arguments.m_PreloadedFacts =
             { { "queries",
                 nlohmann::json::array(
@@ -690,16 +690,16 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonCellRequestFromSessionTa
     BOOST_CHECK_EQUAL( request.m_BoardId, session.BoardId() );
     BOOST_CHECK_EQUAL( request.m_BaseHash, session.BaseHash() );
     BOOST_CHECK_EQUAL( request.m_Epoch, session.Epoch() );
-    BOOST_CHECK_EQUAL( request.m_CellText,
+    BOOST_CHECK_EQUAL( request.m_ScriptText,
                        wxString( wxS( "session.query_board_summary()" ) ) );
-    BOOST_CHECK_EQUAL( request.m_CellId,
-                       wxString( wxS( "cell-target-binding" ) ) );
+    BOOST_CHECK_EQUAL( request.m_ScriptId,
+                       wxString( wxS( "script-target-binding" ) ) );
     BOOST_CHECK( request.m_PreloadedFactsJson.Contains(
             wxS( "query.board_summary" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundCellRequest )
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundScriptRequest )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = 88;
@@ -710,7 +710,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundCellRequ
 
     AI_SCRIPT_RUN_ARGUMENTS arguments;
     arguments.m_Script = wxS( "session.query_nets()" );
-    arguments.m_CellId = wxS( "cell-worker-invocation" );
+    arguments.m_ScriptId = wxS( "script-worker-invocation" );
     arguments.m_PreloadedFacts = { { "source", "unit-test" } };
 
     AI_PYTHON_SCRIPT_RESULT workerResult;
@@ -729,10 +729,10 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundCellRequ
                     worker, session, arguments );
 
     BOOST_CHECK_EQUAL( worker.m_RunCount, 1 );
-    BOOST_CHECK_EQUAL( worker.m_LastRequest.m_CellId,
-                       wxString( wxS( "cell-worker-invocation" ) ) );
+    BOOST_CHECK_EQUAL( worker.m_LastRequest.m_ScriptId,
+                       wxString( wxS( "script-worker-invocation" ) ) );
     BOOST_CHECK_EQUAL( invocation.m_Request.m_SessionId, session.SessionId() );
-    BOOST_CHECK_EQUAL( invocation.m_Request.m_CellText,
+    BOOST_CHECK_EQUAL( invocation.m_Request.m_ScriptText,
                        wxString( wxS( "session.query_nets()" ) ) );
     BOOST_CHECK_EQUAL( invocation.m_Result.m_Stdout,
                        wxString( wxS( "worker stdout" ) ) );
@@ -763,7 +763,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
     matching.m_BaseHash = request.m_BaseHash;
     matching.m_Epoch = request.m_Epoch;
 
-    AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT matchingResult =
+    AI_SCRIPT_TARGET_VALIDATION_RESULT matchingResult =
             AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, matching );
 
@@ -774,7 +774,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
     failedWithoutContext.m_Ok = false;
     failedWithoutContext.m_ErrorCode = wxS( "python_worker_failed" );
 
-    AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT failedWithoutContextResult =
+    AI_SCRIPT_TARGET_VALIDATION_RESULT failedWithoutContextResult =
             AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, failedWithoutContext );
 
@@ -783,7 +783,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
     AI_PYTHON_SCRIPT_RESULT stale = matching;
     stale.m_SessionId = request.m_SessionId + 1;
 
-    AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT staleResult =
+    AI_SCRIPT_TARGET_VALIDATION_RESULT staleResult =
             AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, stale );
 
@@ -795,7 +795,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
     AI_PYTHON_SCRIPT_RESULT missingContext;
     missingContext.m_Ok = true;
 
-    AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT missingContextResult =
+    AI_SCRIPT_TARGET_VALIDATION_RESULT missingContextResult =
             AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, missingContext );
 
@@ -1992,21 +1992,21 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     nlohmann::json catalog = nlohmann::json::parse(
             registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
-    const nlohmann::json* runCell = nullptr;
+    const nlohmann::json* runScript = nullptr;
 
     for( const nlohmann::json& tool : catalog )
     {
         if( tool["function"].value( "name", std::string() ) == "kisurf_run_script" )
         {
-            runCell = &tool["function"];
+            runScript = &tool["function"];
             break;
         }
     }
 
-    BOOST_REQUIRE( runCell );
+    BOOST_REQUIRE( runScript );
 
     const std::string description =
-            runCell->value( "description", std::string() );
+            runScript->value( "description", std::string() );
     BOOST_CHECK( description.find( "entry object is session" ) != std::string::npos );
     BOOST_CHECK( description.find( "session.create_via" ) != std::string::npos );
     BOOST_CHECK( description.find( "session.query_board_summary" )
@@ -2020,25 +2020,25 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
                  != std::string::npos );
     BOOST_CHECK_EQUAL( description.find( "shadow board" ), std::string::npos );
 
-    const nlohmann::json& cellText =
-            ( *runCell )["parameters"]["properties"]["script"];
-    const std::string cellTextDescription =
-            cellText.value( "description", std::string() );
-    BOOST_CHECK( cellTextDescription.find( "Python code" ) != std::string::npos );
-    BOOST_CHECK( cellTextDescription.find( "session" ) != std::string::npos );
-    BOOST_CHECK( cellTextDescription.find( "preloaded_facts" )
+    const nlohmann::json& scriptText =
+            ( *runScript )["parameters"]["properties"]["script"];
+    const std::string scriptTextDescription =
+            scriptText.value( "description", std::string() );
+    BOOST_CHECK( scriptTextDescription.find( "Python code" ) != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "session" ) != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "preloaded_facts" )
                  != std::string::npos );
-    BOOST_REQUIRE( ( *runCell )["parameters"]["properties"].contains(
+    BOOST_REQUIRE( ( *runScript )["parameters"]["properties"].contains(
             "preloaded_facts" ) );
 
-    BOOST_REQUIRE( ( *runCell )["parameters"].contains( "$defs" ) );
-    BOOST_REQUIRE( ( *runCell )["parameters"]["$defs"].contains(
+    BOOST_REQUIRE( ( *runScript )["parameters"].contains( "$defs" ) );
+    BOOST_REQUIRE( ( *runScript )["parameters"]["$defs"].contains(
             "script_runtime_contract" ) );
-    BOOST_REQUIRE( ( *runCell )["parameters"]["$defs"].contains(
+    BOOST_REQUIRE( ( *runScript )["parameters"]["$defs"].contains(
             "python_sdk_contract" ) );
 
     const nlohmann::json& scriptContract =
-            ( *runCell )["parameters"]["$defs"]["script_runtime_contract"];
+            ( *runScript )["parameters"]["$defs"]["script_runtime_contract"];
     BOOST_CHECK_EQUAL( scriptContract.value( "backend", std::string() ),
                        "current_board_operation_loop" );
     BOOST_CHECK_EQUAL( scriptContract.value( "execution_target", std::string() ),
@@ -2072,7 +2072,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
                   != scriptContract["atomic_operation_entries"].end() );
 
     const nlohmann::json& sdkContract =
-            ( *runCell )["parameters"]["$defs"]["python_sdk_contract"];
+            ( *runScript )["parameters"]["$defs"]["python_sdk_contract"];
     BOOST_CHECK_EQUAL( sdkContract.value( "entry_object", std::string() ),
                        "session" );
     BOOST_CHECK_EQUAL( sdkContract.value( "execution_target", std::string() ),
@@ -2098,7 +2098,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
             "query.unplaced_footprints" );
 
     const nlohmann::json& queryKinds =
-            ( *runCell )["parameters"]["properties"]["queries"]["items"]
+            ( *runScript )["parameters"]["properties"]["queries"]["items"]
                     ["properties"]["kind"]["enum"];
     BOOST_CHECK( std::find( queryKinds.begin(), queryKinds.end(),
                             "query.unplaced_footprints" )

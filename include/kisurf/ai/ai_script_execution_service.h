@@ -33,7 +33,7 @@ struct KICOMMON_API AI_SCRIPT_RUN_ARGUMENT_POLICY
 struct KICOMMON_API AI_SCRIPT_RUN_ARGUMENTS
 {
     wxString       m_Script;
-    wxString       m_CellId;
+    wxString       m_ScriptId;
     nlohmann::json m_PreloadedFacts = nlohmann::json::object();
     nlohmann::json m_Queries = nlohmann::json::array();
     uint64_t       m_MaxOperationCount = 32;
@@ -61,7 +61,7 @@ struct KICOMMON_API AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS
     wxString m_Status;
     wxString m_Mode;
     wxString m_ExecutionTarget;
-    wxString m_CellId;
+    wxString m_ScriptId;
     wxString m_PythonWorker;
     wxString m_ScriptRuntimeBackend;
     wxString m_ErrorCode;
@@ -121,7 +121,7 @@ struct KICOMMON_API AI_SCRIPT_RUN_INVOCATION_RESULT
 };
 
 
-struct KICOMMON_API AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
+struct KICOMMON_API AI_SCRIPT_TARGET_VALIDATION_RESULT
 {
     bool     m_Ok = true;
     wxString m_ErrorCode;
@@ -161,7 +161,7 @@ public:
             const AI_EXECUTION_SESSION& aSession,
             const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
 
-    static AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
+    static AI_SCRIPT_TARGET_VALIDATION_RESULT
     ValidatePythonScriptResultTarget( const AI_PYTHON_SCRIPT_REQUEST& aRequest,
                                     const AI_PYTHON_SCRIPT_RESULT& aResult );
 };

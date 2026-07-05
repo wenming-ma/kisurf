@@ -14134,12 +14134,12 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
                         *m_PythonWorker, *aAttemptSession,
                         scriptArguments.m_Arguments );
-        AI_PYTHON_SCRIPT_REQUEST cellRequest = invocation.m_Request;
+        AI_PYTHON_SCRIPT_REQUEST scriptRequest = invocation.m_Request;
         AI_PYTHON_SCRIPT_RESULT workerResult = std::move( invocation.m_Result );
 
-        AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT targetValidation =
+        AI_SCRIPT_TARGET_VALIDATION_RESULT targetValidation =
                 AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
-                        cellRequest, workerResult );
+                        scriptRequest, workerResult );
 
         if( !targetValidation.m_Ok )
         {
@@ -14307,11 +14307,11 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         AI_SCRIPT_OPERATION_BATCH_OPTIONS planOptions;
         planOptions.m_ToolName = wxS( "kisurf_run_script" );
         planOptions.m_CheckpointName =
-                cellRequest.m_CellId.IsEmpty()
+                scriptRequest.m_ScriptId.IsEmpty()
                         ? wxString( wxS( "before_next_action_python_script" ) )
                         : wxString::Format(
                                   wxS( "before_next_action_python_script %s" ),
-                                  cellRequest.m_CellId );
+                                  scriptRequest.m_ScriptId );
         planOptions.m_StepLabel =
                 workerResult.m_StepLabel.IsEmpty()
                         ? wxString( wxS( "next action python script" ) )

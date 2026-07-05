@@ -388,11 +388,11 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_LOCAL_WORKER::RunScript(
     m_LastSessionId.store( aRequest.m_SessionId );
     m_CancelledSessionId.store( 0 );
     m_CancelRequested.store( false );
-    m_CellRunning.store( true );
+    m_ScriptRunning.store( true );
 
     if( !IsConnected() )
     {
-        m_CellRunning.store( false );
+        m_ScriptRunning.store( false );
         return workerError( wxS( "python_worker_not_connected" ),
                             wxS( "Python interpreter or KiSurf SDK path is not configured." ) );
     }
@@ -401,7 +401,7 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_LOCAL_WORKER::RunScript(
 
     if( !ensureProcess( &error ) )
     {
-        m_CellRunning.store( false );
+        m_ScriptRunning.store( false );
         return workerError( wxS( "python_worker_launch_failed" ), error );
     }
 
@@ -410,7 +410,7 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_LOCAL_WORKER::RunScript(
 
     if( !writeRequestFrame( requestPayload, &error ) )
     {
-        m_CellRunning.store( false );
+        m_ScriptRunning.store( false );
         stopProcess( true );
         return workerError( wxS( "python_worker_request_failed" ), error );
     }
@@ -437,7 +437,7 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_LOCAL_WORKER::RunScript(
                                   && m_CancelledSessionId.load()
                                              == aRequest.m_SessionId;
 
-        m_CellRunning.store( false );
+        m_ScriptRunning.store( false );
         stopProcess( true );
 
         if( wasCancelled )
@@ -461,7 +461,7 @@ AI_PYTHON_SCRIPT_RESULT AI_PYTHON_LOCAL_WORKER::RunScript(
     if( !decodeError.IsEmpty() )
         result.m_Message = decodeError;
 
-    m_CellRunning.store( false );
+    m_ScriptRunning.store( false );
     m_CancelRequested.store( false );
     m_CancelledSessionId.store( 0 );
     return result;
@@ -484,7 +484,7 @@ void AI_PYTHON_LOCAL_WORKER::Cancel()
 #ifdef __WXMSW__
         wxMilliSleep( 500 );
 
-        if( m_CellRunning.load() && m_Process && processIsRunning( m_Process.get() )
+        if( m_ScriptRunning.load() && m_Process && processIsRunning( m_Process.get() )
             && m_CancelledSessionId.load() == sessionId )
         {
             TerminateProcess( m_Process->m_Process, 1 );
@@ -931,7 +931,7 @@ void AI_PYTHON_LOCAL_WORKER::stopProcess( bool aHardKill )
     m_Pid = 0;
     m_LastSessionId.store( 0 );
     m_CancelledSessionId.store( 0 );
-    m_CellRunning.store( false );
+    m_ScriptRunning.store( false );
     m_CancelRequested.store( false );
 #else
     wxUnusedVar( aHardKill );
@@ -939,7 +939,7 @@ void AI_PYTHON_LOCAL_WORKER::stopProcess( bool aHardKill )
     m_Pid = 0;
     m_LastSessionId.store( 0 );
     m_CancelledSessionId.store( 0 );
-    m_CellRunning.store( false );
+    m_ScriptRunning.store( false );
     m_CancelRequested.store( false );
 #endif
 }

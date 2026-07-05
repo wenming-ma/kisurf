@@ -35,8 +35,8 @@ struct KICOMMON_API AI_PYTHON_SCRIPT_REQUEST
     wxString m_BoardId;
     wxString m_BaseHash;
     uint64_t m_Epoch = 0;
-    wxString m_CellText;
-    wxString m_CellId;
+    wxString m_ScriptText;
+    wxString m_ScriptId;
     wxString m_PreloadedFactsJson = wxS( "{}" );
 };
 

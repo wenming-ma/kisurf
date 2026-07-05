@@ -497,12 +497,12 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
 
         if( metadata.contains( "script_id" ) && metadata["script_id"].is_string() )
         {
-            result.m_Arguments.m_CellId =
+            result.m_Arguments.m_ScriptId =
                     fromUtf8String( metadata["script_id"].get<std::string>() );
         }
         else if( metadata.contains( "id" ) && metadata["id"].is_string() )
         {
-            result.m_Arguments.m_CellId =
+            result.m_Arguments.m_ScriptId =
                     fromUtf8String( metadata["id"].get<std::string>() );
         }
     }
@@ -567,7 +567,7 @@ nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
     addStringIfSet( payload, "status", aOptions.m_Status );
     addStringIfSet( payload, "mode", aOptions.m_Mode );
     addStringIfSet( payload, "execution_target", aOptions.m_ExecutionTarget );
-    addStringIfSet( payload, "script_id", aOptions.m_CellId );
+    addStringIfSet( payload, "script_id", aOptions.m_ScriptId );
     addStringIfSet( payload, "python_worker", aOptions.m_PythonWorker );
     addStringIfSet( payload, "script_runtime_backend",
                     aOptions.m_ScriptRuntimeBackend );
@@ -661,8 +661,8 @@ AI_PYTHON_SCRIPT_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunScriptRequest(
     request.m_BoardId = aSession.BoardId();
     request.m_BaseHash = aSession.BaseHash();
     request.m_Epoch = aSession.Epoch();
-    request.m_CellText = aArguments.m_Script;
-    request.m_CellId = aArguments.m_CellId;
+    request.m_ScriptText = aArguments.m_Script;
+    request.m_ScriptId = aArguments.m_ScriptId;
     request.m_PreloadedFactsJson =
             aArguments.m_PreloadedFacts.is_object()
                     ? fromUtf8String( aArguments.m_PreloadedFacts.dump() )
@@ -684,12 +684,12 @@ AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
 }
 
 
-AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
+AI_SCRIPT_TARGET_VALIDATION_RESULT
 AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
         const AI_PYTHON_SCRIPT_REQUEST& aRequest,
         const AI_PYTHON_SCRIPT_RESULT& aResult )
 {
-    AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT result;
+    AI_SCRIPT_TARGET_VALIDATION_RESULT result;
 
     if( !aResult.m_Ok && aResult.m_Operations.empty()
         && !aResult.m_HasSessionContext )

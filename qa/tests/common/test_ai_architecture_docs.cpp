@@ -100,6 +100,34 @@ BOOST_AUTO_TEST_CASE( ScriptWorkerCppApiUsesScriptTerminology )
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionCppApiDoesNotExposeCellFieldNames )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "include", "kisurf", "ai", "ai_python_worker.h" },
+        { "include", "kisurf", "ai", "ai_python_local_worker.h" },
+        { "include", "kisurf", "ai", "ai_script_execution_service.h" },
+        { "include", "kisurf", "ai", "ai_session_tool_call_handler.h" },
+        { "common", "kisurf", "ai", "ai_python_local_worker.cpp" },
+        { "common", "kisurf", "ai", "ai_script_execution_service.cpp" },
+        { "common", "kisurf", "ai", "ai_session_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" }
+    };
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+
+        BOOST_CHECK_EQUAL( source.find( "m_CellText" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "m_CellId" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "m_CellRunning" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "m_ActivePythonEventCellId" ),
+                           std::string::npos );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeCppApiUsesBatchTerminology )
 {
     const std::initializer_list<std::initializer_list<const char*>> files = {

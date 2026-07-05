@@ -128,8 +128,8 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesSessionAndCellContext )
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "doc:10/sel:2/view:4" );
     request.m_Epoch = 7;
-    request.m_CellId = wxS( "cell-1" );
-    request.m_CellText = wxS( "session.create_via(position=(1, 2), net='GND')" );
+    request.m_ScriptId = wxS( "cell-1" );
+    request.m_ScriptText = wxS( "session.create_via(position=(1, 2), net='GND')" );
 
     kiapi::ai::session::WorkerRequest payload;
     BOOST_REQUIRE( payload.ParseFromString(
@@ -155,8 +155,8 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesPreloadedFacts )
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "h0" );
     request.m_Epoch = 7;
-    request.m_CellId = wxS( "cell-preloaded-facts" );
-    request.m_CellText = wxS( "items = session.query_items()" );
+    request.m_ScriptId = wxS( "cell-preloaded-facts" );
+    request.m_ScriptText = wxS( "items = session.query_items()" );
     request.m_PreloadedFactsJson =
             wxS( "{\"queries\":[{\"kind\":\"query.items\","
                  "\"result\":{\"returned_count\":1,\"items\":[]}}]}" );
@@ -180,8 +180,8 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestUsesProtobufPayload )
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "doc:10/sel:2/view:4" );
     request.m_Epoch = 7;
-    request.m_CellId = wxS( "cell-1" );
-    request.m_CellText = wxS( "session.create_via(position=(1, 2), net='GND')" );
+    request.m_ScriptId = wxS( "cell-1" );
+    request.m_ScriptText = wxS( "session.create_via(position=(1, 2), net='GND')" );
 
     const std::string payload = AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest( request );
 
@@ -444,8 +444,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsSurfacePatchFillHelpers )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-surface-fill-helpers" );
-    request.m_CellText = wxS(
+    request.m_ScriptId = wxS( "cell-surface-fill-helpers" );
+    request.m_ScriptText = wxS(
             "ops = [\n"
             "    session.surface_fill_row_op(\n"
             "        row_id='row.power',\n"
@@ -522,8 +522,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsQueryUnplacedFootprintsHelper )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-query-unplaced" );
-    request.m_CellText = wxS( "session.query_unplaced_footprints()\n" );
+    request.m_ScriptId = wxS( "cell-query-unplaced" );
+    request.m_ScriptText = wxS( "session.query_unplaced_footprints()\n" );
 
     AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
 
@@ -561,7 +561,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonCell )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-sort-from-preloaded-items" );
+    request.m_ScriptId = wxS( "cell-sort-from-preloaded-items" );
     request.m_PreloadedFactsJson =
             wxS( "{\"queries\":[{\"kind\":\"query.items\","
                  "\"filter\":{\"type\":\"footprint\"},"
@@ -570,7 +570,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonCell )
                  "{\"handle\":{\"uuid\":\"U2\"},\"properties\":{\"area\":40}},"
                  "{\"handle\":{\"uuid\":\"U1\"},\"properties\":{\"area\":10}}"
                  "]}}]}" );
-    request.m_CellText =
+    request.m_ScriptText =
             wxS( "items = session.query_items(filter={'type': 'footprint'})['items']\n"
                  "for index, item in enumerate(sorted(items, "
                  "key=lambda value: value['properties']['area'])):\n"
@@ -626,7 +626,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-sort-from-query-tool-result" );
+    request.m_ScriptId = wxS( "cell-sort-from-query-tool-result" );
     request.m_PreloadedFactsJson =
             wxS( "{\"tool\":\"kisurf_query_items\",\"ok\":true,"
                  "\"payload\":{\"status\":\"items\","
@@ -635,7 +635,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
                  "{\"handle\":{\"uuid\":\"U2\"},\"properties\":{\"area\":40}},"
                  "{\"handle\":{\"uuid\":\"U1\"},\"properties\":{\"area\":10}}"
                  "]}}" );
-    request.m_CellText =
+    request.m_ScriptText =
             wxS( "items = session.query_items(filter={'type': 'footprint'})['items']\n"
                  "for index, item in enumerate(sorted(items, "
                  "key=lambda value: value['properties']['area'])):\n"
@@ -766,8 +766,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsSdkCellThroughPythonProcess )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-local" );
-    request.m_CellText = wxS(
+    request.m_ScriptId = wxS( "cell-local" );
+    request.m_ScriptText = wxS(
             "with session.step('local process via'):\n"
             "    session.create_via(position={'x': 3, 'y': 4}, net='GND', alias='lv0')\n" );
 
@@ -822,8 +822,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerIgnoresInheritedPythonHome )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-ignore-pythonhome" );
-    request.m_CellText = wxS(
+    request.m_ScriptId = wxS( "cell-ignore-pythonhome" );
+    request.m_ScriptText = wxS(
             "with session.step('python home isolation'):\n"
             "    session.create_via(position={'x': 7, 'y': 8}, alias='env_via')\n" );
 
@@ -862,8 +862,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsViaArrayLoopCell )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-via-array" );
-    request.m_CellText = wxS(
+    request.m_ScriptId = wxS( "cell-via-array" );
+    request.m_ScriptText = wxS(
             "with session.step('3x3 via array'):\n"
             "    pitch = 1.0\n"
             "    for row in range(3):\n"
@@ -920,8 +920,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsCompositeAnnularZoneCell )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-annular" );
-    request.m_CellText = wxS(
+    request.m_ScriptId = wxS( "cell-annular" );
+    request.m_ScriptText = wxS(
             "with session.step('annular copper with via stitching'):\n"
             "    session.create_annular_zone(\n"
             "        center={'x': 1000, 'y': 2000},\n"
@@ -976,16 +976,16 @@ BOOST_AUTO_TEST_CASE( LocalWorkerKeepsNamespaceAcrossCellsInOneProcess )
     first.m_BoardId = session.BoardId();
     first.m_BaseHash = session.BaseHash();
     first.m_Epoch = session.Epoch();
-    first.m_CellId = wxS( "cell-define" );
-    first.m_CellText = wxS( "pitch = 41\n" );
+    first.m_ScriptId = wxS( "cell-define" );
+    first.m_ScriptText = wxS( "pitch = 41\n" );
 
     AI_PYTHON_SCRIPT_RESULT firstResult = worker.RunScript( session, first );
     BOOST_REQUIRE( firstResult.m_Ok );
     BOOST_CHECK( firstResult.m_Operations.empty() );
 
     AI_PYTHON_SCRIPT_REQUEST second = first;
-    second.m_CellId = wxS( "cell-use" );
-    second.m_CellText = wxS(
+    second.m_ScriptId = wxS( "cell-use" );
+    second.m_ScriptText = wxS(
             "with session.step('persistent namespace'):\n"
             "    session.create_via(position={'x': pitch, 'y': pitch + 1}, alias='pv0')\n" );
 
@@ -1026,8 +1026,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerTimeoutHardKillsAndRestartsProcess )
     slow.m_BoardId = session.BoardId();
     slow.m_BaseHash = session.BaseHash();
     slow.m_Epoch = session.Epoch();
-    slow.m_CellId = wxS( "cell-timeout" );
-    slow.m_CellText = wxS( "import time\ntime.sleep(20)\n" );
+    slow.m_ScriptId = wxS( "cell-timeout" );
+    slow.m_ScriptText = wxS( "import time\ntime.sleep(20)\n" );
 
     wxStopWatch timer;
     AI_PYTHON_SCRIPT_RESULT timedOut = worker.RunScript( session, slow );
@@ -1039,8 +1039,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerTimeoutHardKillsAndRestartsProcess )
     BOOST_CHECK_LT( timer.Time(), 12000 );
 
     AI_PYTHON_SCRIPT_REQUEST afterTimeout = slow;
-    afterTimeout.m_CellId = wxS( "cell-after-timeout" );
-    afterTimeout.m_CellText = wxS(
+    afterTimeout.m_ScriptId = wxS( "cell-after-timeout" );
+    afterTimeout.m_ScriptText = wxS(
             "with session.step('after timeout'):\n"
             "    session.create_via(position={'x': 12, 'y': 13}, alias='after_timeout')\n" );
 
@@ -1080,8 +1080,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningCellWithoutTimeout )
     slow.m_BoardId = session.BoardId();
     slow.m_BaseHash = session.BaseHash();
     slow.m_Epoch = session.Epoch();
-    slow.m_CellId = wxS( "cell-cancel" );
-    slow.m_CellText = wxS(
+    slow.m_ScriptId = wxS( "cell-cancel" );
+    slow.m_ScriptText = wxS(
             "import time\n"
             "session.event('progress', message='about to sleep')\n"
             "time.sleep(20)\n" );
@@ -1107,8 +1107,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerCancelInterruptsRunningCellWithoutTimeout )
     BOOST_CHECK( cancelled.m_Operations.empty() );
 
     AI_PYTHON_SCRIPT_REQUEST recovered = slow;
-    recovered.m_CellId = wxS( "cell-after-cancel" );
-    recovered.m_CellText = wxS(
+    recovered.m_ScriptId = wxS( "cell-after-cancel" );
+    recovered.m_ScriptText = wxS(
             "with session.step('after cancel'):\n"
             "    session.create_via(position={'x': 14, 'y': 15}, alias='after_cancel')\n" );
 
@@ -1151,8 +1151,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerStreamsEventsBeforeCellCompletes )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_CellId = wxS( "cell-stream-event" );
-    request.m_CellText = wxS(
+    request.m_ScriptId = wxS( "cell-stream-event" );
+    request.m_ScriptText = wxS(
             "import time\n"
             "session.event('progress', message='streamed before completion',"
             " payload={'phase':'before_sleep'})\n"

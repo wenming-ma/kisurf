@@ -303,7 +303,7 @@ nlohmann::json surfacePatchArguments( const std::string& aAlias,
 AI_PYTHON_SCRIPT_RESULT defaultNextActionScriptWorkerResult(
         const AI_EXECUTION_SESSION&, const AI_PYTHON_SCRIPT_REQUEST& aRequest )
 {
-    const std::string scriptId = aRequest.m_CellId.ToStdString();
+    const std::string scriptId = aRequest.m_ScriptId.ToStdString();
 
     if( scriptId == "large-script-output-plan" )
         return largeScriptWorkerResult();
@@ -7101,9 +7101,9 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRunScriptThroughPythonWorkerHiddenAttempt )
 
     BOOST_CHECK_EQUAL( worker.m_RunCount, 1 );
     BOOST_CHECK_EQUAL( worker.m_LastSessionId, attempt.m_HiddenSessionId );
-    BOOST_CHECK_EQUAL( worker.m_LastRequest.m_CellId,
+    BOOST_CHECK_EQUAL( worker.m_LastRequest.m_ScriptId,
                        wxString( wxS( "next_action_python_cell" ) ) );
-    BOOST_CHECK( worker.m_LastRequest.m_CellText.Contains(
+    BOOST_CHECK( worker.m_LastRequest.m_ScriptText.Contains(
             wxS( "session.create_via" ) ) );
 
     BOOST_CHECK( result.m_Allowed );
