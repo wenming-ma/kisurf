@@ -912,9 +912,10 @@ public:
 
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
-        call.m_ToolCallId = wxS( "call_run_cell" );
+        call.m_ToolCallId = wxS( "call_run_script" );
         call.m_ToolName = wxS( "kisurf_run_script" );
-        call.m_ArgumentsJson = wxS( "{\"metadata\":{\"script_id\":\"cell-a\"},\"script\":\"run()\"}" );
+        call.m_ArgumentsJson =
+                wxS( "{\"metadata\":{\"script_id\":\"script-a\"},\"script\":\"run()\"}" );
         response.m_ToolCalls.push_back( call );
 
         return response;
@@ -937,10 +938,10 @@ public:
         result.m_Message = wxS( "script executed" );
         result.m_ResultJson =
                 wxS( "{\"status\":\"script_executed\",\"recorded_events\":["
-                     "{\"sequence\":1,\"script_id\":\"cell-a\",\"source\":\"stream\","
+                     "{\"sequence\":1,\"script_id\":\"script-a\",\"source\":\"stream\","
                      "\"kind\":\"progress\",\"message\":\"routed first segment\","
                      "\"payload\":{\"segment\":1}},"
-                     "{\"sequence\":2,\"script_id\":\"cell-a\",\"source\":\"cell_result\","
+                     "{\"sequence\":2,\"script_id\":\"script-a\",\"source\":\"script_result\","
                      "\"kind\":\"inspection\",\"message\":\"needs clearance review\","
                      "\"payload\":{\"severity\":\"warning\"}}]}" );
         return result;
@@ -3764,7 +3765,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsPythonWorkerEventsAsActivity )
 
     const AI_ACTIVITY_RECORD& progress = records.at( 2 );
     BOOST_CHECK( progress.m_Kind == AI_ACTIVITY_KIND::ToolResult );
-    BOOST_CHECK_EQUAL( progress.m_ToolCallId, wxString( wxS( "call_run_cell" ) ) );
+    BOOST_CHECK_EQUAL( progress.m_ToolCallId, wxString( wxS( "call_run_script" ) ) );
     BOOST_CHECK_EQUAL( progress.m_ActionName, wxString( wxS( "kisurf_run_script.progress" ) ) );
     BOOST_CHECK_EQUAL( progress.m_Message, wxString( wxS( "routed first segment" ) ) );
     BOOST_CHECK( progress.m_Allowed );
@@ -3772,7 +3773,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsPythonWorkerEventsAsActivity )
 
     nlohmann::json progressJson = nlohmann::json::parse( progress.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( progressJson["source"].get<std::string>(), "stream" );
-    BOOST_CHECK_EQUAL( progressJson["script_id"].get<std::string>(), "cell-a" );
+    BOOST_CHECK_EQUAL( progressJson["script_id"].get<std::string>(), "script-a" );
     BOOST_CHECK_EQUAL( progressJson["payload"]["segment"].get<int>(), 1 );
 
     const AI_ACTIVITY_RECORD& inspection = records.at( 3 );
@@ -3784,7 +3785,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsPythonWorkerEventsAsActivity )
 
     nlohmann::json inspectionJson =
             nlohmann::json::parse( inspection.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( inspectionJson["source"].get<std::string>(), "cell_result" );
+    BOOST_CHECK_EQUAL( inspectionJson["source"].get<std::string>(), "script_result" );
+    BOOST_CHECK_EQUAL( inspection.m_ResultJson.Find( wxS( "cell_result" ) ),
+                       wxNOT_FOUND );
     BOOST_CHECK_EQUAL( inspectionJson["payload"]["severity"].get<std::string>(), "warning" );
 }
 
