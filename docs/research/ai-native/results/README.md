@@ -69,8 +69,9 @@ The normalized architecture also fixes the tool-granularity rule from that
 report: atomic operations are medium-grain editor capabilities, not raw field
 setters, and wrapper tools are reserved for control flow, human-facing
 workflow, or reusable cross-operation capability. Ordinary compositions should
-go through script / recipe / bounded-plan execution, which still lowers through
-the same executor, execution context, operation log, and result envelope.
+go through script, recipe, or internal helper execution, which still lowers
+through the same executor, execution context, operation log, and result
+envelope.
 The atomic capability vocabulary is reviewed by capability family, not by an
 open-ended list of named combinations: query / observation, mutation,
 validation, and rendering must all be covered through stable handles, explicit
@@ -96,7 +97,7 @@ tool name, and the service now owns the shared run-script argument contract /
 validation / extraction layer, Python script request binding, Python worker
 invocation, worker result target validation, operation budget checks, and
 result payload assembly. Next Action still uses bounded hidden-attempt
-operation lowering internally, but the old bounded-plan names are not
+operation lowering internally, but the old operation-bundle names are not
 model-facing tool contracts and should not be kept as compatibility aliases.
 Next Action preview publish / accept / dismiss are runtime-gated UI/workflow
 commands by default, not ordinary model-facing mutation tools.

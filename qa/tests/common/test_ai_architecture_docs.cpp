@@ -67,6 +67,16 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
 }
 
 
+BOOST_AUTO_TEST_CASE( AiNativeResearchReadmeDoesNotKeepBoundedPlanAsCurrentContract )
+{
+    const std::string readme = readRepoFile( {
+            "docs", "research", "ai-native", "results", "README.md" } );
+
+    BOOST_CHECK_EQUAL( readme.find( "bounded-plan" ), std::string::npos );
+    BOOST_CHECK_EQUAL( readme.find( "bounded plan" ), std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( LongTermArchitectureDocsUseQueriesForScriptFactPrefetch )
 {
     const std::string architecture = readRepoFile( {
