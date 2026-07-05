@@ -834,6 +834,48 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeJournalReplayCanPatchSeededLiveTrac
 }
 
 
+BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeRejectsBoardBaseHashDriftBeforeValidationOrReplay )
+{
+    PCB_REVIEW_FIXTURE fixture;
+    PCB_TRACK* track = addTrackSegment( fixture.m_Board, fixture.m_Gnd,
+                                        VECTOR2I( 0, 0 ), VECTOR2I( 100, 0 ) );
+    AI_NEXT_ACTION_CONTEXT_VERSION publishedContext = runtimeAcceptContext();
+    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            model.AddSuggestion( nextActionTrackGeometrySuggestion(
+                    *track, publishedContext ) );
+
+    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_CHECK( model.CanAcceptSuggestion( suggestion->m_Id ) );
+
+    AI_NEXT_ACTION_CONTEXT_VERSION driftedContext = publishedContext;
+    driftedContext.m_BoardBaseHash = wxS( "board-hash-after-user-edit" );
+
+    JOURNAL_REPLAY_SPY_ADAPTER replayAdapter;
+    ACCEPT_GATE_VALIDATION_SERVICE validationService( true );
+
+    BOOST_CHECK( !AcceptAiPcbSuggestion( model, suggestion->m_Id,
+                                         replayAdapter, validationService,
+                                         driftedContext ) );
+
+    BOOST_CHECK_EQUAL( validationService.m_RunCount, 0 );
+    BOOST_CHECK_EQUAL( replayAdapter.m_BeginCount, 0 );
+    BOOST_CHECK_EQUAL( replayAdapter.m_CommitCount, 0 );
+    BOOST_CHECK_EQUAL( track->GetEnd().x, 100 );
+    BOOST_CHECK_EQUAL( track->GetEnd().y, 0 );
+    BOOST_CHECK_EQUAL( track->GetWidth(), 100000 );
+
+    std::optional<AI_SUGGESTION_RECORD> expired =
+            model.FindSuggestion( suggestion->m_Id );
+    BOOST_REQUIRE( expired.has_value() );
+    BOOST_CHECK( expired->m_Status == AI_SUGGESTION_STATUS::Expired );
+    BOOST_CHECK( expired->m_RuntimeProvenanceJson.Contains(
+            wxS( "\"context_drift\"" ) ) );
+    BOOST_CHECK( !model.CanAcceptSuggestion( suggestion->m_Id ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidationFails )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
