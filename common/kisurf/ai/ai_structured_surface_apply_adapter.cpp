@@ -42,13 +42,16 @@ nlohmann::json objectFromJsonText( const wxString& aText )
 
 const nlohmann::json* patchOperations( const nlohmann::json& aPatch )
 {
-    for( const char* key : { "operations", "ops", "changes" } )
-    {
-        if( aPatch.contains( key ) && aPatch[key].is_array() )
-            return &aPatch[key];
-    }
+    if( aPatch.contains( "operations" ) && aPatch["operations"].is_array() )
+        return &aPatch["operations"];
 
     return nullptr;
+}
+
+
+bool patchHasLegacyOperationAlias( const nlohmann::json& aPatch )
+{
+    return aPatch.contains( "ops" ) || aPatch.contains( "changes" );
 }
 
 
@@ -1719,11 +1722,17 @@ bool AI_STRUCTURED_SURFACE_APPLY_ADAPTER::applySurfacePatch(
         return false;
     }
 
+    if( patchHasLegacyOperationAlias( args["patch"] ) )
+    {
+        aError = wxS( "SurfacePatch replay requires patch.operations only." );
+        return false;
+    }
+
     const nlohmann::json* operations = patchOperations( args["patch"] );
 
     if( !operations )
     {
-        aError = wxS( "SurfacePatch replay requires patch operations." );
+        aError = wxS( "SurfacePatch replay requires patch.operations." );
         return false;
     }
 

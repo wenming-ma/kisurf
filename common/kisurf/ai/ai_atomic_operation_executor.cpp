@@ -1584,13 +1584,13 @@ size_t surfacePatchOperationCount( const nlohmann::json& aPatch )
     if( aPatch.contains( "operations" ) && aPatch["operations"].is_array() )
         return aPatch["operations"].size();
 
-    if( aPatch.contains( "ops" ) && aPatch["ops"].is_array() )
-        return aPatch["ops"].size();
-
-    if( aPatch.contains( "changes" ) && aPatch["changes"].is_array() )
-        return aPatch["changes"].size();
-
     return 0;
+}
+
+
+bool surfacePatchHasLegacyOperationAlias( const nlohmann::json& aPatch )
+{
+    return aPatch.contains( "ops" ) || aPatch.contains( "changes" );
 }
 
 
@@ -1610,6 +1610,20 @@ AI_ATOMIC_EXECUTION_RESULT applySurfacePatch( AI_EXECUTION_SESSION& aSession,
     }
 
     const nlohmann::json& patch = aArgs["patch"];
+
+    if( surfacePatchHasLegacyOperationAlias( patch ) )
+    {
+        return errorResult(
+                wxS( "invalid_arguments" ),
+                wxS( "ApplySurfacePatch requires patch.operations only." ) );
+    }
+
+    if( !patch.contains( "operations" ) || !patch["operations"].is_array() )
+    {
+        return errorResult( wxS( "invalid_arguments" ),
+                            wxS( "ApplySurfacePatch requires patch.operations." ) );
+    }
+
     const size_t          operationCount = surfacePatchOperationCount( patch );
 
     if( operationCount == 0 )

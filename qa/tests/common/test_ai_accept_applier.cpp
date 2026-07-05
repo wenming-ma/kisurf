@@ -684,6 +684,46 @@ BOOST_AUTO_TEST_CASE( SurfacePatchReplayAppliesStructuredSurfaceChanges )
 }
 
 
+BOOST_AUTO_TEST_CASE( SurfacePatchReplayRejectsLegacyOperationAliases )
+{
+    AI_EXECUTION_SESSION session = makeSession();
+
+    const uint64_t stepId =
+            session.BeginStep( wxS( "surface patch alias replay rejection" ) );
+    BOOST_REQUIRE_NE( stepId, 0 );
+
+    AI_SESSION_OPERATION_RECORD operation;
+    operation.m_Kind = AI_SESSION_OPERATION_KIND::ApplySurfacePatch;
+    operation.m_ArgumentsJson =
+            wxS( "{\"surface_id\":\"board_setup.clearance\","
+                 "\"patch\":{\"kind\":\"SurfacePatch\","
+                 "\"operations\":[{\"op\":\"set_field\","
+                 "\"field_id\":\"default_clearance\","
+                 "\"value\":\"0.20mm\"}],"
+                 "\"changes\":[{\"op\":\"set_field\","
+                 "\"field_id\":\"default_clearance\","
+                 "\"value\":\"0.25mm\"}]}}" );
+    session.AppendOperation( std::move( operation ) );
+    session.EndStep( stepId );
+
+    wxString surfaceState =
+            wxS( "{\"surfaces\":{\"board_setup.clearance\":{"
+                 "\"fields\":{\"default_clearance\":\"0.15mm\"}}}}" );
+    AI_STRUCTURED_SURFACE_APPLY_ADAPTER adapter( surfaceState );
+
+    AI_ACCEPT_APPLY_RESULT result = AI_ACCEPT_APPLIER::Apply(
+            session, wxS( "base-hash-accept" ), session.ContextVersion(),
+            adapter );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "patch.operations" ) ) );
+    BOOST_CHECK_EQUAL( result.m_AppliedOperationCount, 0 );
+    BOOST_CHECK( surfaceState.Contains(
+            wxS( "\"default_clearance\":\"0.15mm\"" ) ) );
+    BOOST_CHECK( session.Status() != AI_EXECUTION_SESSION_STATUS::Accepted );
+}
+
+
 BOOST_AUTO_TEST_CASE( SurfacePatchReplayAppliesFillRowColumnRangeAndProperty )
 {
     AI_EXECUTION_SESSION session = makeSession();

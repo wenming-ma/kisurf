@@ -14709,8 +14709,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                              || !args["patch"]["operations"].is_array();
                 malformedMessage =
                         wxS( "surface.apply_patch requires surface_id and "
-                             "patch.operations. SurfacePatch aliases ops and "
-                             "changes are not part of the current schema." );
+                             "patch.operations." );
             }
 
             if( malformed )

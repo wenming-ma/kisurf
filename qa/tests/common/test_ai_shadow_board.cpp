@@ -171,6 +171,60 @@ BOOST_AUTO_TEST_CASE( CreateZoneAndShapeRequireExplicitGeometry )
 }
 
 
+BOOST_AUTO_TEST_CASE( ApplySurfacePatchRejectsLegacyOperationAliases )
+{
+    AI_EXECUTION_SESSION session = makeSession();
+    session.BeginStep( wxS( "reject surface patch aliases" ) );
+
+    AI_ATOMIC_EXECUTION_RESULT legacyOps = AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+            session, AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+            wxS( "{\"surface_id\":\"board_setup.clearance\","
+                 "\"patch\":{\"kind\":\"SurfacePatch\","
+                 "\"ops\":[{\"op\":\"set_field\","
+                 "\"field_id\":\"default_clearance\","
+                 "\"value\":\"0.20mm\"}]}}" ) );
+
+    BOOST_CHECK( !legacyOps.m_Ok );
+    BOOST_CHECK_EQUAL( legacyOps.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( legacyOps.m_Message.Contains( wxS( "patch.operations" ) ) );
+    BOOST_CHECK( session.Journal().Operations().empty() );
+
+    AI_ATOMIC_EXECUTION_RESULT legacyChanges = AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+            session, AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+            wxS( "{\"surface_id\":\"board_setup.clearance\","
+                 "\"patch\":{\"kind\":\"SurfacePatch\","
+                 "\"changes\":[{\"op\":\"set_field\","
+                 "\"field_id\":\"default_clearance\","
+                 "\"value\":\"0.20mm\"}]}}" ) );
+
+    BOOST_CHECK( !legacyChanges.m_Ok );
+    BOOST_CHECK_EQUAL( legacyChanges.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( legacyChanges.m_Message.Contains( wxS( "patch.operations" ) ) );
+    BOOST_CHECK( session.Journal().Operations().empty() );
+
+    AI_ATOMIC_EXECUTION_RESULT mixedCanonicalAndLegacy =
+            AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+                    wxS( "{\"surface_id\":\"board_setup.clearance\","
+                         "\"patch\":{\"kind\":\"SurfacePatch\","
+                         "\"operations\":[{\"op\":\"set_field\","
+                         "\"field_id\":\"default_clearance\","
+                         "\"value\":\"0.20mm\"}],"
+                         "\"ops\":[{\"op\":\"set_field\","
+                         "\"field_id\":\"default_clearance\","
+                         "\"value\":\"0.25mm\"}]}}" ) );
+
+    BOOST_CHECK( !mixedCanonicalAndLegacy.m_Ok );
+    BOOST_CHECK_EQUAL( mixedCanonicalAndLegacy.m_ErrorCode,
+                       wxString( wxS( "invalid_arguments" ) ) );
+    BOOST_CHECK( mixedCanonicalAndLegacy.m_Message.Contains(
+            wxS( "patch.operations" ) ) );
+    BOOST_CHECK( session.Journal().Operations().empty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( CreateZoneRejectsInvalidTypedPropertiesBeforeJournalAppend )
 {
     AI_EXECUTION_SESSION session = makeSession();
