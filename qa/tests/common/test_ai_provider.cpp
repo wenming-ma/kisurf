@@ -721,7 +721,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                 BOOST_CHECK( aRequest.m_Body.Contains( wxS( "\"model\":\"unit-model\"" ) ) );
                 BOOST_CHECK( aRequest.m_Body.Contains( wxS( "route selected trace" ) ) );
                 BOOST_CHECK( aRequest.m_Body.Contains(
-                        wxS( "Editor context is available on demand through tools" ) ) );
+                        wxS( "Editor context is not injected into this prompt" ) ) );
 
                 nlohmann::json body = nlohmann::json::parse( aRequest.m_Body.ToStdString() );
                 const std::string toolCatalogText =
@@ -815,6 +815,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_SelectedObjects.push_back(
             AI_OBJECT_REF( KIID(), PCB_PAD_T, wxS( "U1.1" ) ) );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_workspace_view\","
+                 "\"description\":\"Read workspace view.\","
+                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                 "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1396,7 +1401,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
                         body["messages"].at( 1 )["content"].get<std::string>();
                 const std::string bodyText = aRequest.m_Body.ToStdString();
 
-                BOOST_CHECK( content.find( "Editor context is available on demand through tools" )
+                BOOST_CHECK( content.find( "Editor context is not injected into this prompt" )
                              != std::string::npos );
                 BOOST_CHECK( content.find( "observation_read" )
                              != std::string::npos );
@@ -1423,6 +1428,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
     request.m_MaxContextActivityRecords = 50;
     request.m_MaxToolResultChars = 20000;
     request.m_MaxRetrievedMemoryChars = 20000;
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"observation_read\","
+                 "\"description\":\"Read observation facts.\","
+                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                 "\"additionalProperties\":false}}}]" );
 
     for( int i = 0; i < 40; ++i )
     {
@@ -1477,7 +1487,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotSendDefaultVisualSnapshotAsImageUrlCo
 
                 BOOST_REQUIRE( content.is_string() );
                 BOOST_CHECK( content.get<std::string>().find(
-                                     "Editor context is available on demand through tools" )
+                                     "Editor context is not injected into this prompt" )
                               != std::string::npos );
                 BOOST_CHECK( content.get<std::string>().find( dataUri.ToStdString() )
                              == std::string::npos );
@@ -1498,6 +1508,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotSendDefaultVisualSnapshotAsImageUrlCo
     request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
     request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
     request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_workspace_view\","
+                 "\"description\":\"Read workspace view.\","
+                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                 "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1548,6 +1563,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotWhenContextInlineIsExplic
     request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
     request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
     request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_workspace_view\","
+                 "\"description\":\"Read workspace view.\","
+                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                 "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1612,8 +1632,10 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsRecentActivityAndTracesOmissions
 
     BOOST_CHECK( compiled.m_ContextCompiled );
     BOOST_CHECK( compiled.m_ProviderInputWasShrunk );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
-            wxS( "Editor context is available on demand through tools" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "Editor context is not injected into this prompt" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "kisurf_get_workspace_view" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-39" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-00" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "recent_activity" ) ) );
@@ -1758,6 +1780,54 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsProviderContractsOutOfUserMess
 }
 
 
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotAdvertiseUnavailableObservationTool )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 890;
+    request.m_UserText = wxS( "finalize without tools" );
+    request.m_MaxProviderInputChars = 8000;
+    request.m_DisableDefaultTools = true;
+    request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_ContextSnapshot.m_Summary = wxS( "UNAVAILABLE_CONTEXT_NEEDLE" );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "UNAVAILABLE_CONTEXT_NEEDLE" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "workspace_observation_tool" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "Editor context is available on demand through tools" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotNameMissingObservationTool )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 8901;
+    request.m_UserText = wxS( "continue with unrelated tool catalog" );
+    request.m_MaxProviderInputChars = 8000;
+    request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_ContextSnapshot.m_Summary = wxS( "UNRELATED_CONTEXT_NEEDLE" );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_test_tool\","
+                 "\"description\":\"Test tool\",\"parameters\":{\"type\":\"object\"}}}]" );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "UNRELATED_CONTEXT_NEEDLE" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "workspace_observation_tool" ) ) );
+    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+            wxS( "Editor context is not injected into this prompt" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsFixedContextBeforeLongChatHistory )
 {
     AI_PROVIDER_REQUEST request;
@@ -1786,7 +1856,7 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsFixedContextBeforeLongChatHistor
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
-            wxS( "Editor context is available on demand through tools" ) ) );
+            wxS( "Editor context is not injected into this prompt" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "FIXED_CONTEXT_NEEDLE" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
@@ -2436,8 +2506,10 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerOmitsVisualObservationSidecarByDefaul
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "handle-U3" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "visual_observation_artifact" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
-            wxS( "Editor context is available on demand through tools" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "Editor context is not injected into this prompt" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "kisurf_get_workspace_view" ) ) );
 }
 
 

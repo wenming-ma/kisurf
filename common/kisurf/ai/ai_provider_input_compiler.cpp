@@ -991,6 +991,53 @@ wxString workspaceObservationToolInstructionForRequest(
 }
 
 
+bool toolCatalogContainsFunction( const wxString& aToolCatalogJson,
+                                  const wxString& aToolName )
+{
+    nlohmann::json catalog = nlohmann::json::parse(
+            toUtf8String( aToolCatalogJson ), nullptr, false );
+
+    if( catalog.is_discarded() )
+        return false;
+
+    const nlohmann::json* tools = nullptr;
+
+    if( catalog.is_array() )
+    {
+        tools = &catalog;
+    }
+    else if( catalog.is_object() && catalog.contains( "tools" )
+             && catalog["tools"].is_array() )
+    {
+        tools = &catalog["tools"];
+    }
+
+    if( !tools )
+        return false;
+
+    const std::string expected = toUtf8String( aToolName );
+
+    for( const nlohmann::json& tool : *tools )
+    {
+        if( !tool.is_object() || !tool.contains( "function" )
+            || !tool["function"].is_object() )
+        {
+            continue;
+        }
+
+        const nlohmann::json& function = tool["function"];
+
+        if( function.contains( "name" ) && function["name"].is_string()
+            && function["name"].get<std::string>() == expected )
+        {
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
 void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
 {
     nlohmann::json blocks = nlohmann::json::array();
@@ -1091,26 +1138,43 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
     {
         const wxString observationTool =
                 workspaceObservationToolNameForRequest( compiled.m_RequestKind );
+        const bool observationToolAvailable = toolCatalogContainsFunction(
+                compiled.m_ToolCatalogJson, observationTool );
 
-        nlohmann::json metadata = {
-            { "editor_kind", editorKindName( compiled.m_ContextSnapshot.m_EditorKind ) },
-            { "context_version", contextVersionJson( compiled.m_ContextSnapshot.m_Version ) },
-            { "context_inline_policy", "minimal_prompt_tools_on_demand" },
-            { "workspace_observation_tool", toUtf8String( observationTool ) }
-        };
+        if( !compiled.m_ToolCatalogJson.IsEmpty() )
+        {
+            nlohmann::json metadata = {
+                { "editor_kind", editorKindName( compiled.m_ContextSnapshot.m_EditorKind ) },
+                { "context_version", contextVersionJson( compiled.m_ContextSnapshot.m_Version ) },
+                { "context_inline_policy", "minimal_prompt_tools_on_demand" }
+            };
 
-        wxString contextAccessBlock;
-        contextAccessBlock
-                << wxS( "Editor context is available on demand through tools, "
-                         "not injected into this prompt. " )
-                << workspaceObservationToolInstructionForRequest(
-                           compiled.m_RequestKind )
-                << wxS( "\n" )
-                << fromUtf8String( metadata.dump() );
+            wxString contextAccessBlock;
+            contextAccessBlock
+                    << wxS( "Editor context is not injected into this prompt. " );
 
-        appendContextBlock( compiled, userContent, wxS( "editor.context.access" ),
-                            wxS( "context_access" ), wxS( "editor_state" ),
-                            contextAccessBlock, true );
+            if( observationToolAvailable )
+            {
+                metadata["workspace_observation_tool"] =
+                        toUtf8String( observationTool );
+                contextAccessBlock
+                        << workspaceObservationToolInstructionForRequest(
+                                   compiled.m_RequestKind );
+            }
+            else
+            {
+                contextAccessBlock
+                        << wxS( "Use only the projected tool catalog for any "
+                                 "needed observation or query capability. " );
+            }
+
+            contextAccessBlock << wxS( "\n" )
+                               << fromUtf8String( metadata.dump() );
+
+            appendContextBlock( compiled, userContent, wxS( "editor.context.access" ),
+                                wxS( "context_access" ), wxS( "editor_state" ),
+                                contextAccessBlock, true );
+        }
     }
 
     appendRequestInputBlocks( compiled, userContent, aRequest.m_ProviderInputBlocks );
