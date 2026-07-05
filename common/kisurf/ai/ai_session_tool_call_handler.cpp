@@ -720,6 +720,7 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
                "journal_policy",
                "session_journal",
                "attempt_session_journal",
+               "session_lifecycle",
                "preview_policy",
                "accept_replay" } )
         {
@@ -4066,8 +4067,7 @@ nlohmann::json sessionToolPolicyRequirementsJson(
 
     return {
         { "mutation_target", "current_board" },
-        { "undo_policy", "one_undo_commit_per_tool_execution" },
-        { "session_lifecycle", "runtime_managed" }
+        { "undo_policy", "one_undo_commit_per_tool_execution" }
     };
 }
 

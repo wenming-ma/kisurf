@@ -2389,6 +2389,32 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesPreviewAcceptAndShado
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesRuntimeManagedSessionInternals )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        const std::string name =
+                tool["function"].value( "name", std::string() );
+        const std::string modelProjection = tool["function"].dump();
+
+        BOOST_TEST_CONTEXT( name )
+        {
+            BOOST_CHECK_EQUAL( modelProjection.find( "session_lifecycle" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "runtime_managed" ),
+                               std::string::npos );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatAtomicOperationProjectionIncludesArgumentContracts )
 {
     AI_TOOL_REGISTRY registry;
