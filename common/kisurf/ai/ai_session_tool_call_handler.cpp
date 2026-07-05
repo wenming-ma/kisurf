@@ -942,9 +942,12 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
         { "message", toUtf8String( aMessage ) },
         { "mode", "chat_direct" },
         { "valid_tools", chatDirectToolNamesJson() },
-        { "expected_arguments", expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
         { "valid_operations", sessionAtomicOperationSetJson() }
     };
+
+    if( isChatDirectTool( aToolCall.m_ToolName ) )
+        payload["expected_arguments"] = expectedSessionArgumentsJson( aToolCall.m_ToolName );
+
     sanitizeChatLiveJson( payload );
     result.m_ResultJson = resultJson( result, std::move( payload ) );
     return result;

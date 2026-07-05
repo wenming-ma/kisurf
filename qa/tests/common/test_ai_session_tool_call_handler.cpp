@@ -1216,6 +1216,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeRejectsSessionPreviewAndAcceptTools )
                                 payload["valid_tools"].end(),
                                 "kisurf_accept_session" )
                      == payload["valid_tools"].end() );
+        BOOST_CHECK( !payload.contains( "expected_arguments" ) );
     }
 }
 
@@ -1550,7 +1551,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
                        "chat_direct" );
     BOOST_CHECK( !unknownPayload.contains( "retryable" ) );
     BOOST_CHECK( !unknownPayload.contains( "retry_hint" ) );
-    BOOST_CHECK( unknownPayload["expected_arguments"].is_object() );
+    BOOST_CHECK( !unknownPayload.contains( "expected_arguments" ) );
     BOOST_CHECK( std::find( unknownPayload["valid_tools"].begin(),
                             unknownPayload["valid_tools"].end(),
                             "kisurf_open_session" )
