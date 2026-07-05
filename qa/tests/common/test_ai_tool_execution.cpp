@@ -437,7 +437,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptExecutionServiceDoesNotTreatMetadataIdAsScriptIdAlias )
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceRejectsMetadataIdLegacyAlias )
 {
     AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
     policy.m_AllowQueries = true;
@@ -453,8 +453,13 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceDoesNotTreatMetadataIdAsScriptIdAlia
             AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
                     args, policy );
 
-    BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_Message.ToStdString() );
-    BOOST_CHECK( result.m_Arguments.m_ScriptId.IsEmpty() );
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK_EQUAL( result.m_UnsupportedArgument,
+                       wxString( wxS( "metadata.id" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "metadata.id" ) ) );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "metadata.script_id" ) ) );
 }
 
 

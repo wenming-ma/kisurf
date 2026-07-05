@@ -425,6 +425,16 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
         return result;
     }
 
+    if( aArguments.contains( "metadata" ) && aArguments["metadata"].is_object()
+        && aArguments["metadata"].contains( "id" ) )
+    {
+        result.m_UnsupportedArgument = wxS( "metadata.id" );
+        fail( result, wxS( "malformed_arguments" ),
+              wxS( "kisurf_run_script metadata.id is not part of the "
+                   "current schema; use metadata.script_id." ) );
+        return result;
+    }
+
     if( aPolicy.m_AllowQueries && aArguments.contains( "queries" )
         && !aArguments["queries"].is_array() )
     {
