@@ -54,6 +54,29 @@ private:
     IS_TARGET_THREAD            m_IsTargetThread;
 };
 
+class KICOMMON_API AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER :
+        public AI_SESSION_SHADOW_BOARD_SEEDER
+{
+public:
+    using DISPATCH_TO_TARGET_THREAD =
+            AI_MARSHALLED_TOOL_CALL_HANDLER::DISPATCH_TO_TARGET_THREAD;
+    using IS_TARGET_THREAD = AI_MARSHALLED_TOOL_CALL_HANDLER::IS_TARGET_THREAD;
+
+    AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER(
+            AI_SESSION_SHADOW_BOARD_SEEDER& aTarget,
+            DISPATCH_TO_TARGET_THREAD aDispatchToTargetThread,
+            IS_TARGET_THREAD aIsTargetThread );
+
+    void Seed( AI_EXECUTION_SESSION& aSession ) override;
+    void Seed( AI_EXECUTION_SESSION& aSession,
+               const AI_PROVIDER_REQUEST& aRequest ) override;
+
+private:
+    AI_SESSION_SHADOW_BOARD_SEEDER& m_Target;
+    DISPATCH_TO_TARGET_THREAD       m_DispatchToTargetThread;
+    IS_TARGET_THREAD                m_IsTargetThread;
+};
+
 class KICOMMON_API AI_MARSHALLED_SESSION_PREVIEW_SERVICE :
         public AI_SESSION_PREVIEW_SERVICE
 {

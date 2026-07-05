@@ -172,6 +172,8 @@ private:
     std::unique_ptr<AI_TOOL_EXECUTOR>         m_ToolExecutor;
     std::unique_ptr<AI_SESSION_PREVIEW_SERVICE>
             m_MarshalledNextActionPreviewService;
+    std::unique_ptr<AI_SESSION_SHADOW_BOARD_SEEDER>
+            m_MarshalledNextActionShadowBoardSeeder;
     std::unique_ptr<AI_SESSION_VALIDATION_SERVICE>
             m_MarshalledNextActionValidationService;
     std::unique_ptr<AI_TOOL_EXECUTION_BOUNDARY>

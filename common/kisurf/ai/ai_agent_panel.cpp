@@ -1441,10 +1441,13 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     m_Model->SetToolExecutor( nullptr );
     m_Model->SetToolRegistry( nullptr, AI_AGENT_PROFILE_KIND::Chat );
     m_MarshalledNextActionPreviewService.reset();
+    m_MarshalledNextActionShadowBoardSeeder.reset();
     m_MarshalledNextActionValidationService.reset();
     m_MarshalledChatExecutionBoundary.reset();
 
     AI_SESSION_PREVIEW_SERVICE* nextActionPreviewService = aPreviewService;
+    AI_SESSION_SHADOW_BOARD_SEEDER* nextActionShadowBoardSeeder =
+            aShadowBoardSeeder;
     AI_SESSION_VALIDATION_SERVICE* nextActionValidationService =
             aValidationService;
     AI_TOOL_EXECUTION_BOUNDARY* chatExecutionBoundary = aExecutionBoundary;
@@ -1471,6 +1474,15 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                         *aPreviewService, dispatchToMainThread, isMainThread );
         nextActionPreviewService =
                 m_MarshalledNextActionPreviewService.get();
+    }
+
+    if( aShadowBoardSeeder )
+    {
+        m_MarshalledNextActionShadowBoardSeeder =
+                std::make_unique<AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER>(
+                        *aShadowBoardSeeder, dispatchToMainThread, isMainThread );
+        nextActionShadowBoardSeeder =
+                m_MarshalledNextActionShadowBoardSeeder.get();
     }
 
     if( aValidationService )
@@ -1519,7 +1531,8 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
 
     auto sessionHandler = std::make_unique<AI_SESSION_TOOL_CALL_HANDLER>(
             AI_PYTHON_LOCAL_WORKER::CreateDefault(), aAcceptAdapter,
-            aPreviewService, aShadowBoardSeeder, aValidationService );
+            nextActionPreviewService, nextActionShadowBoardSeeder,
+            nextActionValidationService );
     sessionHandler->SetDirectLiveApplyAfterMutation( true );
     m_SessionToolCallHandler = sessionHandler.get();
 

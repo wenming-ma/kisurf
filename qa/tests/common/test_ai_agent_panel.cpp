@@ -856,6 +856,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionQueueUsesConfiguredModelRuntime )
 BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
 {
     const std::string source = readAiAgentPanelSource();
+    const std::string header =
+            readRepoRelativeFile( "include/kisurf/ai/ai_agent_panel.h" );
     const std::string configureBody = sourceFunctionBody(
             source,
             "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
@@ -866,6 +868,15 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find(
             "AI_MARSHALLED_SESSION_VALIDATION_SERVICE" )
+                 != std::string::npos );
+    BOOST_CHECK( header.find(
+            "m_MarshalledNextActionShadowBoardSeeder" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find(
+            "AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER" )
+                 != std::string::npos );
+    BOOST_CHECK( configureBody.find(
+            "nextActionShadowBoardSeeder" )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find(
             "m_Model->ConfigureNextActionServices( nextActionPreviewService,"

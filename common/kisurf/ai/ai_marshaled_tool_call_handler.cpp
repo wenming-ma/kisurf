@@ -4,6 +4,7 @@
 #include <exception>
 #include <memory>
 #include <mutex>
+#include <stdexcept>
 #include <utility>
 
 namespace
@@ -55,6 +56,15 @@ struct MARSHALLED_BOUNDARY_CALL_STATE
     bool                    m_Done = false;
     bool                    m_Result = false;
     wxString                m_Error;
+};
+
+
+struct MARSHALLED_SEED_CALL_STATE
+{
+    std::mutex              m_Mutex;
+    std::condition_variable m_Completed;
+    bool                    m_Done = false;
+    std::exception_ptr      m_Exception;
 };
 
 
@@ -270,6 +280,108 @@ void AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::RollbackExecution(
 
     std::unique_lock<std::mutex> lock( state->m_Mutex );
     state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
+}
+
+
+AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER::AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER(
+        AI_SESSION_SHADOW_BOARD_SEEDER& aTarget,
+        DISPATCH_TO_TARGET_THREAD aDispatchToTargetThread,
+        IS_TARGET_THREAD aIsTargetThread ) :
+        m_Target( aTarget ),
+        m_DispatchToTargetThread( std::move( aDispatchToTargetThread ) ),
+        m_IsTargetThread( std::move( aIsTargetThread ) )
+{
+}
+
+
+void AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER::Seed(
+        AI_EXECUTION_SESSION& aSession )
+{
+    if( m_IsTargetThread && m_IsTargetThread() )
+    {
+        m_Target.Seed( aSession );
+        return;
+    }
+
+    if( !m_DispatchToTargetThread )
+    {
+        throw std::runtime_error(
+                "No target-thread dispatcher is available for shadow seeding." );
+    }
+
+    auto state = std::make_shared<MARSHALLED_SEED_CALL_STATE>();
+
+    m_DispatchToTargetThread(
+            [this, state, &aSession]()
+            {
+                try
+                {
+                    m_Target.Seed( aSession );
+                }
+                catch( ... )
+                {
+                    state->m_Exception = std::current_exception();
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock( state->m_Mutex );
+                    state->m_Done = true;
+                }
+
+                state->m_Completed.notify_one();
+            } );
+
+    std::unique_lock<std::mutex> lock( state->m_Mutex );
+    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
+
+    if( state->m_Exception )
+        std::rethrow_exception( state->m_Exception );
+}
+
+
+void AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER::Seed(
+        AI_EXECUTION_SESSION& aSession,
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    if( m_IsTargetThread && m_IsTargetThread() )
+    {
+        m_Target.Seed( aSession, aRequest );
+        return;
+    }
+
+    if( !m_DispatchToTargetThread )
+    {
+        throw std::runtime_error(
+                "No target-thread dispatcher is available for shadow seeding." );
+    }
+
+    auto state = std::make_shared<MARSHALLED_SEED_CALL_STATE>();
+
+    m_DispatchToTargetThread(
+            [this, state, &aSession, aRequest]()
+            {
+                try
+                {
+                    m_Target.Seed( aSession, aRequest );
+                }
+                catch( ... )
+                {
+                    state->m_Exception = std::current_exception();
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock( state->m_Mutex );
+                    state->m_Done = true;
+                }
+
+                state->m_Completed.notify_one();
+            } );
+
+    std::unique_lock<std::mutex> lock( state->m_Mutex );
+    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
+
+    if( state->m_Exception )
+        std::rethrow_exception( state->m_Exception );
 }
 
 

@@ -2144,7 +2144,9 @@ BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
     auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
     SCRIPTED_PYTHON_WORKER* worker = workerOwner.get();
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( workerOwner ), &adapter );
+    RECORDING_SESSION_SHADOW_BOARD_SEEDER seeder;
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( workerOwner ), &adapter,
+                                          nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     nlohmann::json args = {
@@ -2164,6 +2166,7 @@ BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
     BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 0 );
     BOOST_CHECK_EQUAL( adapter.m_QuerySummaryCount, 0 );
     BOOST_CHECK_EQUAL( adapter.m_QueryNetsCount, 0 );
+    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json preloaded = nlohmann::json::parse(
@@ -4880,8 +4883,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunScriptSupportsUnplacedFootprintQueryOperation
             { AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints, wxS( "{}" ) } );
 
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    RECORDING_SESSION_SHADOW_BOARD_SEEDER seeder;
     AI_SESSION_TOOL_CALL_HANDLER handler(
-            std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ), &adapter );
+            std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ), &adapter,
+            nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
@@ -4892,6 +4897,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunScriptSupportsUnplacedFootprintQueryOperation
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 0 );
     BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
     BOOST_CHECK( !handler.ActiveSession() );
 
     nlohmann::json payload = resultPayload( result );

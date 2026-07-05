@@ -769,6 +769,28 @@ public:
 };
 
 
+class FAKE_SESSION_SHADOW_BOARD_SEEDER : public AI_SESSION_SHADOW_BOARD_SEEDER
+{
+public:
+    void Seed( AI_EXECUTION_SESSION& aSession ) override
+    {
+        ++m_SeedCount;
+        m_LastSessionId = aSession.SessionId();
+    }
+
+    void Seed( AI_EXECUTION_SESSION& aSession,
+               const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        Seed( aSession );
+        m_LastRequestId = aRequest.m_RequestId;
+    }
+
+    int      m_SeedCount = 0;
+    uint64_t m_LastSessionId = 0;
+    uint64_t m_LastRequestId = 0;
+};
+
+
 AI_EXECUTION_SESSION makeRuntimeTestSession( uint64_t aSessionId = 9 )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
@@ -2201,6 +2223,61 @@ BOOST_AUTO_TEST_CASE( MarshalledSessionPreviewServiceQueuesAndWaitsOffTargetThre
     BOOST_CHECK_EQUAL( result->m_PreviewId, 77 );
     BOOST_CHECK_EQUAL( target.m_RenderCount, 1 );
     BOOST_CHECK_EQUAL( target.m_LastSessionId, 42 );
+}
+
+
+BOOST_AUTO_TEST_CASE( MarshalledSessionShadowBoardSeederQueuesAndWaitsOffTargetThread )
+{
+    FAKE_SESSION_SHADOW_BOARD_SEEDER target;
+    AI_EXECUTION_SESSION             session = makeRuntimeTestSession( 44 );
+    std::mutex                       mutex;
+    std::condition_variable          queued;
+    std::vector<std::function<void()>> tasks;
+
+    AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER seeder(
+            target,
+            [&]( std::function<void()> aTask )
+            {
+                {
+                    std::lock_guard<std::mutex> lock( mutex );
+                    tasks.push_back( std::move( aTask ) );
+                }
+
+                queued.notify_one();
+            },
+            []()
+            {
+                return false;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 1234;
+
+    std::thread worker(
+            [&]()
+            {
+                seeder.Seed( session, request );
+            } );
+
+    std::function<void()> task;
+
+    {
+        std::unique_lock<std::mutex> lock( mutex );
+        BOOST_REQUIRE( queued.wait_for(
+                lock, std::chrono::seconds( 5 ),
+                [&]() { return !tasks.empty(); } ) );
+        task = std::move( tasks.front() );
+        tasks.clear();
+    }
+
+    BOOST_CHECK_EQUAL( target.m_SeedCount, 0 );
+
+    task();
+    worker.join();
+
+    BOOST_CHECK_EQUAL( target.m_SeedCount, 1 );
+    BOOST_CHECK_EQUAL( target.m_LastSessionId, 44 );
+    BOOST_CHECK_EQUAL( target.m_LastRequestId, 1234 );
 }
 
 
