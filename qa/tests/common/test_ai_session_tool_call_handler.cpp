@@ -2099,7 +2099,7 @@ BOOST_AUTO_TEST_CASE( RunScriptDefaultExecutionRecordsUseScriptTerminology )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunScriptPassesPreloadedFactsToPythonWorker )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsManualPreloadedFactsArgument )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2111,28 +2111,26 @@ BOOST_AUTO_TEST_CASE( RunScriptPassesPreloadedFactsToPythonWorker )
     nlohmann::json args = {
         { "script", "items = session.query_items(filter={'type':'footprint'})" },
         { "metadata", { { "script_id", "cell-preloaded" } } },
-        { "preloaded_facts",
-          { { "queries",
-              nlohmann::json::array(
-                      { { { "kind", "query.items" },
-                          { "filter", { { "type", "footprint" } } },
-                          { "result",
-                            { { "status", "items" },
-                              { "returned_count", 1 },
-                              { "items", nlohmann::json::array() } } } } } ) } } }
+        { "preloaded_facts", { { "queries", nlohmann::json::array() } } }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithContext(), toolCall( wxS( "kisurf_run_script" ), jsonText( args ) ) );
 
-    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( worker->m_RunCount, 1 );
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK_EQUAL( worker->m_RunCount, 0 );
 
-    nlohmann::json preloaded = nlohmann::json::parse(
-            worker->m_LastPreloadedFactsJson.ToStdString() );
-    BOOST_REQUIRE( preloaded.contains( "queries" ) );
-    BOOST_CHECK_EQUAL( preloaded["queries"][0]["kind"].get<std::string>(),
-                       "query.items" );
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK_EQUAL( payload.value( "unsupported_argument", std::string() ),
+                       "preloaded_facts" );
+    BOOST_REQUIRE( payload.contains( "accepted_parameters" ) );
+    BOOST_CHECK_EQUAL( payload["accepted_parameters"].dump().find( "preloaded_facts" ),
+                       std::string::npos );
+    BOOST_CHECK( payload.dump().find( "queries" ) != std::string::npos );
+    BOOST_CHECK( !payload.contains( "retryable" ) );
+    BOOST_CHECK( !payload.contains( "retry_hint" ) );
 }
 
 

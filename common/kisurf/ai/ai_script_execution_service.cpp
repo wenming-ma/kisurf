@@ -350,7 +350,6 @@ nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::AcceptedRunScriptArgumentNamesJson(
 {
     nlohmann::json accepted =
             nlohmann::json::array( { "script", "language", "metadata",
-                                     "preloaded_facts",
                                      "max_operation_count" } );
 
     if( aPolicy.m_AllowQueries )
@@ -387,8 +386,7 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
     }
 
     std::set<std::string> validKeys =
-            { "script", "language", "metadata", "preloaded_facts",
-              "max_operation_count" };
+            { "script", "language", "metadata", "max_operation_count" };
 
     if( aPolicy.m_AllowQueries )
         validKeys.insert( "queries" );
@@ -424,15 +422,6 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
         result.m_ExpectedArgument = wxS( "metadata" );
         fail( result, wxS( "malformed_arguments" ),
               wxS( "kisurf_run_script metadata must be an object." ) );
-        return result;
-    }
-
-    if( aArguments.contains( "preloaded_facts" )
-        && !aArguments["preloaded_facts"].is_object() )
-    {
-        result.m_ExpectedArgument = wxS( "preloaded_facts" );
-        fail( result, wxS( "malformed_arguments" ),
-              wxS( "kisurf_run_script preloaded_facts must be an object." ) );
         return result;
     }
 
@@ -505,12 +494,6 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
             result.m_Arguments.m_ScriptId =
                     fromUtf8String( metadata["id"].get<std::string>() );
         }
-    }
-
-    if( aArguments.contains( "preloaded_facts" )
-        && aArguments["preloaded_facts"].is_object() )
-    {
-        result.m_Arguments.m_PreloadedFacts = aArguments["preloaded_facts"];
     }
 
     if( aPolicy.m_AllowQueries && aArguments.contains( "queries" )

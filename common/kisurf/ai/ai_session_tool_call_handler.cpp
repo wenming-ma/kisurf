@@ -4265,13 +4265,11 @@ void RegisterChatSessionRuntimeTools(
                      "sorting, or batch planning. Use this wrapper for multi-item "
                      "current-board edits such as a via array, deleting or moving "
                      "groups, and sort footprints by size then moving them to "
-                     "computed target positions. Without queries[] or "
-                     "preloaded_facts, a "
-                     "script query helper emits an operation; with preloaded_facts "
-                     "copied from a prior observation tool result, query helpers "
-                     "can synchronously return matching facts for Python sorting, "
-                     "loops, and batch planning. The script lowers to typed "
-                     "atomic operations and one tool execution becomes one normal "
+                     "computed target positions. Without queries[], a script query "
+                     "helper emits an operation; with queries[] prefetch, query "
+                     "helpers can synchronously return matching facts for Python "
+                     "sorting, loops, and batch planning. The script lowers to "
+                     "typed atomic operations and one tool execution becomes one normal "
                      "KiCad undo step." ),
                 AI_TOOL_EFFECT_CLASS::LiveMutation },
               { wxS( "kisurf_run_atomic_operation" ),

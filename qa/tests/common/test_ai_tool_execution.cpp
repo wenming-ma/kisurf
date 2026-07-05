@@ -412,7 +412,6 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments
         { "script", "session.query_board_summary()" },
         { "language", "python" },
         { "metadata", { { "script_id", "script-shared-args" } } },
-        { "preloaded_facts", { { "queries", nlohmann::json::array() } } },
         { "queries", nlohmann::json::array() },
         { "max_operation_count", 12 }
     };
@@ -427,8 +426,38 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments
     BOOST_CHECK_EQUAL( result.m_Arguments.m_ScriptId,
                        wxString( wxS( "script-shared-args" ) ) );
     BOOST_CHECK_EQUAL( result.m_Arguments.m_MaxOperationCount, 12 );
-    BOOST_CHECK( result.m_Arguments.m_PreloadedFacts.contains( "queries" ) );
+    BOOST_CHECK( result.m_AcceptedParameters.dump().find( "preloaded_facts" )
+                 == std::string::npos );
+    BOOST_CHECK( result.m_Arguments.m_PreloadedFacts.empty()
+                 || result.m_Arguments.m_PreloadedFacts.is_object() );
+    BOOST_CHECK( !result.m_Arguments.m_PreloadedFacts.contains( "queries" ) );
     BOOST_CHECK( result.m_Arguments.m_Queries.is_array() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceRejectsManualPreloadedFactsArgument )
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
+    policy.m_AllowQueries = true;
+    policy.m_DefaultMaxOperationCount = 256;
+    policy.m_MaxOperationCountCap = 256;
+
+    nlohmann::json args = {
+        { "script", "session.query_board_summary()" },
+        { "preloaded_facts", { { "queries", nlohmann::json::array() } } }
+    };
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT result =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    args, policy );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK_EQUAL( result.m_UnsupportedArgument,
+                       wxString( wxS( "preloaded_facts" ) ) );
+    BOOST_CHECK( result.m_AcceptedParameters.dump().find( "preloaded_facts" )
+                 == std::string::npos );
 }
 
 
@@ -2018,12 +2047,14 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK( description.find( "via array" ) != std::string::npos );
     BOOST_CHECK( description.find( "sort footprints by size" )
                  != std::string::npos );
-    BOOST_CHECK( description.find( "preloaded_facts" )
-                 != std::string::npos );
     BOOST_CHECK( description.find( "queries[]" ) != std::string::npos );
     BOOST_CHECK( description.find( "query.items" ) != std::string::npos );
-    BOOST_CHECK( description.find( "synchronously return matching facts" )
+    BOOST_CHECK( description.find( "prefetch current-board facts" )
                  != std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "preloaded_facts" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( runScript->dump().find( "preloaded_facts" ),
+                       std::string::npos );
     BOOST_CHECK_EQUAL( description.find( "manual KiCad" ), std::string::npos );
     BOOST_CHECK_EQUAL( description.find( "retry" ), std::string::npos );
     BOOST_CHECK_EQUAL( description.find( "shadow board" ), std::string::npos );
@@ -2034,9 +2065,9 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
             scriptText.value( "description", std::string() );
     BOOST_CHECK( scriptTextDescription.find( "Python code" ) != std::string::npos );
     BOOST_CHECK( scriptTextDescription.find( "session" ) != std::string::npos );
-    BOOST_CHECK( scriptTextDescription.find( "preloaded_facts" )
-                 != std::string::npos );
-    BOOST_REQUIRE( ( *runScript )["parameters"]["properties"].contains(
+    BOOST_CHECK_EQUAL( scriptTextDescription.find( "preloaded_facts" ),
+                       std::string::npos );
+    BOOST_CHECK( !( *runScript )["parameters"]["properties"].contains(
             "preloaded_facts" ) );
 
     BOOST_REQUIRE( ( *runScript )["parameters"].contains( "$defs" ) );
@@ -2055,7 +2086,9 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK( scriptContract.value( "script_lowers_to_atomic_ops", false ) );
     BOOST_REQUIRE( scriptContract.contains( "query_result_contract" ) );
     BOOST_CHECK( scriptContract["query_result_contract"].value(
-            "synchronous_preloaded_facts", false ) );
+            "synchronous_prefetched_facts", false ) );
+    BOOST_CHECK( !scriptContract["query_result_contract"].contains(
+            "synchronous_preloaded_facts" ) );
     BOOST_CHECK( !scriptContract["query_result_contract"].value(
             "live_cxx_query_rpc", true ) );
     BOOST_CHECK( !scriptContract["query_result_contract"].contains(
@@ -2066,7 +2099,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK_EQUAL( queryContractText.find( "fallback" ), std::string::npos );
     BOOST_CHECK_EQUAL( queryContractText.find( "retry" ), std::string::npos );
     BOOST_REQUIRE( scriptContract["query_result_contract"].contains(
-            "accepted_preloaded_fact_shapes" ) );
+            "accepted_prefetched_fact_shapes" ) );
     BOOST_REQUIRE( scriptContract.contains( "atomic_operation_entries" ) );
     BOOST_CHECK( std::find(
                          scriptContract["atomic_operation_entries"].begin(),
