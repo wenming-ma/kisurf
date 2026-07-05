@@ -67,6 +67,30 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
 }
 
 
+BOOST_AUTO_TEST_CASE( LongTermArchitectureDocsUseQueriesForScriptFactPrefetch )
+{
+    const std::string architecture = readRepoFile( {
+            "docs", "research", "ai-native", "results",
+            "Long-Term Agent Runtime Architecture for KiSurf.md" } );
+    const std::string roadmap = readRepoFile( {
+            "docs", "research", "ai-native", "results",
+            "kisurf-ai-native-detailed-implementation-roadmap.md" } );
+
+    BOOST_CHECK_NE( architecture.find( "kisurf_run_script" ), std::string::npos );
+    BOOST_CHECK_NE( architecture.find( "queries[]" ), std::string::npos );
+    BOOST_CHECK_NE( architecture.find( "synchronous_prefetched_facts" ),
+                    std::string::npos );
+    BOOST_CHECK_EQUAL( architecture.find( "preloaded_facts" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( architecture.find( "synchronous_preloaded_facts" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( architecture.find( "显式传入" ), std::string::npos );
+    BOOST_CHECK_EQUAL( roadmap.find( "preloaded_facts" ), std::string::npos );
+    BOOST_CHECK_NE( roadmap.find( "runtime-managed prefetched query cache" ),
+                    std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptWorkerCppApiUsesScriptTerminology )
 {
     const std::initializer_list<std::initializer_list<const char*>> files = {
