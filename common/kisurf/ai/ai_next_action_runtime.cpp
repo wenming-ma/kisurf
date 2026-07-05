@@ -14130,15 +14130,15 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             payloadOptions ) );
         }
 
-        AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation =
-                AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+        AI_SCRIPT_RUN_INVOCATION_RESULT invocation =
+                AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
                         *m_PythonWorker, *aAttemptSession,
                         scriptArguments.m_Arguments );
-        AI_PYTHON_CELL_REQUEST cellRequest = invocation.m_Request;
-        AI_PYTHON_CELL_RESULT workerResult = std::move( invocation.m_Result );
+        AI_PYTHON_SCRIPT_REQUEST cellRequest = invocation.m_Request;
+        AI_PYTHON_SCRIPT_RESULT workerResult = std::move( invocation.m_Result );
 
         AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT targetValidation =
-                AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+                AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                         cellRequest, workerResult );
 
         if( !targetValidation.m_Ok )

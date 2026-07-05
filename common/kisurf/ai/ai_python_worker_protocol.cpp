@@ -35,13 +35,13 @@ wxString fromUtf8( const std::string& aText )
 }
 
 
-AI_PYTHON_CELL_RESULT protocolError( const wxString& aCode, const wxString& aMessage,
+AI_PYTHON_SCRIPT_RESULT protocolError( const wxString& aCode, const wxString& aMessage,
                                      wxString* aError )
 {
     if( aError )
         *aError = aMessage;
 
-    AI_PYTHON_CELL_RESULT result;
+    AI_PYTHON_SCRIPT_RESULT result;
     result.m_Ok = false;
     result.m_ErrorCode = aCode;
     result.m_Message = aMessage;
@@ -50,7 +50,7 @@ AI_PYTHON_CELL_RESULT protocolError( const wxString& aCode, const wxString& aMes
 
 
 void fillSessionContext( kiapi::ai::session::SessionContext* aProto,
-                         const AI_PYTHON_CELL_REQUEST& aRequest )
+                         const AI_PYTHON_SCRIPT_REQUEST& aRequest )
 {
     aProto->set_id( aRequest.m_SessionId );
     aProto->set_board_id( toUtf8String( aRequest.m_BoardId ) );
@@ -185,8 +185,8 @@ bool AI_PYTHON_WORKER_PROTOCOL::DecodeFrame( const std::string& aFrame,
 }
 
 
-std::string AI_PYTHON_WORKER_PROTOCOL::EncodeRunCellRequest(
-        const AI_PYTHON_CELL_REQUEST& aRequest )
+std::string AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest(
+        const AI_PYTHON_SCRIPT_REQUEST& aRequest )
 {
     kiapi::ai::session::WorkerRequest payload;
     payload.set_protocol( "kisurf.ai.session.v1" );
@@ -219,7 +219,7 @@ std::string AI_PYTHON_WORKER_PROTOCOL::EncodeShutdownRequest()
 }
 
 
-AI_PYTHON_CELL_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeCellResult(
+AI_PYTHON_SCRIPT_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeScriptResult(
         const std::string& aResponse, wxString* aError )
 {
     if( aError )
@@ -256,7 +256,7 @@ AI_PYTHON_CELL_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeCellResult(
 
     const kiapi::ai::session::CellResult& cellResult = payload.cell_result();
 
-    AI_PYTHON_CELL_RESULT result;
+    AI_PYTHON_SCRIPT_RESULT result;
     result.m_Ok = cellResult.ok();
     result.m_ErrorCode = fromUtf8( cellResult.error_code() );
     result.m_Message = fromUtf8( cellResult.message() );

@@ -652,11 +652,11 @@ AI_SCRIPT_EXECUTION_SERVICE::CheckOperationBudget(
 }
 
 
-AI_PYTHON_CELL_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+AI_PYTHON_SCRIPT_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunScriptRequest(
         const AI_EXECUTION_SESSION& aSession,
         const AI_SCRIPT_RUN_ARGUMENTS& aArguments )
 {
-    AI_PYTHON_CELL_REQUEST request;
+    AI_PYTHON_SCRIPT_REQUEST request;
     request.m_SessionId = aSession.SessionId();
     request.m_BoardId = aSession.BoardId();
     request.m_BaseHash = aSession.BaseHash();
@@ -671,23 +671,23 @@ AI_PYTHON_CELL_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
 }
 
 
-AI_SCRIPT_RUN_CELL_INVOCATION_RESULT
-AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+AI_SCRIPT_RUN_INVOCATION_RESULT
+AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
         AI_PYTHON_WORKER& aWorker,
         const AI_EXECUTION_SESSION& aSession,
         const AI_SCRIPT_RUN_ARGUMENTS& aArguments )
 {
-    AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation;
-    invocation.m_Request = BuildRunCellRequest( aSession, aArguments );
-    invocation.m_Result = aWorker.RunCell( aSession, invocation.m_Request );
+    AI_SCRIPT_RUN_INVOCATION_RESULT invocation;
+    invocation.m_Request = BuildRunScriptRequest( aSession, aArguments );
+    invocation.m_Result = aWorker.RunScript( aSession, invocation.m_Request );
     return invocation;
 }
 
 
 AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
-AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
-        const AI_PYTHON_CELL_REQUEST& aRequest,
-        const AI_PYTHON_CELL_RESULT& aResult )
+AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
+        const AI_PYTHON_SCRIPT_REQUEST& aRequest,
+        const AI_PYTHON_SCRIPT_RESULT& aResult )
 {
     AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT result;
 

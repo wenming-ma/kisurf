@@ -23,12 +23,12 @@ public:
     static bool DecodeFrame( const std::string& aFrame, std::string* aPayload,
                              wxString* aError = nullptr );
 
-    static std::string EncodeRunCellRequest( const AI_PYTHON_CELL_REQUEST& aRequest );
+    static std::string EncodeRunScriptRequest( const AI_PYTHON_SCRIPT_REQUEST& aRequest );
     static std::string EncodeCancelSessionRequest( uint64_t aSessionId,
                                                    const wxString& aReason );
     static std::string EncodeShutdownRequest();
 
-    static AI_PYTHON_CELL_RESULT DecodeCellResult( const std::string& aResponse,
+    static AI_PYTHON_SCRIPT_RESULT DecodeScriptResult( const std::string& aResponse,
                                                    wxString* aError = nullptr );
     static bool DecodeEvent( const std::string& aResponse, AI_PYTHON_EVENT* aEvent,
                              wxString* aError = nullptr );

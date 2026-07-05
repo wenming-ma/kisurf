@@ -1059,21 +1059,21 @@ public:
 class PANEL_MODEL_SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
-    explicit PANEL_MODEL_SCRIPTED_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+    explicit PANEL_MODEL_SCRIPTED_PYTHON_WORKER( AI_PYTHON_SCRIPT_RESULT aResult ) :
             m_Result( std::move( aResult ) )
     {
     }
 
     bool IsConnected() const override { return true; }
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                       const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
     {
         ++m_RunCount;
         m_LastSessionId = aSession.SessionId();
         m_LastRequest = aRequest;
 
-        AI_PYTHON_CELL_RESULT result = m_Result;
+        AI_PYTHON_SCRIPT_RESULT result = m_Result;
 
         if( !result.m_HasSessionContext )
         {
@@ -1087,16 +1087,16 @@ public:
         return result;
     }
 
-    AI_PYTHON_CELL_RESULT  m_Result;
+    AI_PYTHON_SCRIPT_RESULT  m_Result;
     int                    m_RunCount = 0;
     uint64_t               m_LastSessionId = 0;
-    AI_PYTHON_CELL_REQUEST m_LastRequest;
+    AI_PYTHON_SCRIPT_REQUEST m_LastRequest;
 };
 
 
-AI_PYTHON_CELL_RESULT panelModelPythonViaResult( const wxString& aAlias )
+AI_PYTHON_SCRIPT_RESULT panelModelPythonViaResult( const wxString& aAlias )
 {
-    AI_PYTHON_CELL_RESULT result;
+    AI_PYTHON_SCRIPT_RESULT result;
     result.m_Ok = true;
     result.m_Stdout = wxS( "panel model script completed" );
     result.m_SdkName = wxS( "kisurf-ai" );
@@ -4596,7 +4596,7 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimePublishesRoutingPreviewFromActiveToo
 
 BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeExecutesPythonScriptWorkerAfterProviderReset )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Stdout = wxS( "panel model script completed" );
     workerResult.m_SdkName = wxS( "kisurf-ai" );

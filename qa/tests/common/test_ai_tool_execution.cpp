@@ -63,7 +63,7 @@ wxString delegatedEnvelopeJson( const wxString& aToolName,
 class CAPTURING_SCRIPT_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
-    explicit CAPTURING_SCRIPT_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+    explicit CAPTURING_SCRIPT_PYTHON_WORKER( AI_PYTHON_SCRIPT_RESULT aResult ) :
             m_Result( std::move( aResult ) )
     {
     }
@@ -73,8 +73,8 @@ public:
         return true;
     }
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION&,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION&,
+                                   const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
     {
         ++m_RunCount;
         m_LastRequest = aRequest;
@@ -82,8 +82,8 @@ public:
     }
 
     int                    m_RunCount = 0;
-    AI_PYTHON_CELL_REQUEST m_LastRequest;
-    AI_PYTHON_CELL_RESULT  m_Result;
+    AI_PYTHON_SCRIPT_REQUEST m_LastRequest;
+    AI_PYTHON_SCRIPT_RESULT  m_Result;
 };
 }
 
@@ -678,8 +678,8 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceBuildsPythonCellRequestFromSessionTa
                         { { { "kind", "query.board_summary" },
                             { "result", { { "status", "success" } } } } } ) } };
 
-    AI_PYTHON_CELL_REQUEST request =
-            AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+    AI_PYTHON_SCRIPT_REQUEST request =
+            AI_SCRIPT_EXECUTION_SERVICE::BuildRunScriptRequest(
                     session, arguments );
 
     BOOST_CHECK_EQUAL( request.m_SessionId, session.SessionId() );
@@ -709,7 +709,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundCellRequ
     arguments.m_CellId = wxS( "cell-worker-invocation" );
     arguments.m_PreloadedFacts = { { "source", "unit-test" } };
 
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Stdout = wxS( "worker stdout" );
     workerResult.m_HasSessionContext = true;
@@ -720,8 +720,8 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceInvokesPythonWorkerWithBoundCellRequ
 
     CAPTURING_SCRIPT_PYTHON_WORKER worker( workerResult );
 
-    AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation =
-            AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+    AI_SCRIPT_RUN_INVOCATION_RESULT invocation =
+            AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
                     worker, session, arguments );
 
     BOOST_CHECK_EQUAL( worker.m_RunCount, 1 );
@@ -747,11 +747,11 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
 
     AI_SCRIPT_RUN_ARGUMENTS arguments;
     arguments.m_Script = wxS( "session.query_items()" );
-    AI_PYTHON_CELL_REQUEST request =
-            AI_SCRIPT_EXECUTION_SERVICE::BuildRunCellRequest(
+    AI_PYTHON_SCRIPT_REQUEST request =
+            AI_SCRIPT_EXECUTION_SERVICE::BuildRunScriptRequest(
                     session, arguments );
 
-    AI_PYTHON_CELL_RESULT matching;
+    AI_PYTHON_SCRIPT_RESULT matching;
     matching.m_Ok = true;
     matching.m_HasSessionContext = true;
     matching.m_SessionId = request.m_SessionId;
@@ -760,27 +760,27 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
     matching.m_Epoch = request.m_Epoch;
 
     AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT matchingResult =
-            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, matching );
 
     BOOST_CHECK( matchingResult.m_Ok );
     BOOST_CHECK( matchingResult.m_ErrorCode.IsEmpty() );
 
-    AI_PYTHON_CELL_RESULT failedWithoutContext;
+    AI_PYTHON_SCRIPT_RESULT failedWithoutContext;
     failedWithoutContext.m_Ok = false;
     failedWithoutContext.m_ErrorCode = wxS( "python_worker_failed" );
 
     AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT failedWithoutContextResult =
-            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, failedWithoutContext );
 
     BOOST_CHECK( failedWithoutContextResult.m_Ok );
 
-    AI_PYTHON_CELL_RESULT stale = matching;
+    AI_PYTHON_SCRIPT_RESULT stale = matching;
     stale.m_SessionId = request.m_SessionId + 1;
 
     AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT staleResult =
-            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, stale );
 
     BOOST_CHECK( !staleResult.m_Ok );
@@ -788,11 +788,11 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
                        wxString( wxS( "stale_python_script_result" ) ) );
     BOOST_CHECK( staleResult.m_Message.Contains( wxS( "active session" ) ) );
 
-    AI_PYTHON_CELL_RESULT missingContext;
+    AI_PYTHON_SCRIPT_RESULT missingContext;
     missingContext.m_Ok = true;
 
     AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT missingContextResult =
-            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+            AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                     request, missingContext );
 
     BOOST_CHECK( !missingContextResult.m_Ok );

@@ -29,7 +29,7 @@ struct KICOMMON_API AI_PYTHON_EVENT
     wxString m_PayloadJson = wxS( "{}" );
 };
 
-struct KICOMMON_API AI_PYTHON_CELL_REQUEST
+struct KICOMMON_API AI_PYTHON_SCRIPT_REQUEST
 {
     uint64_t m_SessionId = 0;
     wxString m_BoardId;
@@ -40,7 +40,7 @@ struct KICOMMON_API AI_PYTHON_CELL_REQUEST
     wxString m_PreloadedFactsJson = wxS( "{}" );
 };
 
-struct KICOMMON_API AI_PYTHON_CELL_RESULT
+struct KICOMMON_API AI_PYTHON_SCRIPT_RESULT
 {
     bool m_Ok = true;
     wxString m_ErrorCode;
@@ -77,8 +77,8 @@ public:
     virtual void SetEventSink( AI_PYTHON_EVENT_SINK* aSink ) { (void) aSink; }
 
     virtual bool IsConnected() const = 0;
-    virtual AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                           const AI_PYTHON_CELL_REQUEST& aRequest ) = 0;
+    virtual AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                           const AI_PYTHON_SCRIPT_REQUEST& aRequest ) = 0;
     virtual void Cancel() {}
     virtual void HardKill() {}
 };

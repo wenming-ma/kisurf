@@ -114,10 +114,10 @@ struct KICOMMON_API AI_SCRIPT_OPERATION_BUDGET_RESULT
 };
 
 
-struct KICOMMON_API AI_SCRIPT_RUN_CELL_INVOCATION_RESULT
+struct KICOMMON_API AI_SCRIPT_RUN_INVOCATION_RESULT
 {
-    AI_PYTHON_CELL_REQUEST m_Request;
-    AI_PYTHON_CELL_RESULT  m_Result;
+    AI_PYTHON_SCRIPT_REQUEST m_Request;
+    AI_PYTHON_SCRIPT_RESULT  m_Result;
 };
 
 
@@ -152,16 +152,16 @@ public:
     static AI_SCRIPT_OPERATION_BUDGET_RESULT CheckOperationBudget(
             const AI_SCRIPT_OPERATION_BUDGET_OPTIONS& aOptions );
 
-    static AI_PYTHON_CELL_REQUEST BuildRunCellRequest(
+    static AI_PYTHON_SCRIPT_REQUEST BuildRunScriptRequest(
             const AI_EXECUTION_SESSION& aSession,
             const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
 
-    static AI_SCRIPT_RUN_CELL_INVOCATION_RESULT RunPythonCell(
+    static AI_SCRIPT_RUN_INVOCATION_RESULT RunPythonScript(
             AI_PYTHON_WORKER& aWorker,
             const AI_EXECUTION_SESSION& aSession,
             const AI_SCRIPT_RUN_ARGUMENTS& aArguments );
 
     static AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT
-    ValidatePythonCellResultTarget( const AI_PYTHON_CELL_REQUEST& aRequest,
-                                    const AI_PYTHON_CELL_RESULT& aResult );
+    ValidatePythonScriptResultTarget( const AI_PYTHON_SCRIPT_REQUEST& aRequest,
+                                    const AI_PYTHON_SCRIPT_RESULT& aResult );
 };

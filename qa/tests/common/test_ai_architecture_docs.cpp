@@ -63,4 +63,37 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
     BOOST_CHECK_NE( readme.find( "live board" ), std::string::npos );
 }
 
+
+BOOST_AUTO_TEST_CASE( ScriptWorkerCppApiUsesScriptTerminology )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "include", "kisurf", "ai", "ai_python_worker.h" },
+        { "include", "kisurf", "ai", "ai_python_local_worker.h" },
+        { "include", "kisurf", "ai", "ai_python_worker_protocol.h" },
+        { "include", "kisurf", "ai", "ai_script_execution_service.h" },
+        { "include", "kisurf", "ai", "ai_session_tool_call_handler.h" },
+        { "common", "kisurf", "ai", "ai_python_local_worker.cpp" },
+        { "common", "kisurf", "ai", "ai_python_worker_protocol.cpp" },
+        { "common", "kisurf", "ai", "ai_script_execution_service.cpp" },
+        { "common", "kisurf", "ai", "ai_session_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" }
+    };
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+
+        BOOST_CHECK_EQUAL( source.find( "AI_PYTHON_CELL" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "RunPythonCell" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "BuildRunCellRequest" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "EncodeRunCellRequest" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "ValidatePythonCellResultTarget" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "DecodeCellResult" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "RunCell(" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "recordPythonCellResultEvents" ),
+                           std::string::npos );
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

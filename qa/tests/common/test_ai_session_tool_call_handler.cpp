@@ -477,7 +477,7 @@ nlohmann::json resultPayload( const AI_TOOL_INVOCATION_RESULT& aResult )
 class SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
-    explicit SCRIPTED_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+    explicit SCRIPTED_PYTHON_WORKER( AI_PYTHON_SCRIPT_RESULT aResult ) :
             m_Result( std::move( aResult ) )
     {
     }
@@ -489,8 +489,8 @@ public:
         m_EventSink = aSink;
     }
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
     {
         ++m_RunCount;
         m_LastSessionId = aSession.SessionId();
@@ -504,7 +504,7 @@ public:
                 m_EventSink->OnPythonEvent( event );
         }
 
-        AI_PYTHON_CELL_RESULT result = m_Result;
+        AI_PYTHON_SCRIPT_RESULT result = m_Result;
 
         if( !result.m_HasSessionContext )
         {
@@ -521,7 +521,7 @@ public:
     void Cancel() override { ++m_CancelCount; }
     void HardKill() override { ++m_HardKillCount; }
 
-    AI_PYTHON_CELL_RESULT m_Result;
+    AI_PYTHON_SCRIPT_RESULT m_Result;
     int                   m_RunCount = 0;
     int                   m_CancelCount = 0;
     int                   m_HardKillCount = 0;
@@ -657,21 +657,21 @@ AI_SUGGESTION_TRIGGER nextActionViaTrigger()
 class QUEUED_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
-    explicit QUEUED_PYTHON_WORKER( std::vector<AI_PYTHON_CELL_RESULT> aResults ) :
+    explicit QUEUED_PYTHON_WORKER( std::vector<AI_PYTHON_SCRIPT_RESULT> aResults ) :
             m_Results( std::move( aResults ) )
     {
     }
 
     bool IsConnected() const override { return true; }
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
     {
         ++m_RunCount;
 
-        AI_PYTHON_CELL_RESULT result =
+        AI_PYTHON_SCRIPT_RESULT result =
                 m_RunCount <= m_Results.size() ? m_Results[m_RunCount - 1]
-                                               : AI_PYTHON_CELL_RESULT();
+                                               : AI_PYTHON_SCRIPT_RESULT();
 
         if( !result.m_HasSessionContext )
         {
@@ -688,7 +688,7 @@ public:
     void Cancel() override {}
     void HardKill() override {}
 
-    std::vector<AI_PYTHON_CELL_RESULT> m_Results;
+    std::vector<AI_PYTHON_SCRIPT_RESULT> m_Results;
     size_t                             m_RunCount = 0;
 };
 
@@ -2016,7 +2016,7 @@ BOOST_AUTO_TEST_CASE( SessionBaseHashPrefersEditorBoardHashContext )
 
 BOOST_AUTO_TEST_CASE( RunScriptWithConnectedWorkerAppliesLoweredAtomicOps )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python placed via" );
     workerResult.m_Operations.push_back(
@@ -2056,7 +2056,7 @@ BOOST_AUTO_TEST_CASE( RunScriptWithConnectedWorkerAppliesLoweredAtomicOps )
 
 BOOST_AUTO_TEST_CASE( RunScriptDefaultExecutionRecordsUseScriptTerminology )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::CreateVia,
@@ -2101,7 +2101,7 @@ BOOST_AUTO_TEST_CASE( RunScriptDefaultExecutionRecordsUseScriptTerminology )
 
 BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
 
     auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
@@ -2138,7 +2138,7 @@ BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
 
 BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
 
     auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
@@ -2195,7 +2195,7 @@ BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
 
     auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
@@ -2234,7 +2234,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
 
     auto workerOwner = std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
@@ -2275,7 +2275,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "too many operations" );
     workerResult.m_Operations.push_back(
@@ -2319,7 +2319,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsCallerOperationLimitAboveRuntimeCap )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     AI_SESSION_TOOL_CALL_HANDLER handler(
             std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ) );
@@ -2584,7 +2584,7 @@ BOOST_AUTO_TEST_CASE( DirectAtomicOperationRejectsTopLevelDirectPublishBeforeMut
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsChangedSelectionRevisionBeforePythonWorkerRuns )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::CreateVia,
@@ -2629,7 +2629,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsChangedSelectionRevisionBeforePythonWorkerRu
 
 BOOST_AUTO_TEST_CASE( RunCellAutoRendersPreviewAndValidationAfterMutationStep )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python placed visible via" );
     workerResult.m_Operations.push_back(
@@ -2686,7 +2686,7 @@ BOOST_AUTO_TEST_CASE( RunCellAutoRendersPreviewAndValidationAfterMutationStep )
 
 BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python emitted events" );
     workerResult.m_Events.push_back(
@@ -2732,7 +2732,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
 
 BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Events.push_back(
             { wxS( "progress" ), wxS( "routed first segment" ),
@@ -2782,7 +2782,7 @@ BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
 
 BOOST_AUTO_TEST_CASE( RunCellReturnsPythonSdkRuntimeMetadata )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_SdkName = wxS( "kisurf-ai-session-sdk" );
     workerResult.m_SdkVersion = wxS( "0.1.0" );
@@ -2812,7 +2812,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsPythonSdkRuntimeMetadata )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_HasSessionContext = true;
     workerResult.m_SessionId = 999;
@@ -2854,7 +2854,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
 
 BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python inspect placement" );
     workerResult.m_Operations.push_back(
@@ -2919,7 +2919,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
 
 BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "trial then rollback" );
     workerResult.m_Operations.push_back(
@@ -2971,7 +2971,7 @@ BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
 
 BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "named checkpoint rollback" );
     workerResult.m_Operations.push_back(
@@ -3021,7 +3021,7 @@ BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
 
 BOOST_AUTO_TEST_CASE( RunCellCanContinueAfterPythonRollbackInSameCell )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "rollback then correct" );
     workerResult.m_Operations.push_back(
@@ -3072,7 +3072,7 @@ BOOST_AUTO_TEST_CASE( RunCellCanContinueAfterPythonRollbackInSameCell )
 
 BOOST_AUTO_TEST_CASE( QueryActivityTimelineIncludesSessionJournalOperations )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python checks own timeline" );
     workerResult.m_Operations.push_back(
@@ -3187,7 +3187,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
 
 BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python validate placement" );
     workerResult.m_Operations.push_back(
@@ -3233,7 +3233,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
 
 BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = false;
     workerResult.m_ErrorCode = wxS( "python_exception" );
     workerResult.m_Message = wxS( "spacing variable was undefined" );
@@ -3273,7 +3273,7 @@ BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
 
 BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python observes then fails" );
     workerResult.m_Operations.push_back(
@@ -3307,7 +3307,7 @@ BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "malformed python operation args" );
     workerResult.m_Operations.push_back(
@@ -3339,7 +3339,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
 
 BOOST_AUTO_TEST_CASE( RunCellRejectsForbiddenPythonOperationCapability )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "forbidden python operation capability" );
     workerResult.m_Operations.push_back(
@@ -3540,7 +3540,7 @@ BOOST_AUTO_TEST_CASE( QueryToolsExposeShadowBoardWithoutMutatingLiveBoard )
 
 BOOST_AUTO_TEST_CASE( QueryItemToolResolvesSessionAliasWithoutMutatingLiveBoard )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "create query target" );
     workerResult.m_Operations.push_back(
@@ -3575,7 +3575,7 @@ BOOST_AUTO_TEST_CASE( QueryItemToolResolvesSessionAliasWithoutMutatingLiveBoard 
 
 BOOST_AUTO_TEST_CASE( UpdateItemGeometryPatchesWithoutDroppingExistingGeometry )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "patch via geometry" );
     workerResult.m_Operations.push_back(
@@ -3668,7 +3668,7 @@ BOOST_AUTO_TEST_CASE( UpdateItemGeometryRejectsInvalidPatchWithoutJournalMutatio
 
 BOOST_AUTO_TEST_CASE( QueryItemToolReturnsCreateZoneTypedProperties )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "create property-rich zone" );
     workerResult.m_Operations.push_back(
@@ -3707,7 +3707,7 @@ BOOST_AUTO_TEST_CASE( QueryItemToolReturnsCreateZoneTypedProperties )
 
 BOOST_AUTO_TEST_CASE( QuerySelectionIncludesShadowBoardSelectedHandles )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "create selected query target" );
     workerResult.m_Operations.push_back(
@@ -3784,7 +3784,7 @@ BOOST_AUTO_TEST_CASE( QuerySelectionReportsLiveSelectionRevisionConflict )
 
 BOOST_AUTO_TEST_CASE( QueryItemsSelectionFilterReportsRevisionConflict )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "create selected query item" );
     workerResult.m_Operations.push_back(
@@ -3977,7 +3977,7 @@ BOOST_AUTO_TEST_CASE( RunValidationToolRecordsSessionValidationResult )
 
 BOOST_AUTO_TEST_CASE( RunValidationProjectsIssuesToShadowItemMetadata )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::CreateTrackSegment,
@@ -4253,7 +4253,7 @@ BOOST_AUTO_TEST_CASE( RunValidationToolRejectsMalformedGateWithoutJournalMutatio
 
 BOOST_AUTO_TEST_CASE( RunCellObservationOpsExposeCurrentEditorContext )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "python inspects current editor state" );
     workerResult.m_Operations.push_back(
@@ -4330,7 +4330,7 @@ BOOST_AUTO_TEST_CASE( RenderPreviewRejectsUnknownArgumentBeforePreviewService )
 
 BOOST_AUTO_TEST_CASE( RenderPreviewUsesInjectedSessionPreviewService )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "preview via" );
     workerResult.m_Operations.push_back(
@@ -4389,7 +4389,7 @@ BOOST_AUTO_TEST_CASE( RenderPreviewUsesInjectedSessionPreviewService )
 
 BOOST_AUTO_TEST_CASE( RunCellRenderPreviewUsesInjectedSessionPreviewService )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "preview from python" );
     workerResult.m_Operations.push_back(
@@ -4441,7 +4441,7 @@ BOOST_AUTO_TEST_CASE( RunCellRenderPreviewUsesInjectedSessionPreviewService )
 
 BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
 {
-    AI_PYTHON_CELL_RESULT firstCell;
+    AI_PYTHON_SCRIPT_RESULT firstCell;
     firstCell.m_Ok = true;
     firstCell.m_StepLabel = wxS( "first preview item" );
     firstCell.m_Operations.push_back(
@@ -4449,7 +4449,7 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
               wxS( "{\"alias\":\"restore-preview-a\",\"net\":\"GND\","
                    "\"position\":{\"x\":25,\"y\":50}}" ) } );
 
-    AI_PYTHON_CELL_RESULT secondCell;
+    AI_PYTHON_SCRIPT_RESULT secondCell;
     secondCell.m_Ok = true;
     secondCell.m_StepLabel = wxS( "second preview item" );
     secondCell.m_Operations.push_back(
@@ -4460,7 +4460,7 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
     RECORDING_SESSION_PREVIEW_SERVICE previewService;
     AI_SESSION_TOOL_CALL_HANDLER handler(
             std::make_unique<QUEUED_PYTHON_WORKER>(
-                    std::vector<AI_PYTHON_CELL_RESULT>{ firstCell, secondCell } ),
+                    std::vector<AI_PYTHON_SCRIPT_RESULT>{ firstCell, secondCell } ),
             nullptr, &previewService );
 
     BOOST_REQUIRE( handler.HandleToolCall(
@@ -4525,7 +4525,7 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
 
 BOOST_AUTO_TEST_CASE( RunCellFailureAfterPreviewClearsPreviewOnRollback )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "preview then fail" );
     workerResult.m_Operations.push_back(
@@ -4639,7 +4639,7 @@ BOOST_AUTO_TEST_CASE( AcceptRejectsChangedSelectionRevision )
 
 BOOST_AUTO_TEST_CASE( AcceptWithAdapterReplaysJournalBeforeClosingSession )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "accepted via" );
     workerResult.m_Operations.push_back(
@@ -4821,7 +4821,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationRejectsLegacyAcceptAdapterFallback )
 
 BOOST_AUTO_TEST_CASE( ChatDirectLiveRunScriptDoesNotAutoRenderPreview )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "direct script batch" );
     workerResult.m_Operations.push_back(
@@ -4873,7 +4873,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveRunScriptDoesNotAutoRenderPreview )
 
 BOOST_AUTO_TEST_CASE( ChatDirectRunScriptSupportsUnplacedFootprintQueryOperation )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "inspect unplaced footprints" );
     workerResult.m_Operations.push_back(
@@ -5313,7 +5313,7 @@ BOOST_AUTO_TEST_CASE( RejectClearsActiveSessionWithoutBoardMutation )
 
 BOOST_AUTO_TEST_CASE( AcceptWithAdapterReportsValidationOnlyReplayAsNotBoardMutated )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_StepLabel = wxS( "validation only" );
     workerResult.m_Operations.push_back(
@@ -5351,7 +5351,7 @@ BOOST_AUTO_TEST_CASE( SessionTerminalActionsStopPerSessionPythonWorker )
 {
     auto makeWorker = []()
     {
-        AI_PYTHON_CELL_RESULT workerResult;
+        AI_PYTHON_SCRIPT_RESULT workerResult;
         workerResult.m_Ok = true;
         return std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult );
     };

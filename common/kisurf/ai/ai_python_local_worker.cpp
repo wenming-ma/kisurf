@@ -51,11 +51,11 @@ struct AI_PYTHON_LOCAL_PROCESS
 
 namespace
 {
-AI_PYTHON_CELL_RESULT workerError( const wxString& aCode, const wxString& aMessage,
+AI_PYTHON_SCRIPT_RESULT workerError( const wxString& aCode, const wxString& aMessage,
                                    const wxString& aStdout = wxEmptyString,
                                    const wxString& aStderr = wxEmptyString )
 {
-    AI_PYTHON_CELL_RESULT result;
+    AI_PYTHON_SCRIPT_RESULT result;
     result.m_Ok = false;
     result.m_ErrorCode = aCode;
     result.m_Message = aMessage;
@@ -381,8 +381,8 @@ void AI_PYTHON_LOCAL_WORKER::SetEventSink( AI_PYTHON_EVENT_SINK* aSink )
 }
 
 
-AI_PYTHON_CELL_RESULT AI_PYTHON_LOCAL_WORKER::RunCell(
-        const AI_EXECUTION_SESSION& aSession, const AI_PYTHON_CELL_REQUEST& aRequest )
+AI_PYTHON_SCRIPT_RESULT AI_PYTHON_LOCAL_WORKER::RunScript(
+        const AI_EXECUTION_SESSION& aSession, const AI_PYTHON_SCRIPT_REQUEST& aRequest )
 {
     wxUnusedVar( aSession );
     m_LastSessionId.store( aRequest.m_SessionId );
@@ -406,7 +406,7 @@ AI_PYTHON_CELL_RESULT AI_PYTHON_LOCAL_WORKER::RunCell(
     }
 
     const std::string requestPayload =
-            AI_PYTHON_WORKER_PROTOCOL::EncodeRunCellRequest( aRequest );
+            AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest( aRequest );
 
     if( !writeRequestFrame( requestPayload, &error ) )
     {
@@ -455,8 +455,8 @@ AI_PYTHON_CELL_RESULT AI_PYTHON_LOCAL_WORKER::RunCell(
     }
 
     wxString decodeError;
-    AI_PYTHON_CELL_RESULT result =
-            AI_PYTHON_WORKER_PROTOCOL::DecodeCellResult( responsePayload, &decodeError );
+    AI_PYTHON_SCRIPT_RESULT result =
+            AI_PYTHON_WORKER_PROTOCOL::DecodeScriptResult( responsePayload, &decodeError );
 
     if( !decodeError.IsEmpty() )
         result.m_Message = decodeError;

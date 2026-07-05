@@ -131,10 +131,10 @@ nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
 class NEXT_ACTION_SCRIPTED_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
-    using RESULT_FACTORY = std::function<AI_PYTHON_CELL_RESULT(
-            const AI_EXECUTION_SESSION&, const AI_PYTHON_CELL_REQUEST& )>;
+    using RESULT_FACTORY = std::function<AI_PYTHON_SCRIPT_RESULT(
+            const AI_EXECUTION_SESSION&, const AI_PYTHON_SCRIPT_REQUEST& )>;
 
-    explicit NEXT_ACTION_SCRIPTED_PYTHON_WORKER( AI_PYTHON_CELL_RESULT aResult ) :
+    explicit NEXT_ACTION_SCRIPTED_PYTHON_WORKER( AI_PYTHON_SCRIPT_RESULT aResult ) :
             m_Result( std::move( aResult ) )
     {
     }
@@ -146,14 +146,14 @@ public:
 
     bool IsConnected() const override { return true; }
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
     {
         ++m_RunCount;
         m_LastSessionId = aSession.SessionId();
         m_LastRequest = aRequest;
 
-        AI_PYTHON_CELL_RESULT result = m_ResultFactory
+        AI_PYTHON_SCRIPT_RESULT result = m_ResultFactory
                 ? m_ResultFactory( aSession, aRequest )
                 : m_Result;
 
@@ -169,11 +169,11 @@ public:
         return result;
     }
 
-    AI_PYTHON_CELL_RESULT m_Result;
+    AI_PYTHON_SCRIPT_RESULT m_Result;
     RESULT_FACTORY        m_ResultFactory;
     int                   m_RunCount = 0;
     uint64_t              m_LastSessionId = 0;
-    AI_PYTHON_CELL_REQUEST m_LastRequest;
+    AI_PYTHON_SCRIPT_REQUEST m_LastRequest;
 };
 
 
@@ -214,11 +214,11 @@ nlohmann::json viaOperationArguments( const std::string& aAlias,
 }
 
 
-AI_PYTHON_CELL_RESULT nextActionPythonResultWithOperations(
+AI_PYTHON_SCRIPT_RESULT nextActionPythonResultWithOperations(
         std::vector<AI_PYTHON_OPERATION_REQUEST> aOperations,
         const wxString& aStepLabel = wxS( "next action scripted operation" ) )
 {
-    AI_PYTHON_CELL_RESULT result;
+    AI_PYTHON_SCRIPT_RESULT result;
     result.m_Ok = true;
     result.m_StepLabel = aStepLabel;
     result.m_SdkName = wxS( "kisurf-ai" );
@@ -229,7 +229,7 @@ AI_PYTHON_CELL_RESULT nextActionPythonResultWithOperations(
 }
 
 
-AI_PYTHON_CELL_RESULT nextActionPythonViaResult(
+AI_PYTHON_SCRIPT_RESULT nextActionPythonViaResult(
         const std::string& aAlias = "script_via_1" )
 {
     return nextActionPythonResultWithOperations(
@@ -238,7 +238,7 @@ AI_PYTHON_CELL_RESULT nextActionPythonViaResult(
 }
 
 
-AI_PYTHON_CELL_RESULT largeScriptWorkerResult();
+AI_PYTHON_SCRIPT_RESULT largeScriptWorkerResult();
 
 
 nlohmann::json surfacePatchArguments( const std::string& aAlias,
@@ -300,8 +300,8 @@ nlohmann::json surfacePatchArguments( const std::string& aAlias,
 }
 
 
-AI_PYTHON_CELL_RESULT defaultNextActionScriptWorkerResult(
-        const AI_EXECUTION_SESSION&, const AI_PYTHON_CELL_REQUEST& aRequest )
+AI_PYTHON_SCRIPT_RESULT defaultNextActionScriptWorkerResult(
+        const AI_EXECUTION_SESSION&, const AI_PYTHON_SCRIPT_REQUEST& aRequest )
 {
     const std::string scriptId = aRequest.m_CellId.ToStdString();
 
@@ -1130,7 +1130,7 @@ public:
 };
 
 
-AI_PYTHON_CELL_RESULT largeScriptWorkerResult()
+AI_PYTHON_SCRIPT_RESULT largeScriptWorkerResult()
 {
     std::vector<AI_PYTHON_OPERATION_REQUEST> operations;
 
@@ -7048,7 +7048,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecognizesRunScriptAsPythonScriptContract )
 
 BOOST_AUTO_TEST_CASE( RuntimeExecutesRunScriptThroughPythonWorkerHiddenAttempt )
 {
-    AI_PYTHON_CELL_RESULT workerResult;
+    AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
     workerResult.m_Stdout = wxS( "created next-action via" );
     workerResult.m_SdkName = wxS( "kisurf-ai" );

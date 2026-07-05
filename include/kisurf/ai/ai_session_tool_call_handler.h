@@ -203,7 +203,7 @@ private:
     void clearPreviewState();
     void beginPythonEventCapture( const wxString& aCellId );
     void finishPythonEventCapture();
-    void recordPythonCellResultEvents( const wxString& aCellId,
+    void recordPythonScriptResultEvents( const wxString& aCellId,
                                        const std::vector<AI_PYTHON_EVENT>& aEvents );
     nlohmann::json currentPythonEventsJson() const;
     nlohmann::json pythonEventTimelineJson() const;

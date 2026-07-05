@@ -35,8 +35,8 @@ public:
     bool IsConnected() const override;
     void SetEventSink( AI_PYTHON_EVENT_SINK* aSink ) override;
 
-    AI_PYTHON_CELL_RESULT RunCell( const AI_EXECUTION_SESSION& aSession,
-                                   const AI_PYTHON_CELL_REQUEST& aRequest ) override;
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION& aSession,
+                                   const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override;
 
     void Cancel() override;
     void HardKill() override;

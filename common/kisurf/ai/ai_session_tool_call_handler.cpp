@@ -1594,7 +1594,7 @@ nlohmann::json pythonEventsJson( const std::vector<AI_PYTHON_EVENT>& aEvents )
 }
 
 
-nlohmann::json pythonSdkJson( const AI_PYTHON_CELL_RESULT& aResult )
+nlohmann::json pythonSdkJson( const AI_PYTHON_SCRIPT_RESULT& aResult )
 {
     return { { "name", toUtf8String( aResult.m_SdkName ) },
              { "version", toUtf8String( aResult.m_SdkVersion ) },
@@ -1682,7 +1682,7 @@ wxString scriptCheckpointName( const wxString& aScriptId )
 }
 
 
-wxString scriptStepLabel( const AI_PYTHON_CELL_RESULT& aWorkerResult,
+wxString scriptStepLabel( const AI_PYTHON_SCRIPT_RESULT& aWorkerResult,
                           const wxString& aScriptId )
 {
     if( !aWorkerResult.m_StepLabel.IsEmpty() )
@@ -4700,7 +4700,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::OnPythonEvent( const AI_PYTHON_EVENT& aEvent 
 }
 
 
-void AI_SESSION_TOOL_CALL_HANDLER::recordPythonCellResultEvents(
+void AI_SESSION_TOOL_CALL_HANDLER::recordPythonScriptResultEvents(
         const wxString& aCellId, const std::vector<AI_PYTHON_EVENT>& aEvents )
 {
     std::lock_guard<std::mutex> lock( m_PythonEventMutex );
@@ -5427,16 +5427,16 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             runArguments.m_PreloadedFacts = preloadedFacts;
             beginPythonEventCapture( cellId );
             m_PythonWorker->SetEventSink( this );
-            AI_SCRIPT_RUN_CELL_INVOCATION_RESULT invocation =
-                    AI_SCRIPT_EXECUTION_SERVICE::RunPythonCell(
+            AI_SCRIPT_RUN_INVOCATION_RESULT invocation =
+                    AI_SCRIPT_EXECUTION_SERVICE::RunPythonScript(
                             *m_PythonWorker, *m_Session, runArguments );
             m_PythonWorker->SetEventSink( nullptr );
-            AI_PYTHON_CELL_REQUEST cellRequest = invocation.m_Request;
-            AI_PYTHON_CELL_RESULT workerResult = std::move( invocation.m_Result );
-            recordPythonCellResultEvents( cellId, workerResult.m_Events );
+            AI_PYTHON_SCRIPT_REQUEST cellRequest = invocation.m_Request;
+            AI_PYTHON_SCRIPT_RESULT workerResult = std::move( invocation.m_Result );
+            recordPythonScriptResultEvents( cellId, workerResult.m_Events );
 
             AI_SCRIPT_CELL_TARGET_VALIDATION_RESULT targetValidation =
-                    AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
+                    AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonScriptResultTarget(
                             cellRequest, workerResult );
 
             if( !targetValidation.m_Ok )
