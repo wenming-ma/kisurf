@@ -1127,20 +1127,20 @@ public:
             return response;
         }
 
-        bool forcedToolRetry = false;
+        bool forcedToolFollowUp = false;
 
         for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
         {
-            if( block.m_Id == wxS( "runtime.tool_required.retry" ) )
+            if( block.m_Id == wxS( "runtime.tool_required.followup" ) )
             {
-                forcedToolRetry = true;
+                forcedToolFollowUp = true;
                 break;
             }
         }
 
-        if( forcedToolRetry )
+        if( forcedToolFollowUp )
         {
-            response.m_Body = wxS( "Tool call requested after retry." );
+            response.m_Body = wxS( "Tool call requested after runtime follow-up." );
 
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
@@ -1200,7 +1200,7 @@ public:
 
         for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
         {
-            if( block.m_Id == wxS( "runtime.tool_grounding_conflict.retry" ) )
+            if( block.m_Id == wxS( "runtime.tool_grounding_conflict.followup" ) )
             {
                 groundingCorrection = true;
                 break;
@@ -1282,7 +1282,7 @@ public:
 
         for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
         {
-            if( block.m_Id == wxS( "runtime.routing_absence_verify.retry" ) )
+            if( block.m_Id == wxS( "runtime.routing_absence_verify.followup" ) )
             {
                 absenceVerification = true;
                 break;
@@ -1398,7 +1398,7 @@ public:
 
         for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
         {
-            if( block.m_Id == wxS( "runtime.board_count_summary.retry" ) )
+            if( block.m_Id == wxS( "runtime.board_count_summary.followup" ) )
             {
                 summaryRequired = true;
                 break;
@@ -1529,7 +1529,7 @@ public:
 
         for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
         {
-            if( block.m_Id == wxS( "runtime.mutation_required.retry" ) )
+            if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
             {
                 mutationRequired = true;
                 break;
@@ -1775,7 +1775,7 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDelegatesChatGroundingPolicy )
                  != std::string::npos );
     BOOST_CHECK_EQUAL( coreBody.find( "AI_CHAT_PROFILE_POLICY chatPolicy" ),
                        std::string::npos );
-    BOOST_CHECK( coreBody.find( "profilePolicy->NeedsToolRetry" )
+    BOOST_CHECK( coreBody.find( "profilePolicy->NeedsToolFollowUp" )
                  != std::string::npos );
     BOOST_CHECK_EQUAL( coreBody.find( "chatRequestNeedsAtLeastOneToolCall" ),
                        std::string::npos );
@@ -1857,6 +1857,27 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotImplementToolSpecificFallbacks )
                        std::string::npos );
     BOOST_CHECK_EQUAL( coreBody.find( "kisurf_run_atomic_operation" ),
                        std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatRuntimeFollowUpBlocksAvoidRetryStrategyTerminology )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string followUpRegion = runtimeSourceFunctionBody(
+            source,
+            "AI_PROVIDER_INPUT_BLOCK toolRequiredFollowUpBlock()",
+            "AI_PROVIDER_RESPONSE requiredToolCallMissingResponse(" );
+
+    BOOST_CHECK_EQUAL( followUpRegion.find( ".retry" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "RetryBlock" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "Retry" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "retry" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "fallback" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "You must" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "must now" ), std::string::npos );
+    BOOST_CHECK_EQUAL( followUpRegion.find( "Produce a corrected" ), std::string::npos );
+    BOOST_CHECK( followUpRegion.find( "runtime_followup_fact" )
+                 != std::string::npos );
 }
 
 
@@ -2390,7 +2411,7 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRetriesChatBoardEditWhenProviderSkipsRequiredTools )
+BOOST_AUTO_TEST_CASE( RuntimeRunsFollowUpWhenChatBoardEditSkipsRequiredTools )
 {
     auto* provider = new BOARD_EDIT_GUESS_THEN_TOOL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2409,19 +2430,24 @@ BOOST_AUTO_TEST_CASE( RuntimeRetriesChatBoardEditWhenProviderSkipsRequiredTools 
     BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
 
-    bool sawRetryInstruction = false;
+    bool sawFollowUpFact = false;
 
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          provider->m_Requests.at( 1 ).m_ProviderInputBlocks )
     {
-        if( block.m_Id == wxS( "runtime.tool_required.retry" ) )
+        if( block.m_Id == wxS( "runtime.tool_required.followup" ) )
         {
-            sawRetryInstruction = true;
-            BOOST_CHECK( block.m_Text.Contains( wxS( "must call at least one" ) ) );
+            sawFollowUpFact = true;
+            BOOST_CHECK_EQUAL( block.m_Kind,
+                               wxString( wxS( "runtime_followup_fact" ) ) );
+            BOOST_CHECK( block.m_Text.Contains(
+                    wxS( "require_tool_call=true" ) ) );
+            BOOST_CHECK( !block.m_Text.Lower().Contains( wxS( "retry" ) ) );
+            BOOST_CHECK( !block.m_Text.Contains( wxS( "You must" ) ) );
         }
     }
 
-    BOOST_CHECK( sawRetryInstruction );
+    BOOST_CHECK( sawFollowUpFact );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_RequireToolCall );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequireToolCall );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
@@ -2514,7 +2540,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPostToolBoardStateContradiction )
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
     {
-        if( block.m_Id == wxS( "runtime.tool_grounding_conflict.retry" ) )
+        if( block.m_Id == wxS( "runtime.tool_grounding_conflict.followup" ) )
         {
             sawGroundingCorrection = true;
             BOOST_CHECK( block.m_Text.Contains( wxS( "tool result" ) ) );
@@ -2561,7 +2587,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresSummaryBeforeAcceptingZeroRoutingClaim )
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
     {
-        if( block.m_Id == wxS( "runtime.routing_absence_verify.retry" ) )
+        if( block.m_Id == wxS( "runtime.routing_absence_verify.followup" ) )
         {
             sawAbsenceVerification = true;
             BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_query_board_summary" ) ) );
@@ -2605,7 +2631,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationReques
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
     {
-        if( block.m_Id == wxS( "runtime.mutation_required.retry" ) )
+        if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
         {
             sawMutationRequired = true;
             BOOST_CHECK( block.m_Text.Contains( wxS( "mutation" ) ) );
@@ -2650,7 +2676,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolForChineseFootprintArrangementR
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
     {
-        if( block.m_Id == wxS( "runtime.mutation_required.retry" ) )
+        if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
             sawMutationRequired = true;
     }
 
@@ -2747,19 +2773,19 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresBoardSummaryForTrackViaCountQuestions )
                        wxString( wxS( "kisurf_query_board_summary" ) ) );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
 
-    bool sawSummaryRetry = false;
+    bool sawSummaryFollowUp = false;
 
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
     {
-        if( block.m_Id == wxS( "runtime.board_count_summary.retry" ) )
+        if( block.m_Id == wxS( "runtime.board_count_summary.followup" ) )
         {
-            sawSummaryRetry = true;
+            sawSummaryFollowUp = true;
             BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_query_board_summary" ) ) );
         }
     }
 
-    BOOST_CHECK( sawSummaryRetry );
+    BOOST_CHECK( sawSummaryFollowUp );
 }
 
 

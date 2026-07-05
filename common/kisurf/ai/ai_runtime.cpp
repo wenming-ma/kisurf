@@ -435,32 +435,32 @@ nlohmann::json boardSummaryCountsMetadata( const BOARD_SUMMARY_COUNTS& aSummary 
 }
 
 
-AI_PROVIDER_INPUT_BLOCK toolRequiredRetryBlock()
+AI_PROVIDER_INPUT_BLOCK toolRequiredFollowUpBlock()
 {
     AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "runtime.tool_required.retry" );
-    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Id = wxS( "runtime.tool_required.followup" );
+    block.m_Kind = wxS( "runtime_followup_fact" );
     block.m_Source = wxS( "ai_runtime" );
     block.m_Text =
             wxS( "The current user request asks about or modifies the live KiCad "
-                 "workspace. The previous model response did not include a tool "
-                 "call, so it is not acceptable as a final answer. You must call "
-                 "at least one appropriate KiSurf tool now: use read-only query "
-                 "tools for board facts and current-board atomic/script tools for "
-                 "edits. Do not answer from assumptions, screenshots, visible "
-                 "status text, or chat history." );
+                 "workspace. Runtime fact: the previous model response did not "
+                 "include any KiSurf tool call, so no current-board fact or edit "
+                 "was observed. Runtime constraint for this follow-up turn: "
+                 "require_tool_call=true. Available capability classes include "
+                 "read-only query tools for board facts and current-board "
+                 "atomic/script tools for edits." );
     return block;
 }
 
 
-AI_PROVIDER_INPUT_BLOCK toolGroundingConflictRetryBlock(
+AI_PROVIDER_INPUT_BLOCK toolGroundingConflictFollowUpBlock(
         uint64_t aObservedRoutingCount,
         const std::optional<BOARD_SUMMARY_COUNTS>& aObservedSummary,
         const AI_PROVIDER_RESPONSE& aRejectedResponse )
 {
     AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "runtime.tool_grounding_conflict.retry" );
-    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Id = wxS( "runtime.tool_grounding_conflict.followup" );
+    block.m_Kind = wxS( "runtime_followup_fact" );
     block.m_Source = wxS( "ai_runtime" );
 
     if( aObservedSummary )
@@ -469,10 +469,9 @@ AI_PROVIDER_INPUT_BLOCK toolGroundingConflictRetryBlock(
                 wxS( "The previous final answer contradicted a KiSurf tool result. "
                      "The already-executed current-board summary reports these exact "
                      "fields: %s. The answer claimed no routing/tracks/vias or no "
-                     "action was needed. Produce a corrected final answer grounded "
-                     "strictly in these exact fields. Do not collapse Track Segments "
-                     "and Vias into a generic routing item count when the user asked "
-                     "for those fields." ),
+                     "action was needed. Runtime fact: the tool result fields are "
+                     "the trusted board-state evidence for this turn. Track Segments "
+                     "and Vias are distinct fields when the user asks for them." ),
                 boardSummaryCountsText( *aObservedSummary ).c_str() );
     }
     else
@@ -481,10 +480,10 @@ AI_PROVIDER_INPUT_BLOCK toolGroundingConflictRetryBlock(
                 wxS( "The previous final answer contradicted a KiSurf tool result. "
                      "The already-executed current-board tool result reports %llu routing "
                      "item(s), but the answer claimed no routing/tracks/vias or no action "
-                      "was needed. Produce a corrected final answer grounded strictly in "
-                      "the tool result. Do not repeat the contradicted claim. If the tool "
-                      "result is insufficient for the requested operation, state the exact "
-                      "missing fact and tool error fields instead of inventing board state." ),
+                      "was needed. Runtime fact: the tool result is the trusted "
+                      "board-state evidence for this turn. If this fact is insufficient "
+                      "for the requested operation, the missing fact and any tool "
+                      "error fields remain explicit in the tool result envelope." ),
                 static_cast<unsigned long long>( aObservedRoutingCount ) );
     }
 
@@ -501,58 +500,57 @@ AI_PROVIDER_INPUT_BLOCK toolGroundingConflictRetryBlock(
 }
 
 
-AI_PROVIDER_INPUT_BLOCK routingAbsenceVerificationRetryBlock()
+AI_PROVIDER_INPUT_BLOCK routingAbsenceVerificationFollowUpBlock()
 {
     AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "runtime.routing_absence_verify.retry" );
-    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Id = wxS( "runtime.routing_absence_verify.followup" );
+    block.m_Kind = wxS( "runtime_followup_fact" );
     block.m_Source = wxS( "ai_runtime" );
     block.m_Text =
             wxS( "The previous final answer claimed there are no routing, tracks, "
-                 "or vias after only inconclusive item-query results. Before making "
-                 "that claim, call kisurf_query_board_summary to verify "
-                 "track_segments and vias. If the summary reports nonzero routing "
-                  "objects, use canonical filters such as {\"type\":\"track_segment\"}, "
-                 "{\"type\":\"via\"}, or {\"type\":\"routing\"}; do not tell the "
-                 "user that no action is needed from a narrow or ambiguous zero-count "
-                 "query." );
+                 "or vias after only inconclusive item-query results. Runtime "
+                 "constraint for this follow-up turn: require_tool_call=true. "
+                 "kisurf_query_board_summary exposes track_segments and vias. "
+                 "Canonical routing filters include {\"type\":\"track_segment\"}, "
+                 "{\"type\":\"via\"}, and {\"type\":\"routing\"}. A narrow or "
+                 "ambiguous zero-count query is not trusted as absence evidence." );
     return block;
 }
 
 
-AI_PROVIDER_INPUT_BLOCK boardCountSummaryRetryBlock()
+AI_PROVIDER_INPUT_BLOCK boardCountSummaryFollowUpBlock()
 {
     AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "runtime.board_count_summary.retry" );
-    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Id = wxS( "runtime.board_count_summary.followup" );
+    block.m_Kind = wxS( "runtime_followup_fact" );
     block.m_Source = wxS( "ai_runtime" );
     block.m_Text =
             wxS( "The current user request asks for board object counts. "
-                 "Do not answer count questions from routing item lists, visual "
-                 "context, or chat history. Call kisurf_query_board_summary now "
-                 "and answer with the exact summary fields such as "
+                 "Runtime constraint for this follow-up turn: require_tool_call=true. "
+                 "Routing item lists, visual context, and chat history are not "
+                 "board-count evidence. kisurf_query_board_summary exposes fields such as "
                  "track_segments, vias, pads, footprints, zones, nets, and "
                  "total_items." );
     return block;
 }
 
 
-AI_PROVIDER_INPUT_BLOCK mutationRequiredRetryBlock()
+AI_PROVIDER_INPUT_BLOCK mutationRequiredFollowUpBlock()
 {
     AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "runtime.mutation_required.retry" );
-    block.m_Kind = wxS( "runtime_instruction" );
+    block.m_Id = wxS( "runtime.mutation_required.followup" );
+    block.m_Kind = wxS( "runtime_followup_fact" );
     block.m_Source = wxS( "ai_runtime" );
     block.m_Text =
             wxS( "The current user request is a live-board mutation request, "
                  "but the tools executed so far only observed the board or did "
-                 "not execute a mutation-capable tool. You must now call a "
-                 "current-board mutation tool such as kisurf_run_atomic_operation "
-                 "or kisurf_run_script. For simple filtered PCB edits, prefer "
-                 "kisurf_run_atomic_operation with the appropriate typed "
-                 "operation, for example pcb.delete_items with a filter. If the "
-                 "mutation tool reports no matching objects, report that factual "
-                 "tool result afterwards." );
+                 "not execute a successful mutation-capable tool. Runtime constraint "
+                 "for this follow-up turn: require_tool_call=true. Current-board "
+                 "mutation capability is exposed through tools such as "
+                 "kisurf_run_atomic_operation and kisurf_run_script. Simple filtered "
+                 "PCB edits can be represented as typed atomic operations such as "
+                 "pcb.delete_items with a filter. A no-match result remains a factual "
+                 "tool result." );
     return block;
 }
 
@@ -1706,7 +1704,7 @@ void archiveVisualObservationForProviderInput( AI_ARTIFACT_STORE* aStore,
 class AI_CHAT_PROFILE_POLICY : public AI_AGENT_PROFILE_POLICY
 {
 public:
-    bool NeedsToolRetry( const AI_PROVIDER_REQUEST& aRequest,
+    bool NeedsToolFollowUp( const AI_PROVIDER_REQUEST& aRequest,
                          const AI_PROVIDER_RESPONSE& aResponse ) const override
     {
         return chatRequestNeedsAtLeastOneToolCall( aRequest, aResponse );
@@ -1744,12 +1742,12 @@ public:
             && !handledToolCallsIncludeExecutedMutation( aHandledToolCalls ) )
         {
             request.m_ProviderInputBlocks.push_back(
-                    mutationRequiredRetryBlock() );
+                    mutationRequiredFollowUpBlock() );
         }
         else
         {
             request.m_ProviderInputBlocks.push_back(
-                    boardCountSummaryRetryBlock() );
+                    boardCountSummaryFollowUpBlock() );
         }
         return request;
     }
@@ -1772,7 +1770,7 @@ public:
         request.m_PromptTraceJson.Clear();
         request.m_RequireToolCall = true;
         request.m_ProviderInputBlocks.push_back(
-                routingAbsenceVerificationRetryBlock() );
+                routingAbsenceVerificationFollowUpBlock() );
         return request;
     }
 
@@ -1801,7 +1799,7 @@ public:
         request.m_PromptTraceJson.Clear();
         request.m_RequireToolCall = false;
         request.m_ProviderInputBlocks.push_back(
-                toolGroundingConflictRetryBlock( routingCount, summary,
+                toolGroundingConflictFollowUpBlock( routingCount, summary,
                                                  aResponse ) );
         return request;
     }
@@ -1818,7 +1816,7 @@ public:
 } // namespace
 
 
-bool AI_AGENT_PROFILE_POLICY::NeedsToolRetry(
+bool AI_AGENT_PROFILE_POLICY::NeedsToolFollowUp(
         const AI_PROVIDER_REQUEST& aRequest,
         const AI_PROVIDER_RESPONSE& aResponse ) const
 {
@@ -1998,27 +1996,27 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     }
 
     if( !requestCancelled && response.m_ToolCalls.empty()
-        && profilePolicy->NeedsToolRetry( aRequest, response ) )
+        && profilePolicy->NeedsToolFollowUp( aRequest, response ) )
     {
-        AI_PROVIDER_REQUEST retryRequest = aRequest;
-        retryRequest.m_ContextCompiled = false;
-        retryRequest.m_CompiledUserMessageText.Clear();
-        retryRequest.m_PromptTraceJson.Clear();
-        retryRequest.m_RequireToolCall = true;
-        retryRequest.m_ProviderInputBlocks.push_back( toolRequiredRetryBlock() );
+        AI_PROVIDER_REQUEST followUpRequest = aRequest;
+        followUpRequest.m_ContextCompiled = false;
+        followUpRequest.m_CompiledUserMessageText.Clear();
+        followUpRequest.m_PromptTraceJson.Clear();
+        followUpRequest.m_RequireToolCall = true;
+        followUpRequest.m_ProviderInputBlocks.push_back( toolRequiredFollowUpBlock() );
 
-        providerRequest = AiCompileProviderInputWithBudget( retryRequest );
-        const AI_PROVIDER_REQUEST& retryProviderRequest =
-                providerInputForCall( providerRequest, retryRequest );
+        providerRequest = AiCompileProviderInputWithBudget( followUpRequest );
+        const AI_PROVIDER_REQUEST& followUpProviderRequest =
+                providerInputForCall( providerRequest, followUpRequest );
         response = aProvider.Generate(
-                retryProviderRequest,
+                followUpProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              retryProviderRequest ) );
+                                              followUpProviderRequest ) );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
         appendPromptTrace( traceStore, providerRequest, response );
 
         if( response.m_ToolCalls.empty()
-            && profilePolicy->NeedsToolRetry( aRequest, response ) )
+            && profilePolicy->NeedsToolFollowUp( aRequest, response ) )
         {
             response = profilePolicy->MissingToolResponse( aRequest, response );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
@@ -2315,38 +2313,38 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
 
     if( !requestCancelled )
     {
-        if( std::optional<AI_PROVIDER_REQUEST> groundingRetryRequest =
+        if( std::optional<AI_PROVIDER_REQUEST> groundingFollowUpRequest =
                 profilePolicy->MakeGroundingRepairRequest( aRequest, response,
                                                            handledToolCalls ) )
         {
-            providerRequest = AiCompileProviderInputWithBudget( *groundingRetryRequest );
+            providerRequest = AiCompileProviderInputWithBudget( *groundingFollowUpRequest );
             const AI_PROVIDER_REQUEST& groundingProviderRequest =
-                    providerInputForCall( providerRequest, *groundingRetryRequest );
+                    providerInputForCall( providerRequest, *groundingFollowUpRequest );
 
-            AI_PROVIDER_RESPONSE groundingRetryResponse = aProvider.Generate(
+            AI_PROVIDER_RESPONSE groundingFollowUpResponse = aProvider.Generate(
                     groundingProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   groundingProviderRequest ) );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
-                                       groundingRetryResponse );
-            markPostSideEffectProviderFailure( groundingRetryResponse, providerRequest,
+                                       groundingFollowUpResponse );
+            markPostSideEffectProviderFailure( groundingFollowUpResponse, providerRequest,
                                                handledToolCalls );
             archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                             groundingRetryResponse, agentKind,
+                                             groundingFollowUpResponse, agentKind,
                                              runtimeName );
-            appendPromptTrace( traceStore, providerRequest, groundingRetryResponse );
+            appendPromptTrace( traceStore, providerRequest, groundingFollowUpResponse );
             preserveToolCompletionWhenProviderFailsAfterStateChange(
-                    groundingRetryResponse, handledToolCalls );
-            groundingRetryResponse.m_RequestId = aRequest.m_RequestId;
+                    groundingFollowUpResponse, handledToolCalls );
+            groundingFollowUpResponse.m_RequestId = aRequest.m_RequestId;
 
-            if( !groundingRetryResponse.m_ToolCalls.empty() )
+            if( !groundingFollowUpResponse.m_ToolCalls.empty() )
             {
-                groundingRetryResponse.m_ToolCalls.clear();
+                groundingFollowUpResponse.m_ToolCalls.clear();
 
-                if( groundingRetryResponse.m_Body.IsEmpty()
-                    || groundingRetryResponse.m_Body == wxS( "Tool call requested." ) )
+                if( groundingFollowUpResponse.m_Body.IsEmpty()
+                    || groundingFollowUpResponse.m_Body == wxS( "Tool call requested." ) )
                 {
-                    groundingRetryResponse.m_Body =
+                    groundingFollowUpResponse.m_Body =
                             wxS( "The provider requested another tool after KiSurf "
                                  "reported a tool-result grounding conflict. Submit "
                                  "the request through the normal tool loop; the final "
@@ -2355,7 +2353,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 }
             }
 
-            response = std::move( groundingRetryResponse );
+            response = std::move( groundingFollowUpResponse );
         }
     }
 

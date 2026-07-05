@@ -31,7 +31,7 @@ class KICOMMON_API AI_AGENT_PROFILE_POLICY
 public:
     virtual ~AI_AGENT_PROFILE_POLICY() = default;
 
-    virtual bool NeedsToolRetry( const AI_PROVIDER_REQUEST& aRequest,
+    virtual bool NeedsToolFollowUp( const AI_PROVIDER_REQUEST& aRequest,
                                  const AI_PROVIDER_RESPONSE& aResponse ) const;
     virtual AI_PROVIDER_RESPONSE MissingToolResponse(
             const AI_PROVIDER_REQUEST& aRequest,
