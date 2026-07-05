@@ -2561,6 +2561,15 @@ BOOST_AUTO_TEST_CASE( ChatAtomicOperationProjectionIncludesArgumentContracts )
                          "position" ) != std::string::npos );
     BOOST_CHECK( contracts["surface.apply_patch"]["required"].dump().find(
                          "surface_id" ) != std::string::npos );
+    BOOST_REQUIRE( contracts["surface.apply_patch"]["properties"].contains(
+            "patch" ) );
+    BOOST_REQUIRE( contracts["surface.apply_patch"]["properties"]["patch"].contains(
+            "properties" ) );
+    const nlohmann::json& surfacePatchProperties =
+            contracts["surface.apply_patch"]["properties"]["patch"]["properties"];
+    BOOST_CHECK( surfacePatchProperties.contains( "operations" ) );
+    BOOST_CHECK( !surfacePatchProperties.contains( "ops" ) );
+    BOOST_CHECK( !surfacePatchProperties.contains( "changes" ) );
 }
 
 

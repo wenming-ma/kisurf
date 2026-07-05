@@ -204,4 +204,24 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeCppApiUsesBatchTerminology )
     }
 }
 
+
+BOOST_AUTO_TEST_CASE( AiToolSchemasDoNotAdvertiseSurfacePatchAliases )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "common", "kisurf", "ai", "ai_script_tool_contract.cpp" },
+        { "common", "kisurf", "ai", "ai_session_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" }
+    };
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+
+        BOOST_CHECK_EQUAL( source.find( "Alias for operations" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "operations, ops, or changes" ),
+                           std::string::npos );
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()

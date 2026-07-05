@@ -13315,8 +13315,8 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                     parameters["properties"]["patch"] =
                             surfacePatchSchema();
                     parameters["properties"]["patch"]["description"] =
-                            "SurfacePatch object. It must contain operations, "
-                            "ops, or changes describing typed surface edits.";
+                            "SurfacePatch object. It must contain operations "
+                            "describing typed surface edits.";
                     parameters["properties"]["write_policy"] =
                             { { "type", "string" },
                               { "enum",
