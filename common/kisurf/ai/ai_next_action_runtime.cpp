@@ -9136,11 +9136,8 @@ std::string jsonStringOrEmpty( const nlohmann::json& aObject, const char* aKey )
 
 const nlohmann::json* surfacePatchOperationArray( const nlohmann::json& aPatch )
 {
-    for( const char* key : { "operations", "ops", "changes" } )
-    {
-        if( aPatch.contains( key ) && aPatch[key].is_array() )
-            return &aPatch[key];
-    }
+    if( aPatch.contains( "operations" ) && aPatch["operations"].is_array() )
+        return &aPatch["operations"];
 
     return nullptr;
 }
@@ -9578,14 +9575,8 @@ nlohmann::json surfacePatchPreviewFactsJson(
             const nlohmann::json& patch = args["patch"];
             size_t patchOperationCount = 0;
 
-            for( const char* key : { "operations", "ops", "changes" } )
-            {
-                if( patch.contains( key ) && patch[key].is_array() )
-                {
-                    patchOperationCount = patch[key].size();
-                    break;
-                }
-            }
+            if( patch.contains( "operations" ) && patch["operations"].is_array() )
+                patchOperationCount = patch["operations"].size();
 
             if( patchOperationCount != 0 )
                 preview["patch_operation_count"] = patchOperationCount;
@@ -12488,9 +12479,6 @@ wxString nextActionRuntimeToolCatalogJson()
                     || aName.rfind( "script.", 0 ) == 0 )
                     return std::string( "script" );
 
-                if( aName.rfind( "ops.", 0 ) == 0 )
-                    return std::string( "ops" );
-
                 return std::string( "runtime" );
             };
 
@@ -12941,20 +12929,6 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                                         { "description",
                                           "Ordered typed SurfacePatch operations "
                                           "to apply." },
-                                        { "items", operationSchema },
-                                        { "minItems", 1 } } },
-                                    { "ops",
-                                      { { "type", "array" },
-                                        { "description",
-                                          "Alias for operations; use operations "
-                                          "for new calls." },
-                                        { "items", operationSchema },
-                                        { "minItems", 1 } } },
-                                    { "changes",
-                                      { { "type", "array" },
-                                        { "description",
-                                          "Alias for operations; use operations "
-                                          "for new calls." },
                                         { "items", operationSchema },
                                         { "minItems", 1 } } } } },
                                 { "required",
@@ -14728,9 +14702,15 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 malformed = !args.contains( "surface_id" )
                              || !args["surface_id"].is_string()
                              || !args.contains( "patch" )
-                             || !args["patch"].is_object();
+                             || !args["patch"].is_object()
+                             || args["patch"].contains( "ops" )
+                             || args["patch"].contains( "changes" )
+                             || !args["patch"].contains( "operations" )
+                             || !args["patch"]["operations"].is_array();
                 malformedMessage =
-                        wxS( "surface.apply_patch requires surface_id and patch." );
+                        wxS( "surface.apply_patch requires surface_id and "
+                             "patch.operations. SurfacePatch aliases ops and "
+                             "changes are not part of the current schema." );
             }
 
             if( malformed )

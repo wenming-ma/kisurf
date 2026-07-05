@@ -426,18 +426,6 @@ nlohmann::json surfacePatchSchema()
                      { "description",
                        "Ordered typed SurfacePatch operations to apply." },
                      { "items", operationSchema },
-                     { "minItems", 1 } } },
-                 { "ops",
-                   { { "type", "array" },
-                     { "description",
-                       "Alias for operations; use operations for new calls." },
-                     { "items", operationSchema },
-                     { "minItems", 1 } } },
-                 { "changes",
-                   { { "type", "array" },
-                     { "description",
-                       "Alias for operations; use operations for new calls." },
-                     { "items", operationSchema },
                      { "minItems", 1 } } } } },
              { "required", nlohmann::json::array( { "operations" } ) } };
 }

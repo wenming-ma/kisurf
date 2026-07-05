@@ -5540,11 +5540,13 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     bool sawScriptTypedPropsContract = false;
     bool sawScriptAffectedAreaContract = false;
     bool sawScriptSurfacePatchFillOpsContract = false;
+    bool sawScriptSurfacePatchCanonicalOperationsOnly = false;
     bool sawEditSurfacePatchKind = false;
     bool sawEditAffectedAreaContract = false;
     bool sawEditSurfacePatchFillOpsContract = false;
     bool sawAtomicRunAffectedAreaContract = false;
     bool sawAtomicRunSurfacePatchFillOpsContract = false;
+    bool sawAtomicRunSurfacePatchCanonicalOperationsOnly = false;
     bool sawScriptMaintenanceScopeContract = false;
     bool sawEditMaintenanceScopeContract = false;
     bool sawAtomicRunMaintenanceScopeContract = false;
@@ -5771,6 +5773,17 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                        && opProperties.contains( "cells" );
             };
 
+    auto surfacePatchSchemaUsesOnlyCanonicalOperations =
+            [&]( const nlohmann::json& aPatchSchema )
+            {
+                return aPatchSchema.is_object()
+                       && aPatchSchema.contains( "properties" )
+                       && aPatchSchema["properties"].is_object()
+                       && aPatchSchema["properties"].contains( "operations" )
+                       && !aPatchSchema["properties"].contains( "ops" )
+                       && !aPatchSchema["properties"].contains( "changes" );
+            };
+
     auto contractsDeclareMaintenanceScopes =
             [&]( const nlohmann::json& aContracts )
             {
@@ -5928,6 +5941,10 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                             surfacePatchSchemaDeclaresFillOps(
                                     contracts["surface.apply_patch"]["properties"]
                                              ["patch"] );
+                    sawAtomicRunSurfacePatchCanonicalOperationsOnly =
+                            surfacePatchSchemaUsesOnlyCanonicalOperations(
+                                    contracts["surface.apply_patch"]["properties"]
+                                             ["patch"] );
                 }
 
                 sawAtomicRunAffectedAreaContract =
@@ -6037,6 +6054,10 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
             {
                 sawScriptSurfacePatchFillOpsContract =
                         surfacePatchSchemaDeclaresFillOps(
+                                contracts["surface.apply_patch"]["properties"]
+                                         ["patch"] );
+                sawScriptSurfacePatchCanonicalOperationsOnly =
+                        surfacePatchSchemaUsesOnlyCanonicalOperations(
                                 contracts["surface.apply_patch"]["properties"]
                                          ["patch"] );
             }
@@ -6559,8 +6580,10 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawScriptTypedPropsContract );
     BOOST_CHECK( sawScriptAffectedAreaContract );
     BOOST_CHECK( sawScriptSurfacePatchFillOpsContract );
+    BOOST_CHECK( sawScriptSurfacePatchCanonicalOperationsOnly );
     BOOST_CHECK( sawAtomicRunAffectedAreaContract );
     BOOST_CHECK( sawAtomicRunSurfacePatchFillOpsContract );
+    BOOST_CHECK( sawAtomicRunSurfacePatchCanonicalOperationsOnly );
     BOOST_CHECK( sawScriptMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunRelativePointExpressionContract );
@@ -6945,6 +6968,50 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInternalDottedToolNamesAtCallBoundary )
         BOOST_CHECK_EQUAL( result.m_ErrorCode,
                            wxString( wxS( "unknown_tool" ) ) );
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRejectsSurfacePatchOperationAliasesAtCallBoundary )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY registry;
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 532;
+    AI_OBSERVATION_PACKET observation;
+
+    AI_NEXT_ACTION_ATTEMPT_RECORD attempt;
+    attempt.m_Id = 93;
+    attempt.m_HiddenSessionId = 903;
+    attempt.m_JournalJson = wxS( "{\"operations\":[],\"shadow_items\":[]}" );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = attempt.m_HiddenSessionId;
+    options.m_BoardId = wxS( "next-action-surface-alias-rejection-test" );
+    options.m_BaseHash = wxS( "base-next-action-surface-alias-rejection-test" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_surface_patch_alias_ops" );
+    call.m_ToolName = wxS( "surface_apply_patch" );
+    call.m_ArgumentsJson =
+            wxS( "{\"surface_id\":\"net_classes\","
+                 "\"patch\":{\"kind\":\"SurfacePatch\","
+                 "\"ops\":[{\"op\":\"set_cell\",\"row_id\":\"power\","
+                 "\"column_id\":\"class\",\"value\":\"Power\"}]}}" );
+
+    AI_TOOL_INVOCATION_RESULT result =
+            registry.HandleToolCall( request, call, observation, &attempt,
+                                     &session );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains(
+            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+    BOOST_CHECK( !attempt.m_JournalJson.Contains( wxS( "set_cell" ) ) );
+    BOOST_CHECK( !attempt.m_JournalJson.Contains( wxS( "merged_tool_batches" ) ) );
 }
 
 
