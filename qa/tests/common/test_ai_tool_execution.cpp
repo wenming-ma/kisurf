@@ -785,7 +785,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
 
     BOOST_CHECK( !staleResult.m_Ok );
     BOOST_CHECK_EQUAL( staleResult.m_ErrorCode,
-                       wxString( wxS( "stale_python_cell_result" ) ) );
+                       wxString( wxS( "stale_python_script_result" ) ) );
     BOOST_CHECK( staleResult.m_Message.Contains( wxS( "active session" ) ) );
 
     AI_PYTHON_CELL_RESULT missingContext;

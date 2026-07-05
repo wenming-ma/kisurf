@@ -708,6 +708,23 @@ BOOST_AUTO_TEST_CASE( DecodeCellResultRejectsMissingProtocolAndSessionContext )
 }
 
 
+BOOST_AUTO_TEST_CASE( DecodeCellResultDoesNotExposeInternalCellResultName )
+{
+    kiapi::ai::session::WorkerResponse response;
+    response.set_protocol( "kisurf.ai.session.v1" );
+
+    wxString error;
+    AI_PYTHON_CELL_RESULT result =
+            AI_PYTHON_WORKER_PROTOCOL::DecodeCellResult( serialize( response ), &error );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "malformed_python_response" ) ) );
+    BOOST_CHECK( error.Contains( wxS( "script result" ) ) );
+    BOOST_CHECK( !error.Contains( wxS( "cell_result" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( DecodeCellResultRejectsUnknownOperationKind )
 {
     kiapi::ai::session::WorkerResponse response = makeCellResponse();

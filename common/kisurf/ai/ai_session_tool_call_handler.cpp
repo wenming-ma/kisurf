@@ -4719,7 +4719,7 @@ void AI_SESSION_TOOL_CALL_HANDLER::recordPythonCellResultEvents(
         RECORDED_PYTHON_EVENT recorded;
         recorded.m_Sequence = m_NextPythonEventSequence++;
         recorded.m_CellId = aCellId;
-        recorded.m_Source = wxS( "cell_result" );
+        recorded.m_Source = wxS( "script_result" );
         recorded.m_Event = event;
         m_PythonEventTimeline.push_back( recorded );
         m_CurrentPythonEvents.push_back( std::move( recorded ) );

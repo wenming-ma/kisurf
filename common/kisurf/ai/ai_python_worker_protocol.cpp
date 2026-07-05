@@ -250,7 +250,7 @@ AI_PYTHON_CELL_RESULT AI_PYTHON_WORKER_PROTOCOL::DecodeCellResult(
     if( !payload.has_cell_result() )
     {
         return protocolError( wxS( "malformed_python_response" ),
-                              wxS( "Python worker response type must be cell_result." ),
+                              wxS( "Python worker response type must be script result." ),
                               aError );
     }
 

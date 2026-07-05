@@ -2674,6 +2674,14 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
                        "zone" );
     BOOST_CHECK_EQUAL( payload["events"][1]["payload"]["severity"].get<std::string>(),
                        "warning" );
+    BOOST_REQUIRE( payload.contains( "recorded_events" ) );
+    BOOST_REQUIRE_EQUAL( payload["recorded_events"].size(), 2 );
+    BOOST_CHECK_EQUAL( payload["recorded_events"][0]["source"].get<std::string>(),
+                       "script_result" );
+    BOOST_CHECK_EQUAL( payload["recorded_events"][1]["source"].get<std::string>(),
+                       "script_result" );
+    BOOST_CHECK( payload["recorded_events"].dump().find( "cell_result" )
+                 == std::string::npos );
 }
 
 
@@ -2789,7 +2797,9 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
     nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_failed" );
     BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
-                       "stale_python_cell_result" );
+                       "stale_python_script_result" );
+    BOOST_CHECK( payload.dump().find( "stale_python_cell_result" )
+                 == std::string::npos );
     BOOST_CHECK( payload["rolled_back"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 0 );
     BOOST_CHECK( !payload["shadow_board_mutated"].get<bool>() );

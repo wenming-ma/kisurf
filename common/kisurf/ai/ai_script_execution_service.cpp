@@ -709,7 +709,7 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
     if( aResult.m_SessionId != aRequest.m_SessionId )
     {
         result.m_Ok = false;
-        result.m_ErrorCode = wxS( "stale_python_cell_result" );
+        result.m_ErrorCode = wxS( "stale_python_script_result" );
         result.m_Message = wxString::Format(
                 wxS( "Python worker returned session %llu for active session %llu." ),
                 static_cast<unsigned long long>( aResult.m_SessionId ),
@@ -720,7 +720,7 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
     if( aResult.m_BoardId != aRequest.m_BoardId )
     {
         result.m_Ok = false;
-        result.m_ErrorCode = wxS( "stale_python_cell_result" );
+        result.m_ErrorCode = wxS( "stale_python_script_result" );
         result.m_Message =
                 wxS( "Python worker returned a result for a different board." );
         return result;
@@ -729,7 +729,7 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
     if( aResult.m_BaseHash != aRequest.m_BaseHash )
     {
         result.m_Ok = false;
-        result.m_ErrorCode = wxS( "stale_python_cell_result" );
+        result.m_ErrorCode = wxS( "stale_python_script_result" );
         result.m_Message =
                 wxS( "Python worker returned a result for a stale base hash." );
         return result;
@@ -738,7 +738,7 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidatePythonCellResultTarget(
     if( aResult.m_Epoch != aRequest.m_Epoch )
     {
         result.m_Ok = false;
-        result.m_ErrorCode = wxS( "stale_python_cell_result" );
+        result.m_ErrorCode = wxS( "stale_python_script_result" );
         result.m_Message = wxString::Format(
                 wxS( "Python worker returned epoch %llu for requested epoch %llu." ),
                 static_cast<unsigned long long>( aResult.m_Epoch ),
