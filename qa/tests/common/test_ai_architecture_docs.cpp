@@ -170,7 +170,11 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeCppApiUsesBatchTerminology )
                            std::string::npos );
         BOOST_CHECK_EQUAL( source.find( "bounded plan" ),
                            std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "Bounded plan" ),
+                           std::string::npos );
         BOOST_CHECK_EQUAL( source.find( "bounded-plan" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "boundedPlan" ),
                            std::string::npos );
     }
 }

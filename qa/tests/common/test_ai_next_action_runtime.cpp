@@ -1353,7 +1353,7 @@ public:
                                  "\"candidates\":[{"
                                  "\"index\":0,"
                                  "\"title\":\"Polyline plan route\","
-                                 "\"body\":\"Candidate bounded plan for a polyline route.\","
+                                 "\"body\":\"Candidate operation batch for a polyline route.\","
                                  "\"source_tool\":\"routing.generate_polyline_plan_candidates\","
                                  "\"context_kind\":\"routing\","
                                  "\"preview_object_count\":1,"
@@ -6028,56 +6028,6 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
                                               { "preview", "accept" } );
         }
 
-        if( functionName == "ops_apply_bounded_plan" )
-        {
-            const nlohmann::json& kindEnum =
-                    function["parameters"]["properties"]["plan"]["properties"]
-                            ["operations"]["items"]["properties"]["kind"]["enum"];
-
-            BOOST_REQUIRE( kindEnum.is_array() );
-
-            for( const nlohmann::json& kind : kindEnum )
-            {
-                if( kind.is_string()
-                    && kind.get<std::string>() == "surface.apply_patch" )
-                {
-                    sawEditSurfacePatchKind = true;
-                }
-            }
-
-            if( function["parameters"].contains( "$defs" )
-                && function["parameters"]["$defs"].contains( "operation_contracts" ) )
-            {
-                const nlohmann::json& contracts =
-                        function["parameters"]["$defs"]["operation_contracts"];
-
-                const bool hasAffectedAreaContract =
-                        contracts.contains( "pcb.refill_zones" )
-                        && contracts["pcb.refill_zones"].contains( "properties" )
-                        && contracts["pcb.refill_zones"]["properties"].contains(
-                                   "affected_area" )
-                        && boxSchemaSupportsCanonicalForms(
-                                   contracts["pcb.refill_zones"]["properties"]
-                                            ["affected_area"] );
-
-                sawEditAffectedAreaContract = hasAffectedAreaContract;
-                sawEditMaintenanceScopeContract =
-                        contractsDeclareMaintenanceScopes( contracts );
-
-                if( contracts.contains( "surface.apply_patch" )
-                    && contracts["surface.apply_patch"].contains(
-                               "properties" )
-                    && contracts["surface.apply_patch"]["properties"]
-                               .contains( "patch" ) )
-                {
-                    sawEditSurfacePatchFillOpsContract =
-                            surfacePatchSchemaDeclaresFillOps(
-                                    contracts["surface.apply_patch"]
-                                             ["properties"]["patch"] );
-                }
-            }
-        }
-
         if( functionName == "kisurf_run_script"
             && function["parameters"].contains( "$defs" )
             && function["parameters"]["$defs"].contains( "operation_contracts" ) )
@@ -6304,7 +6254,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
             }
         }
 
-        if( functionName == "ops_apply_bounded_plan" )
+        if( functionName == "kisurf_run_script" )
             sawEditTool = true;
 
         if( functionName == "placement_create_via" )

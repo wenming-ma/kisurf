@@ -1870,7 +1870,7 @@ bool toolRecordIsExecutedHiddenMutation( const nlohmann::json& aToolRecord )
     }
 
     const std::string status = result.value( "status", std::string() );
-    return status == "script_plan_executed"
+    return status == "script_operation_batch_executed"
            || status == "atomic_operation_executed";
 }
 
@@ -3671,7 +3671,7 @@ void attachReviewProviderToolResultsToAttempt(
 
         const bool isBatchResult =
                 isHiddenMutationBatchTool( resultTool )
-                && result.value( "status", std::string() ) == "script_plan_executed";
+                && result.value( "status", std::string() ) == "script_operation_batch_executed";
 
         if( ( !isScriptResult && !isBatchResult )
             || !result.contains( "session_journal" )
@@ -14468,14 +14468,14 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
     if( isHiddenMutationBatchTool( toolName ) )
     {
-        const std::string boundedPlanToolName = toolName;
+        const std::string operationBatchToolName = toolName;
 
         if( !aAttempt )
         {
             return makeResult(
                     false, false, wxS( "missing_attempt_context" ),
                     wxS( "hidden mutation batch requires an active attempt." ),
-                    { { "tool", boundedPlanToolName },
+                    { { "tool", operationBatchToolName },
                       { "status", "missing_attempt_context" } } );
         }
 
@@ -14488,7 +14488,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         {
             return makeResult(
                     false, false, wxS( "malformed_arguments" ), argumentError,
-                    { { "tool", boundedPlanToolName },
+                    { { "tool", operationBatchToolName },
                       { "status", "malformed_arguments" },
                       { "message", toUtf8String( argumentError ) } } );
         }
@@ -14503,7 +14503,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 return makeResult(
                         false, false, wxS( "malformed_arguments" ),
                         wxS( "atomic.run_operation requires kind and object arguments." ),
-                        { { "tool", boundedPlanToolName },
+                        { { "tool", operationBatchToolName },
                           { "status", "malformed_arguments" } } );
             }
 
@@ -14523,7 +14523,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 return makeResult(
                         false, false, wxS( "malformed_arguments" ),
                         wxS( "routing.create_bus_segments requires 1-16 segments." ),
-                        { { "tool", boundedPlanToolName },
+                        { { "tool", operationBatchToolName },
                           { "status", "malformed_arguments" } } );
             }
 
@@ -14572,7 +14572,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             false, false, wxS( "malformed_arguments" ),
                             wxS( "routing.create_bus_segments requires every "
                                  "segment to resolve start, end, net, layer, and width." ),
-                            { { "tool", boundedPlanToolName },
+                            { { "tool", operationBatchToolName },
                               { "status", "malformed_arguments" },
                               { "lane_index", laneIndex } } );
                 }
@@ -14730,7 +14730,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 return makeResult(
                         false, false, wxS( "malformed_arguments" ),
                         malformedMessage,
-                        { { "tool", boundedPlanToolName },
+                        { { "tool", operationBatchToolName },
                           { "status", "malformed_arguments" } } );
             }
 
@@ -14762,7 +14762,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             wxS( "Hidden mutation batch requested forbidden "
                                  "runtime capability: %s." ),
                             fromUtf8String( forbiddenPath ) ),
-                    { { "tool", boundedPlanToolName },
+                    { { "tool", operationBatchToolName },
                       { "status", "forbidden_runtime_capability" },
                       { "forbidden_field", forbiddenPath },
                       { "checkpoint_first", false },
@@ -14777,7 +14777,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             return makeResult(
                     false, false, wxS( "malformed_arguments" ),
                     wxS( "operation batch mutation requires plan.operations." ),
-                    { { "tool", boundedPlanToolName },
+                    { { "tool", operationBatchToolName },
                       { "status", "malformed_arguments" } } );
         }
 
@@ -14790,7 +14790,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             return makeResult(
                     false, false, wxS( "script_budget_exceeded" ),
                     wxS( "operation batch mutation exceeded its operation budget." ),
-                    { { "tool", boundedPlanToolName },
+                    { { "tool", operationBatchToolName },
                       { "status", "script_budget_exceeded" },
                       { "operation_count", operations.size() },
                       { "max_steps", maxSteps } } );
@@ -14814,7 +14814,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     false, false, wxS( "mutation_budget_exceeded" ),
                     wxS( "hidden mutation batch would exceed the attempt "
                          "mutation budget." ),
-                    { { "tool", boundedPlanToolName },
+                    { { "tool", operationBatchToolName },
                       { "status", "mutation_budget_exceeded" },
                       { "operation_count", requestedOperationCount },
                       { "attempt_mutation_count", currentMutationCount },
@@ -14843,7 +14843,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         }
 
         AI_SCRIPT_OPERATION_BATCH_OPTIONS planOptions;
-        planOptions.m_ToolName = fromUtf8String( boundedPlanToolName );
+        planOptions.m_ToolName = fromUtf8String( operationBatchToolName );
         planOptions.m_CheckpointName = wxS( "before_next_action_script_batch" );
         planOptions.m_StepLabel = wxS( "next action script operation batch" );
         planOptions.m_FailureStatus = wxS( "script_operation_failed" );
@@ -14871,7 +14871,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         auto annotateWrapperAlias =
                 [&]( nlohmann::json& aOperation )
                 {
-                    if( !wrapperAlias || boundedPlanToolName != "placement.move_items"
+                    if( !wrapperAlias || operationBatchToolName != "placement.move_items"
                         || !aOperation.is_object()
                         || aOperation.value( "kind", std::string() )
                                    != "pcb.move_items" )
@@ -14908,7 +14908,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                         continue;
 
                     annotateWrapperAlias( operation );
-                    operation["merged_from_tool"] = boundedPlanToolName;
+                    operation["merged_from_tool"] = operationBatchToolName;
                     operation["merged_from_tool_call_id"] = toolCallId;
                 }
             }
@@ -14925,7 +14925,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                         continue;
                     }
 
-                    item["merged_from_tool"] = boundedPlanToolName;
+                    item["merged_from_tool"] = operationBatchToolName;
                     item["merged_from_tool_call_id"] = toolCallId;
                 }
             }
@@ -14953,7 +14953,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             if( !failed || !rolledBackFailedPlan )
             {
                 nlohmann::json batch =
-                        { { "tool", boundedPlanToolName },
+                        { { "tool", operationBatchToolName },
                           { "tool_call_id", toolCallId },
                           { "operation_count", mergedOperationCount },
                           { "script_step_id", stepId },
@@ -15012,7 +15012,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             if( failed && rolledBackFailedPlan )
             {
                 nlohmann::json rollback =
-                        { { "tool", boundedPlanToolName },
+                        { { "tool", operationBatchToolName },
                           { "status", "rolled_back" },
                           { "checkpoint_id", checkpointId },
                           { "rolled_back", true },
@@ -15038,14 +15038,14 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         }
 
         nlohmann::json payload =
-                { { "tool", boundedPlanToolName },
+                { { "tool", operationBatchToolName },
                   { "status",
-                    failed ? ( isAtomicRunOperationTool( boundedPlanToolName )
+                    failed ? ( isAtomicRunOperationTool( operationBatchToolName )
                                        ? "atomic_operation_failed"
-                                       : "script_plan_failed" )
-                           : ( isAtomicRunOperationTool( boundedPlanToolName )
+                                       : "script_operation_batch_failed" )
+                           : ( isAtomicRunOperationTool( operationBatchToolName )
                                        ? "atomic_operation_executed"
-                                       : "script_plan_executed" ) },
+                                       : "script_operation_batch_executed" ) },
                   { "attempt_id", aAttempt->m_Id },
                   { "hidden_session_id", aAttempt->m_HiddenSessionId },
                   { "checkpoint_id", checkpointId },
@@ -15081,7 +15081,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         }
 
         return makeResult( true, true, wxString(),
-                           wxS( "Bounded plan mutation executed in hidden attempt." ),
+                           wxS( "Operation batch mutation executed in hidden attempt." ),
                            std::move( payload ) );
     }
 
