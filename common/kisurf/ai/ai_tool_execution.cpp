@@ -1396,30 +1396,6 @@ wxString AI_TOOL_REGISTRY::ProjectToolCatalogJson(
                         << projection.m_UseConstraints;
         }
 
-        if( !projection.m_CapabilityFlagsJson.IsEmpty() )
-        {
-            description << wxS( "\n\nCapability flags: " )
-                        << projection.m_CapabilityFlagsJson;
-        }
-
-        if( !projection.m_TargetRequirementsJson.IsEmpty() )
-        {
-            description << wxS( "\n\nTarget requirements: " )
-                        << projection.m_TargetRequirementsJson;
-        }
-
-        if( !projection.m_PolicyRequirementsJson.IsEmpty() )
-        {
-            description << wxS( "\n\nPolicy requirements: " )
-                        << projection.m_PolicyRequirementsJson;
-        }
-
-        if( !projection.m_ObservabilityMetadataJson.IsEmpty() )
-        {
-            description << wxS( "\n\nObservability metadata: " )
-                        << projection.m_ObservabilityMetadataJson;
-        }
-
         if( !projection.m_ResultSchemaJson.IsEmpty() )
         {
             description << wxS( "\n\nResult schema: " )

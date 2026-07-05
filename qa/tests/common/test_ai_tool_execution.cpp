@@ -972,6 +972,19 @@ BOOST_AUTO_TEST_CASE( RegistryBuildsProviderToolCatalogFromProjection )
             wxS( "{\"trace_kind\":\"tool_execution\",\"records_execution_id\":true}" );
     registry.Register( std::move( tool ) );
 
+    std::vector<AI_MODEL_TOOL_PROJECTION> projections =
+            registry.ProjectTools( AI_AGENT_PROFILE_KIND::Chat );
+
+    BOOST_REQUIRE_EQUAL( projections.size(), 1 );
+    BOOST_CHECK( projections.front().m_CapabilityFlagsJson.Contains(
+            wxS( "raw_board_access" ) ) );
+    BOOST_CHECK( projections.front().m_TargetRequirementsJson.Contains(
+            wxS( "current_board" ) ) );
+    BOOST_CHECK( projections.front().m_PolicyRequirementsJson.Contains(
+            wxS( "requires_undo_boundary" ) ) );
+    BOOST_CHECK( projections.front().m_ObservabilityMetadataJson.Contains(
+            wxS( "records_execution_id" ) ) );
+
     wxString catalogJson =
             registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat );
     nlohmann::json catalog = nlohmann::json::parse( catalogJson.ToStdString() );
@@ -991,17 +1004,24 @@ BOOST_AUTO_TEST_CASE( RegistryBuildsProviderToolCatalogFromProjection )
     BOOST_CHECK( description.find( "Use constraints" ) != std::string::npos );
     BOOST_CHECK( description.find( "do not publish previews" )
                  != std::string::npos );
-    BOOST_CHECK( description.find( "Capability flags" ) != std::string::npos );
-    BOOST_CHECK( description.find( "raw_board_access" ) != std::string::npos );
-    BOOST_CHECK( description.find( "Target requirements" ) != std::string::npos );
-    BOOST_CHECK( description.find( "current_board" ) != std::string::npos );
-    BOOST_CHECK( description.find( "Policy requirements" ) != std::string::npos );
-    BOOST_CHECK( description.find( "requires_undo_boundary" )
-                 != std::string::npos );
-    BOOST_CHECK( description.find( "Observability metadata" )
-                 != std::string::npos );
-    BOOST_CHECK( description.find( "records_execution_id" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "Capability flags" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "raw_board_access" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "direct_publish" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "Target requirements" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "current_board" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "Policy requirements" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "requires_undo_boundary" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "Observability metadata" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( description.find( "records_execution_id" ),
+                       std::string::npos );
     BOOST_CHECK( catalog[0]["function"]["parameters"].contains( "properties" ) );
     BOOST_CHECK( !catalog[0]["function"].contains( "runtime_handler" ) );
     BOOST_CHECK( !catalog[0]["function"].contains( "permission_implementation" ) );
@@ -2487,6 +2507,20 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesRuntimeManagedSession
             BOOST_CHECK_EQUAL( modelProjection.find( "session_lifecycle" ),
                                std::string::npos );
             BOOST_CHECK_EQUAL( modelProjection.find( "runtime_managed" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "Target requirements" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find(
+                                       "requires_current_board_apply_adapter" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "Policy requirements" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find(
+                                       "one_undo_commit_per_tool_execution" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "Observability metadata" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "records_execution_id" ),
                                std::string::npos );
         }
     }
