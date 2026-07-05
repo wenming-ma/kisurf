@@ -1023,6 +1023,68 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesPythonViaArrayToCurrentBoard )
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptRollsBackPartialCurrentBoardFailure )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    AI_PYTHON_SCRIPT_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "partial failure rollback" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia,
+              wxS( "{\"alias\":\"first_via\",\"net\":\"GND\","
+                   "\"position\":{\"x\":1000000,\"y\":2000000},"
+                   "\"diameter\":600000,\"drill\":300000}" ) } );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia,
+              wxS( "{" ) } );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    auto worker = std::make_unique<SCRIPTED_PCB_PYTHON_WORKER>( workerResult );
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    AI_ACTIVITY_LOG activityLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               activityLog );
+    executor.SetExecutionBoundary( &adapter );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            pcbChatRequest(),
+            pcbToolCall( wxS( "kisurf_run_script" ),
+                         wxS( "{\"script\":\"session.create_via(...); "
+                              "session.create_via(...)\"}" ) ) );
+
+    BOOST_CHECK( result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK( boardVias( board ).empty() );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( !envelope["ok"].get<bool>() );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "no_state_change" );
+    BOOST_REQUIRE( envelope["payload"].contains( "operation_results" ) );
+    BOOST_CHECK_EQUAL( envelope["payload"]["operation_results"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["operation_results"][0]
+                               ["status"].get<std::string>(),
+                       "atomic_operation_executed" );
+    BOOST_CHECK_EQUAL( envelope["payload"]["current_board_apply"]["status"]
+                               .get<std::string>(),
+                       "failed" );
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptMoveItemsDoesNotSeedShadowBoard )
 {
     BOARD board;

@@ -3411,6 +3411,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
     wxString error;
     const bool transactionProvidedByBoundary =
             m_CurrentBoardToolBoundaryOpen && ( m_DirectBoardApply || m_Commit );
+    const bool transactionOwnedByThisOperation = !transactionProvidedByBoundary;
 
     if( !transactionProvidedByBoundary && !beginCurrentBoardToolTransaction( error ) )
         return currentBoardError( wxS( "current_board_unavailable" ), error );
@@ -3422,7 +3423,9 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
     auto fail = [&]( const wxString& aCode, const wxString& aMessage )
     {
-        abortCurrentBoardToolTransaction();
+        if( transactionOwnedByThisOperation )
+            abortCurrentBoardToolTransaction();
+
         return currentBoardError( aCode, aMessage );
     };
 
