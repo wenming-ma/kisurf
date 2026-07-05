@@ -937,10 +937,15 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
               { "metadata",
                 { { "type", "object" },
                   { "description",
-                    "Optional factual metadata for observability, such as "
-                    "script_id. It does not affect tool permissions or runtime "
-                    "policy." },
-                  { "additionalProperties", true } } },
+                    "Optional factual metadata for observability. The current "
+                    "schema accepts only script_id." },
+                  { "properties",
+                    { { "script_id",
+                        { { "type", "string" },
+                          { "description",
+                            "Model-provided identifier for tracing this script "
+                            "execution in logs and tool results." } } } } },
+                  { "additionalProperties", false } } },
               { "max_operation_count",
                 { { "type", "integer" },
                   { "minimum", 1 },

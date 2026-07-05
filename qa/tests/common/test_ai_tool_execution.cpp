@@ -2248,6 +2248,15 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK( scriptTextDescription.find( "session" ) != std::string::npos );
     BOOST_CHECK( !( *runScript )["parameters"]["properties"].contains(
             "prefetched_facts" ) );
+    BOOST_REQUIRE( ( *runScript )["parameters"]["properties"].contains(
+            "metadata" ) );
+    const nlohmann::json& metadataSchema =
+            ( *runScript )["parameters"]["properties"]["metadata"];
+    BOOST_CHECK_EQUAL( metadataSchema.value( "additionalProperties", true ),
+                       false );
+    BOOST_REQUIRE( metadataSchema.contains( "properties" ) );
+    BOOST_CHECK( metadataSchema["properties"].contains( "script_id" ) );
+    BOOST_CHECK( !metadataSchema["properties"].contains( "id" ) );
 
     BOOST_REQUIRE( ( *runScript )["parameters"].contains( "$defs" ) );
     BOOST_REQUIRE( ( *runScript )["parameters"]["$defs"].contains(
