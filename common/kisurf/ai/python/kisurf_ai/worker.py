@@ -332,15 +332,15 @@ def _raise_async_exception(thread_id: int, exception_type: type[BaseException]) 
 
 
 def _run_script_request_payload(request: session_pb2.RunScriptRequest) -> dict[str, object]:
-    preloaded_facts: object = {}
+    prefetched_facts: object = {}
 
-    if request.preloaded_facts_json:
+    if request.prefetched_facts_json:
         try:
-            parsed = json.loads(request.preloaded_facts_json)
+            parsed = json.loads(request.prefetched_facts_json)
             if isinstance(parsed, dict):
-                preloaded_facts = parsed
+                prefetched_facts = parsed
         except json.JSONDecodeError:
-            preloaded_facts = {}
+            prefetched_facts = {}
 
     return {
         "protocol": PROTOCOL_VERSION,
@@ -350,7 +350,7 @@ def _run_script_request_payload(request: session_pb2.RunScriptRequest) -> dict[s
             "id": request.script.id,
             "text": request.script.text,
         },
-        "preloaded_facts": preloaded_facts,
+        "prefetched_facts": prefetched_facts,
     }
 
 

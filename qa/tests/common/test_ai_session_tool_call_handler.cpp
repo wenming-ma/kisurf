@@ -496,7 +496,7 @@ public:
         m_LastSessionId = aSession.SessionId();
         m_LastCellId = aRequest.m_ScriptId;
         m_LastCellText = aRequest.m_ScriptText;
-        m_LastPreloadedFactsJson = aRequest.m_PreloadedFactsJson;
+        m_LastPrefetchedFactsJson = aRequest.m_PrefetchedFactsJson;
 
         if( m_EventSink )
         {
@@ -528,7 +528,7 @@ public:
     uint64_t              m_LastSessionId = 0;
     wxString              m_LastCellId;
     wxString              m_LastCellText;
-    wxString              m_LastPreloadedFactsJson;
+    wxString              m_LastPrefetchedFactsJson;
     AI_PYTHON_EVENT_SINK* m_EventSink = nullptr;
     std::vector<AI_PYTHON_EVENT> m_StreamEvents;
 };
@@ -2099,7 +2099,7 @@ BOOST_AUTO_TEST_CASE( RunScriptDefaultExecutionRecordsUseScriptTerminology )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunScriptRejectsManualPreloadedFactsArgument )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsManualPrefetchedFactsArgument )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2110,8 +2110,8 @@ BOOST_AUTO_TEST_CASE( RunScriptRejectsManualPreloadedFactsArgument )
 
     nlohmann::json args = {
         { "script", "items = session.query_items(filter={'type':'footprint'})" },
-        { "metadata", { { "script_id", "cell-preloaded" } } },
-        { "preloaded_facts", { { "queries", nlohmann::json::array() } } }
+        { "metadata", { { "script_id", "cell-prefetched" } } },
+        { "prefetched_facts", { { "queries", nlohmann::json::array() } } }
     };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
@@ -2124,9 +2124,9 @@ BOOST_AUTO_TEST_CASE( RunScriptRejectsManualPreloadedFactsArgument )
 
     nlohmann::json payload = resultPayload( result );
     BOOST_CHECK_EQUAL( payload.value( "unsupported_argument", std::string() ),
-                       "preloaded_facts" );
+                       "prefetched_facts" );
     BOOST_REQUIRE( payload.contains( "accepted_parameters" ) );
-    BOOST_CHECK_EQUAL( payload["accepted_parameters"].dump().find( "preloaded_facts" ),
+    BOOST_CHECK_EQUAL( payload["accepted_parameters"].dump().find( "prefetched_facts" ),
                        std::string::npos );
     BOOST_CHECK( payload.dump().find( "queries" ) != std::string::npos );
     BOOST_CHECK( !payload.contains( "retryable" ) );
@@ -2167,29 +2167,29 @@ BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
     BOOST_CHECK( !handler.ActiveSession() );
 
-    nlohmann::json preloaded = nlohmann::json::parse(
-            worker->m_LastPreloadedFactsJson.ToStdString() );
-    BOOST_REQUIRE( preloaded.contains( "queries" ) );
-    BOOST_REQUIRE_EQUAL( preloaded["queries"].size(), 1 );
-    BOOST_CHECK_EQUAL( preloaded["queries"][0]["kind"].get<std::string>(),
+    nlohmann::json prefetched = nlohmann::json::parse(
+            worker->m_LastPrefetchedFactsJson.ToStdString() );
+    BOOST_REQUIRE( prefetched.contains( "queries" ) );
+    BOOST_REQUIRE_EQUAL( prefetched["queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( prefetched["queries"][0]["kind"].get<std::string>(),
                        "query.unplaced_footprints" );
-    BOOST_CHECK_EQUAL( preloaded["queries"][0]["result"]["status"].get<std::string>(),
+    BOOST_CHECK_EQUAL( prefetched["queries"][0]["result"]["status"].get<std::string>(),
                        "unplaced_footprints" );
     BOOST_CHECK_EQUAL(
-            preloaded["queries"][0]["result"]["unplaced_count"].get<size_t>(), 1 );
+            prefetched["queries"][0]["result"]["unplaced_count"].get<size_t>(), 1 );
     BOOST_REQUIRE_EQUAL(
-            preloaded["queries"][0]["result"]["unplaced"].size(), 1 );
+            prefetched["queries"][0]["result"]["unplaced"].size(), 1 );
     BOOST_CHECK_EQUAL(
-            preloaded["queries"][0]["result"]["unplaced"][0]["reference"]
+            prefetched["queries"][0]["result"]["unplaced"][0]["reference"]
                     .get<std::string>(),
             "U2" );
 
     nlohmann::json payload = resultPayload( result );
-    BOOST_REQUIRE( payload.contains( "preloaded_queries" ) );
-    BOOST_REQUIRE_EQUAL( payload["preloaded_queries"].size(), 1 );
-    BOOST_CHECK_EQUAL( payload["preloaded_queries"][0]["kind"].get<std::string>(),
+    BOOST_REQUIRE( payload.contains( "prefetched_queries" ) );
+    BOOST_REQUIRE_EQUAL( payload["prefetched_queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( payload["prefetched_queries"][0]["kind"].get<std::string>(),
                        "query.unplaced_footprints" );
-    BOOST_CHECK_EQUAL( payload["preloaded_queries"][0]["status"].get<std::string>(),
+    BOOST_CHECK_EQUAL( payload["prefetched_queries"][0]["status"].get<std::string>(),
                        "unplaced_footprints" );
 }
 

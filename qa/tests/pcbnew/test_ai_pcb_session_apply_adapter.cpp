@@ -1322,12 +1322,12 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptPrefetchesQueriesForFootprintSortingS
     BOOST_CHECK( envelope["ok"].get<bool>() );
     BOOST_CHECK( envelope["state_changed"].get<bool>() );
     BOOST_CHECK( envelope["board_changed"].get<bool>() );
-    BOOST_REQUIRE( envelope["payload"].contains( "preloaded_queries" ) );
-    BOOST_REQUIRE_EQUAL( envelope["payload"]["preloaded_queries"].size(), 1 );
-    BOOST_CHECK_EQUAL( envelope["payload"]["preloaded_queries"][0]["kind"]
+    BOOST_REQUIRE( envelope["payload"].contains( "prefetched_queries" ) );
+    BOOST_REQUIRE_EQUAL( envelope["payload"]["prefetched_queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["prefetched_queries"][0]["kind"]
                                .get<std::string>(),
                        "query.items" );
-    BOOST_CHECK_EQUAL( envelope["payload"]["preloaded_queries"][0]["returned_count"]
+    BOOST_CHECK_EQUAL( envelope["payload"]["prefetched_queries"][0]["returned_count"]
                                .get<size_t>(),
                        3 );
 }

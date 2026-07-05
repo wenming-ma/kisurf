@@ -1102,7 +1102,7 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
         wxString contextAccessBlock;
         contextAccessBlock
                 << wxS( "Editor context is available on demand through tools, "
-                         "not preloaded into this prompt. " )
+                         "not injected into this prompt. " )
                 << workspaceObservationToolInstructionForRequest(
                            compiled.m_RequestKind )
                 << wxS( "\n" )

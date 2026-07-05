@@ -80,12 +80,13 @@ BOOST_AUTO_TEST_CASE( LongTermArchitectureDocsUseQueriesForScriptFactPrefetch )
     BOOST_CHECK_NE( architecture.find( "queries[]" ), std::string::npos );
     BOOST_CHECK_NE( architecture.find( "synchronous_prefetched_facts" ),
                     std::string::npos );
-    BOOST_CHECK_EQUAL( architecture.find( "preloaded_facts" ),
-                       std::string::npos );
-    BOOST_CHECK_EQUAL( architecture.find( "synchronous_preloaded_facts" ),
+    BOOST_CHECK_NE( architecture.find( "prefetched_queries" ),
+                    std::string::npos );
+    BOOST_CHECK_EQUAL( architecture.find( "`prefetched_facts`" ),
                        std::string::npos );
     BOOST_CHECK_EQUAL( architecture.find( "显式传入" ), std::string::npos );
-    BOOST_CHECK_EQUAL( roadmap.find( "preloaded_facts" ), std::string::npos );
+    BOOST_CHECK_EQUAL( roadmap.find( "`prefetched_facts`" ), std::string::npos );
+    BOOST_CHECK_NE( roadmap.find( "prefetched_queries" ), std::string::npos );
     BOOST_CHECK_NE( roadmap.find( "runtime-managed prefetched query cache" ),
                     std::string::npos );
 }

@@ -98,10 +98,10 @@ BOOST_AUTO_TEST_CASE( TrackPolylineLowersIntoTrackSegmentAtomicOps )
 }
 
 
-BOOST_AUTO_TEST_CASE( QueryItemsAcceptsCommonAgentTypeAliases )
+BOOST_AUTO_TEST_CASE( QueryItemsUsesCanonicalAgentTypeFiltersOnly )
 {
     AI_EXECUTION_SESSION session = makeSession();
-    session.BeginStep( wxS( "create query alias items" ) );
+    session.BeginStep( wxS( "create canonical query filter items" ) );
 
     BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
             session, AI_SESSION_OPERATION_KIND::CreateTrackSegment,
@@ -115,34 +115,36 @@ BOOST_AUTO_TEST_CASE( QueryItemsAcceptsCommonAgentTypeAliases )
                  "\"position\":{\"x\":2000,\"y\":2000}}" ) )
                            .m_Ok );
 
-    for( const wxString& trackAlias :
-         { wxS( "track" ), wxS( "tracks" ), wxS( "trace" ),
-           wxS( "traces" ) } )
-    {
-        const wxString filter = wxString::Format(
-                wxS( "{\"type\":\"%s\"}" ), trackAlias );
-        std::vector<AI_SHADOW_ITEM> items = session.ShadowBoard().QueryItems( filter );
-        BOOST_REQUIRE_EQUAL( items.size(), 1 );
-        BOOST_CHECK_EQUAL( items.front().m_Type, wxString( wxS( "track_segment" ) ) );
-    }
+    std::vector<AI_SHADOW_ITEM> trackSegments =
+            session.ShadowBoard().QueryItems( wxS( "{\"type\":\"track_segment\"}" ) );
+    BOOST_REQUIRE_EQUAL( trackSegments.size(), 1 );
+    BOOST_CHECK_EQUAL( trackSegments.front().m_Type,
+                       wxString( wxS( "track_segment" ) ) );
 
-    for( const wxString& routingAlias :
-         { wxS( "route" ), wxS( "routes" ), wxS( "routing" ) } )
-    {
-        const wxString filter = wxString::Format(
-                wxS( "{\"type\":\"%s\"}" ), routingAlias );
-        std::vector<AI_SHADOW_ITEM> items = session.ShadowBoard().QueryItems( filter );
-        BOOST_REQUIRE_EQUAL( items.size(), 2 );
-    }
+    std::vector<AI_SHADOW_ITEM> routing =
+            session.ShadowBoard().QueryItems( wxS( "{\"type\":\"routing\"}" ) );
+    BOOST_REQUIRE_EQUAL( routing.size(), 2 );
 
     std::vector<AI_SHADOW_ITEM> explicitRouting =
-            session.ShadowBoard().QueryItems( wxS( "{\"type\":[\"tracks\",\"vias\"]}" ) );
+            session.ShadowBoard().QueryItems(
+                    wxS( "{\"type\":[\"track_segment\",\"via\"]}" ) );
     BOOST_REQUIRE_EQUAL( explicitRouting.size(), 2 );
 
     std::vector<AI_SHADOW_ITEM> vias =
-            session.ShadowBoard().QueryItems( wxS( "{\"type\":\"vias\"}" ) );
+            session.ShadowBoard().QueryItems( wxS( "{\"type\":\"via\"}" ) );
     BOOST_REQUIRE_EQUAL( vias.size(), 1 );
     BOOST_CHECK_EQUAL( vias.front().m_Type, wxString( wxS( "via" ) ) );
+
+    for( const wxString& nonCanonicalType :
+         { wxS( "track" ), wxS( "tracks" ), wxS( "trace" ),
+           wxS( "traces" ), wxS( "route" ), wxS( "routes" ),
+           wxS( "vias" ) } )
+    {
+        const wxString filter = wxString::Format(
+                wxS( "{\"type\":\"%s\"}" ), nonCanonicalType );
+        std::vector<AI_SHADOW_ITEM> items = session.ShadowBoard().QueryItems( filter );
+        BOOST_CHECK_EQUAL( items.size(), 0 );
+    }
 }
 
 

@@ -148,16 +148,16 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesSessionAndScriptContext )
 }
 
 
-BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesPreloadedFacts )
+BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesPrefetchedFacts )
 {
     AI_PYTHON_SCRIPT_REQUEST request;
     request.m_SessionId = 42;
     request.m_BoardId = wxS( "board-main" );
     request.m_BaseHash = wxS( "h0" );
     request.m_Epoch = 7;
-    request.m_ScriptId = wxS( "script-preloaded-facts" );
+    request.m_ScriptId = wxS( "script-prefetched-facts" );
     request.m_ScriptText = wxS( "items = session.query_items()" );
-    request.m_PreloadedFactsJson =
+    request.m_PrefetchedFactsJson =
             wxS( "{\"queries\":[{\"kind\":\"query.items\","
                  "\"result\":{\"returned_count\":1,\"items\":[]}}]}" );
 
@@ -167,7 +167,7 @@ BOOST_AUTO_TEST_CASE( EncodeRunScriptRequestCarriesPreloadedFacts )
 
     BOOST_REQUIRE( payload.has_run_script() );
     BOOST_CHECK_EQUAL(
-            payload.run_script().preloaded_facts_json(),
+            payload.run_script().prefetched_facts_json(),
             "{\"queries\":[{\"kind\":\"query.items\","
             "\"result\":{\"returned_count\":1,\"items\":[]}}]}" );
 }
@@ -537,7 +537,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerRunsQueryUnplacedFootprintsHelper )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonScript )
+BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPrefetchedQueryItemsToPythonScript )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -561,8 +561,8 @@ BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonScript )
     request.m_BoardId = session.BoardId();
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
-    request.m_ScriptId = wxS( "script-sort-from-preloaded-items" );
-    request.m_PreloadedFactsJson =
+    request.m_ScriptId = wxS( "script-sort-from-prefetched-items" );
+    request.m_PrefetchedFactsJson =
             wxS( "{\"queries\":[{\"kind\":\"query.items\","
                  "\"filter\":{\"type\":\"footprint\"},"
                  "\"result\":{\"status\":\"items\",\"returned_count\":2,"
@@ -602,7 +602,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerReturnsPreloadedQueryItemsToPythonScript )
 }
 
 
-BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
+BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPrefetchedFacts )
 {
     const wxString interpreter = wxS( "python" );
 
@@ -627,7 +627,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPreloadedFacts )
     request.m_BaseHash = session.BaseHash();
     request.m_Epoch = session.Epoch();
     request.m_ScriptId = wxS( "script-sort-from-query-tool-result" );
-    request.m_PreloadedFactsJson =
+    request.m_PrefetchedFactsJson =
             wxS( "{\"tool\":\"kisurf_query_items\",\"ok\":true,"
                  "\"payload\":{\"status\":\"items\","
                  "\"filter\":{\"type\":\"footprint\"},"

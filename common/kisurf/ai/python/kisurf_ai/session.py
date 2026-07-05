@@ -19,8 +19,8 @@ class KiSurfSession:
         self._operations: list[dict[str, Any]] = []
         self._events: list[dict[str, Any]] = []
         self._step_label = ""
-        preloaded = self._request.get("preloaded_facts", {})
-        self._preloaded_facts = preloaded if isinstance(preloaded, dict) else {}
+        prefetched = self._request.get("prefetched_facts", {})
+        self._prefetched_facts = prefetched if isinstance(prefetched, dict) else {}
 
     @contextlib.contextmanager
     def step(self, label: str):
@@ -367,33 +367,33 @@ class KiSurfSession:
         )
 
     def facts(self) -> dict[str, Any]:
-        return _clean(self._preloaded_facts)
+        return _clean(self._prefetched_facts)
 
     def query_board_summary(self) -> Any:
-        preloaded = self._preloaded_query_result("query.board_summary", None)
+        prefetched = self._prefetched_query_result("query.board_summary", None)
 
-        if preloaded is not None:
-            return preloaded
+        if prefetched is not None:
+            return prefetched
 
         self.emit("query.board_summary")
 
     def query_items(self, *, filter: dict[str, Any] | None = None) -> Any:
-        preloaded = self._preloaded_query_result("query.items", filter)
+        prefetched = self._prefetched_query_result("query.items", filter)
 
-        if preloaded is not None:
-            return preloaded
+        if prefetched is not None:
+            return prefetched
 
         args: dict[str, Any] = {}
         _set_optional(args, "filter", filter)
         self.emit("query.items", **args)
 
     def query_unplaced_footprints(self) -> Any:
-        preloaded = self._preloaded_query_result(
+        prefetched = self._prefetched_query_result(
             "query.unplaced_footprints", None
         )
 
-        if preloaded is not None:
-            return preloaded
+        if prefetched is not None:
+            return prefetched
 
         self.emit("query.unplaced_footprints")
 
@@ -432,9 +432,9 @@ class KiSurfSession:
         _set_optional(args, "mode", mode)
         self.emit("render.preview", **args)
 
-    def _preloaded_query_result(self, kind: str,
+    def _prefetched_query_result(self, kind: str,
                                 filter: dict[str, Any] | None) -> Any | None:
-        queries = _preloaded_queries(self._preloaded_facts)
+        queries = _prefetched_queries(self._prefetched_facts)
         normalized_filter = _normalize_query_filter(filter or {})
 
         for query in queries:
@@ -661,7 +661,7 @@ def _query_kind_for_payload(payload: dict[str, Any]) -> str:
     return ""
 
 
-def _preloaded_queries(facts: dict[str, Any]) -> list[dict[str, Any]]:
+def _prefetched_queries(facts: dict[str, Any]) -> list[dict[str, Any]]:
     queries: list[dict[str, Any]] = []
 
     existing = facts.get("queries", [])

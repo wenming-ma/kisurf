@@ -921,8 +921,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptSortsAllFootprintsBySizeOnCurren
                        "current_board_operation_loop" );
     BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<size_t>(),
                        1 );
-    BOOST_REQUIRE_EQUAL( envelope["payload"]["preloaded_queries"].size(), 1 );
-    BOOST_CHECK_EQUAL( envelope["payload"]["preloaded_queries"][0]["returned_count"]
+    BOOST_REQUIRE_EQUAL( envelope["payload"]["prefetched_queries"].size(), 1 );
+    BOOST_CHECK_EQUAL( envelope["payload"]["prefetched_queries"][0]["returned_count"]
                                .get<size_t>(),
                        sortedFootprints.size() );
     BOOST_CHECK( !envelope["payload"].contains( "session_journal" ) );

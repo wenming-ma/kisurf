@@ -88,7 +88,7 @@ nlohmann::json runScriptQueriesSchemaJson()
                "when script needs session.query_items(...) or "
                "session.query_board_summary() results for Python loops, "
                "sorting, or batch planning. Results are injected into the "
-               "Python capability facade as preloaded facts." },
+               "Python capability facade before script execution." },
              { "items",
                { { "type", "object" },
                  { "required", nlohmann::json::array( { "kind" } ) },
@@ -887,7 +887,7 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
                   "session.delete_items(filter={'type':'routing'})" } } },
             { "query_unplaced_footprints",
               { { "prefetch_kind", "query.unplaced_footprints" },
-                { "returns_preloaded_fact", true },
+                { "returns_prefetched_fact", true },
                 { "example",
                   "unplaced = session.query_unplaced_footprints()" } } } } },
         { "example",

@@ -9,7 +9,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[3]
 SDK_ROOT = ROOT / "common" / "kisurf" / "ai" / "python"
 sys.path.insert(0, str(SDK_ROOT))
 
-from kisurf_ai.session import KiSurfSession, run_cell  # noqa: E402
+from kisurf_ai.session import KiSurfSession, run_script  # noqa: E402
 from kisurf_ai.worker import handle_worker_request  # noqa: E402
 from kisurf_ai import PROTOCOL_VERSION, __version__  # noqa: E402
 from kisurf_ai import session_pb2  # noqa: E402
@@ -32,13 +32,13 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
         )
         self.assertEqual(PROTOCOL_VERSION, "kisurf.ai.session.v1")
 
-    def test_run_cell_emits_atomic_operations(self):
+    def test_run_script_emits_atomic_operations(self):
         request = {
             "protocol": "kisurf.ai.session.v1",
-            "type": "run_cell",
+            "type": "run_script",
             "session": {"id": 42, "board_id": "board-main", "base_hash": "h0", "epoch": 0},
-            "cell": {
-                "id": "cell-1",
+            "script": {
+                "id": "script-1",
                 "text": (
                     "with session.step('place via'):\n"
                     "    session.create_via(position={'x': 1, 'y': 2}, net='GND', alias='v0')\n"
@@ -46,11 +46,11 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
             },
         }
 
-        response = json.loads(run_cell(json.dumps(request)))
+        response = json.loads(run_script(json.dumps(request)))
 
         self.assertTrue(response["ok"])
         self.assertEqual(response["protocol"], "kisurf.ai.session.v1")
-        self.assertEqual(response["type"], "cell_result")
+        self.assertEqual(response["type"], "script_result")
         self.assertEqual(response["session"], request["session"])
         self.assertEqual(response["sdk"]["name"], "kisurf-ai-session-sdk")
         self.assertEqual(response["sdk"]["version"], __version__)
@@ -61,13 +61,13 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
         self.assertEqual(response["operations"][0]["arguments"]["alias"], "v0")
         self.assertEqual(response["operations"][0]["arguments"]["net"], "GND")
 
-    def test_run_cell_emits_structured_events(self):
+    def test_run_script_emits_structured_events(self):
         request = {
             "protocol": "kisurf.ai.session.v1",
-            "type": "run_cell",
+            "type": "run_script",
             "session": {"id": 42, "board_id": "board-main", "base_hash": "h0", "epoch": 0},
-            "cell": {
-                "id": "cell-events",
+            "script": {
+                "id": "script-events",
                 "text": (
                     "session.event('progress', message='placed guard ring', "
                     "payload={'step': 'zone', 'count': 1})\n"
@@ -77,7 +77,7 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
             },
         }
 
-        response = json.loads(run_cell(json.dumps(request)))
+        response = json.loads(run_script(json.dumps(request)))
 
         self.assertTrue(response["ok"])
         self.assertEqual(response["operations"], [])
@@ -245,6 +245,40 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
         self.assertEqual(operation["arguments"]["filter"], {"type": "routing", "net": "GND"})
         self.assertNotIn("handles", operation["arguments"])
 
+    def test_run_script_uses_prefetched_facts_for_synchronous_queries(self):
+        request = {
+            "protocol": "kisurf.ai.session.v1",
+            "type": "run_script",
+            "session": {"id": 42, "board_id": "board-main", "base_hash": "h0", "epoch": 0},
+            "prefetched_facts": {
+                "queries": [
+                    {
+                        "kind": "query.items",
+                        "filter": {"type": "via"},
+                        "result": {
+                            "status": "items",
+                            "returned_count": 1,
+                            "items": [{"handle": "via-1", "type": "via"}],
+                        },
+                    }
+                ]
+            },
+            "script": {
+                "id": "prefetched-items",
+                "text": (
+                    "items = session.query_items(filter={'type': 'via'})\n"
+                    "session.event('inspection', payload={'count': items['returned_count']})\n"
+                ),
+            },
+        }
+
+        response = json.loads(run_script(json.dumps(request)))
+
+        self.assertTrue(response["ok"])
+        self.assertEqual(response["operations"], [])
+        self.assertEqual(response["events"][0]["payload"], {"count": 1})
+        self.assertEqual(response["events"][0]["kind"], "inspection")
+
     def test_set_item_layer_can_emit_layer_set(self):
         session = KiSurfSession()
 
@@ -338,11 +372,11 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
 
     def test_worker_maps_surface_patch_to_protobuf_operation_kind(self):
         request = session_pb2.WorkerRequest(protocol="kisurf.ai.session.v1")
-        request.run_cell.session.id = 42
-        request.run_cell.session.board_id = "board-main"
-        request.run_cell.session.base_hash = "h0"
-        request.run_cell.cell.id = "surface-patch"
-        request.run_cell.cell.text = (
+        request.run_script.session.id = 42
+        request.run_script.session.board_id = "board-main"
+        request.run_script.session.base_hash = "h0"
+        request.run_script.script.id = "surface-patch"
+        request.run_script.script.text = (
             "session.apply_surface_patch(\n"
             "    surface_id='board_setup.clearance',\n"
             "    patch={'kind': 'SurfacePatch', 'operations': ["
@@ -357,14 +391,14 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
 
         self.assertFalse(should_exit)
         self.assertEqual(response.protocol, "kisurf.ai.session.v1")
-        self.assertTrue(response.HasField("cell_result"))
-        self.assertTrue(response.cell_result.ok)
-        self.assertEqual(len(response.cell_result.operations), 1)
+        self.assertTrue(response.HasField("script_result"))
+        self.assertTrue(response.script_result.ok)
+        self.assertEqual(len(response.script_result.operations), 1)
         self.assertEqual(
-            response.cell_result.operations[0].kind,
+            response.script_result.operations[0].kind,
             session_pb2.SURFACE_APPLY_PATCH,
         )
-        arguments = json.loads(response.cell_result.operations[0].arguments_json)
+        arguments = json.loads(response.script_result.operations[0].arguments_json)
         self.assertEqual(arguments["expected_schema_version"], "net-class-v1")
         self.assertEqual(arguments["expected_selection_fingerprint"],
                          "cell:row.power:class")
@@ -403,40 +437,40 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
                          "before placement correction")
         self.assertNotIn("checkpoint_id", result["operations"][1]["arguments"])
 
-    def test_run_cell_exception_returns_failed_result_without_operations(self):
+    def test_run_script_exception_returns_failed_result_without_operations(self):
         request = {
             "protocol": "kisurf.ai.session.v1",
-            "type": "run_cell",
+            "type": "run_script",
             "session": {"id": 42, "board_id": "board-main", "base_hash": "h0", "epoch": 0},
-            "cell": {"id": "bad", "text": "raise RuntimeError('spacing failed')"},
+            "script": {"id": "bad", "text": "raise RuntimeError('spacing failed')"},
         }
 
-        response = json.loads(run_cell(json.dumps(request)))
+        response = json.loads(run_script(json.dumps(request)))
 
         self.assertFalse(response["ok"])
         self.assertEqual(response["protocol"], "kisurf.ai.session.v1")
-        self.assertEqual(response["type"], "cell_result")
+        self.assertEqual(response["type"], "script_result")
         self.assertEqual(response["session"], request["session"])
         self.assertEqual(response["error_code"], "python_exception")
         self.assertIn("spacing failed", response["message"])
         self.assertEqual(response["operations"], [])
         self.assertTrue(response["rollback_on_error"])
 
-    def test_run_cell_reuses_namespace_when_supplied(self):
+    def test_run_script_reuses_namespace_when_supplied(self):
         namespace = {}
         first = {
             "protocol": "kisurf.ai.session.v1",
-            "type": "run_cell",
+            "type": "run_script",
             "session": {"id": 42, "board_id": "board-main", "base_hash": "h0", "epoch": 0},
-            "cell": {"id": "define", "text": "pitch = 7"},
+            "script": {"id": "define", "text": "pitch = 7"},
         }
-        run_cell(json.dumps(first), namespace)
+        run_script(json.dumps(first), namespace)
 
         second = {
             "protocol": "kisurf.ai.session.v1",
-            "type": "run_cell",
+            "type": "run_script",
             "session": {"id": 42, "board_id": "board-main", "base_hash": "h0", "epoch": 0},
-            "cell": {
+            "script": {
                 "id": "use",
                 "text": (
                     "with session.step('reuse namespace'):\n"
@@ -445,7 +479,7 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
             },
         }
 
-        response = json.loads(run_cell(json.dumps(second), namespace))
+        response = json.loads(run_script(json.dumps(second), namespace))
 
         self.assertTrue(response["ok"])
         self.assertEqual(response["step_label"], "reuse namespace")

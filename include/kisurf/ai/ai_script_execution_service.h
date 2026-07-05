@@ -34,7 +34,7 @@ struct KICOMMON_API AI_SCRIPT_RUN_ARGUMENTS
 {
     wxString       m_Script;
     wxString       m_ScriptId;
-    nlohmann::json m_PreloadedFacts = nlohmann::json::object();
+    nlohmann::json m_PrefetchedFacts = nlohmann::json::object();
     nlohmann::json m_Queries = nlohmann::json::array();
     uint64_t       m_MaxOperationCount = 32;
 };
@@ -84,7 +84,7 @@ struct KICOMMON_API AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS
 
     nlohmann::json m_Sdk = nullptr;
     nlohmann::json m_OperationResults = nullptr;
-    nlohmann::json m_PreloadedQueries = nullptr;
+    nlohmann::json m_PrefetchedQueries = nullptr;
     nlohmann::json m_Events = nullptr;
     nlohmann::json m_RecordedEvents = nullptr;
     nlohmann::json m_CurrentBoardApply = nullptr;

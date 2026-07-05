@@ -1977,10 +1977,6 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
     BOOST_CHECK( description.find( "queries[]" ) != std::string::npos );
     BOOST_CHECK( description.find( "prefetch current-board facts" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( description.find( "preloaded_facts" ),
-                       std::string::npos );
-    BOOST_CHECK_EQUAL( runScript->dump().find( "preloaded_facts" ),
-                       std::string::npos );
 
     const std::string scriptTextDescription =
             ( *runScript )["parameters"]["properties"]["script"]
@@ -1988,7 +1984,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
     BOOST_CHECK( scriptTextDescription.find( "Python code" ) != std::string::npos );
     BOOST_CHECK( scriptTextDescription.find( "session" ) != std::string::npos );
     BOOST_CHECK( !( *runScript )["parameters"]["properties"].contains(
-            "preloaded_facts" ) );
+            "prefetched_facts" ) );
 }
 
 

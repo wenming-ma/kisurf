@@ -37,7 +37,7 @@ struct KICOMMON_API AI_PYTHON_SCRIPT_REQUEST
     uint64_t m_Epoch = 0;
     wxString m_ScriptText;
     wxString m_ScriptId;
-    wxString m_PreloadedFactsJson = wxS( "{}" );
+    wxString m_PrefetchedFactsJson = wxS( "{}" );
 };
 
 struct KICOMMON_API AI_PYTHON_SCRIPT_RESULT

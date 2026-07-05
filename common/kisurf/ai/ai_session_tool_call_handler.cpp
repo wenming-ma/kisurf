@@ -5290,9 +5290,9 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
         wxString scriptId = scriptArguments.m_Arguments.m_ScriptId;
         wxString scriptText = scriptArguments.m_Arguments.m_Script;
-        nlohmann::json preloadedFacts =
-                scriptArguments.m_Arguments.m_PreloadedFacts;
-        nlohmann::json preloadedQuerySummaries = nlohmann::json::array();
+        nlohmann::json prefetchedFacts =
+                scriptArguments.m_Arguments.m_PrefetchedFacts;
+        nlohmann::json prefetchedQuerySummaries = nlohmann::json::array();
 
         if( arguments.contains( "queries" ) )
         {
@@ -5312,13 +5312,13 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                         { { "status", "current_board_query_unavailable" },
                           { "mode", "chat_direct" },
                           { "board_mutated", false },
-                          { "queries_preloaded", false } } );
+                          { "queries_prefetched", false } } );
             }
 
-            if( !preloadedFacts.contains( "queries" )
-                || !preloadedFacts["queries"].is_array() )
+            if( !prefetchedFacts.contains( "queries" )
+                || !prefetchedFacts["queries"].is_array() )
             {
-                preloadedFacts["queries"] = nlohmann::json::array();
+                prefetchedFacts["queries"] = nlohmann::json::array();
             }
 
             for( const nlohmann::json& query : arguments["queries"] )
@@ -5397,7 +5397,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                               { "board_mutated", false } } );
                 }
 
-                preloadedFacts["queries"].push_back(
+                prefetchedFacts["queries"].push_back(
                         { { "kind", kind },
                           { "filter", filter },
                           { "result", queryPayload },
@@ -5418,7 +5418,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 if( queryPayload.contains( "truncated" ) )
                     summary["truncated"] = queryPayload["truncated"];
 
-                preloadedQuerySummaries.push_back( std::move( summary ) );
+                prefetchedQuerySummaries.push_back( std::move( summary ) );
             }
         }
 
@@ -5431,7 +5431,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     scriptArguments.m_Arguments;
             runArguments.m_Script = scriptText;
             runArguments.m_ScriptId = scriptId;
-            runArguments.m_PreloadedFacts = preloadedFacts;
+            runArguments.m_PrefetchedFacts = prefetchedFacts;
             beginPythonEventCapture( scriptId );
             m_PythonWorker->SetEventSink( this );
             AI_SCRIPT_RUN_INVOCATION_RESULT invocation =
@@ -5717,7 +5717,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 payloadOptions.m_MaxOperationCount =
                         static_cast<uint64_t>( maxOperationCount );
                 payloadOptions.m_OperationResults = operationResults;
-                payloadOptions.m_PreloadedQueries = preloadedQuerySummaries;
+                payloadOptions.m_PrefetchedQueries = prefetchedQuerySummaries;
                 payloadOptions.m_Events =
                         pythonEventsJson( workerResult.m_Events );
                 payloadOptions.m_RecordedEvents = recordedPythonEvents;

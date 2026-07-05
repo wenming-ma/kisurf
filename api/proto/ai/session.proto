@@ -89,7 +89,7 @@ message RunScriptRequest
 {
   SessionContext session = 1;
   Script script = 2;
-  string preloaded_facts_json = 3;
+  string prefetched_facts_json = 3;
 }
 
 message CancelSessionRequest

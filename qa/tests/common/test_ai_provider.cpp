@@ -781,7 +781,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "runtime prefetches those facts" )
                              != std::string::npos );
-                BOOST_CHECK_EQUAL( systemContent.find( "preloaded_facts" ),
+                BOOST_CHECK_EQUAL( systemContent.find( "`prefetched_facts`" ),
                                    std::string::npos );
                 BOOST_CHECK_EQUAL( systemContent.find( "copy the relevant observation" ),
                                    std::string::npos );

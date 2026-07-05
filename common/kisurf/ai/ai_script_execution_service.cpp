@@ -579,8 +579,8 @@ nlohmann::json AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
     addJsonIfSet( payload, "sdk", aOptions.m_Sdk );
     addJsonIfSet( payload, "operation_results",
                   aOptions.m_OperationResults );
-    addJsonIfSet( payload, "preloaded_queries",
-                  aOptions.m_PreloadedQueries );
+    addJsonIfSet( payload, "prefetched_queries",
+                  aOptions.m_PrefetchedQueries );
     addJsonIfSet( payload, "events", aOptions.m_Events );
     addJsonIfSet( payload, "recorded_events", aOptions.m_RecordedEvents );
     addJsonIfSet( payload, "current_board_apply",
@@ -646,9 +646,9 @@ AI_PYTHON_SCRIPT_REQUEST AI_SCRIPT_EXECUTION_SERVICE::BuildRunScriptRequest(
     request.m_Epoch = aSession.Epoch();
     request.m_ScriptText = aArguments.m_Script;
     request.m_ScriptId = aArguments.m_ScriptId;
-    request.m_PreloadedFactsJson =
-            aArguments.m_PreloadedFacts.is_object()
-                    ? fromUtf8String( aArguments.m_PreloadedFacts.dump() )
+    request.m_PrefetchedFactsJson =
+            aArguments.m_PrefetchedFacts.is_object()
+                    ? fromUtf8String( aArguments.m_PrefetchedFacts.dump() )
                     : wxString( wxS( "{}" ) );
     return request;
 }

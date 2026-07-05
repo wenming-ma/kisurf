@@ -195,8 +195,8 @@ std::string AI_PYTHON_WORKER_PROTOCOL::EncodeRunScriptRequest(
             toUtf8String( aRequest.m_ScriptId ) );
     payload.mutable_run_script()->mutable_script()->set_text(
             toUtf8String( aRequest.m_ScriptText ) );
-    payload.mutable_run_script()->set_preloaded_facts_json(
-            toUtf8String( aRequest.m_PreloadedFactsJson ) );
+    payload.mutable_run_script()->set_prefetched_facts_json(
+            toUtf8String( aRequest.m_PrefetchedFactsJson ) );
     return payload.SerializeAsString();
 }
 
