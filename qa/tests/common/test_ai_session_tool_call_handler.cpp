@@ -1502,7 +1502,7 @@ BOOST_AUTO_TEST_CASE( QueryItemsRejectsNonCanonicalTypeAliases )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectRunCellWithoutWorkerFailsWithoutSessionPayload )
+BOOST_AUTO_TEST_CASE( ChatDirectRunScriptWithoutWorkerFailsWithoutSessionPayload )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;
     handler.SetDirectLiveApplyAfterMutation( true );
@@ -1884,7 +1884,7 @@ BOOST_AUTO_TEST_CASE( UnknownToolFallsThroughDispatcherContract )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellAutoOpensSessionButDoesNotMutateBoard )
+BOOST_AUTO_TEST_CASE( RunScriptAutoOpensSessionButDoesNotMutateBoard )
 {
     AI_SESSION_TOOL_CALL_HANDLER handler;
 
@@ -2099,7 +2099,7 @@ BOOST_AUTO_TEST_CASE( RunScriptDefaultExecutionRecordsUseScriptTerminology )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellPassesPreloadedFactsToPythonWorker )
+BOOST_AUTO_TEST_CASE( RunScriptPassesPreloadedFactsToPythonWorker )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2193,7 +2193,7 @@ BOOST_AUTO_TEST_CASE( RunScriptPrefetchesUnplacedFootprintsForPythonWorker )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsNonCanonicalPrefetchQueryFields )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2232,7 +2232,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsNonCanonicalPrefetchQueryFields )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsUnknownPrefetchQueryFilterFields )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2273,7 +2273,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsUnknownPrefetchQueryFilterFields )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsOperationBatchOverCallerLimit )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2317,7 +2317,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsOperationBatchOverCallerLimit )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsCallerOperationLimitAboveRuntimeCap )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsCallerOperationLimitAboveRuntimeCap )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2582,7 +2582,7 @@ BOOST_AUTO_TEST_CASE( DirectAtomicOperationRejectsTopLevelDirectPublishBeforeMut
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsChangedSelectionRevisionBeforePythonWorkerRuns )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsChangedSelectionRevisionBeforePythonWorkerRuns )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2627,7 +2627,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsChangedSelectionRevisionBeforePythonWorkerRu
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellAutoRendersPreviewAndValidationAfterMutationStep )
+BOOST_AUTO_TEST_CASE( RunScriptAutoRendersPreviewAndValidationAfterMutationStep )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2684,7 +2684,7 @@ BOOST_AUTO_TEST_CASE( RunCellAutoRendersPreviewAndValidationAfterMutationStep )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
+BOOST_AUTO_TEST_CASE( RunScriptReturnsWorkerEventsForAgentInspection )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2730,7 +2730,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsWorkerEventsForAgentInspection )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
+BOOST_AUTO_TEST_CASE( RunScriptRecordsStreamedWorkerEventsForTimeline )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2780,7 +2780,7 @@ BOOST_AUTO_TEST_CASE( RunCellRecordsStreamedWorkerEventsForTimeline )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellReturnsPythonSdkRuntimeMetadata )
+BOOST_AUTO_TEST_CASE( RunScriptReturnsPythonSdkRuntimeMetadata )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2810,7 +2810,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsPythonSdkRuntimeMetadata )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsMismatchedWorkerSessionBeforeApplyingOps )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2852,7 +2852,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMismatchedWorkerSessionBeforeApplyingOps )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
+BOOST_AUTO_TEST_CASE( RunScriptReturnsObservationResultsFromPythonOperations )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2917,7 +2917,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsObservationResultsFromPythonOperations )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
+BOOST_AUTO_TEST_CASE( RunScriptExecutesPythonCheckpointAndRollbackRequests )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -2969,7 +2969,7 @@ BOOST_AUTO_TEST_CASE( RunCellExecutesPythonCheckpointAndRollbackRequests )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
+BOOST_AUTO_TEST_CASE( RunScriptRollsBackToNamedPythonCheckpoint )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -3019,7 +3019,7 @@ BOOST_AUTO_TEST_CASE( RunCellRollsBackToNamedPythonCheckpoint )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellCanContinueAfterPythonRollbackInSameCell )
+BOOST_AUTO_TEST_CASE( RunScriptCanContinueAfterPythonRollbackInSameScript )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -3185,7 +3185,7 @@ BOOST_AUTO_TEST_CASE( LocalWorkerScriptCreatesAnnularZoneAndViaRingInShadowBoard
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
+BOOST_AUTO_TEST_CASE( RunScriptReturnsValidationResultFromPythonOperation )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -3231,7 +3231,7 @@ BOOST_AUTO_TEST_CASE( RunCellReturnsValidationResultFromPythonOperation )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
+BOOST_AUTO_TEST_CASE( RunScriptWorkerFailureRollsBackPartialOps )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = false;
@@ -3271,7 +3271,7 @@ BOOST_AUTO_TEST_CASE( RunCellWorkerFailureRollsBackPartialOps )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
+BOOST_AUTO_TEST_CASE( RunScriptFailureRollsBackObservationJournalRecords )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -3305,7 +3305,7 @@ BOOST_AUTO_TEST_CASE( RunCellFailureRollsBackObservationJournalRecords )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsMalformedPythonOperationArguments )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -3337,7 +3337,7 @@ BOOST_AUTO_TEST_CASE( RunCellRejectsMalformedPythonOperationArguments )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRejectsForbiddenPythonOperationCapability )
+BOOST_AUTO_TEST_CASE( RunScriptRejectsForbiddenPythonOperationCapability )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -4251,7 +4251,7 @@ BOOST_AUTO_TEST_CASE( RunValidationToolRejectsMalformedGateWithoutJournalMutatio
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellObservationOpsExposeCurrentEditorContext )
+BOOST_AUTO_TEST_CASE( RunScriptObservationOpsExposeCurrentEditorContext )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -4387,7 +4387,7 @@ BOOST_AUTO_TEST_CASE( RenderPreviewUsesInjectedSessionPreviewService )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellRenderPreviewUsesInjectedSessionPreviewService )
+BOOST_AUTO_TEST_CASE( RunScriptRenderPreviewUsesInjectedSessionPreviewService )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
@@ -4523,7 +4523,7 @@ BOOST_AUTO_TEST_CASE( RollbackRestoresLastPreviewAgainstCheckpointShadowBoard )
 }
 
 
-BOOST_AUTO_TEST_CASE( RunCellFailureAfterPreviewClearsPreviewOnRollback )
+BOOST_AUTO_TEST_CASE( RunScriptFailureAfterPreviewClearsPreviewOnRollback )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
