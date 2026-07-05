@@ -489,11 +489,6 @@ AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
             result.m_Arguments.m_ScriptId =
                     fromUtf8String( metadata["script_id"].get<std::string>() );
         }
-        else if( metadata.contains( "id" ) && metadata["id"].is_string() )
-        {
-            result.m_Arguments.m_ScriptId =
-                    fromUtf8String( metadata["id"].get<std::string>() );
-        }
     }
 
     if( aPolicy.m_AllowQueries && aArguments.contains( "queries" )

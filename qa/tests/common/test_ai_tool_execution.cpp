@@ -437,6 +437,27 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesCanonicalRunScriptArguments
 }
 
 
+BOOST_AUTO_TEST_CASE( ScriptExecutionServiceDoesNotTreatMetadataIdAsScriptIdAlias )
+{
+    AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
+    policy.m_AllowQueries = true;
+    policy.m_DefaultMaxOperationCount = 256;
+    policy.m_MaxOperationCountCap = 256;
+
+    nlohmann::json args = {
+        { "script", "session.query_board_summary()" },
+        { "metadata", { { "id", "legacy-script-id" } } }
+    };
+
+    AI_SCRIPT_RUN_ARGUMENT_VALIDATION_RESULT result =
+            AI_SCRIPT_EXECUTION_SERVICE::ValidateRunScriptArguments(
+                    args, policy );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_Message.ToStdString() );
+    BOOST_CHECK( result.m_Arguments.m_ScriptId.IsEmpty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( ScriptExecutionServiceRejectsManualPrefetchedFactsArgument )
 {
     AI_SCRIPT_RUN_ARGUMENT_POLICY policy;
