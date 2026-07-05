@@ -777,7 +777,8 @@ nlohmann::json CurrentBoardQueryItemTypeFilterEnumJson()
 }
 
 
-nlohmann::json RuntimeContractJson( const char* aExecutionTarget )
+nlohmann::json RuntimeContractJson( const char* aExecutionTarget,
+                                    bool        aAllowQueryPrefetch )
 {
     const std::string executionTarget =
             aExecutionTarget ? aExecutionTarget : "";
@@ -786,41 +787,60 @@ nlohmann::json RuntimeContractJson( const char* aExecutionTarget )
                     ? "current_board_operation_loop"
                     : "shared_session_operation_lowering";
 
+    nlohmann::json queryResultContract = {
+        { "synchronous_prefetched_facts", aAllowQueryPrefetch },
+        { "live_cxx_query_rpc", false },
+        { "script_query_helpers",
+          aAllowQueryPrefetch
+                  ? "emit_operations_or_return_matching_prefetched_facts"
+                  : "emit_operations_for_tool_result" }
+    };
+
+    if( aAllowQueryPrefetch )
+    {
+        queryResultContract["accepted_prefetched_fact_shapes"] =
+                nlohmann::json::array( { "queries[]" } );
+    }
+
     return { { "backend", backend },
              { "execution_target", executionTarget },
              { "raw_board_access", false },
              { "script_lowers_to_atomic_ops", true },
-             { "query_result_contract",
-               { { "synchronous_prefetched_facts", true },
-                 { "live_cxx_query_rpc", false },
-                 { "script_query_helpers",
-                   "emit_operations_or_return_matching_prefetched_facts" },
-                 { "accepted_prefetched_fact_shapes",
-                   nlohmann::json::array( { "queries[]" } ) } } },
+             { "query_result_contract", queryResultContract },
              { "atomic_operation_entries", AtomicOperationEntriesJson() } };
 }
 
 
-nlohmann::json PythonSdkContractJson( const char* aExecutionTarget )
+nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
+                                      bool        aAllowQueryPrefetch )
 {
+    nlohmann::json queryResultContract = {
+        { "synchronous_prefetched_facts", aAllowQueryPrefetch },
+        { "live_cxx_query_rpc", false },
+        { "same_tool_query_prefetch", aAllowQueryPrefetch },
+        { "script_query_helpers",
+          aAllowQueryPrefetch
+                  ? "emit_operations_or_return_matching_prefetched_facts"
+                  : "emit_operations_for_tool_result" }
+    };
+
+    if( aAllowQueryPrefetch )
+    {
+        queryResultContract["accepted_prefetched_fact_shapes"] =
+                nlohmann::json::array( { "queries[]" } );
+        queryResultContract["run_script_queries_argument"] =
+                "Use kisurf_run_script.queries[] to prefetch current-board "
+                "query.items/query.board_summary/query.nets/"
+                "query.unplaced_footprints facts before Python execution "
+                "when the script needs those facts for loops, sorting, or "
+                "batch planning.";
+    }
+
     return {
         { "entry_object", "session" },
         { "execution_target", aExecutionTarget ? aExecutionTarget : "" },
         { "script_lowers_to_atomic_ops", true },
-        { "query_result_contract",
-          { { "synchronous_prefetched_facts", true },
-            { "live_cxx_query_rpc", false },
-            { "same_tool_query_prefetch", true },
-            { "script_query_helpers",
-              "emit_operations_or_return_matching_prefetched_facts" },
-            { "accepted_prefetched_fact_shapes",
-              nlohmann::json::array( { "queries[]" } ) },
-            { "run_script_queries_argument",
-              "Use kisurf_run_script.queries[] to prefetch current-board "
-              "query.items/query.board_summary/query.nets/"
-              "query.unplaced_footprints facts before Python execution "
-              "when the script needs those facts for loops, sorting, or "
-              "batch planning." } } },
+        { "query_result_contract", queryResultContract },
         { "common_methods",
           nlohmann::json::array(
                   { "create_via",
@@ -884,28 +904,42 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
                                         bool        aAllowQueryPrefetch,
                                         uint64_t    aMaxOperationCount )
 {
-    nlohmann::json runtimeContract = RuntimeContractJson( aExecutionTarget );
+    nlohmann::json runtimeContract =
+            RuntimeContractJson( aExecutionTarget, aAllowQueryPrefetch );
     const std::string executionTarget =
             aExecutionTarget ? aExecutionTarget : "";
 
     if( executionTarget == "hidden_attempt" )
         runtimeContract["live_board_touched_before_accept"] = false;
 
+    std::string scriptDescription =
+            "Python code executed by the KiSurf script runtime. "
+            "The script entry object is session; call methods such "
+            "as session.create_via(...), session.create_track_segment(...), "
+            "session.create_track_polyline(...), session.move_items(...), "
+            "session.delete_items(...), session.query_items(...), and "
+            "session.query_board_summary() or "
+            "session.query_unplaced_footprints(). The runtime profile binds "
+            "this tool to the declared execution target; scripts never "
+            "receive raw board access.";
+
+    if( aAllowQueryPrefetch )
+    {
+        scriptDescription +=
+                " Use queries[] when Python logic needs observed facts for "
+                "loops, sorting, or batch planning.";
+    }
+    else
+    {
+        scriptDescription +=
+                " Query helpers emit query operations for the tool result; "
+                "this profile does not support same-tool query prefetch.";
+    }
+
     nlohmann::json properties =
             { { "script",
                 { { "type", "string" },
-                  { "description",
-                    "Python code executed by the KiSurf script runtime. "
-                    "The script entry object is session; call methods such "
-                    "as session.create_via(...), session.create_track_segment(...), "
-                    "session.create_track_polyline(...), session.move_items(...), "
-                    "session.delete_items(...), session.query_items(...), and "
-                    "session.query_board_summary() or "
-                    "session.query_unplaced_footprints(). The runtime profile binds "
-                    "this tool to the declared execution target; scripts never "
-                    "receive raw board access. Use queries[] when the active "
-                    "profile allows query prefetch and Python logic needs "
-                    "observed facts for loops, sorting, or batch planning." } } },
+                  { "description", scriptDescription } } },
               { "language",
                 { { "type", "string" },
                   { "enum", nlohmann::json::array( { "python" } ) },
@@ -936,7 +970,8 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
                { { "operation_contracts", OperationContractsJson() },
                  { "script_runtime_contract", runtimeContract },
                  { "python_sdk_contract",
-                   PythonSdkContractJson( aExecutionTarget ) } } },
+                   PythonSdkContractJson( aExecutionTarget,
+                                          aAllowQueryPrefetch ) } } },
              { "properties", properties },
              { "additionalProperties", false } };
 }

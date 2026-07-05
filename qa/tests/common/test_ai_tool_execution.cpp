@@ -326,7 +326,7 @@ BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresAtomicOperationEntries )
 
     const nlohmann::json contract =
             KISURF_AI_SCRIPT_TOOL_CONTRACT::RuntimeContractJson(
-                    "current_board" );
+                    "current_board", true );
 
     BOOST_CHECK_EQUAL( contract.value( "backend", std::string() ),
                        "current_board_operation_loop" );
@@ -2170,11 +2170,21 @@ BOOST_AUTO_TEST_CASE( ChatRunScriptProjectionUsesSharedParameterContract )
     BOOST_REQUIRE( runScript );
     BOOST_REQUIRE( runScript->contains( "parameters" ) );
 
+    const nlohmann::json& parameters = ( *runScript )["parameters"];
+    BOOST_REQUIRE( parameters["properties"].contains( "queries" ) );
+    BOOST_REQUIRE( parameters["$defs"].contains( "python_sdk_contract" ) );
+
+    const nlohmann::json& queryContract =
+            parameters["$defs"]["python_sdk_contract"]["query_result_contract"];
+    BOOST_CHECK( queryContract.value( "same_tool_query_prefetch", false ) );
+    BOOST_CHECK( queryContract.contains( "run_script_queries_argument" ) );
+    BOOST_CHECK( queryContract.value( "synchronous_prefetched_facts", false ) );
+
     const nlohmann::json expected =
             KISURF_AI_SCRIPT_TOOL_CONTRACT::RunScriptParametersJson(
                     "current_board", true, 256 );
 
-    BOOST_CHECK_EQUAL( ( *runScript )["parameters"].dump(), expected.dump() );
+    BOOST_CHECK_EQUAL( parameters.dump(), expected.dump() );
 }
 
 

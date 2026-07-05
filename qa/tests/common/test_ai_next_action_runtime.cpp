@@ -6797,6 +6797,23 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptProjectionUsesCanonicalScriptArguments 
                  != std::string::npos );
     BOOST_CHECK( properties.contains( "language" ) );
     BOOST_CHECK( !properties.contains( "plan" ) );
+    BOOST_CHECK( !properties.contains( "queries" ) );
+
+    BOOST_REQUIRE( parameters.contains( "$defs" ) );
+    BOOST_REQUIRE( parameters["$defs"].contains( "python_sdk_contract" ) );
+    BOOST_REQUIRE( parameters["$defs"].contains( "script_runtime_contract" ) );
+
+    const nlohmann::json& sdkQueryContract =
+            parameters["$defs"]["python_sdk_contract"]["query_result_contract"];
+    const nlohmann::json& runtimeQueryContract =
+            parameters["$defs"]["script_runtime_contract"]["query_result_contract"];
+
+    BOOST_CHECK( !sdkQueryContract.value( "same_tool_query_prefetch", true ) );
+    BOOST_CHECK( !sdkQueryContract.contains( "run_script_queries_argument" ) );
+    BOOST_CHECK( !sdkQueryContract.value( "synchronous_prefetched_facts", true ) );
+    BOOST_CHECK( !runtimeQueryContract.value( "synchronous_prefetched_facts", true ) );
+    BOOST_CHECK_EQUAL( parameters.dump().find( "kisurf_run_script.queries[]" ),
+                       std::string::npos );
 
     const nlohmann::json& required = parameters["required"];
     BOOST_CHECK( std::find( required.begin(), required.end(), "script" )

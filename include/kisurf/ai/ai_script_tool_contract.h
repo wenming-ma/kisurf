@@ -23,8 +23,12 @@ KICOMMON_API nlohmann::json AtomicOperationEntriesJson();
 KICOMMON_API nlohmann::json OperationContractsJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryItemTypeFilterEnumJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryFilterSchemaJson();
-KICOMMON_API nlohmann::json RuntimeContractJson( const char* aExecutionTarget );
-KICOMMON_API nlohmann::json PythonSdkContractJson( const char* aExecutionTarget );
+KICOMMON_API nlohmann::json RuntimeContractJson(
+        const char* aExecutionTarget,
+        bool        aAllowQueryPrefetch );
+KICOMMON_API nlohmann::json PythonSdkContractJson(
+        const char* aExecutionTarget,
+        bool        aAllowQueryPrefetch );
 KICOMMON_API nlohmann::json RunScriptParametersJson(
         const char* aExecutionTarget,
         bool        aAllowQueryPrefetch,
