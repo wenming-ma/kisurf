@@ -331,10 +331,17 @@ nlohmann::json AI_TOOL_RESULT_ENVELOPE::ToJson() const
     if( m_HasAttemptId )
         attemptId = m_AttemptId;
 
+    const bool mutationNoStateChange =
+            !m_StateChanged && m_EffectClass != AI_TOOL_EFFECT_CLASS::ReadOnly;
     const char* effect =
-            !m_Ok && !m_StateChanged ? "no_state_change"
-                                      : effectClassName( m_EffectClass );
-    const wxString status = normalizedModelStatus( m_Ok, m_Status, m_ErrorCode );
+            !m_StateChanged && ( !m_Ok || mutationNoStateChange )
+                    ? "no_state_change"
+                    : effectClassName( m_EffectClass );
+    wxString status = normalizedModelStatus( m_Ok, m_Status, m_ErrorCode );
+
+    if( m_Ok && mutationNoStateChange && status == wxS( "success" ) )
+        status = wxS( "no_change" );
+
     nlohmann::json details = detailsJson( m_Ok, payload );
 
     return {

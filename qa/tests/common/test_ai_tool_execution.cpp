@@ -1539,6 +1539,49 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatLiveMutationInExecutionBoundary )
 }
 
 
+BOOST_AUTO_TEST_CASE( RegistryExecutorReportsSuccessfulLiveMutationNoChangeAsNoStateChange )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    FAKE_REGISTERED_TOOL* tool = new FAKE_REGISTERED_TOOL(
+            wxS( "pcb.delete_items" ), wxS( "Delete items." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"removed\":[],\"matched_count\":0}" ) );
+    tool->m_StateChanged = false;
+    registry.Register( std::unique_ptr<AI_TOOL_BASE>( tool ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    FAKE_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 481;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call_delete_empty" );
+    call.m_ToolName = wxS( "pcb.delete_items" );
+    call.m_ArgumentsJson = wxS( "{}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+
+    BOOST_CHECK( result.m_Executed );
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0],
+                       wxString( wxS( "begin:pcb.delete_items" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1],
+                       wxString( wxS( "rollback:pcb.delete_items" ) ) );
+
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( envelope["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "no_change" );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "no_state_change" );
+    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+    BOOST_CHECK_EQUAL( envelope["payload"]["matched_count"].get<int>(), 0 );
+}
+
+
 BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunScriptInSingleExecutionBoundary )
 {
     AI_ACTIVITY_LOG log( 16 );
