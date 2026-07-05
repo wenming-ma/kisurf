@@ -366,12 +366,16 @@ BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresOperationContracts )
 
 BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeDefaultsToCanonicalRunScriptToolName )
 {
-    AI_SCRIPT_OPERATION_PLAN_OPTIONS options;
+    AI_SCRIPT_OPERATION_BATCH_OPTIONS options;
 
     BOOST_CHECK_EQUAL( options.m_ToolName,
                        wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_NE( options.m_ToolName,
                     wxString( wxS( "script_run_bounded_plan" ) ) );
+    BOOST_CHECK_EQUAL( options.m_StepLabel,
+                       wxString( wxS( "script operation batch" ) ) );
+    BOOST_CHECK_EQUAL( options.m_StepLabel.Find( wxS( "bounded plan" ) ),
+                       wxNOT_FOUND );
 }
 
 
@@ -801,7 +805,7 @@ BOOST_AUTO_TEST_CASE( ScriptExecutionServiceValidatesPythonCellResultTarget )
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJournal )
+BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesOperationBatchIntoSessionJournal )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = 101;
@@ -820,13 +824,13 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJourna
                     { "drill", 300000 },
                     { "layer_pair", nlohmann::json::array( { "F.Cu", "B.Cu" } ) } } } } } );
 
-    AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+    AI_SCRIPT_OPERATION_BATCH_OPTIONS planOptions;
     planOptions.m_ToolName = wxS( "kisurf_run_script" );
-    planOptions.m_CheckpointName = wxS( "before_shared_script_plan" );
-    planOptions.m_StepLabel = wxS( "shared script plan" );
+    planOptions.m_CheckpointName = wxS( "before_shared_script_batch" );
+    planOptions.m_StepLabel = wxS( "shared script batch" );
 
-    AI_SCRIPT_OPERATION_PLAN_RESULT result =
-            AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+    AI_SCRIPT_OPERATION_BATCH_RESULT result =
+            AI_SCRIPT_OPERATION_RUNTIME::ExecuteOperationBatch(
                     session, operations, planOptions );
 
     BOOST_REQUIRE( result.m_Ok );
@@ -848,7 +852,7 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeExecutesBoundedPlanIntoSessionJourna
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeRollsBackFailedBoundedPlan )
+BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeRollsBackFailedOperationBatch )
 {
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = 102;
@@ -867,13 +871,13 @@ BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeRollsBackFailedBoundedPlan )
               { { "kind", "pcb.not_real" },
                 { "arguments", nlohmann::json::object() } } } );
 
-    AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+    AI_SCRIPT_OPERATION_BATCH_OPTIONS planOptions;
     planOptions.m_ToolName = wxS( "kisurf_run_script" );
-    planOptions.m_CheckpointName = wxS( "before_shared_script_plan" );
-    planOptions.m_StepLabel = wxS( "shared script plan" );
+    planOptions.m_CheckpointName = wxS( "before_shared_script_batch" );
+    planOptions.m_StepLabel = wxS( "shared script batch" );
 
-    AI_SCRIPT_OPERATION_PLAN_RESULT result =
-            AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+    AI_SCRIPT_OPERATION_BATCH_RESULT result =
+            AI_SCRIPT_OPERATION_RUNTIME::ExecuteOperationBatch(
                     session, operations, planOptions );
 
     BOOST_CHECK( !result.m_Ok );

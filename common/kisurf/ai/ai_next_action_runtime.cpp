@@ -14304,7 +14304,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                             payloadOptions ) );
         }
 
-        AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+        AI_SCRIPT_OPERATION_BATCH_OPTIONS planOptions;
         planOptions.m_ToolName = wxS( "kisurf_run_script" );
         planOptions.m_CheckpointName =
                 cellRequest.m_CellId.IsEmpty()
@@ -14319,8 +14319,8 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         planOptions.m_FailureStatus = wxS( "script_operation_failed" );
         planOptions.m_RollbackOnFailure = true;
 
-        AI_SCRIPT_OPERATION_PLAN_RESULT planResult =
-                AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+        AI_SCRIPT_OPERATION_BATCH_RESULT planResult =
+                AI_SCRIPT_OPERATION_RUNTIME::ExecuteOperationBatch(
                         *aAttemptSession, operations, planOptions );
 
         const size_t operationCountBefore =
@@ -14776,7 +14776,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         {
             return makeResult(
                     false, false, wxS( "malformed_arguments" ),
-                    wxS( "bounded plan mutation requires plan.operations." ),
+                    wxS( "operation batch mutation requires plan.operations." ),
                     { { "tool", boundedPlanToolName },
                       { "status", "malformed_arguments" } } );
         }
@@ -14789,7 +14789,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         {
             return makeResult(
                     false, false, wxS( "script_budget_exceeded" ),
-                    wxS( "bounded plan mutation exceeded its operation budget." ),
+                    wxS( "operation batch mutation exceeded its operation budget." ),
                     { { "tool", boundedPlanToolName },
                       { "status", "script_budget_exceeded" },
                       { "operation_count", operations.size() },
@@ -14842,15 +14842,15 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             session = fallbackSession.get();
         }
 
-        AI_SCRIPT_OPERATION_PLAN_OPTIONS planOptions;
+        AI_SCRIPT_OPERATION_BATCH_OPTIONS planOptions;
         planOptions.m_ToolName = fromUtf8String( boundedPlanToolName );
-        planOptions.m_CheckpointName = wxS( "before_next_action_script_plan" );
-        planOptions.m_StepLabel = wxS( "next action bounded script plan" );
+        planOptions.m_CheckpointName = wxS( "before_next_action_script_batch" );
+        planOptions.m_StepLabel = wxS( "next action script operation batch" );
         planOptions.m_FailureStatus = wxS( "script_operation_failed" );
         planOptions.m_RollbackOnFailure = true;
 
-        AI_SCRIPT_OPERATION_PLAN_RESULT planResult =
-                AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+        AI_SCRIPT_OPERATION_BATCH_RESULT planResult =
+                AI_SCRIPT_OPERATION_RUNTIME::ExecuteOperationBatch(
                         *session, operations, planOptions );
 
         const size_t operationCountBefore =

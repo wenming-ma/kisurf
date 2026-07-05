@@ -16,17 +16,17 @@
 #include <nlohmann/json.hpp>
 #include <wx/string.h>
 
-struct KICOMMON_API AI_SCRIPT_OPERATION_PLAN_OPTIONS
+struct KICOMMON_API AI_SCRIPT_OPERATION_BATCH_OPTIONS
 {
     wxString m_ToolName = wxS( "kisurf_run_script" );
     wxString m_CheckpointName = wxS( "before_script_plan" );
-    wxString m_StepLabel = wxS( "script bounded plan" );
+    wxString m_StepLabel = wxS( "script operation batch" );
     wxString m_FailureStatus = wxS( "script_operation_failed" );
     bool     m_RollbackOnFailure = true;
     bool     m_DefaultSurfaceWritePolicyFillEmpty = true;
 };
 
-struct KICOMMON_API AI_SCRIPT_OPERATION_PLAN_RESULT
+struct KICOMMON_API AI_SCRIPT_OPERATION_BATCH_RESULT
 {
     bool           m_Ok = false;
     wxString       m_ErrorCode;
@@ -47,8 +47,8 @@ public:
     static AI_SESSION_OPERATION_KIND OperationKindFromId(
             const std::string& aKind );
 
-    static AI_SCRIPT_OPERATION_PLAN_RESULT ExecuteBoundedPlan(
+    static AI_SCRIPT_OPERATION_BATCH_RESULT ExecuteOperationBatch(
             AI_EXECUTION_SESSION& aSession,
             const nlohmann::json& aOperations,
-            const AI_SCRIPT_OPERATION_PLAN_OPTIONS& aOptions );
+            const AI_SCRIPT_OPERATION_BATCH_OPTIONS& aOptions );
 };

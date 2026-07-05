@@ -249,12 +249,12 @@ AI_SESSION_OPERATION_KIND AI_SCRIPT_OPERATION_RUNTIME::OperationKindFromId(
 }
 
 
-AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
+AI_SCRIPT_OPERATION_BATCH_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteOperationBatch(
         AI_EXECUTION_SESSION& aSession,
         const nlohmann::json& aOperations,
-        const AI_SCRIPT_OPERATION_PLAN_OPTIONS& aOptions )
+        const AI_SCRIPT_OPERATION_BATCH_OPTIONS& aOptions )
 {
-    AI_SCRIPT_OPERATION_PLAN_RESULT result;
+    AI_SCRIPT_OPERATION_BATCH_RESULT result;
     result.m_OperationCountBefore = aSession.Journal().Operations().size();
     result.m_CheckpointId = aSession.Checkpoint( aOptions.m_CheckpointName );
     result.m_StepId = aSession.BeginStep( aOptions.m_StepLabel );
@@ -268,7 +268,7 @@ AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
     {
         failed = true;
         failureCode = wxS( "malformed_script_plan" );
-        failureMessage = wxS( "Bounded script plan requires operations array." );
+        failureMessage = wxS( "Script operation batch requires operations array." );
     }
 
     if( !failed )
@@ -286,7 +286,7 @@ AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
                 failed = true;
                 failureCode = wxS( "malformed_script_operation" );
                 failureMessage =
-                        wxS( "Each bounded script operation requires kind." );
+                        wxS( "Each script operation batch entry requires kind." );
                 loweredOperation["status"] = "malformed_script_operation";
                 result.m_LoweredOperations.push_back(
                         std::move( loweredOperation ) );
@@ -320,7 +320,7 @@ AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
                 failed = true;
                 failureCode = wxS( "unsupported_script_operation" );
                 failureMessage =
-                        wxS( "Bounded script plan contains an unsupported operation." );
+                        wxS( "Script operation batch contains an unsupported operation." );
                 loweredOperation["status"] = "unsupported_script_operation";
                 result.m_LoweredOperations.push_back(
                         std::move( loweredOperation ) );
@@ -351,7 +351,7 @@ AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
                                       ? wxString( wxS( "script_operation_failed" ) )
                                       : execution.m_ErrorCode;
                 failureMessage = execution.m_Message.IsEmpty()
-                                         ? wxString( wxS( "Bounded script operation failed." ) )
+                                         ? wxString( wxS( "Script operation batch entry failed." ) )
                                          : execution.m_Message;
                 loweredOperation["status"] = "script_operation_failed";
             }
@@ -383,8 +383,8 @@ AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
         observation.m_OperationCount = aSession.Journal().Operations().size();
         observation.m_Summary =
                 result.m_RolledBackFailedPlan
-                        ? wxS( "bounded_script_plan.rollback_on_failure" )
-                        : wxS( "bounded_script_plan.rollback_failed" );
+                        ? wxS( "script_operation_batch.rollback_on_failure" )
+                        : wxS( "script_operation_batch.rollback_failed" );
     }
 
     result.m_OperationCountAfter = aSession.Journal().Operations().size();
@@ -397,7 +397,7 @@ AI_SCRIPT_OPERATION_PLAN_RESULT AI_SCRIPT_OPERATION_RUNTIME::ExecuteBoundedPlan(
     result.m_Ok = !failed;
     result.m_ErrorCode = failed ? failureCode : wxString();
     result.m_Message =
-            failed ? failureMessage : wxString( wxS( "Bounded script plan executed." ) );
+            failed ? failureMessage : wxString( wxS( "Script operation batch executed." ) );
 
     return result;
 }

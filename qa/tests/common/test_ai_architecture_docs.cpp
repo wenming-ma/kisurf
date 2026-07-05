@@ -99,4 +99,28 @@ BOOST_AUTO_TEST_CASE( ScriptWorkerCppApiUsesScriptTerminology )
     }
 }
 
+
+BOOST_AUTO_TEST_CASE( ScriptOperationRuntimeCppApiUsesBatchTerminology )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "include", "kisurf", "ai", "ai_script_operation_runtime.h" },
+        { "common", "kisurf", "ai", "ai_script_operation_runtime.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" }
+    };
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+
+        BOOST_CHECK_EQUAL( source.find( "AI_SCRIPT_OPERATION_PLAN" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "ExecuteBoundedPlan" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "bounded plan" ),
+                           std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "bounded-plan" ),
+                           std::string::npos );
+    }
+}
+
 BOOST_AUTO_TEST_SUITE_END()
