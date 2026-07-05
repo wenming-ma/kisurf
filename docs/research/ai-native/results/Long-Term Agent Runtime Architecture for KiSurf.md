@@ -1053,6 +1053,8 @@ Can this be expressed as a registered C++ tool plus an Agent Profile policy?
 
 Tool 模块还必须遵守下面的最终规则：
 
+这一组规则来自 Codex 线程 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 最后部分关于 Tool 模块的讨论。若本文前文的历史描述、阶段性实现说明或调研摘录与下面规则冲突，以这里为准。
+
 - 模型可见工具只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 不是第三类工具，不进入 provider catalog。
 - 所有 provider-facing 工具都必须来自 C++ `AI_TOOL_BASE` / `AI_TOOL_DEFINITION` 的 runtime definition，经 `AI_TOOL_REGISTRY` 按 Agent Profile 投影给模型；不能在 prompt、provider request、handler 或 workflow 里手写另一套工具协议。
 - Agent Core 不依赖任何具体工具类。Core 只维护 message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只能交给 `AI_TOOL_EXECUTOR`。

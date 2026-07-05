@@ -443,3 +443,21 @@ Chat 脚本工具也遵守同一 observation 原则。`kisurf_run_script` 不给
 
 6. **总架构不等于执行流水线。**
    执行流水线是各 Agent profile 的 runtime contract。总架构只定义这些 contract 运行在哪些长期稳定的层上。
+
+## 10. Tool 模块最终契约
+
+本节吸收 Codex 线程 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 最后部分的 Tool 模块讨论。后续实现和评审以这组规则为准：
+
+- 模型可见工具只有两类：atomic capability 和 wrapper capability。Execution runtime / policy plane 是内部执行平面，不是第三类 provider-facing tool。
+- 所有工具都必须实现为 C++ runtime module，继承统一 tool base / definition，注册到 `AI_TOOL_REGISTRY`，再按 Agent Profile 投影给模型。
+- 模型只看到调用工具所需的 projection：name、description、parameter schema、必要使用约束和事实性 result envelope 语义；不能看到 handler、raw pointer、UI renderer、undo/journal、preview/accept gate 或具体 target binding。
+- Agent Core 与具体工具定义无关。Core 只维护 provider turn、message list、tool-call loop、tool result append、cancel / stop condition；解析到 tool call 后只能交给 `AI_TOOL_EXECUTOR`。
+- `AI_TOOL_EXECUTOR` 是唯一执行入口，负责 lookup、schema validation、policy check、target binding、execution context、C++ `Execute()`、result normalization 和 logging。
+- Atomic capability 只定义一份；Chat Agent 和 Next Action Agent 通过 profile projection 暴露不同子集和不同执行 target，不能复制两套原子操作定义。
+- Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、人类可见 runtime workflow、以及高频跨任务复用的 stable capability。普通组合动作进入 script、recipe、internal helper 或 candidate generator，不能继续扩张成一次性 model-facing tool。
+- `kisurf_run_script` 是 canonical script wrapper tool。Chat Agent 和 Next Action Agent 共用同一个 script backend、Python capability facade、atomic operation registry、operation lowering 和 result envelope；差异只来自 profile policy。
+- 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只投影必要的引用型工具，例如 inspect / revert execution。
+- Chat profile 下，一次产生状态变化的 tool execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不创建空 undo。
+- Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
+- Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
+- 不做旧 schema、旧工具名、旧参数快捷写法的兼容层。规范变化时按最新 registry projection 直接替换。
