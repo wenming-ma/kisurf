@@ -2353,6 +2353,42 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesJournalInternals )
 }
 
 
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesPreviewAcceptAndShadowInternals )
+{
+    AI_TOOL_REGISTRY registry;
+    FAKE_HANDLER_TOOL_TARGET handler;
+    RegisterChatSessionRuntimeTools( registry, handler );
+
+    nlohmann::json catalog = nlohmann::json::parse(
+            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+
+    for( const nlohmann::json& tool : catalog )
+    {
+        const std::string name =
+                tool["function"].value( "name", std::string() );
+        const std::string modelProjection = tool["function"].dump();
+
+        BOOST_TEST_CONTEXT( name )
+        {
+            BOOST_CHECK_EQUAL( modelProjection.find( "shadow" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "kisurf_accept_session" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "kisurf_render_preview" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "preview_policy" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "accept_replay" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "preview approval" ),
+                               std::string::npos );
+            BOOST_CHECK_EQUAL( modelProjection.find( "Accept button" ),
+                               std::string::npos );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatAtomicOperationProjectionIncludesArgumentContracts )
 {
     AI_TOOL_REGISTRY registry;

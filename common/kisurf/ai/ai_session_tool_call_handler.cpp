@@ -719,7 +719,9 @@ void sanitizeChatLiveJson( nlohmann::json& aValue )
                "requires_exact_journal_replay",
                "journal_policy",
                "session_journal",
-               "attempt_session_journal" } )
+               "attempt_session_journal",
+               "preview_policy",
+               "accept_replay" } )
         {
             aValue.erase( key );
         }
@@ -4058,15 +4060,13 @@ nlohmann::json sessionToolPolicyRequirementsJson(
     if( aEffectClass == AI_TOOL_EFFECT_CLASS::ReadOnly )
     {
         return {
-            { "state_policy", "read_only" },
-            { "preview_policy", "no_direct_preview_publish" }
+            { "state_policy", "read_only" }
         };
     }
 
     return {
         { "mutation_target", "current_board" },
         { "undo_policy", "one_undo_commit_per_tool_execution" },
-        { "preview_policy", "no_chat_preview_accept_gate" },
         { "session_lifecycle", "runtime_managed" }
     };
 }
