@@ -171,6 +171,12 @@ bool isChatDirectTool( const wxString& aToolName )
 }
 
 
+bool isModelFacingSessionTool( const wxString& aToolName )
+{
+    return isChatDirectTool( aToolName );
+}
+
+
 bool chatDirectToolRequiresCurrentBoardAdapter( const wxString& aToolName )
 {
     return aToolName == wxS( "kisurf_query_board_summary" )
@@ -914,14 +920,17 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
     result.m_Executed = false;
     result.m_ErrorCode = aErrorCode;
     result.m_Message = aMessage;
-    result.m_ResultJson =
-            resultJson( result,
-                        { { "status", "denied" },
-                          { "message", toUtf8String( aMessage ) },
-                          { "valid_tools", modelFacingSessionToolNamesJson() },
-                          { "expected_arguments",
-                            expectedSessionArgumentsJson( aToolCall.m_ToolName ) },
-                          { "valid_operations", sessionAtomicOperationSetJson() } } );
+    nlohmann::json payload = {
+        { "status", "denied" },
+        { "message", toUtf8String( aMessage ) },
+        { "valid_tools", modelFacingSessionToolNamesJson() },
+        { "valid_operations", sessionAtomicOperationSetJson() }
+    };
+
+    if( isModelFacingSessionTool( aToolCall.m_ToolName ) )
+        payload["expected_arguments"] = expectedSessionArgumentsJson( aToolCall.m_ToolName );
+
+    result.m_ResultJson = resultJson( result, std::move( payload ) );
     return result;
 }
 
@@ -974,8 +983,8 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
     aPayload["mode"] = "chat_direct";
 
     aPayload["valid_tools"] = chatDirectToolNamesJson();
-    aPayload["expected_arguments"] =
-            expectedSessionArgumentsJson( aToolCall.m_ToolName );
+    if( isChatDirectTool( aToolCall.m_ToolName ) )
+        aPayload["expected_arguments"] = expectedSessionArgumentsJson( aToolCall.m_ToolName );
     aPayload["valid_operations"] = sessionAtomicOperationSetJson();
     sanitizeChatLiveJson( aPayload );
 
@@ -1001,8 +1010,8 @@ AI_TOOL_INVOCATION_RESULT deniedResult( const AI_PROVIDER_REQUEST& aRequest,
 
     aPayload["message"] = toUtf8String( aMessage );
     aPayload["valid_tools"] = modelFacingSessionToolNamesJson();
-    aPayload["expected_arguments"] =
-            expectedSessionArgumentsJson( aToolCall.m_ToolName );
+    if( isModelFacingSessionTool( aToolCall.m_ToolName ) )
+        aPayload["expected_arguments"] = expectedSessionArgumentsJson( aToolCall.m_ToolName );
     aPayload["valid_operations"] = sessionAtomicOperationSetJson();
 
     result.m_ResultJson = resultJson( result, std::move( aPayload ) );

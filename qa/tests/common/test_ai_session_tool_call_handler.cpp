@@ -1874,6 +1874,7 @@ BOOST_AUTO_TEST_CASE( UnknownToolFallsThroughDispatcherContract )
     BOOST_CHECK( !resultEnvelope( result )["ok"].get<bool>() );
     BOOST_CHECK( !payload.contains( "retryable" ) );
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
+    BOOST_CHECK( !payload.contains( "expected_arguments" ) );
     BOOST_CHECK( payload["valid_tools"].is_array() );
     const std::string validToolsText = payload["valid_tools"].dump();
     BOOST_CHECK_EQUAL( validToolsText.find( "kisurf_open_session" ),
