@@ -96,6 +96,8 @@ invocation, worker result target validation, operation budget checks, and
 result payload assembly. Next Action still uses bounded hidden-attempt
 operation lowering internally, but the old bounded-plan names are not
 model-facing tool contracts and should not be kept as compatibility aliases.
+Next Action preview publish / accept / dismiss are runtime-gated UI/workflow
+commands by default, not ordinary model-facing mutation tools.
 Tool results remain factual: they report status, errors, handles, validation,
 diagnostics, and execution ids, but do not encode retry policy.
 For Chat profile, each mutation-capable `AI_TOOL_EXECUTOR` execution is the

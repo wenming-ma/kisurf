@@ -238,7 +238,7 @@ Next Action execution context：
 - Accept 只能由 runtime gate 校验 lease、token、base fingerprint、context version、validation facts 后 replay/promote 到 live board；
 - Accept 后同样形成一个 KiCad undoable commit。
 
-模型可见的显式 execution 控制应保持很少：正常工具调用是 fire-and-report；需要时再提供 `inspect_execution(execution_id)`、`revert_execution(execution_id)`、`accept_preview(preview_id)`、`dismiss_preview(preview_id)` 这类引用型工具。execution id、state fingerprint、undo grouping、hidden attempt serialization、preview promotion 和 bulky output trimming 都由 runtime 拥有。
+模型可见的显式 execution 控制应保持很少：正常工具调用是 fire-and-report；需要时再提供 `inspect_execution(execution_id)`、`revert_execution(execution_id)` 这类引用型工具。Next Action preview 的 accept / dismiss 默认是用户 UI/runtime action，不是模型普通工具；execution id、state fingerprint、undo grouping、hidden attempt serialization、preview promotion、accept ownership 和 bulky output trimming 都由 runtime 拥有。
 
 当前实现状态：Chat tool registry 已提供 `kisurf_inspect_execution` 和 `kisurf_revert_execution`。`kisurf_inspect_execution` 是只读 `AI_TOOL_BASE` 工具，通过共享 `AI_ACTIVITY_LOG` 查询此前 tool result envelope 中的 `execution_id`，返回 tool name、request id、tool call id、参数、执行结果、error/status/message 等事实。未知 execution id 返回统一 `execution_not_found` / no-state-change envelope。
 
@@ -260,7 +260,7 @@ Execution runtime / policy plane 是系统内部平面，不是第三类 model-f
 Wrapper capability 的准入要比 atomic capability 更克制。线程末尾确认的判断是：wrapper 只保留三类长期稳定入口：
 
 - **control-flow wrapper**：例如 `kisurf_run_script`，让模型用 Python 变量、循环、分支和批量逻辑组合 atomic capability；
-- **runtime workflow wrapper**：例如 inspect / revert execution、preview accept / dismiss 这类引用型工作流入口，它们表达产品工作流，但真实生命周期仍由 runtime gate 管理；
+- **runtime workflow wrapper**：例如 inspect / revert execution 这类引用型执行工作流入口。Next Action 的 preview publish / accept / dismiss 属于 UI/runtime command 和 gate，不作为普通 provider-facing 工具暴露；如果未来确实需要自动化入口，也必须由 runtime profile 单独投影为受控 workflow command，而不能绕过 lease / token / fingerprint gate；
 - **stable reusable capability wrapper**：确实高频、跨任务复用、能显著降低模型负担、且内部仍完整 lower 到 atomic operation / runtime envelope 的能力。
 
 不属于这三类的组合动作，即使当前看起来方便，也不能继续增加成 model-facing tool。它应作为脚本示例、recipe、internal helper 或候选生成算法存在，由模型通过 atomic capability / script wrapper 组合调用。
@@ -305,7 +305,7 @@ Chat 与 Next Action 的差异来自 `AI_EXECUTION_PROFILE`，不是来自两套
 Atomic operation 只定义一份。不同 Agent 看到的是同一份 registry 的不同 policy projection：
 
 - Chat projection：live-safe query、observation、validation、atomic mutation、script wrapper、execution inspect / revert。
-- Next Action projection：hidden-attempt query、observation、atomic mutation、script wrapper、render、validate、rollback，以及 runtime 允许的 preview / accept control。
+- Next Action projection：hidden-attempt query、observation、atomic mutation、script wrapper、render、validate、rollback，以及 runtime 允许的 preview publication preparation。用户可见 accept / dismiss 默认由编辑器 UI 或快捷键触发，runtime 负责 gate 和 replay / invalidate；它不是模型用来完成 hidden attempt 的普通工具。
 
 工具返回语义必须事实化：`success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict`、`failed`、affected handles、operation count、validation facts、diagnostics、execution id / attempt id。工具描述和失败结果不写 retry / retryable / retry_hint / fallback strategy；是否重试、如何调整参数、是否改用其他工具，是 Agent prompt / policy / model 的职责，不是工具 contract 的职责。
 
@@ -1063,7 +1063,7 @@ Tool 模块还必须遵守下面的最终规则：
 - Atomic capability 只定义一份；Chat 和 Next Action 通过 profile projection 暴露不同子集和不同 target，不复制两套原子操作定义。
 - `kisurf_run_script` 是 canonical script wrapper tool；Chat 和 Next Action 共用同一个脚本执行服务、Python SDK facade、operation lowering 和 result envelope，只由 profile 绑定 live board 或 hidden attempt。
 - Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、人类可见的 runtime workflow，以及高频跨任务复用的 stable capability；普通几步组合只能进入 script、recipe、internal helper 或 candidate generator。
-- 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并提供少量引用型工具如 inspect / revert / accept / dismiss。
+- 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只向模型投影必要的引用型工具，例如 inspect / revert execution。Next Action accept / dismiss 默认由用户 UI/runtime command 触发，不能被当成普通 provider-facing mutation tool。
 - Chat profile 下，一次产生状态变化的 tool execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不制造空 undo。
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
