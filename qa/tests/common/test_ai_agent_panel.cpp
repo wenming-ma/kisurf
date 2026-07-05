@@ -912,6 +912,33 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsChatExecutionBoundaryForMainThread )
 }
 
 
+BOOST_AUTO_TEST_CASE( PcbEditFrameForwardsWorkspacePreviewShortcutEventsToAgentPanel )
+{
+    const std::string source = readRepoRelativeFile( "pcbnew/pcb_edit_frame.cpp" );
+    const std::string body = sourceFunctionBody(
+            source,
+            "bool PCB_EDIT_FRAME::TryBefore( wxEvent& aEvent )",
+            "void PCB_EDIT_FRAME::detachTextVarTracker()" );
+
+    BOOST_CHECK( body.find( "wxEVT_CHAR || eventType == wxEVT_CHAR_HOOK" )
+                 != std::string::npos );
+    BOOST_CHECK( body.find( "keyEvent.GetModifiers() != wxMOD_NONE" )
+                 != std::string::npos );
+    BOOST_CHECK( body.find(
+            "aiWindowIsOrContains( m_agentPanel, wxWindow::FindFocus() )" )
+                 != std::string::npos );
+    BOOST_CHECK( body.find(
+            "m_agentPanel->HandlePreviewShortcut( keyEvent.GetKeyCode(), hasModifier," )
+                 != std::string::npos );
+    BOOST_CHECK( body.find( "isAiPreviewPointerDownEvent( eventType )" )
+                 != std::string::npos );
+    BOOST_CHECK( body.find( "m_agentPanel->HandlePreviewPointer(" )
+                 != std::string::npos );
+    BOOST_CHECK( body.find( "return PCB_BASE_EDIT_FRAME::TryBefore( aEvent );" )
+                 != std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelInstallsRegistryExecutorForRuntimeTools )
 {
     const std::string source = readAiAgentPanelSource();
