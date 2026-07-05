@@ -546,11 +546,10 @@ AI_PROVIDER_INPUT_BLOCK mutationRequiredFollowUpBlock()
                  "but the tools executed so far only observed the board or did "
                  "not execute a successful mutation-capable tool. Runtime constraint "
                  "for this follow-up turn: require_tool_call=true. Current-board "
-                 "mutation capability is exposed through tools such as "
-                 "kisurf_run_atomic_operation and kisurf_run_script. Simple filtered "
-                 "PCB edits can be represented as typed atomic operations such as "
-                 "pcb.delete_items with a filter. A no-match result remains a factual "
-                 "tool result." );
+                 "mutation capability is exposed through the projected tool catalog "
+                 "as live_mutation tools. Simple filtered PCB edits should be "
+                 "represented through an available atomic or script tool. A no-match "
+                 "result remains a factual tool result." );
     return block;
 }
 
@@ -1034,32 +1033,32 @@ bool chatRequestRequiresLiveBoardMutation( const AI_PROVIDER_REQUEST& aRequest )
 }
 
 
-bool toolCallIsMutationCapable( const AI_TOOL_CALL_RECORD& aToolCall )
+bool resultObjectIndicatesFailure( const nlohmann::json& aResult )
 {
-    if( aToolCall.m_ToolName == wxS( "kisurf_run_script" ) )
-    {
-        return true;
-    }
-
-    if( aToolCall.m_ToolName != wxS( "kisurf_run_atomic_operation" ) )
+    if( !aResult.is_object() )
         return false;
 
-    nlohmann::json arguments = nlohmann::json::parse(
-            toUtf8String( aToolCall.m_ArgumentsJson ), nullptr, false );
-
-    if( arguments.is_discarded() || !arguments.is_object()
-        || !arguments.contains( "kind" ) || !arguments["kind"].is_string() )
+    if( aResult.contains( "ok" ) && aResult["ok"].is_boolean()
+        && !aResult["ok"].get<bool>() )
     {
         return true;
     }
 
-    wxString kind = wxString::FromUTF8(
-            arguments["kind"].get_ref<const std::string&>().c_str() );
-    kind.MakeLower();
+    if( aResult.contains( "error_code" ) && aResult["error_code"].is_string()
+        && !aResult["error_code"].get_ref<const std::string&>().empty() )
+    {
+        return true;
+    }
 
-    return !wxContainsAny( kind,
-                           { wxS( "query" ), wxS( "observe" ),
-                             wxS( "render" ), wxS( "validate" ) } );
+    if( !aResult.contains( "status" ) || !aResult["status"].is_string() )
+        return false;
+
+    wxString status = wxString::FromUTF8(
+            aResult["status"].get_ref<const std::string&>().c_str() );
+    status.MakeLower();
+
+    return status == wxS( "failed" ) || status == wxS( "invalid" )
+           || status == wxS( "blocked" ) || status == wxS( "conflict" );
 }
 
 
@@ -1074,29 +1073,42 @@ bool toolCallResultIndicatesFailure( const AI_TOOL_CALL_RECORD& aToolCall )
     if( result.is_discarded() || !result.is_object() )
         return false;
 
-    result = modelVisiblePayloadOrSelf( result );
-
-    if( result.contains( "error_code" ) && result["error_code"].is_string()
-        && !result["error_code"].get_ref<const std::string&>().empty() )
-    {
+    if( resultObjectIndicatesFailure( result ) )
         return true;
+
+    const nlohmann::json payload = modelVisiblePayloadOrSelf( result );
+    return resultObjectIndicatesFailure( payload );
+}
+
+
+bool toolCallResultIndicatesSuccessfulLiveMutation(
+        const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    if( !aToolCall.m_Allowed || !aToolCall.m_Executed
+        || toolCallResultIndicatesFailure( aToolCall ) )
+    {
+        return false;
     }
+
+    nlohmann::json result = nlohmann::json::parse(
+            toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
+
+    if( result.is_discarded() || !result.is_object() )
+        return false;
 
     if( result.contains( "ok" ) && result["ok"].is_boolean()
         && !result["ok"].get<bool>() )
     {
-        return true;
+        return false;
     }
 
-    if( !result.contains( "status" ) || !result["status"].is_string() )
-        return false;
+    const std::string effect =
+            result.value( "effect", std::string() );
+    const bool changed =
+            result.value( "state_changed", false )
+            || result.value( "board_changed", false );
 
-    wxString status = wxString::FromUTF8(
-            result["status"].get_ref<const std::string&>().c_str() );
-    status.MakeLower();
-
-    return status == wxS( "failed" ) || status == wxS( "invalid" )
-           || status == wxS( "blocked" ) || status == wxS( "conflict" );
+    return effect == "live_mutation" && changed;
 }
 
 
@@ -1105,12 +1117,8 @@ bool handledToolCallsIncludeExecutedMutation(
 {
     for( const AI_TOOL_CALL_RECORD& toolCall : aHandledToolCalls )
     {
-        if( toolCall.m_Allowed && toolCall.m_Executed
-            && toolCallIsMutationCapable( toolCall )
-            && !toolCallResultIndicatesFailure( toolCall ) )
-        {
+        if( toolCallResultIndicatesSuccessfulLiveMutation( toolCall ) )
             return true;
-        }
     }
 
     return false;

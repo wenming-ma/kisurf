@@ -244,7 +244,7 @@ Chat Agent 的规则：
 - Agent 调用工具完成任务；
 - 修改直接作用在 live board；
 - 每次执行形成可 undo 的编辑；
-- 对删除、创建、移动、修改、放置、绘制、排列、排序、对齐等修改类任务，query-only 不能算完成；runtime 必须要求执行 mutation-capable tool（例如 `kisurf_run_atomic_operation` 或 `kisurf_run_script`），否则阻断最终回答并返回明确失败语义；
+- 对删除、创建、移动、修改、放置、绘制、排列、排序、对齐等修改类任务，query-only 不能算完成；runtime 必须要求执行投影 catalog 中具备 `live_mutation` effect 的工具，并以统一 `AI_TOOL_RESULT_ENVELOPE` 中的 `effect`、`state_changed` / `board_changed` 判断是否真的完成修改；不能用具体工具名硬编码判断，否则阻断最终回答并返回明确失败语义；
 - 用户通过 KiCad Undo 回退；
 - Chat UI 不需要 Show / Accept / Reject；
 - Chat 不应被动携带大量 board state 或截图；

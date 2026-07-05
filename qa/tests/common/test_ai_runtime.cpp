@@ -1614,6 +1614,91 @@ public:
 };
 
 
+class CUSTOM_LIVE_MUTATION_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Kind = AI_SUGGESTION_KIND::Chat;
+        response.m_Title = wxS( "Custom Live Mutation Provider" );
+
+        bool mutationRequired = false;
+
+        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
+        {
+            if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
+            {
+                mutationRequired = true;
+                break;
+            }
+        }
+
+        bool sawLiveMutation = false;
+
+        for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
+        {
+            nlohmann::json envelope = nlohmann::json::parse(
+                    toolResult.m_ResultJson.ToStdString(), nullptr, false );
+
+            if( !envelope.is_object() )
+                continue;
+
+            if( toolResult.m_Executed
+                && envelope.value( "effect", std::string() ) == "live_mutation"
+                && envelope.value( "state_changed", false ) )
+            {
+                sawLiveMutation = true;
+                break;
+            }
+        }
+
+        if( sawLiveMutation )
+        {
+            response.m_Body = wxS( "Custom live mutation applied." );
+            return response;
+        }
+
+        if( mutationRequired )
+        {
+            response.m_Body = wxS( "Applying custom live mutation." );
+
+            AI_TOOL_CALL_RECORD call;
+            call.m_RequestId = aRequest.m_RequestId;
+            call.m_ToolCallId = wxS( "call_custom_live_mutation" );
+            call.m_ToolName = wxS( "test.custom_live_mutation" );
+            call.m_ArgumentsJson = wxS( "{}" );
+            response.m_ToolCalls.push_back( call );
+            return response;
+        }
+
+        if( !aRequest.m_ToolResults.empty() )
+        {
+            response.m_Body =
+                    wxS( "I inspected the board but have not changed it yet." );
+            return response;
+        }
+
+        response.m_Body = wxS( "Inspecting routing items." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId = wxS( "call_query_routing_before_custom_mutation" );
+        call.m_ToolName = wxS( "kisurf_query_items" );
+        call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"routing\"}}" );
+        response.m_ToolCalls.push_back( call );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
 class QUERY_THEN_MUTATION_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
 {
 public:
@@ -2720,11 +2805,60 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationReques
         {
             sawMutationRequired = true;
             BOOST_CHECK( block.m_Text.Contains( wxS( "mutation" ) ) );
-            BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_run_atomic_operation" ) ) );
+            BOOST_CHECK( block.m_Text.Contains( wxS( "live_mutation" ) ) );
+            BOOST_CHECK( !block.m_Text.Contains(
+                    wxS( "kisurf_run_atomic_operation" ) ) );
         }
     }
 
     BOOST_CHECK( sawMutationRequired );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRecognizesLiveMutationByToolEnvelopeNotToolName )
+{
+    auto* provider = new CUSTOM_LIVE_MUTATION_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_TOOL_REGISTRY registry;
+    auto queryTool =
+            std::make_unique<RUNTIME_REGISTERED_TOOL>( wxS( "kisurf_query_items" ) );
+    BOOST_REQUIRE( registry.Register( std::move( queryTool ) ) );
+
+    auto mutationTool = std::make_unique<RUNTIME_REGISTERED_TOOL>(
+            wxS( "test.custom_live_mutation" ) );
+    RUNTIME_REGISTERED_TOOL* mutationToolPtr = mutationTool.get();
+    mutationToolPtr->m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
+    mutationToolPtr->m_StateChanged = true;
+    BOOST_REQUIRE( registry.Register( std::move( mutationTool ) ) );
+
+    AI_ACTIVITY_LOG  executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               executorLog );
+    runtime.SetToolExecutor( &executor );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "删除所有的布线" );
+    request.m_MaxToolRounds = 4;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 4 );
+    BOOST_CHECK_EQUAL( mutationToolPtr->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "Custom live mutation applied." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_query_items" ) ) );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
+                       wxString( wxS( "test.custom_live_mutation" ) ) );
+
+    nlohmann::json envelope = nlohmann::json::parse(
+            response.m_ToolCalls.back().m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(), "live_mutation" );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
 }
 
 
