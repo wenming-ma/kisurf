@@ -777,10 +777,14 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "pcb.move_items" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "preloaded_facts" )
+                BOOST_CHECK( systemContent.find( "kisurf_run_script queries[]" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "copy the relevant observation" )
+                BOOST_CHECK( systemContent.find( "runtime prefetches those facts" )
                              != std::string::npos );
+                BOOST_CHECK_EQUAL( systemContent.find( "preloaded_facts" ),
+                                   std::string::npos );
+                BOOST_CHECK_EQUAL( systemContent.find( "copy the relevant observation" ),
+                                   std::string::npos );
                 BOOST_CHECK( systemContent.find( "inside the script" )
                              != std::string::npos );
                 BOOST_CHECK_EQUAL( systemContent.find( "inside the cell" ),
