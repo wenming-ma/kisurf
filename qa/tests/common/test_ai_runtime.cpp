@@ -1367,6 +1367,43 @@ public:
 };
 
 
+class BOARD_EDIT_FAILED_QUERY_THEN_ABSENCE_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Kind = AI_SUGGESTION_KIND::Chat;
+        response.m_Title = wxS( "Board Edit Provider" );
+
+        if( !aRequest.m_ToolResults.empty() )
+        {
+            response.m_Body =
+                    wxS( "已检查当前电路板，未发现任何布线（Tracks）或过孔（Vias）。"
+                         "因此无需执行删除操作。" );
+            return response;
+        }
+
+        response.m_Body = wxS( "Trying a routing item query." );
+
+        AI_TOOL_CALL_RECORD call;
+        call.m_RequestId = aRequest.m_RequestId;
+        call.m_ToolCallId = wxS( "call_query_bad_type" );
+        call.m_ToolName = wxS( "kisurf_query_items" );
+        call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"tracks\"}}" );
+        response.m_ToolCalls.push_back( call );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
 class ZERO_THEN_SUMMARY_ROUTING_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
 {
 public:
@@ -1396,6 +1433,36 @@ public:
                 wxS( "{\"status\":\"items\",\"total_count\":0,\"returned_count\":0,"
                      "\"filter\":{\"type\":\"wire\"},\"items\":[],"
                      "\"board_mutated\":false}" );
+        return result;
+    }
+
+    int m_CallCount = 0;
+};
+
+
+class FAILED_ROUTING_QUERY_TOOL_CALL_HANDLER : public AI_TOOL_CALL_HANDLER
+{
+public:
+    AI_TOOL_INVOCATION_RESULT HandleToolCall( const AI_PROVIDER_REQUEST& aRequest,
+                                              const AI_TOOL_CALL_RECORD& aToolCall ) override
+    {
+        ++m_CallCount;
+
+        AI_TOOL_INVOCATION_RESULT result;
+        result.m_RequestId = aRequest.m_RequestId;
+        result.m_ToolCallId = aToolCall.m_ToolCallId;
+        result.m_ActionName = aToolCall.m_ToolName;
+        result.m_Allowed = false;
+        result.m_Executed = false;
+        result.m_ErrorCode = wxS( "malformed_arguments" );
+        result.m_Message =
+                wxS( "kisurf_query_items filter type does not accept 'tracks'; "
+                     "use only the current filter schema." );
+        result.m_ResultJson =
+                wxS( "{\"ok\":false,\"status\":\"invalid\","
+                     "\"error_code\":\"malformed_arguments\","
+                     "\"message\":\"kisurf_query_items filter type does not accept "
+                     "'tracks'\",\"board_mutated\":false}" );
         return result;
     }
 
@@ -2765,6 +2832,38 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresSummaryBeforeAcceptingZeroRoutingClaim )
     }
 
     BOOST_CHECK( sawAbsenceVerification );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeBlocksRoutingAbsenceClaimAfterFailedRoutingQuery )
+{
+    auto* provider = new BOARD_EDIT_FAILED_QUERY_THEN_ABSENCE_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    FAILED_ROUTING_QUERY_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "检查当前是否没有布线" );
+    request.m_MaxToolRounds = 3;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_GE( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Title,
+                       wxString( wxS( "Tool-grounding conflict" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "tool result" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "malformed_arguments" ) ) );
+    BOOST_CHECK( !response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_query_items" ) ) );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ErrorCode,
+                       wxString( wxS( "malformed_arguments" ) ) );
 }
 
 

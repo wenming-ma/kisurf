@@ -1158,6 +1158,71 @@ bool toolGroundingConflictDetected(
 }
 
 
+const AI_TOOL_CALL_RECORD* failedBoardObservationBeforeRoutingAbsenceClaim(
+        const AI_PROVIDER_RESPONSE& aResponse,
+        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
+{
+    if( latestBoardSummaryCounts( aHandledToolCalls ) )
+        return nullptr;
+
+    if( aHandledToolCalls.empty() || !aResponse.m_ToolCalls.empty()
+        || aResponse.m_Body.IsEmpty()
+        || !responseClaimsNoRoutingItems( aResponse.m_Body ) )
+    {
+        return nullptr;
+    }
+
+    for( auto it = aHandledToolCalls.rbegin(); it != aHandledToolCalls.rend(); ++it )
+    {
+        const AI_TOOL_CALL_RECORD& toolCall = *it;
+
+        if( toolCall.m_ToolName != wxS( "kisurf_query_items" )
+            && toolCall.m_ToolName != wxS( "kisurf_query_board_summary" ) )
+        {
+            continue;
+        }
+
+        if( toolCallResultIndicatesFailure( toolCall ) )
+            return &toolCall;
+    }
+
+    return nullptr;
+}
+
+
+AI_PROVIDER_RESPONSE failedObservationGroundingConflictResponse(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aRejectedResponse,
+        const AI_TOOL_CALL_RECORD& aFailedObservation )
+{
+    AI_PROVIDER_RESPONSE response;
+    response.m_RequestId = aRequest.m_RequestId;
+    response.m_Kind = AI_SUGGESTION_KIND::Chat;
+    response.m_Title = wxS( "Tool-grounding conflict" );
+
+    wxString message = aFailedObservation.m_Message;
+
+    if( message.IsEmpty() )
+        message = wxS( "No successful board observation result was produced." );
+
+    wxString errorCode = aFailedObservation.m_ErrorCode;
+
+    if( errorCode.IsEmpty() )
+        errorCode = wxS( "tool_failed" );
+
+    response.m_Body = wxString::Format(
+            wxS( "The final answer claimed routing, tracks, or vias are absent, "
+                 "but the relevant board-observation tool result failed. KiSurf "
+                 "blocked that answer because failed tool output is not zero-count "
+                 "evidence. Tool result: tool=%s, error_code=%s, message=%s." ),
+            aFailedObservation.m_ToolName.c_str(), errorCode.c_str(),
+            message.c_str() );
+
+    wxUnusedVar( aRejectedResponse );
+    return response;
+}
+
+
 AI_PROVIDER_RESPONSE toolGroundingConflictResponse(
         const AI_PROVIDER_REQUEST& aRequest, const AI_PROVIDER_RESPONSE& aRejectedResponse,
         uint64_t aObservedRoutingCount,
@@ -1232,6 +1297,14 @@ AI_PROVIDER_RESPONSE guardPostToolBoardStateAnswer(
     uint64_t routingCount = 0;
     const std::optional<BOARD_SUMMARY_COUNTS> summary =
             latestBoardSummaryCounts( aHandledToolCalls );
+
+    if( const AI_TOOL_CALL_RECORD* failedObservation =
+                failedBoardObservationBeforeRoutingAbsenceClaim(
+                        aResponse, aHandledToolCalls ) )
+    {
+        return failedObservationGroundingConflictResponse(
+                aRequest, aResponse, *failedObservation );
+    }
 
     if( mutationRequestNeedsExecutedMutation( aRequest, aResponse,
                                               aHandledToolCalls ) )
