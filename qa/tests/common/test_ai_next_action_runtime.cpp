@@ -7,6 +7,7 @@
 #include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_preview_manager.h>
+#include <kisurf/ai/ai_provider_input_compiler.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
@@ -125,6 +126,102 @@ nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
         return nlohmann::json::object();
 
     return result;
+}
+
+
+std::vector<nlohmann::json> nextActionRuntimeFeedbackFacts(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    std::vector<nlohmann::json> facts;
+
+    for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
+    {
+        if( block.m_Kind != wxS( "next_action_runtime_feedback" )
+            || block.m_Source != wxS( "next_action_runtime" ) )
+        {
+            continue;
+        }
+
+        nlohmann::json fact = nlohmann::json::parse(
+                block.m_Text.ToStdString(), nullptr, false );
+
+        if( !fact.is_discarded() && fact.is_object() )
+            facts.push_back( std::move( fact ) );
+    }
+
+    return facts;
+}
+
+
+std::optional<nlohmann::json> latestNextActionRuntimeFeedbackFact(
+        const AI_PROVIDER_REQUEST& aRequest, const std::string& aFeedbackType )
+{
+    const std::vector<nlohmann::json> facts =
+            nextActionRuntimeFeedbackFacts( aRequest );
+
+    for( auto it = facts.rbegin(); it != facts.rend(); ++it )
+    {
+        if( it->value( "feedback_type", std::string() ) == aFeedbackType )
+            return *it;
+    }
+
+    return std::nullopt;
+}
+
+
+bool requestHasPreviewGateFeedbackReason( const AI_PROVIDER_REQUEST& aRequest,
+                                          const std::string& aReason )
+{
+    const std::optional<nlohmann::json> feedback =
+            latestNextActionRuntimeFeedbackFact( aRequest, "preview_gate" );
+
+    if( !feedback || !feedback->contains( "preview_gate_result" )
+        || !( *feedback )["preview_gate_result"].is_object() )
+    {
+        return false;
+    }
+
+    const nlohmann::json& gate = ( *feedback )["preview_gate_result"];
+
+    if( !gate.contains( "reasons" ) || !gate["reasons"].is_array() )
+        return false;
+
+    return std::any_of(
+            gate["reasons"].begin(), gate["reasons"].end(),
+            [&]( const nlohmann::json& aItem )
+            {
+                return aItem.is_string()
+                       && aItem.get<std::string>() == aReason;
+            } );
+}
+
+
+bool providerMessagesContainToolName( const AI_PROVIDER_REQUEST& aRequest,
+                                      const std::string& aToolName )
+{
+    const wxString messagesJson = AiCompileProviderMessagesJson(
+            aRequest, wxS( "Default system prompt." ) );
+    const nlohmann::json messages = nlohmann::json::parse(
+            messagesJson.ToStdString(), nullptr, false );
+
+    return !messages.is_discarded()
+           && messages.dump().find( aToolName ) != std::string::npos;
+}
+
+
+bool requestToolResultsAreRegisteredNextActionTools(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    AI_TOOL_REGISTRY             registry;
+    RegisterNextActionRuntimeTools( registry, tools );
+
+    return std::all_of(
+            aRequest.m_ToolResults.begin(), aRequest.m_ToolResults.end(),
+            [&]( const AI_TOOL_CALL_RECORD& aResult )
+            {
+                return registry.Find( aResult.m_ToolName ) != nullptr;
+            } );
 }
 
 
@@ -3744,18 +3841,12 @@ public:
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
-            bool hasGateFeedback = false;
+            const bool hasGateFeedback = requestHasPreviewGateFeedbackReason(
+                    aRequest, "validation_freshness_failed" );
             bool hasValidation = false;
 
             for( const AI_TOOL_CALL_RECORD& result : aRequest.m_ToolResults )
             {
-                if( result.m_ToolName == wxS( "preview_gate_feedback" )
-                    && result.m_ResultJson.Contains(
-                               wxS( "validation_freshness_failed" ) ) )
-                {
-                    hasGateFeedback = true;
-                }
-
                 if( result.m_ToolName == wxS( "validate_hidden_attempt" ) )
                     hasValidation = true;
             }
@@ -3842,18 +3933,12 @@ public:
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
-            bool hasGateFeedback = false;
+            const bool hasGateFeedback = requestHasPreviewGateFeedbackReason(
+                    aRequest, "validation_gate_failed" );
             bool hasValidation = false;
 
             for( const AI_TOOL_CALL_RECORD& result : aRequest.m_ToolResults )
             {
-                if( result.m_ToolName == wxS( "preview_gate_feedback" )
-                    && result.m_ResultJson.Contains(
-                               wxS( "validation_gate_failed" ) ) )
-                {
-                    hasGateFeedback = true;
-                }
-
                 if( result.m_ToolName == wxS( "validate_hidden_attempt" ) )
                     hasValidation = true;
             }
@@ -3925,18 +4010,12 @@ public:
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
-            bool hasGateFeedback = false;
+            const bool hasGateFeedback = requestHasPreviewGateFeedbackReason(
+                    aRequest, "render_gate_failed" );
             bool hasRender = false;
 
             for( const AI_TOOL_CALL_RECORD& result : aRequest.m_ToolResults )
             {
-                if( result.m_ToolName == wxS( "preview_gate_feedback" )
-                    && result.m_ResultJson.Contains(
-                               wxS( "render_gate_failed" ) ) )
-                {
-                    hasGateFeedback = true;
-                }
-
                 if( result.m_ToolName == wxS( "render_hidden_attempt" ) )
                     hasRender = true;
             }
@@ -3985,43 +4064,6 @@ public:
 };
 
 
-bool previewGateFeedbackHasReason( const wxString& aFeedbackJson,
-                                   const std::string& aReason )
-{
-    nlohmann::json feedback = nlohmann::json::parse(
-            aFeedbackJson.ToStdString(), nullptr, false );
-
-    if( feedback.is_discarded() || !feedback.is_object() )
-        return false;
-
-    const nlohmann::json& payload =
-            feedback.contains( "payload" ) && feedback["payload"].is_object()
-                    ? feedback["payload"]
-                    : feedback;
-
-    if( !payload.contains( "preview_gate_result" ) )
-    {
-        return false;
-    }
-
-    const nlohmann::json& gate = payload["preview_gate_result"];
-
-    if( !gate.is_object() || !gate.contains( "reasons" )
-        || !gate["reasons"].is_array() )
-    {
-        return false;
-    }
-
-    for( const nlohmann::json& reason : gate["reasons"] )
-    {
-        if( reason.is_string() && reason.get<std::string>() == aReason )
-            return true;
-    }
-
-    return false;
-}
-
-
 class SCRIPT_PUBLISH_GATE_RENDER_VALIDATE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -4046,15 +4088,11 @@ public:
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
-            wxString latestFeedbackJson;
             bool hasRender = false;
             bool hasValidation = false;
 
             for( const AI_TOOL_CALL_RECORD& result : aRequest.m_ToolResults )
             {
-                if( result.m_ToolName == wxS( "preview_gate_feedback" ) )
-                    latestFeedbackJson = result.m_ResultJson;
-
                 if( result.m_ToolName == wxS( "render_hidden_attempt" ) )
                     hasRender = true;
 
@@ -4078,11 +4116,11 @@ public:
             }
 
             const bool latestFeedbackNeedsRender =
-                    previewGateFeedbackHasReason(
-                            latestFeedbackJson, "render_freshness_failed" );
+                    requestHasPreviewGateFeedbackReason(
+                            aRequest, "render_freshness_failed" );
             const bool latestFeedbackNeedsValidation =
-                    previewGateFeedbackHasReason(
-                            latestFeedbackJson, "validation_freshness_failed" );
+                    requestHasPreviewGateFeedbackReason(
+                            aRequest, "validation_freshness_failed" );
 
             if( latestFeedbackNeedsRender && !hasRender )
             {
@@ -9968,12 +10006,12 @@ BOOST_AUTO_TEST_CASE( ReplayTraceEvaluationCountsPreviewGateFeedback )
 
     BOOST_REQUIRE( evaluation.m_Valid );
     BOOST_CHECK_EQUAL( evaluation.m_DecisionToolResultCount, 0 );
-    BOOST_CHECK_EQUAL( evaluation.m_ReviewToolResultCount, 4 );
+    BOOST_CHECK_EQUAL( evaluation.m_ReviewToolResultCount, 3 );
     BOOST_CHECK_EQUAL( evaluation.m_PreviewGateFeedbackCount, 1 );
     BOOST_CHECK( evaluation.m_PreviewGateFeedbackReasonCountsJson.Contains(
             wxS( "\"validation_freshness_failed\":1" ) ) );
     BOOST_CHECK( evaluation.m_QualityMetricJson.Contains(
-            wxS( "\"review_tool_result_count\":4" ) ) );
+            wxS( "\"review_tool_result_count\":3" ) ) );
     BOOST_CHECK( evaluation.m_QualityMetricJson.Contains(
             wxS( "\"preview_gate_feedback_count\":1" ) ) );
     BOOST_CHECK( evaluation.m_QualityMetricJson.Contains(
@@ -9987,12 +10025,12 @@ BOOST_AUTO_TEST_CASE( ReplayTraceEvaluationCountsPreviewGateFeedback )
 
     BOOST_REQUIRE( batch.m_Valid );
     BOOST_CHECK_EQUAL( batch.m_DecisionToolResultCount, 0 );
-    BOOST_CHECK_EQUAL( batch.m_ReviewToolResultCount, 4 );
+    BOOST_CHECK_EQUAL( batch.m_ReviewToolResultCount, 3 );
     BOOST_CHECK_EQUAL( batch.m_PreviewGateFeedbackCount, 1 );
     BOOST_CHECK( batch.m_PreviewGateFeedbackReasonCountsJson.Contains(
             wxS( "\"validation_freshness_failed\":1" ) ) );
     BOOST_CHECK( batch.m_SummaryJson.Contains(
-            wxS( "\"review_tool_result_count\":4" ) ) );
+            wxS( "\"review_tool_result_count\":3" ) ) );
     BOOST_CHECK( batch.m_SummaryJson.Contains(
             wxS( "\"preview_gate_feedback_count\":1" ) ) );
     BOOST_CHECK( batch.m_SummaryJson.Contains(
@@ -10377,7 +10415,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksInnerLoopMetrics )
               { "expected",
                 { { "terminal_state", "published" },
                   { "published", true },
-                  { "min_review_tool_result_count", 4 },
+                  { "min_review_tool_result_count", 3 },
                   { "min_preview_gate_feedback_count", 1 },
                   { "min_preview_gate_feedback_reason_counts",
                     { { "validation_freshness_failed", 1 } } } } } };
@@ -10389,7 +10427,7 @@ BOOST_AUTO_TEST_CASE( ReplayGoldenRecordEvaluationChecksInnerLoopMetrics )
     BOOST_CHECK( passEvaluation.m_Valid );
     BOOST_CHECK( passEvaluation.m_Passed );
     BOOST_CHECK( passEvaluation.m_SummaryJson.Contains(
-            wxS( "\"trace_review_tool_result_count\":4" ) ) );
+            wxS( "\"trace_review_tool_result_count\":3" ) ) );
     BOOST_CHECK( passEvaluation.m_SummaryJson.Contains(
             wxS( "\"trace_preview_gate_feedback_count\":1" ) ) );
     BOOST_CHECK( passEvaluation.m_SummaryJson.Contains(
@@ -13719,43 +13757,53 @@ BOOST_AUTO_TEST_CASE( RuntimeCoercesMalformedReviewBeforeAbandoningActiveToolPre
     const AI_PROVIDER_REQUEST& recoveryRequest = provider->m_Requests.back();
     BOOST_CHECK( recoveryRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_REQUIRE_GE( recoveryRequest.m_ToolResults.size(), 1 );
-    BOOST_CHECK_EQUAL( recoveryRequest.m_ToolResults.back().m_ToolName,
-                       wxString( wxS( "review_schema_feedback" ) ) );
-    BOOST_CHECK( recoveryRequest.m_ToolResults.back().m_ResultJson.Contains(
-            wxS( "invalid_review_schema" ) ) );
+    BOOST_CHECK( recoveryRequest.m_ToolResults.empty() );
+    BOOST_CHECK( requestToolResultsAreRegisteredNextActionTools(
+            recoveryRequest ) );
 
-    const AI_TOOL_CALL_RECORD& feedback = recoveryRequest.m_ToolResults.back();
-    const nlohmann::json envelope = toolResultEnvelopeJson( feedback );
-    BOOST_REQUIRE( envelope.is_object() );
-    BOOST_CHECK_EQUAL( envelope.value( "tool", std::string() ),
-                       "review_schema_feedback" );
-    BOOST_CHECK( envelope.contains( "ok" ) );
-    BOOST_CHECK( !envelope["ok"].get<bool>() );
-    BOOST_CHECK_EQUAL( envelope.value( "status", std::string() ), "invalid" );
-    BOOST_CHECK_EQUAL( envelope.value( "effect", std::string() ),
-                       "no_state_change" );
-    BOOST_CHECK_EQUAL( envelope.value( "error_code", std::string() ),
+    const std::vector<nlohmann::json> feedbackFacts =
+            nextActionRuntimeFeedbackFacts( recoveryRequest );
+    BOOST_REQUIRE_EQUAL( feedbackFacts.size(), 1 );
+    const nlohmann::json& feedback = feedbackFacts.front();
+    BOOST_CHECK_EQUAL( feedback.value( "schema", std::string() ),
+                       "kisurf.ai.next_action_runtime_feedback" );
+    BOOST_CHECK_EQUAL( feedback.value( "schema_version", 0 ), 1 );
+    BOOST_CHECK_EQUAL( feedback.value( "feedback_type", std::string() ),
+                       "review_schema" );
+    BOOST_CHECK_EQUAL( feedback.value( "status", std::string() ),
                        "invalid_review_schema" );
-    BOOST_CHECK_EQUAL( envelope.value( "blocking_state", std::string() ),
-                       "invalid_review_schema" );
+    BOOST_CHECK( feedback.contains( "required_fields" ) );
+    BOOST_CHECK( feedback.contains( "required_review_basis" ) );
+    BOOST_CHECK( feedback.contains( "original_review_excerpt" ) );
 
-    const nlohmann::json payload = toolResultPayloadJson( feedback );
-    BOOST_REQUIRE( payload.is_object() );
-    BOOST_CHECK_EQUAL( payload.value( "status", std::string() ),
-                       "invalid_review_schema" );
-    BOOST_CHECK( payload.contains( "required_fields" ) );
-    BOOST_CHECK( payload.contains( "required_review_basis" ) );
-    BOOST_CHECK( payload.contains( "original_review_excerpt" ) );
-
-    BOOST_CHECK( !feedback.m_Message.Contains( wxS( "return" ) ) );
-    BOOST_CHECK( !feedback.m_Message.Contains( wxS( "publish" ) ) );
-    BOOST_CHECK( !feedback.m_Message.Contains( wxS( "retry" ) ) );
-
-    const std::string payloadText = payload.dump();
-    BOOST_CHECK_EQUAL( payloadText.find( "To publish" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "return " ), std::string::npos );
+    const std::string feedbackText = feedback.dump();
+    BOOST_CHECK_EQUAL( feedbackText.find( "retry" ), std::string::npos );
+    BOOST_CHECK_EQUAL( feedbackText.find( "retry_hint" ), std::string::npos );
+    BOOST_CHECK_EQUAL( feedbackText.find( "fallback" ), std::string::npos );
+    BOOST_CHECK( !providerMessagesContainToolName(
+            recoveryRequest, "review_schema_feedback" ) );
+    BOOST_CHECK( !providerMessagesContainToolName(
+            recoveryRequest, "preview_gate_feedback" ) );
     BOOST_CHECK( runtime.CanPreview( suggestion->m_Id ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotConstructInternalFeedbackAsToolCallRecords )
+{
+    const std::string runtimeSource = readNextActionRuntimeSource();
+
+    BOOST_CHECK_EQUAL(
+            runtimeSource.find( "AI_TOOL_CALL_RECORD previewGateFeedbackToolResult" ),
+            std::string::npos );
+    BOOST_CHECK_EQUAL(
+            runtimeSource.find( "AI_TOOL_CALL_RECORD reviewSchemaFeedbackToolResult" ),
+            std::string::npos );
+    BOOST_CHECK_EQUAL(
+            runtimeSource.find( "m_ToolName = wxS( \"preview_gate_feedback\" )" ),
+            std::string::npos );
+    BOOST_CHECK_EQUAL(
+            runtimeSource.find( "m_ToolName = wxS( \"review_schema_feedback\" )" ),
+            std::string::npos );
 }
 
 
@@ -14350,51 +14398,39 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
     BOOST_CHECK( publishRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 4 );
+    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 3 );
+    BOOST_CHECK( requestToolResultsAreRegisteredNextActionTools( publishRequest ) );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
                        wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 2 ).m_ToolName,
-                       wxString( wxS( "preview_gate_feedback" ) ) );
-    BOOST_CHECK( publishRequest.m_ToolResults.at( 2 ).m_ResultJson.Contains(
-            wxS( "validation_freshness_failed" ) ) );
-
-    const AI_TOOL_CALL_RECORD& gateFeedback =
-            publishRequest.m_ToolResults.at( 2 );
-    const nlohmann::json gateEnvelope = toolResultEnvelopeJson( gateFeedback );
-    BOOST_REQUIRE( gateEnvelope.is_object() );
-    BOOST_CHECK_EQUAL( gateEnvelope.value( "tool", std::string() ),
-                       "preview_gate_feedback" );
-    BOOST_CHECK( gateEnvelope.contains( "ok" ) );
-    BOOST_CHECK( !gateEnvelope["ok"].get<bool>() );
-    BOOST_CHECK_EQUAL( gateEnvelope.value( "status", std::string() ),
-                       "blocked" );
-    BOOST_CHECK_EQUAL( gateEnvelope.value( "effect", std::string() ),
-                       "no_state_change" );
-    BOOST_CHECK_EQUAL( gateEnvelope.value( "error_code", std::string() ),
-                       "preview_gate_rejected" );
-    BOOST_CHECK_EQUAL( gateEnvelope.value( "blocking_state", std::string() ),
-                       "preview_gate_rejected" );
-    BOOST_CHECK( !gateFeedback.m_Message.Contains( wxS( "continue" ) ) );
-    BOOST_CHECK( !gateFeedback.m_Message.Contains( wxS( "retry" ) ) );
-
-    const nlohmann::json gatePayload = toolResultPayloadJson( gateFeedback );
-    BOOST_REQUIRE( gatePayload.is_object() );
-    BOOST_CHECK_EQUAL( gatePayload.value( "status", std::string() ),
-                       "preview_gate_rejected" );
-    BOOST_CHECK( gatePayload.contains( "preview_gate_result" ) );
-    BOOST_CHECK( gatePayload.contains( "publish_decision" ) );
-    BOOST_CHECK( gatePayload.value( "publish_allowed", true ) == false );
-    BOOST_CHECK( previewGateFeedbackHasReason(
-            gateFeedback.m_ResultJson, "validation_freshness_failed" ) );
-
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 3 ).m_ToolName,
                        wxString( wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
-            publishRequest.m_ToolResults.at( 3 ).m_ToolCallId,
+            publishRequest.m_ToolResults.at( 2 ).m_ToolCallId,
             wxString( wxS( "call_validate_after_gate_feedback" ) ) );
+
+    const std::vector<nlohmann::json> feedbackFacts =
+            nextActionRuntimeFeedbackFacts( publishRequest );
+    BOOST_REQUIRE_EQUAL( feedbackFacts.size(), 1 );
+    const nlohmann::json& gateFeedback = feedbackFacts.front();
+    BOOST_CHECK_EQUAL( gateFeedback.value( "schema", std::string() ),
+                       "kisurf.ai.next_action_runtime_feedback" );
+    BOOST_CHECK_EQUAL( gateFeedback.value( "schema_version", 0 ), 1 );
+    BOOST_CHECK_EQUAL( gateFeedback.value( "feedback_type", std::string() ),
+                       "preview_gate" );
+    BOOST_CHECK_EQUAL( gateFeedback.value( "status", std::string() ),
+                       "preview_gate_rejected" );
+    BOOST_CHECK( !gateFeedback.value( "publish_allowed", true ) );
+    BOOST_CHECK( gateFeedback.contains( "preview_gate_result" ) );
+    BOOST_CHECK( gateFeedback.contains( "publish_decision" ) );
+    BOOST_CHECK( requestHasPreviewGateFeedbackReason(
+            publishRequest, "validation_freshness_failed" ) );
+    BOOST_CHECK( !providerMessagesContainToolName(
+            publishRequest, "preview_gate_feedback" ) );
+    BOOST_CHECK( !providerMessagesContainToolName(
+            publishRequest, "review_schema_feedback" ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
@@ -14425,17 +14461,18 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsRecoverableValidationGateFailureBackIntoReview
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
     BOOST_CHECK( publishRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 2 );
+    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 1 );
+    BOOST_CHECK( requestToolResultsAreRegisteredNextActionTools( publishRequest ) );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "preview_gate_feedback" ) ) );
-    BOOST_CHECK( publishRequest.m_ToolResults.at( 0 ).m_ResultJson.Contains(
-            wxS( "validation_gate_failed" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
-            publishRequest.m_ToolResults.at( 1 ).m_ToolCallId,
+            publishRequest.m_ToolResults.at( 0 ).m_ToolCallId,
             wxString( wxS( "call_validate_after_validation_gate" ) ) );
+    BOOST_CHECK( requestHasPreviewGateFeedbackReason(
+            publishRequest, "validation_gate_failed" ) );
+    BOOST_REQUIRE_EQUAL( nextActionRuntimeFeedbackFacts( publishRequest ).size(),
+                         1 );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
@@ -14466,17 +14503,18 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsRecoverableRenderGateFailureBackIntoReviewLoop
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
     BOOST_CHECK( publishRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 2 );
+    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 1 );
+    BOOST_CHECK( requestToolResultsAreRegisteredNextActionTools( publishRequest ) );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "preview_gate_feedback" ) ) );
-    BOOST_CHECK( publishRequest.m_ToolResults.at( 0 ).m_ResultJson.Contains(
-            wxS( "render_gate_failed" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
-            publishRequest.m_ToolResults.at( 1 ).m_ToolCallId,
+            publishRequest.m_ToolResults.at( 0 ).m_ToolCallId,
             wxString( wxS( "call_render_after_render_gate" ) ) );
+    BOOST_CHECK( requestHasPreviewGateFeedbackReason(
+            publishRequest, "render_gate_failed" ) );
+    BOOST_REQUIRE_EQUAL( nextActionRuntimeFeedbackFacts( publishRequest ).size(),
+                         1 );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
@@ -14507,28 +14545,32 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsSequentialPreviewGateFailuresBackIntoReviewLoo
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
     BOOST_CHECK( publishRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 5 );
+    BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 3 );
+    BOOST_CHECK( requestToolResultsAreRegisteredNextActionTools( publishRequest ) );
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
                        wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
-                       wxString( wxS( "preview_gate_feedback" ) ) );
-    BOOST_CHECK( publishRequest.m_ToolResults.at( 1 ).m_ResultJson.Contains(
-            wxS( "render_freshness_failed" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 2 ).m_ToolName,
                        wxString( wxS( "render_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
-            publishRequest.m_ToolResults.at( 2 ).m_ToolCallId,
+            publishRequest.m_ToolResults.at( 1 ).m_ToolCallId,
             wxString( wxS( "call_render_after_gate_feedback" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 3 ).m_ToolName,
-                       wxString( wxS( "preview_gate_feedback" ) ) );
-    BOOST_CHECK( publishRequest.m_ToolResults.at( 3 ).m_ResultJson.Contains(
-            wxS( "validation_freshness_failed" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 4 ).m_ToolName,
+    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 2 ).m_ToolName,
                        wxString( wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
-            publishRequest.m_ToolResults.at( 4 ).m_ToolCallId,
+            publishRequest.m_ToolResults.at( 2 ).m_ToolCallId,
             wxString( wxS( "call_validate_after_gate_feedback" ) ) );
+    const std::vector<nlohmann::json> feedbackFacts =
+            nextActionRuntimeFeedbackFacts( publishRequest );
+    BOOST_REQUIRE_EQUAL( feedbackFacts.size(), 2 );
+    BOOST_CHECK_EQUAL( feedbackFacts.at( 0 ).value(
+                               "feedback_type", std::string() ),
+                       "preview_gate" );
+    BOOST_CHECK_EQUAL( feedbackFacts.at( 1 ).value(
+                               "feedback_type", std::string() ),
+                       "preview_gate" );
+    BOOST_CHECK( requestHasPreviewGateFeedbackReason(
+            publishRequest, "validation_freshness_failed" ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status

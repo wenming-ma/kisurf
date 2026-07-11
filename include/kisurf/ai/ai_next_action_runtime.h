@@ -621,7 +621,8 @@ private:
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
-            const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults = {} );
+            const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults = {},
+            const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks = {} );
     AI_PROVIDER_RESPONSE generateWithToolLoop(
             AI_PROVIDER_REQUEST aRequest,
             const AI_OBSERVATION_PACKET& aObservation,

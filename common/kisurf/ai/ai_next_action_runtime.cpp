@@ -4307,51 +4307,46 @@ bool previewGateFailureCanReenterReview(
 }
 
 
-wxString runtimeFeedbackEnvelopeJson( const wxString& aToolName,
-                                      const wxString& aStatus,
-                                      const wxString& aErrorCode,
-                                      const wxString& aMessage,
-                                      const nlohmann::json& aPayload )
+AI_PROVIDER_INPUT_BLOCK nextActionRuntimeFeedbackBlock(
+        const wxString& aFeedbackType, size_t aFeedbackRound,
+        nlohmann::json aFact )
 {
-    AI_TOOL_RESULT_ENVELOPE envelope;
-    envelope.m_ToolName = aToolName;
-    envelope.m_Ok = false;
-    envelope.m_Status = aStatus;
-    envelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
-    envelope.m_ErrorCode = aErrorCode;
-    envelope.m_Message = aMessage;
-    envelope.m_PayloadJson = fromUtf8String( aPayload.dump() );
-    return envelope.ToJsonString();
+    aFact["schema"] = "kisurf.ai.next_action_runtime_feedback";
+    aFact["schema_version"] = 1;
+    aFact["feedback_type"] = toUtf8String( aFeedbackType );
+    aFact["feedback_round"] = aFeedbackRound;
+
+    AI_PROVIDER_INPUT_BLOCK block;
+    block.m_Id = wxString::Format(
+            wxS( "next_action.runtime_feedback.%s.%llu" ), aFeedbackType,
+            static_cast<unsigned long long>( aFeedbackRound ) );
+    block.m_Kind = wxS( "next_action_runtime_feedback" );
+    block.m_Source = wxS( "next_action_runtime" );
+    block.m_Text = fromUtf8String( aFact.dump() );
+    block.m_MetadataJson = fromUtf8String(
+            nlohmann::json{
+                    { "schema", "kisurf.ai.next_action_runtime_feedback" },
+                    { "schema_version", 1 },
+                    { "feedback_type", toUtf8String( aFeedbackType ) } }
+                    .dump() );
+    return block;
 }
 
 
-AI_TOOL_CALL_RECORD previewGateFeedbackToolResult(
-        uint64_t aRequestId,
+AI_PROVIDER_INPUT_BLOCK previewGateFeedbackBlock(
         const AI_NEXT_ACTION_PUBLISH_DECISION& aPublish,
         size_t aFeedbackRound )
 {
-    AI_TOOL_CALL_RECORD feedback;
-    feedback.m_RequestId = aRequestId;
-    feedback.m_ToolCallId = wxString::Format(
-            wxS( "runtime_preview_gate_feedback_%llu" ),
-            static_cast<unsigned long long>( aFeedbackRound ) );
-    feedback.m_ToolName = wxS( "preview_gate_feedback" );
-    feedback.m_ArgumentsJson = wxS( "{}" );
-    feedback.m_Allowed = true;
-    feedback.m_Executed = true;
-    feedback.m_Message = wxS( "Preview gate rejected publish." );
-
-    nlohmann::json payload =
+    nlohmann::json fact =
             { { "status", "preview_gate_rejected" },
               { "direct_publish", false },
               { "publish_allowed", false },
               { "preview_gate_result",
                 parseObjectBody( aPublish.m_GateResult.AsJsonText() ) },
               { "publish_decision", parseObjectBody( aPublish.m_RawJson ) } };
-    feedback.m_ResultJson = runtimeFeedbackEnvelopeJson(
-            feedback.m_ToolName, wxS( "blocked" ),
-            wxS( "preview_gate_rejected" ), feedback.m_Message, payload );
-    return feedback;
+    return nextActionRuntimeFeedbackBlock( wxS( "preview_gate" ),
+                                           aFeedbackRound,
+                                           std::move( fact ) );
 }
 
 
@@ -4363,8 +4358,7 @@ bool reviewNeedsSchemaFeedback( const AI_NEXT_ACTION_REVIEW_DECISION& aReview )
 }
 
 
-AI_TOOL_CALL_RECORD reviewSchemaFeedbackToolResult(
-        uint64_t aRequestId,
+AI_PROVIDER_INPUT_BLOCK reviewSchemaFeedbackBlock(
         const AI_NEXT_ACTION_REVIEW_DECISION& aReview,
         size_t aFeedbackRound )
 {
@@ -4373,19 +4367,7 @@ AI_TOOL_CALL_RECORD reviewSchemaFeedbackToolResult(
     if( excerpt.length() > 240 )
         excerpt = excerpt.Left( 240 );
 
-    AI_TOOL_CALL_RECORD feedback;
-    feedback.m_RequestId = aRequestId;
-    feedback.m_ToolCallId = wxString::Format(
-            wxS( "runtime_review_schema_feedback_%llu" ),
-            static_cast<unsigned long long>( aFeedbackRound ) );
-    feedback.m_ToolName = wxS( "review_schema_feedback" );
-    feedback.m_ArgumentsJson = wxS( "{}" );
-    feedback.m_Allowed = true;
-    feedback.m_Executed = true;
-    feedback.m_Message =
-            wxS( "Review response did not match the required JSON schema." );
-
-    nlohmann::json payload =
+    nlohmann::json fact =
             { { "status", "invalid_review_schema" },
               { "direct_publish", false },
               { "publish_allowed", false },
@@ -4398,10 +4380,27 @@ AI_TOOL_CALL_RECORD reviewSchemaFeedbackToolResult(
                                           "budget_within_limits",
                                           "self_review_passed" } ) },
               { "original_review_excerpt", toUtf8String( excerpt ) } };
-    feedback.m_ResultJson = runtimeFeedbackEnvelopeJson(
-            feedback.m_ToolName, wxS( "invalid" ),
-            wxS( "invalid_review_schema" ), feedback.m_Message, payload );
-    return feedback;
+    return nextActionRuntimeFeedbackBlock( wxS( "review_schema" ),
+                                           aFeedbackRound,
+                                           std::move( fact ) );
+}
+
+
+nlohmann::json runtimeFeedbackFactsJson(
+        const std::vector<AI_PROVIDER_INPUT_BLOCK>& aFeedbackBlocks )
+{
+    nlohmann::json facts = nlohmann::json::array();
+
+    for( const AI_PROVIDER_INPUT_BLOCK& block : aFeedbackBlocks )
+    {
+        nlohmann::json fact = nlohmann::json::parse(
+                toUtf8String( block.m_Text ), nullptr, false );
+
+        if( !fact.is_discarded() && fact.is_object() )
+            facts.push_back( std::move( fact ) );
+    }
+
+    return facts;
 }
 
 
@@ -10160,47 +10159,38 @@ AiEvaluateNextActionReplayTraceJson( const wxString& aReplayTraceJson )
                     result.m_DecisionToolResultCount += phaseCount;
                 else if( std::string( phase ) == "review" )
                     result.m_ReviewToolResultCount += phaseCount;
+            }
+        }
+    }
 
-                for( const nlohmann::json& toolResult :
-                     trace["tool_results"][phase] )
-                {
-                    if( toolResult.is_object()
-                        && toolResult.contains( "tool_name" )
-                        && toolResult["tool_name"].is_string()
-                        && toolResult["tool_name"].get<std::string>()
-                                   == "preview_gate_feedback" )
-                    {
-                        ++result.m_PreviewGateFeedbackCount;
+    if( trace.contains( "runtime_feedback" )
+        && trace["runtime_feedback"].is_array() )
+    {
+        for( const nlohmann::json& feedback : trace["runtime_feedback"] )
+        {
+            if( !feedback.is_object()
+                || feedback.value( "feedback_type", std::string() )
+                           != "preview_gate" )
+            {
+                continue;
+            }
 
-                        if( toolResult.contains( "result" )
-                            && toolResult["result"].is_object() )
-                        {
-                            const nlohmann::json& payload =
-                                    nextActionPayloadOrSelf( toolResult["result"] );
+            ++result.m_PreviewGateFeedbackCount;
 
-                            if( !payload.contains( "preview_gate_result" )
-                                || !payload["preview_gate_result"].is_object()
-                                || !payload["preview_gate_result"].contains(
-                                        "reasons" )
-                                || !payload["preview_gate_result"]["reasons"]
-                                           .is_array() )
-                            {
-                                continue;
-                            }
+            if( !feedback.contains( "preview_gate_result" )
+                || !feedback["preview_gate_result"].is_object()
+                || !feedback["preview_gate_result"].contains( "reasons" )
+                || !feedback["preview_gate_result"]["reasons"].is_array() )
+            {
+                continue;
+            }
 
-                            for( const nlohmann::json& reason :
-                                 payload["preview_gate_result"]["reasons"] )
-                            {
-                                if( !reason.is_string() )
-                                    continue;
-
-                                const std::string key = reason.get<std::string>();
-                                feedbackReasonCounts[key] =
-                                        feedbackReasonCounts.value( key, 0 ) + 1;
-                            }
-                        }
-                    }
-                }
+            for( const nlohmann::json& reason :
+                 feedback["preview_gate_result"]["reasons"] )
+            {
+                if( reason.is_string() )
+                    incrementJsonCounter( feedbackReasonCounts,
+                                          reason.get<std::string>() );
             }
         }
     }
@@ -15891,6 +15881,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Reviewing;
 
         std::vector<AI_TOOL_CALL_RECORD> reviewInitialToolResults;
+        std::vector<AI_PROVIDER_INPUT_BLOCK> reviewRuntimeFeedbackBlocks;
         size_t                           gateFeedbackRounds = 0;
         size_t                           reviewSchemaFeedbackRounds = 0;
         bool                             tryNextCandidate = false;
@@ -15900,7 +15891,8 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         {
             AI_NEXT_ACTION_REVIEW_DECISION review =
                     runReviewTurn( step, observation, attempt,
-                                   reviewInitialToolResults );
+                                   reviewInitialToolResults,
+                                   reviewRuntimeFeedbackBlocks );
             step.m_ReviewDecisionJson = review.m_RawJson;
             step.m_ReviewToolResultsJson = review.m_ToolResultsJson;
             attachReviewProviderToolResultsToAttempt( attempt, review.m_RawJson );
@@ -15925,10 +15917,9 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
             {
                 reviewInitialToolResults =
                         toolCallRecordsFromReviewJson( review.m_RawJson );
-                reviewInitialToolResults.push_back(
-                        reviewSchemaFeedbackToolResult(
-                                step.m_Id * 10 + 2, review,
-                                ++reviewSchemaFeedbackRounds ) );
+                reviewRuntimeFeedbackBlocks.push_back(
+                        reviewSchemaFeedbackBlock(
+                                review, ++reviewSchemaFeedbackRounds ) );
                 continue;
             }
 
@@ -15947,10 +15938,9 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
                     {
                         reviewInitialToolResults =
                                 toolCallRecordsFromReviewJson( publish.m_RawJson );
-                        reviewInitialToolResults.push_back(
-                                previewGateFeedbackToolResult(
-                                        step.m_Id * 10 + 2, publish,
-                                        ++gateFeedbackRounds ) );
+                        reviewRuntimeFeedbackBlocks.push_back(
+                                previewGateFeedbackBlock(
+                                        publish, ++gateFeedbackRounds ) );
                         continue;
                     }
 
@@ -16108,6 +16098,11 @@ std::vector<AI_NEXT_ACTION_REPLAY_TRACE_RECORD> AI_NEXT_ACTION_RUNTIME::ReplayTr
                                        nlohmann::json::array() ) } } },
                   { "attempt_ids", step.m_AttemptIds },
                   { "attempts", attempts },
+                  { "runtime_feedback",
+                    llmReview.contains( "runtime_feedback" )
+                            && llmReview["runtime_feedback"].is_array()
+                            ? llmReview["runtime_feedback"]
+                            : nlohmann::json::array() },
                   { "llm_review_decision", llmReview } };
 
         if( step.m_PublishedSuggestionId != 0 )
@@ -16742,7 +16737,8 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
-        const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults )
+        const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults,
+        const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks )
 {
     AI_NEXT_ACTION_REVIEW_DECISION review;
     review.m_AttemptId = aAttempt.m_Id;
@@ -16896,6 +16892,9 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                                      .m_ToolRoundCount )
                     : 0;
     request.m_DisableDefaultTools = true;
+    request.m_ProviderInputBlocks.insert(
+            request.m_ProviderInputBlocks.end(), aRuntimeFeedbackBlocks.begin(),
+            aRuntimeFeedbackBlocks.end() );
     AI_PROVIDER_INPUT_BLOCK recentSteps =
             recentNextActionStepsBlock( m_Steps, aStep.m_ConversationId );
 
@@ -16906,6 +16905,10 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
             generateWithToolLoop( request, aObservation, &aAttempt );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
     attachProviderToolResults( parsed, response );
+
+    if( !aRuntimeFeedbackBlocks.empty() )
+        parsed["runtime_feedback"] =
+                runtimeFeedbackFactsJson( aRuntimeFeedbackBlocks );
 
     if( providerResponseIsError( response ) )
     {
@@ -16924,6 +16927,10 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                   { "provider_body_excerpt", toUtf8String( excerpt ) },
                   { "provider_tool_results",
                     toolCallRecordsJson( response.m_ToolCalls ) } };
+
+        if( !aRuntimeFeedbackBlocks.empty() )
+            providerError["runtime_feedback"] =
+                    runtimeFeedbackFactsJson( aRuntimeFeedbackBlocks );
 
         nlohmann::json providerTrace =
                 nlohmann::json::parse(

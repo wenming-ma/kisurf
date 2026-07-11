@@ -58,20 +58,23 @@
                 "rolled_back": true,
                 "rolled_back_tool_call_id": "call_bad_via"
               }
-            },
-            {
-              "tool_name": "preview_gate_feedback",
-              "result": {
-                "preview_gate_result": {
-                  "allowed": true,
-                  "reasons": [
-                    "render_validation_fresh"
-                  ]
-                }
-              }
             }
           ]
         },
+        "runtime_feedback": [
+          {
+            "schema": "kisurf.ai.next_action_runtime_feedback",
+            "schema_version": 1,
+            "feedback_type": "preview_gate",
+            "status": "preview_gate_rejected",
+            "preview_gate_result": {
+              "allowed": true,
+              "reasons": [
+                "render_validation_fresh"
+              ]
+            }
+          }
+        ],
         "llm_review_decision": {
           "decision_kind": "publish",
           "reason_code": "review_passed_after_retry"
@@ -136,7 +139,7 @@
         "work_state": "placement",
         "min_hidden_operation_count": 2,
         "min_decision_tool_result_count": 1,
-        "min_review_tool_result_count": 2,
+        "min_review_tool_result_count": 1,
         "min_preview_gate_feedback_count": 1,
         "min_rollback_attempt_count": 1,
         "min_rolled_back_attempt_count": 1
