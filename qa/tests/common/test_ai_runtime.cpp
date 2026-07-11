@@ -2989,6 +2989,43 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationReques
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotRequireMutationWhenRequestExplicitlyForbidsIt )
+{
+    auto* provider = new BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    QUERY_THEN_MUTATION_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
+    request.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    request.m_UserText = wxS( "获取当前板子信息，不要修改板子" );
+    request.m_MaxToolRounds = 4;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 0 );
+    BOOST_CHECK_EQUAL(
+            response.m_Body,
+            wxString( wxS( "I found 376 routing items, but I have not changed the board." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_query_items" ) ) );
+
+    for( const AI_PROVIDER_REQUEST& submittedRequest : provider->m_Requests )
+    {
+        for( const AI_PROVIDER_INPUT_BLOCK& block :
+             submittedRequest.m_ProviderInputBlocks )
+        {
+            BOOST_CHECK_NE( block.m_Id,
+                            wxString( wxS( "runtime.mutation_required.followup" ) ) );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeRecognizesLiveMutationByToolEnvelopeNotToolName )
 {
     auto* provider = new CUSTOM_LIVE_MUTATION_PROVIDER();

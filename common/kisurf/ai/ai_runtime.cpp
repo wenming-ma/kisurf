@@ -1001,6 +1001,39 @@ bool boardCountAnswerMissingRequestedSummaryFacts(
 }
 
 
+wxString withoutNegatedMutationPhrases( wxString aText )
+{
+    static const std::vector<wxString> negatedPhrases = {
+        wxS( "不要修改" ), wxS( "不修改" ), wxS( "请勿修改" ),
+        wxS( "无需修改" ), wxS( "禁止修改" ), wxS( "不要更改" ),
+        wxS( "不更改" ), wxS( "请勿更改" ), wxS( "无需更改" ),
+        wxS( "不要改变" ), wxS( "不改变" ), wxS( "请勿改变" ),
+        wxS( "不要移动" ), wxS( "不移动" ), wxS( "请勿移动" ),
+        wxS( "不要删除" ), wxS( "不删除" ), wxS( "请勿删除" ),
+        wxS( "不要创建" ), wxS( "不创建" ), wxS( "请勿创建" ),
+        wxS( "不要添加" ), wxS( "不添加" ), wxS( "请勿添加" ),
+        wxS( "不要放置" ), wxS( "不放置" ), wxS( "请勿放置" ),
+        wxS( "do not modify" ), wxS( "don't modify" ), wxS( "dont modify" ),
+        wxS( "without modifying" ), wxS( "do not change" ),
+        wxS( "don't change" ), wxS( "dont change" ),
+        wxS( "without changing" ), wxS( "do not edit" ),
+        wxS( "don't edit" ), wxS( "dont edit" ), wxS( "without editing" ),
+        wxS( "do not move" ), wxS( "don't move" ), wxS( "dont move" ),
+        wxS( "do not delete" ), wxS( "don't delete" ), wxS( "dont delete" ),
+        wxS( "do not create" ), wxS( "don't create" ), wxS( "dont create" ),
+        wxS( "do not add" ), wxS( "don't add" ), wxS( "dont add" ),
+        wxS( "do not place" ), wxS( "don't place" ), wxS( "dont place" ),
+        wxS( "read-only" ), wxS( "read only" ), wxS( "no board changes" ),
+        wxS( "make no changes" )
+    };
+
+    for( const wxString& phrase : negatedPhrases )
+        aText.Replace( phrase, wxEmptyString );
+
+    return aText;
+}
+
+
 bool chatRequestRequiresLiveBoardMutation( const AI_PROVIDER_REQUEST& aRequest )
 {
     if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::Chat
@@ -1010,7 +1043,8 @@ bool chatRequestRequiresLiveBoardMutation( const AI_PROVIDER_REQUEST& aRequest )
         return false;
     }
 
-    const wxString text = aRequest.m_UserText.Lower();
+    const wxString text = withoutNegatedMutationPhrases(
+            aRequest.m_UserText.Lower() );
 
     const bool hasMutationVerb =
             wxContainsAny( text,
