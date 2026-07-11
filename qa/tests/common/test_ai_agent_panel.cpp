@@ -91,10 +91,20 @@ public:
     {
     }
 
-    static constexpr bool HasTranscriptMember()
+    static constexpr bool HasTimelineMember()
     {
         return std::is_member_object_pointer_v<
-                decltype( &AI_AGENT_PANEL_BASE_SURFACE_TEST::m_Transcript )>;
+                decltype( &AI_AGENT_PANEL_BASE_SURFACE_TEST::m_Timeline )>;
+    }
+
+    static constexpr bool HasNotebookMember()
+    {
+        return HasNotebookMemberImpl<AI_AGENT_PANEL_BASE_SURFACE_TEST>();
+    }
+
+    static constexpr bool HasLogMember()
+    {
+        return HasLogMemberImpl<AI_AGENT_PANEL_BASE_SURFACE_TEST>();
     }
 
     static constexpr bool HasInputMember()
@@ -161,6 +171,18 @@ public:
 
 private:
     template<typename T>
+    static constexpr bool HasNotebookMemberImpl()
+    {
+        return requires { &T::m_Notebook; };
+    }
+
+    template<typename T>
+    static constexpr bool HasLogMemberImpl()
+    {
+        return requires { &T::m_Log; };
+    }
+
+    template<typename T>
     static constexpr bool HasModeChoiceMemberImpl()
     {
         return requires { &T::m_ModeChoice; };
@@ -215,7 +237,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelInheritsGeneratedWxFormBuilderBase )
 
 BOOST_AUTO_TEST_CASE( AgentPanelBaseExposesExpectedControlSurface )
 {
-    BOOST_CHECK( AI_AGENT_PANEL_BASE_SURFACE_TEST::HasTranscriptMember() );
+    BOOST_CHECK( AI_AGENT_PANEL_BASE_SURFACE_TEST::HasTimelineMember() );
+    BOOST_CHECK( !AI_AGENT_PANEL_BASE_SURFACE_TEST::HasNotebookMember() );
+    BOOST_CHECK( !AI_AGENT_PANEL_BASE_SURFACE_TEST::HasLogMember() );
     BOOST_CHECK( AI_AGENT_PANEL_BASE_SURFACE_TEST::HasComposerPanelMember() );
     BOOST_CHECK( AI_AGENT_PANEL_BASE_SURFACE_TEST::HasComposerStatusMember() );
     BOOST_CHECK( AI_AGENT_PANEL_BASE_SURFACE_TEST::HasInputMember() );
@@ -244,7 +268,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotExposeWorkspaceContextsAsVisibleModes )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelTranscriptHtmlEscapesMessageText )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineHtmlEscapesMessageText )
 {
     std::vector<AI_AGENT_MESSAGE> messages;
 
@@ -258,7 +282,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelTranscriptHtmlEscapesMessageText )
     assistant.m_Text = wxS( "Use anchor A1" );
     messages.push_back( assistant );
 
-    wxString html = AiAgentTranscriptHtml( messages );
+    wxString html = AiAgentTimelineHtml( messages );
 
     BOOST_CHECK( html.Contains( wxS( "You" ) ) );
     BOOST_CHECK( html.Contains( wxS( "Agent" ) ) );
@@ -267,81 +291,129 @@ BOOST_AUTO_TEST_CASE( AgentPanelTranscriptHtmlEscapesMessageText )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelTranscriptHtmlSkipsInternalToolResultMessages )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineHtmlShowsSeparateToolCallAndResultMessages )
 {
     std::vector<AI_AGENT_MESSAGE> messages;
 
     messages.push_back( { wxS( "user" ), wxS( "create a via" ) } );
     messages.push_back( {
+            wxS( "tool_call" ),
+            wxS( "Tool call:\n{\"tool\":\"kisurf_run_script\","
+                 "\"arguments\":{\"script\":\"create_via()\"}}" ) } );
+    messages.push_back( {
             wxS( "tool_result" ),
-            wxS( "Tool result:\n{\"result_preview\":\"RAW_TOOL_JSON_NEEDLE\"}" ) } );
+            wxS( "Tool result:\n{\"status\":\"success\","
+                 "\"result\":\"RAW_TOOL_JSON_NEEDLE\"}" ) } );
     messages.push_back( { wxS( "assistant" ), wxS( "Created the via." ) } );
 
-    wxString html = AiAgentTranscriptHtml( messages );
+    wxString html = AiAgentTimelineHtml( messages );
 
     BOOST_CHECK( html.Contains( wxS( "create a via" ) ) );
     BOOST_CHECK( html.Contains( wxS( "Created the via." ) ) );
-    BOOST_CHECK( !html.Contains( wxS( "Tool result" ) ) );
-    BOOST_CHECK( !html.Contains( wxS( "RAW_TOOL_JSON_NEEDLE" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "Tool call" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "Tool result" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "RAW_TOOL_JSON_NEEDLE" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelStreamingTextShowsToolProgressAfterTextDelta )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsStreamEventsAsSeparateItems )
 {
+    std::vector<AI_AGENT_MESSAGE> items;
+
+    AI_RUNTIME_STREAM_EVENT requestStarted;
+    requestStarted.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted;
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), requestStarted );
+
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK_EQUAL( items[0].m_Role, wxString( wxS( "activity" ) ) );
+
     AI_RUNTIME_STREAM_EVENT textDelta;
     textDelta.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
     textDelta.m_TextDelta = wxS( "I will inspect the board." );
 
-    wxString visible = AiAgentStreamingAssistantTextAfterEvent( wxString(), textDelta );
-    BOOST_CHECK_EQUAL( visible, wxString( wxS( "I will inspect the board." ) ) );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), textDelta );
+    BOOST_REQUIRE_EQUAL( items.size(), 2 );
+    BOOST_CHECK_EQUAL( items[1].m_Role, wxString( wxS( "thinking" ) ) );
+    BOOST_CHECK_EQUAL( items[1].m_Text,
+                       wxString( wxS( "I will inspect the board." ) ) );
 
     AI_RUNTIME_STREAM_EVENT toolStarted;
     toolStarted.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted;
-    toolStarted.m_ToolCall.m_ToolName = wxS( "kisurf_render_preview" );
+    toolStarted.m_ToolCall.m_ToolName = wxS( "kisurf_get_board_view" );
+    toolStarted.m_ToolCall.m_ToolCallId = wxS( "call-1" );
+    toolStarted.m_ToolCall.m_ArgumentsJson = wxS( "{\"layers\":[\"F.Cu\"]}" );
 
-    visible = AiAgentStreamingAssistantTextAfterEvent( visible, toolStarted );
-
-    BOOST_CHECK( visible.Contains( wxS( "I will inspect the board." ) ) );
-    BOOST_CHECK( visible.Contains( wxS( "Executing tool: kisurf_render_preview" ) ) );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), toolStarted );
+    BOOST_REQUIRE_EQUAL( items.size(), 3 );
+    BOOST_CHECK_EQUAL( items[2].m_Role, wxString( wxS( "tool_call" ) ) );
+    BOOST_CHECK( items[2].m_Text.Contains( wxS( "kisurf_get_board_view" ) ) );
 
     AI_RUNTIME_STREAM_EVENT toolFinished;
     toolFinished.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished;
-    toolFinished.m_ToolCall.m_ToolName = wxS( "kisurf_render_preview" );
-    toolFinished.m_ToolResult.m_Message = wxS( "preview rendered" );
+    toolFinished.m_ToolCall = toolStarted.m_ToolCall;
+    toolFinished.m_ToolResult.m_Allowed = true;
+    toolFinished.m_ToolResult.m_Executed = true;
+    toolFinished.m_ToolResult.m_Message = wxS( "board view captured" );
+    toolFinished.m_ToolResult.m_ResultJson = wxS( "{\"artifact_id\":\"view-1\"}" );
 
-    visible = AiAgentStreamingAssistantTextAfterEvent( visible, toolFinished );
-
-    BOOST_CHECK( visible.Contains( wxS( "Finished tool: kisurf_render_preview" ) ) );
-    BOOST_CHECK( visible.Contains( wxS( "preview rendered" ) ) );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), toolFinished );
+    BOOST_REQUIRE_EQUAL( items.size(), 4 );
+    BOOST_CHECK_EQUAL( items[3].m_Role, wxString( wxS( "tool_result" ) ) );
+    BOOST_CHECK( items[3].m_Text.Contains( wxS( "board view captured" ) ) );
 
     AI_RUNTIME_STREAM_EVENT finalResponse;
     finalResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
     finalResponse.m_TextDelta = wxS( "Done." );
 
-    visible = AiAgentStreamingAssistantTextAfterEvent( visible, finalResponse );
-    BOOST_CHECK_EQUAL( visible, wxString( wxS( "Done." ) ) );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), finalResponse );
+    BOOST_REQUIRE_EQUAL( items.size(), 5 );
+    BOOST_CHECK_EQUAL( items[4].m_Role, wxString( wxS( "assistant" ) ) );
+    BOOST_CHECK_EQUAL( items[4].m_Text, wxString( wxS( "Done." ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelStreamingTextKeepsDeltaWhenFinalResponseHasNoText )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsDeltaWhenFinalResponseHasNoText )
 {
     AI_RUNTIME_STREAM_EVENT textDelta;
     textDelta.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
     textDelta.m_TextDelta = wxS( "Streaming answer" );
 
-    wxString visible = AiAgentStreamingAssistantTextAfterEvent( wxString(), textDelta );
+    std::vector<AI_AGENT_MESSAGE> items =
+            AiAgentTimelineItemsAfterEvent( {}, textDelta );
 
     AI_RUNTIME_STREAM_EVENT finalResponse;
     finalResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
 
-    visible = AiAgentStreamingAssistantTextAfterEvent( visible, finalResponse );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), finalResponse );
 
-    BOOST_CHECK_EQUAL( visible, wxString( wxS( "Streaming answer" ) ) );
-    BOOST_CHECK( !visible.Contains( wxS( "Finalizing response" ) ) );
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK_EQUAL( items[0].m_Role, wxString( wxS( "thinking" ) ) );
+    BOOST_CHECK_EQUAL( items[0].m_Text, wxString( wxS( "Streaming answer" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersPendingUserBeforeContextSampling )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsProviderTextBeforeToolCalls )
+{
+    AI_RUNTIME_STREAM_EVENT providerResponse;
+    providerResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse;
+    providerResponse.m_Response.m_Body = wxS( "I will inspect the selected area." );
+
+    AI_TOOL_CALL_RECORD toolCall;
+    toolCall.m_ToolName = wxS( "kisurf_get_board_view" );
+    providerResponse.m_Response.m_ToolCalls.push_back( std::move( toolCall ) );
+
+    std::vector<AI_AGENT_MESSAGE> items =
+            AiAgentTimelineItemsAfterEvent( {}, providerResponse );
+
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK_EQUAL( items[0].m_Role, wxString( wxS( "thinking" ) ) );
+    BOOST_CHECK_EQUAL( items[0].m_Text,
+                       wxString( wxS( "I will inspect the selected area." ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersTimelineBeforeContextSampling )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string sendBody = sourceFunctionBody(
@@ -369,13 +441,15 @@ BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersPendingUserBeforeContextSa
             source, "void AI_AGENT_PANEL::renderPendingChatRequest()",
             "void AI_AGENT_PANEL::handlePreparedChatStreamEvent(" );
 
-    BOOST_CHECK( renderBody.find( "m_PendingUserText" ) != std::string::npos );
-    BOOST_CHECK( renderBody.find( "m_Transcript->Refresh()" )
+    BOOST_CHECK( renderBody.find( "m_TimelineHistory" ) != std::string::npos );
+    BOOST_CHECK( renderBody.find( "m_StreamingTimelineItems" )
+                 != std::string::npos );
+    BOOST_CHECK( renderBody.find( "m_Timeline->Refresh()" )
                  != std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelDefersChatStartLongEnoughForPendingTranscriptPaint )
+BOOST_AUTO_TEST_CASE( AgentPanelDefersChatStartLongEnoughForPendingTimelinePaint )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string sendBody = sourceFunctionBody(
@@ -390,9 +464,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelDefersChatStartLongEnoughForPendingTranscriptPai
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelEmptyTranscriptKeepsChatWorkflowNeutral )
+BOOST_AUTO_TEST_CASE( AgentPanelEmptyTimelineKeepsChatWorkflowNeutral )
 {
-    wxString html = AiAgentTranscriptHtml( {} );
+    wxString html = AiAgentTimelineHtml( {} );
 
     BOOST_CHECK( html.Contains( wxS( "Ask the Agent about the current board" ) ) );
     BOOST_CHECK( !html.Contains( wxS( "previewed edit" ) ) );
@@ -404,12 +478,6 @@ BOOST_AUTO_TEST_CASE( AgentPanelEmptyTranscriptKeepsChatWorkflowNeutral )
 BOOST_AUTO_TEST_CASE( AgentPanelExposesSuggestionRefreshSurface )
 {
     BOOST_CHECK( ( std::is_member_function_pointer_v<decltype( &AI_AGENT_PANEL::RefreshSuggestions )> ) );
-}
-
-
-BOOST_AUTO_TEST_CASE( AgentPanelExposesLogRefreshSurface )
-{
-    BOOST_CHECK( ( std::is_member_function_pointer_v<decltype( &AI_AGENT_PANEL::RefreshLog )> ) );
 }
 
 
@@ -1210,7 +1278,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventQueuesRuntimeUpdate )
     const std::string source = readAiAgentPanelSource();
     const std::string eventBody = sourceFunctionBody(
             source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
-            "void AI_AGENT_PANEL::RefreshTranscript()" );
+            "void AI_AGENT_PANEL::RefreshTimeline()" );
 
     BOOST_CHECK( eventBody.find( "queueNextActionSuggestionUpdate" )
                  != std::string::npos );
@@ -1226,7 +1294,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventExpiresStaleSuggestionBeforeActiveG
     const std::string source = readAiAgentPanelSource();
     const std::string eventBody = sourceFunctionBody(
             source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
-            "void AI_AGENT_PANEL::RefreshTranscript()" );
+            "void AI_AGENT_PANEL::RefreshTimeline()" );
 
     const size_t expirePos = eventBody.find( "m_Model->ExpireSuggestions" );
     const size_t activeGatePos = eventBody.find( "LatestActiveSuggestionId" );
@@ -1285,9 +1353,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelStopInvalidatesInFlightChatGeneration )
                  != std::string::npos );
     BOOST_CHECK( stopBody.find( "m_ChatSendInFlight = false" )
                  != std::string::npos );
-    BOOST_CHECK( stopBody.find( "m_PendingUserText.clear()" )
+    BOOST_CHECK( stopBody.find( "m_StreamingTimelineItems.push_back" )
                  != std::string::npos );
-    BOOST_CHECK( stopBody.find( "m_StreamingAssistantText.clear()" )
+    BOOST_CHECK( stopBody.find( "commitStreamingTimeline()" )
                  != std::string::npos );
     BOOST_CHECK( stopBody.find( "m_DeferredChatText.clear()" )
                  != std::string::npos );

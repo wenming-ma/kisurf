@@ -164,10 +164,27 @@ wxString htmlEscape( const wxString& aText )
 }
 
 
-wxString transcriptRoleLabel( const wxString& aRole )
+std::string toUtf8String( const wxString& aText );
+wxString fromUtf8String( const std::string& aText );
+nlohmann::json timelineJsonValueOrText( const wxString& aText );
+
+
+wxString timelineRoleLabel( const wxString& aRole )
 {
     if( aRole.CmpNoCase( wxS( "user" ) ) == 0 )
         return wxS( "You" );
+
+    if( aRole.CmpNoCase( wxS( "thinking" ) ) == 0 )
+        return wxS( "Thinking" );
+
+    if( aRole.CmpNoCase( wxS( "activity" ) ) == 0 )
+        return wxS( "Working" );
+
+    if( aRole.CmpNoCase( wxS( "tool_call" ) ) == 0 )
+        return wxS( "Tool call" );
+
+    if( aRole.CmpNoCase( wxS( "tool_result" ) ) == 0 )
+        return wxS( "Tool result" );
 
     if( aRole.CmpNoCase( wxS( "system" ) ) == 0 )
         return wxS( "System" );
@@ -176,15 +193,79 @@ wxString transcriptRoleLabel( const wxString& aRole )
 }
 
 
-wxString transcriptCardColor( const wxString& aRole )
+wxString timelineBandColor( const wxString& aRole )
 {
     if( aRole.CmpNoCase( wxS( "user" ) ) == 0 )
-        return wxS( "#f3f6fb" );
+        return wxS( "#f2f4f7" );
+
+    if( aRole.CmpNoCase( wxS( "thinking" ) ) == 0
+        || aRole.CmpNoCase( wxS( "activity" ) ) == 0 )
+    {
+        return wxS( "#f8fafc" );
+    }
+
+    if( aRole.CmpNoCase( wxS( "tool_call" ) ) == 0 )
+        return wxS( "#eef3f8" );
+
+    if( aRole.CmpNoCase( wxS( "tool_result" ) ) == 0 )
+        return wxS( "#eef7f2" );
 
     if( aRole.CmpNoCase( wxS( "system" ) ) == 0 )
-        return wxS( "#f7f7f7" );
+        return wxS( "#fff5e8" );
 
-    return wxS( "#eef7f1" );
+    return wxS( "#ffffff" );
+}
+
+
+wxString timelineDisplayText( const AI_AGENT_MESSAGE& aMessage )
+{
+    if( aMessage.m_Role != wxS( "tool_call" )
+        && aMessage.m_Role != wxS( "tool_result" ) )
+    {
+        return aMessage.m_Text;
+    }
+
+    const int payloadStart = aMessage.m_Text.Find( '\n' );
+
+    if( payloadStart == wxNOT_FOUND )
+        return aMessage.m_Text;
+
+    nlohmann::json payload = nlohmann::json::parse(
+            toUtf8String( aMessage.m_Text.Mid( payloadStart + 1 ) ), nullptr, false );
+
+    if( payload.is_discarded() )
+        return aMessage.m_Text;
+
+    return aMessage.m_Text.Left( payloadStart + 1 )
+           + fromUtf8String( payload.dump( 2 ) );
+}
+
+
+wxString timelineToolCallText( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    nlohmann::json payload = {
+        { "tool", toUtf8String( aToolCall.m_ToolName ) },
+        { "call_id", toUtf8String( aToolCall.m_ToolCallId ) },
+        { "arguments", timelineJsonValueOrText( aToolCall.m_ArgumentsJson ) }
+    };
+
+    return wxS( "Tool call:\n" ) + fromUtf8String( payload.dump() );
+}
+
+
+wxString timelineToolResultText( const AI_TOOL_CALL_RECORD& aToolCall,
+                                 const AI_TOOL_INVOCATION_RESULT& aResult )
+{
+    nlohmann::json payload = {
+        { "tool", toUtf8String( aToolCall.m_ToolName ) },
+        { "call_id", toUtf8String( aToolCall.m_ToolCallId ) },
+        { "status", aResult.m_Allowed && aResult.m_Executed ? "success" : "failed" },
+        { "error_code", toUtf8String( aResult.m_ErrorCode ) },
+        { "message", toUtf8String( aResult.m_Message ) },
+        { "result", timelineJsonValueOrText( aResult.m_ResultJson ) }
+    };
+
+    return wxS( "Tool result:\n" ) + fromUtf8String( payload.dump() );
 }
 
 
@@ -198,6 +279,18 @@ std::string toUtf8String( const wxString& aText )
 wxString fromUtf8String( const std::string& aText )
 {
     return wxString::FromUTF8( aText.c_str() );
+}
+
+
+nlohmann::json timelineJsonValueOrText( const wxString& aText )
+{
+    if( aText.IsEmpty() )
+        return nlohmann::json();
+
+    nlohmann::json value = nlohmann::json::parse( toUtf8String( aText ), nullptr,
+                                                 false );
+    return value.is_discarded() ? nlohmann::json( toUtf8String( aText ) )
+                                : value;
 }
 
 
@@ -683,121 +776,113 @@ AI_AGENT_WORKSPACE_CONTEXT_KIND AiAgentWorkspaceContextForToolState( AI_TOOL_STA
 }
 
 
-wxString runtimeStreamEventPendingText( const AI_RUNTIME_STREAM_EVENT& aEvent )
+std::vector<AI_AGENT_MESSAGE> AiAgentTimelineItemsAfterEvent(
+        std::vector<AI_AGENT_MESSAGE> aItems,
+        const AI_RUNTIME_STREAM_EVENT& aEvent )
 {
     switch( aEvent.m_Kind )
     {
     case AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted:
-        return wxS( "Agent thinking..." );
-
-    case AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse:
-        if( !aEvent.m_Response.m_ToolCalls.empty() )
-        {
-            return wxString::Format(
-                    wxS( "Planning %llu tool call(s)..." ),
-                    static_cast<unsigned long long>(
-                            aEvent.m_Response.m_ToolCalls.size() ) );
-        }
-
-        return wxS( "Reading model response..." );
+        aItems.push_back( { wxS( "activity" ), wxS( "Preparing the request..." ) } );
+        break;
 
     case AI_RUNTIME_STREAM_EVENT_KIND::TextDelta:
-        return aEvent.m_TextDelta;
+        if( aEvent.m_TextDelta.IsEmpty() )
+            break;
+
+        if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
+            aItems.back().m_Text << aEvent.m_TextDelta;
+        else
+            aItems.push_back( { wxS( "thinking" ), aEvent.m_TextDelta } );
+        break;
+
+    case AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse:
+        if( aEvent.m_Response.m_ToolCalls.empty() )
+        {
+            if( aEvent.m_Response.m_Body.IsEmpty() )
+                break;
+
+            if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
+            {
+                aItems.back().m_Role = wxS( "assistant" );
+                aItems.back().m_Text = aEvent.m_Response.m_Body;
+            }
+            else if( aItems.empty() || aItems.back().m_Role != wxS( "assistant" )
+                     || aItems.back().m_Text != aEvent.m_Response.m_Body )
+            {
+                aItems.push_back(
+                        { wxS( "assistant" ), aEvent.m_Response.m_Body } );
+            }
+        }
+        else if( !aEvent.m_Response.m_Body.IsEmpty() )
+        {
+            if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
+                aItems.back().m_Text = aEvent.m_Response.m_Body;
+            else
+                aItems.push_back(
+                        { wxS( "thinking" ), aEvent.m_Response.m_Body } );
+        }
+        else if( aItems.empty() || aItems.back().m_Role != wxS( "thinking" ) )
+        {
+            aItems.push_back(
+                    { wxS( "thinking" ),
+                      wxString::Format(
+                              wxS( "Selected %llu tool call(s)." ),
+                              static_cast<unsigned long long>(
+                                      aEvent.m_Response.m_ToolCalls.size() ) ) } );
+        }
+        break;
 
     case AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted:
-        if( !aEvent.m_ToolCall.m_ToolName.IsEmpty() )
-        {
-            return wxString::Format( wxS( "Executing tool: %s" ),
-                                     aEvent.m_ToolCall.m_ToolName );
-        }
-
-        return wxS( "Executing tool..." );
+        aItems.push_back(
+                { wxS( "tool_call" ), timelineToolCallText( aEvent.m_ToolCall ) } );
+        break;
 
     case AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished:
-        if( !aEvent.m_ToolCall.m_ToolName.IsEmpty() )
-        {
-            wxString text = wxString::Format(
-                    wxS( "Finished tool: %s" ), aEvent.m_ToolCall.m_ToolName );
-
-            if( !aEvent.m_ToolResult.m_Message.IsEmpty() )
-                text << wxS( " - " ) << aEvent.m_ToolResult.m_Message;
-
-            return text;
-        }
-
-        return wxS( "Finished tool." );
+        aItems.push_back(
+                { wxS( "tool_result" ),
+                  timelineToolResultText( aEvent.m_ToolCall,
+                                          aEvent.m_ToolResult ) } );
+        break;
 
     case AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse:
-        if( !aEvent.m_TextDelta.IsEmpty() )
-            return aEvent.m_TextDelta;
-
-        return wxS( "Finalizing response..." );
-    }
-
-    return wxS( "Agent working..." );
-}
-
-
-wxString AiAgentStreamingAssistantTextAfterEvent(
-        const wxString& aCurrentText,
-        const AI_RUNTIME_STREAM_EVENT& aEvent )
-{
-    if( aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::TextDelta )
-        return aCurrentText + aEvent.m_TextDelta;
-
-    wxString eventText = runtimeStreamEventPendingText( aEvent );
-
-    if( aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse
-        && aEvent.m_TextDelta.IsEmpty() && !aCurrentText.IsEmpty() )
     {
-        return aCurrentText;
+        const wxString finalText = !aEvent.m_TextDelta.IsEmpty()
+                                           ? aEvent.m_TextDelta
+                                           : aEvent.m_Response.m_Body;
+
+        if( finalText.IsEmpty() )
+            break;
+
+        if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
+        {
+            aItems.back().m_Role = wxS( "assistant" );
+            aItems.back().m_Text = finalText;
+        }
+        else if( aItems.empty() || aItems.back().m_Role != wxS( "assistant" )
+                 || aItems.back().m_Text != finalText )
+        {
+            aItems.push_back( { wxS( "assistant" ), finalText } );
+        }
+        break;
+    }
     }
 
-    if( aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse )
-        return eventText;
-
-    const bool appendProgress =
-            aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted
-            || aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished
-            || ( aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse
-                 && !aEvent.m_Response.m_ToolCalls.empty() );
-
-    if( aCurrentText.IsEmpty() )
-        return eventText;
-
-    if( !appendProgress || eventText.IsEmpty() )
-        return aCurrentText;
-
-    if( aCurrentText.Contains( eventText ) )
-        return aCurrentText;
-
-    wxString combined = aCurrentText;
-    combined << wxS( "\n\n" ) << eventText;
-    return combined;
+    return aItems;
 }
 
 
-wxString AiAgentTranscriptHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
+wxString AiAgentTimelineHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
 {
     wxString html;
     html << wxS( "<html><body bgcolor=\"#ffffff\">" );
-    html << wxS( "<font face=\"Segoe UI, Arial, sans-serif\" size=\"2\">" );
+    html << wxS( "<font face=\"Segoe UI, Microsoft YaHei UI, Arial, sans-serif\" "
+                 "size=\"2\">" );
 
-    bool hasVisibleMessage = false;
-
-    for( const AI_AGENT_MESSAGE& message : aMessages )
+    if( aMessages.empty() )
     {
-        if( message.m_Role != wxS( "tool_result" ) )
-        {
-            hasVisibleMessage = true;
-            break;
-        }
-    }
-
-    if( !hasVisibleMessage )
-    {
-        html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"8\">" )
-             << wxS( "<tr><td bgcolor=\"#f7f7f7\">" )
+        html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"12\">" )
+             << wxS( "<tr><td bgcolor=\"#f8fafc\">" )
              << wxS( "<font color=\"#666666\">" )
              << wxS( "Ask the Agent about the current board or request an edit." )
              << wxS( "</font></td></tr></table>" );
@@ -805,17 +890,28 @@ wxString AiAgentTranscriptHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
 
     for( const AI_AGENT_MESSAGE& message : aMessages )
     {
-        if( message.m_Role == wxS( "tool_result" ) )
-            continue;
+        const wxString label = timelineRoleLabel( message.m_Role );
+        const wxString color = timelineBandColor( message.m_Role );
+        const wxString displayText = timelineDisplayText( message );
+        const bool toolEntry = message.m_Role == wxS( "tool_call" )
+                               || message.m_Role == wxS( "tool_result" );
 
-        const wxString label = transcriptRoleLabel( message.m_Role );
-        const wxString color = transcriptCardColor( message.m_Role );
-
-        html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"8\">" )
+        html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"11\">" )
              << wxS( "<tr><td bgcolor=\"" ) << color << wxS( "\">" )
-             << wxS( "<b>" ) << htmlEscape( label ) << wxS( "</b><br>" )
-             << htmlEscape( message.m_Text )
-             << wxS( "</td></tr></table><br>" );
+             << wxS( "<font color=\"#475467\"><b>" )
+             << htmlEscape( label ) << wxS( "</b></font><br>" );
+
+        if( toolEntry )
+            html << wxS( "<font face=\"Consolas, Cascadia Mono, monospace\" size=\"1\">" );
+
+        html << htmlEscape( displayText );
+
+        if( toolEntry )
+            html << wxS( "</font>" );
+
+        html << wxS( "</td></tr></table>" )
+             << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\">"
+                      "<tr><td height=\"1\" bgcolor=\"#e5e7eb\"></td></tr></table>" );
     }
 
     html << wxS( "</font></body></html>" );
@@ -1148,10 +1244,10 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
     AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
     m_Model->SetModelContextLengthTokens( config.m_ContextLengthTokens );
 
+    m_TimelineHistory = m_Model->Messages();
     updateModeControls();
-    RefreshTranscript();
+    RefreshTimeline();
     RefreshSuggestions();
-    RefreshLog();
     updateComposerStatus();
 }
 
@@ -1223,6 +1319,7 @@ void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
 {
     aEvent.Skip( false );
 
+    const bool wasInFlight = m_ChatSendInFlight;
     m_ChatStartTimer.Stop();
 
     if( m_ChatSendState )
@@ -1233,12 +1330,17 @@ void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
 
     m_Model->CancelLastRequest();
     m_ChatSendInFlight = false;
-    m_PendingUserText.clear();
-    m_StreamingAssistantText.clear();
+
+    if( wasInFlight )
+    {
+        m_StreamingTimelineItems.push_back(
+                { wxS( "system" ), wxS( "Request stopped by the user." ) } );
+        commitStreamingTimeline();
+    }
+
     m_DeferredChatText.clear();
     m_DeferredChatGeneration = 0;
-    RefreshTranscript();
-    RefreshLog();
+    RefreshTimeline();
     updateComposerStatus();
 }
 
@@ -1279,11 +1381,10 @@ void AI_AGENT_PANEL::StartNewChat()
     if( m_Input )
         m_Input->Clear();
 
-    m_PendingUserText.clear();
-    m_StreamingAssistantText.clear();
-    RefreshTranscript();
+    m_TimelineHistory.clear();
+    m_StreamingTimelineItems.clear();
+    RefreshTimeline();
     RefreshSuggestions();
-    RefreshLog();
     updateComposerStatus();
 }
 
@@ -1299,17 +1400,15 @@ void AI_AGENT_PANEL::SendCurrentText()
         return;
 
     m_ChatSendInFlight = true;
-    const bool userMessageRecorded =
-            m_Model->RecordUserMessageForActiveChat( text );
-    m_PendingUserText = userMessageRecorded ? wxString() : text;
-    m_StreamingAssistantText.clear();
+    m_Model->RecordUserMessageForActiveChat( text );
+    m_TimelineHistory.push_back( { wxS( "user" ), text } );
+    m_StreamingTimelineItems.clear();
 
     const uint64_t generation =
             m_ChatSendState ? m_ChatSendState->m_Generation.fetch_add( 1 ) + 1 : 0;
 
     renderPendingChatRequest();
     updateComposerStatus();
-    RefreshLog();
 
     m_DeferredChatText = text;
     m_DeferredChatGeneration = generation;
@@ -1339,9 +1438,7 @@ void AI_AGENT_PANEL::prepareAndRunPendingChatRequest(
         return;
     }
 
-    m_PendingUserText.clear();
     renderPendingChatRequest();
-    RefreshLog();
 
     std::shared_ptr<AI_AGENT_PANEL_MODEL> model = m_Model;
     std::shared_ptr<CHAT_SEND_STATE> chatState = m_ChatSendState;
@@ -1412,15 +1509,21 @@ void AI_AGENT_PANEL::runPreparedChatRequest(
                         return;
                     }
 
+                    AI_RUNTIME_STREAM_EVENT finalEvent;
+                    finalEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
+                    finalEvent.m_RequestId = response.m_RequestId;
+                    finalEvent.m_TextDelta = response.m_Body;
+                    finalEvent.m_Response = response;
+                    m_StreamingTimelineItems = AiAgentTimelineItemsAfterEvent(
+                            std::move( m_StreamingTimelineItems ), finalEvent );
+
                     model->FinishPreparedChatRequest( std::move( state ),
                                                       std::move( response ) );
 
                     m_ChatSendInFlight = false;
-                    m_PendingUserText.clear();
-                    m_StreamingAssistantText.clear();
-                    RefreshTranscript();
+                    commitStreamingTimeline();
+                    RefreshTimeline();
                     RefreshSuggestions();
-                    RefreshLog();
                     updateComposerStatus();
                 } );
         return;
@@ -1543,9 +1646,7 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                     {
                         CallAfter( [this, task = std::move( aTask )]() mutable
                                    {
-                                       RefreshLog();
                                        task();
-                                       RefreshLog();
                                        updateComposerStatus();
                                    } );
                     },
@@ -1648,7 +1749,6 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
     m_Model->SetModelContextLengthTokens( savedConfig.m_ContextLengthTokens );
     m_Model->SetProvider( MakeAiProviderFromModelConfig( savedConfig ) );
     m_Model->SetNextActionProvider( MakeAiProviderFromModelConfig( savedConfig ) );
-    RefreshLog();
     updateComposerStatus();
     return true;
 }
@@ -1792,7 +1892,6 @@ AI_SEMANTIC_UI_ACTION_RESULT AI_AGENT_PANEL::InvokeSemanticUiAction(
     if( aRequest.m_NodeId == wxS( "agent.stop" ) )
     {
         m_Model->CancelLastRequest();
-        RefreshLog();
         updateComposerStatus();
         return semanticActionOk();
     }
@@ -1876,7 +1975,6 @@ bool AI_AGENT_PANEL::RecoverLatestProviderFailure()
     resultRecord.m_Message = result.m_Message;
     m_Model->RecordActivity( std::move( resultRecord ) );
 
-    RefreshLog();
     updateComposerStatus();
     return result.m_Ok;
 }
@@ -1894,7 +1992,6 @@ bool AI_AGENT_PANEL::PreviewLatestSuggestion()
 
     bool handled = m_PreviewSuggestionHandler( *m_Model, *suggestionId );
     RefreshSuggestions();
-    RefreshLog();
     updateComposerStatus();
     return handled;
 }
@@ -1927,7 +2024,6 @@ bool AI_AGENT_PANEL::AcceptLatestSuggestion()
     }
 
     RefreshSuggestions();
-    RefreshLog();
     updateComposerStatus();
     return handled;
 }
@@ -1951,7 +2047,6 @@ bool AI_AGENT_PANEL::RejectLatestSuggestion()
     }
 
     RefreshSuggestions();
-    RefreshLog();
     updateComposerStatus();
     return handled;
 }
@@ -2065,18 +2160,20 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
     queueNextActionSuggestionUpdate( std::move( snapshot ), std::move( activity ),
                                      aReason );
     RefreshSuggestions();
-    RefreshLog();
     updateComposerStatus();
     return true;
 }
 
 
-void AI_AGENT_PANEL::RefreshTranscript()
+void AI_AGENT_PANEL::RefreshTimeline()
 {
-    if( !m_Transcript )
+    if( !m_Timeline )
         return;
 
-    m_Transcript->SetPage( AiAgentTranscriptHtml( m_Model->Messages() ) );
+    m_Timeline->SetPage( AiAgentTimelineHtml( m_TimelineHistory ) );
+    m_Timeline->Refresh();
+    m_Timeline->Update();
+    m_Timeline->Scroll( 0, m_Timeline->GetScrollRange( wxVERTICAL ) );
 }
 
 
@@ -2085,25 +2182,39 @@ void AI_AGENT_PANEL::renderPendingChatRequest()
     if( m_Input )
         m_Input->Clear();
 
-    if( m_Transcript )
+    if( m_Timeline )
     {
-        std::vector<AI_AGENT_MESSAGE> pendingMessages = m_Model->Messages();
+        std::vector<AI_AGENT_MESSAGE> pendingMessages = m_TimelineHistory;
 
-        if( !m_PendingUserText.IsEmpty() )
-            pendingMessages.push_back( { wxS( "user" ), m_PendingUserText } );
+        if( m_StreamingTimelineItems.empty() )
+        {
+            pendingMessages.push_back(
+                    { wxS( "activity" ), wxS( "Preparing the request..." ) } );
+        }
+        else
+        {
+            pendingMessages.insert( pendingMessages.end(),
+                                    m_StreamingTimelineItems.begin(),
+                                    m_StreamingTimelineItems.end() );
+        }
 
-        pendingMessages.push_back(
-                { wxS( "assistant" ),
-                  m_StreamingAssistantText.IsEmpty()
-                          ? wxString( wxS( "Agent thinking..." ) )
-                          : m_StreamingAssistantText } );
-        m_Transcript->SetPage( AiAgentTranscriptHtml( pendingMessages ) );
-        m_Transcript->Refresh();
-        m_Transcript->Update();
+        m_Timeline->SetPage( AiAgentTimelineHtml( pendingMessages ) );
+        m_Timeline->Refresh();
+        m_Timeline->Update();
+        m_Timeline->Scroll( 0, m_Timeline->GetScrollRange( wxVERTICAL ) );
     }
 
     Layout();
     Update();
+}
+
+
+void AI_AGENT_PANEL::commitStreamingTimeline()
+{
+    for( AI_AGENT_MESSAGE& item : m_StreamingTimelineItems )
+        m_TimelineHistory.push_back( std::move( item ) );
+
+    m_StreamingTimelineItems.clear();
 }
 
 
@@ -2116,12 +2227,10 @@ void AI_AGENT_PANEL::handlePreparedChatStreamEvent(
         return;
     }
 
-    m_StreamingAssistantText =
-            AiAgentStreamingAssistantTextAfterEvent( m_StreamingAssistantText,
-                                                     aEvent );
+    m_StreamingTimelineItems = AiAgentTimelineItemsAfterEvent(
+            std::move( m_StreamingTimelineItems ), aEvent );
 
     renderPendingChatRequest();
-    RefreshLog();
     updateComposerStatus();
 }
 
@@ -2129,22 +2238,6 @@ void AI_AGENT_PANEL::handlePreparedChatStreamEvent(
 void AI_AGENT_PANEL::RefreshSuggestions()
 {
     updateModeControls();
-    updateComposerStatus();
-}
-
-
-void AI_AGENT_PANEL::RefreshLog()
-{
-    if( !m_Log )
-        return;
-
-    wxString text;
-
-    for( const AI_AGENT_OBSERVABILITY_ENTRY& entry : m_Model->ObservabilityEntries( 128 ) )
-        text << AiAgentObservabilityEntryText( entry ) << wxS( "\n\n" );
-
-    m_Log->SetValue( text );
-    m_Log->SetInsertionPointEnd();
     updateComposerStatus();
 }
 
@@ -2173,7 +2266,6 @@ void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )
         RefreshSuggestions();
     }
 
-    RefreshLog();
     updateComposerStatus();
 }
 
@@ -2339,7 +2431,6 @@ void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(
     else
         RefreshSuggestions();
 
-    RefreshLog();
     updateComposerStatus();
 }
 

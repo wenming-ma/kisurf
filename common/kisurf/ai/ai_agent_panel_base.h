@@ -25,7 +25,6 @@
 #include <wx/html/htmlwin.h>
 #include <wx/panel.h>
 #include <wx/textctrl.h>
-#include <wx/notebook.h>
 #include <wx/stattext.h>
 
 #include "kicommon.h"
@@ -45,13 +44,9 @@ class KICOMMON_API AI_AGENT_PANEL_BASE : public wxPanel
 		wxButton* m_ModelSettingsButton;
 		wxButton* m_NewChatButton;
 		wxCheckBox* m_NextActionAgentToggle;
-		wxNotebook* m_Notebook;
-		wxPanel* m_ChatPage;
-		wxBoxSizer* m_ChatSizer;
-		HTML_WINDOW* m_Transcript;
-		wxPanel* m_LogPage;
-		wxBoxSizer* m_LogSizer;
-		wxTextCtrl* m_Log;
+		wxPanel* m_TimelinePanel;
+		wxBoxSizer* m_TimelineSizer;
+		HTML_WINDOW* m_Timeline;
 		wxPanel* m_ComposerPanel;
 		wxBoxSizer* m_ComposerSizer;
 		wxTextCtrl* m_Input;

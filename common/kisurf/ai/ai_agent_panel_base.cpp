@@ -29,34 +29,20 @@ AI_AGENT_PANEL_BASE::AI_AGENT_PANEL_BASE( wxWindow* parent, wxWindowID id, const
 
 	m_RootSizer->Add( m_HeaderSizer, 0, wxEXPAND|wxALL, 6 );
 
-	m_Notebook = new wxNotebook( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, 0 );
-	m_ChatPage = new wxPanel( m_Notebook, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
-	m_ChatSizer = new wxBoxSizer( wxVERTICAL );
+	m_TimelinePanel = new wxPanel( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
+	m_TimelineSizer = new wxBoxSizer( wxVERTICAL );
 
-	m_Transcript = new HTML_WINDOW( m_ChatPage, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHW_SCROLLBAR_AUTO );
-	m_ChatSizer->Add( m_Transcript, 1, wxEXPAND|wxALL, 8 );
-
-
-	m_ChatPage->SetSizer( m_ChatSizer );
-	m_ChatPage->Layout();
-	m_ChatSizer->Fit( m_ChatPage );
-	m_Notebook->AddPage( m_ChatPage, _("Chat"), true );
-	m_LogPage = new wxPanel( m_Notebook, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL );
-	m_LogSizer = new wxBoxSizer( wxVERTICAL );
-
-	m_Log = new wxTextCtrl( m_LogPage, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_MULTILINE|wxTE_READONLY|wxBORDER_NONE );
-	m_LogSizer->Add( m_Log, 1, wxEXPAND|wxALL, 8 );
+	m_Timeline = new HTML_WINDOW( m_TimelinePanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHW_SCROLLBAR_AUTO );
+	m_TimelineSizer->Add( m_Timeline, 1, wxEXPAND|wxALL, 8 );
 
 
-	m_LogPage->SetSizer( m_LogSizer );
-	m_LogPage->Layout();
-	m_LogSizer->Fit( m_LogPage );
-	m_Notebook->AddPage( m_LogPage, _("Log"), false );
-
-	m_RootSizer->Add( m_Notebook, 1, wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM, 6 );
+	m_TimelinePanel->SetSizer( m_TimelineSizer );
+	m_TimelinePanel->Layout();
+	m_TimelineSizer->Fit( m_TimelinePanel );
+	m_RootSizer->Add( m_TimelinePanel, 1, wxEXPAND | wxALL, 5 );
 
 	m_ComposerPanel = new wxPanel( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL|wxBORDER_SIMPLE );
-	m_ComposerPanel->SetMinSize( wxSize( -1,150 ) );
+	m_ComposerPanel->SetMinSize( wxSize( -1,112 ) );
 
 	m_ComposerSizer = new wxBoxSizer( wxVERTICAL );
 
@@ -65,13 +51,13 @@ AI_AGENT_PANEL_BASE::AI_AGENT_PANEL_BASE( wxWindow* parent, wxWindowID id, const
 
 	m_ComposerSizer->Add( m_Input, 1, wxEXPAND|wxLEFT|wxRIGHT|wxTOP, 6 );
 
-	m_ComposerFooterSizer = new wxBoxSizer( wxVERTICAL );
+	m_ComposerFooterSizer = new wxBoxSizer( wxHORIZONTAL );
 
 	m_ComposerStatus = new wxStaticText( m_ComposerPanel, wxID_ANY, _("Ready"), wxDefaultPosition, wxDefaultSize, 0 );
 	m_ComposerStatus->Wrap( -1 );
-	m_ComposerFooterSizer->Add( m_ComposerStatus, 0, wxEXPAND|wxBOTTOM, 6 );
+	m_ComposerFooterSizer->Add( m_ComposerStatus, 1, wxALIGN_CENTER_VERTICAL, 6 );
 
-	m_ComposerButtonSizer = new wxGridSizer( 0, 3, 4, 4 );
+	m_ComposerButtonSizer = new wxGridSizer( 0, 2, 4, 4 );
 
 	m_SendButton = new wxButton( m_ComposerPanel, wxID_ANY, _("Send"), wxDefaultPosition, wxDefaultSize, 0 );
 	m_ComposerButtonSizer->Add( m_SendButton, 0, wxEXPAND, 0 );

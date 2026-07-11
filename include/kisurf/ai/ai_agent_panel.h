@@ -90,9 +90,8 @@ public:
 
     void SendCurrentText();
     void StartNewChat();
-    void RefreshTranscript();
+    void RefreshTimeline();
     void RefreshSuggestions();
-    void RefreshLog();
     void RecordActivity( AI_ACTIVITY_RECORD aRecord );
     void SetNextActionAgentEnabled( bool aEnabled );
     bool NextActionAgentEnabled() const;
@@ -154,6 +153,7 @@ private:
             std::optional<AI_SUGGESTION_RECORD> aSuggestion );
     bool nextActionSuggestionUpdateInFlight() const;
     void renderPendingChatRequest();
+    void commitStreamingTimeline();
     void handlePreparedChatStreamEvent( const AI_RUNTIME_STREAM_EVENT& aEvent,
                                         uint64_t aGeneration );
     void prepareAndRunPendingChatRequest( wxString aText, uint64_t aGeneration );
@@ -200,8 +200,8 @@ private:
     wxString                                 m_LastNextActionTickFingerprint;
     wxString                                 m_DeferredNextActionReason;
     bool                                     m_ChatSendInFlight = false;
-    wxString                                 m_PendingUserText;
-    wxString                                 m_StreamingAssistantText;
+    std::vector<AI_AGENT_MESSAGE>            m_TimelineHistory;
+    std::vector<AI_AGENT_MESSAGE>            m_StreamingTimelineItems;
     wxString                                 m_DeferredChatText;
     uint64_t                                 m_DeferredChatGeneration = 0;
 };
@@ -209,15 +209,15 @@ private:
 KICOMMON_API wxString AiAgentWorkspaceContextTitle( AI_AGENT_WORKSPACE_CONTEXT_KIND aMode );
 KICOMMON_API AI_AGENT_WORKSPACE_CONTEXT_KIND AiAgentWorkspaceContextForToolState(
         AI_TOOL_STATE_KIND aKind );
-KICOMMON_API wxString AiAgentTranscriptHtml(
+KICOMMON_API wxString AiAgentTimelineHtml(
         const std::vector<AI_AGENT_MESSAGE>& aMessages );
 KICOMMON_API wxString AiAgentSuggestionSummary( const AI_SUGGESTION_RECORD& aSuggestion );
 KICOMMON_API wxString AiAgentObservabilityEntryText(
         const AI_AGENT_OBSERVABILITY_ENTRY& aEntry );
 KICOMMON_API wxString AiAgentComposerStatusText(
         const AI_AGENT_COMPOSER_STATUS_VIEW& aView );
-KICOMMON_API wxString AiAgentStreamingAssistantTextAfterEvent(
-        const wxString& aCurrentText,
+KICOMMON_API std::vector<AI_AGENT_MESSAGE> AiAgentTimelineItemsAfterEvent(
+        std::vector<AI_AGENT_MESSAGE> aItems,
         const AI_RUNTIME_STREAM_EVENT& aEvent );
 KICOMMON_API AI_AGENT_PREVIEW_SHORTCUT_ACTION AiAgentPreviewShortcutAction(
         const AI_AGENT_PREVIEW_SHORTCUT_VIEW& aView, int aKeyCode );
