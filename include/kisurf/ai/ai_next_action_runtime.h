@@ -664,6 +664,7 @@ private:
     AI_NEXT_ACTION_SESSION_STORE*             m_SessionStore = nullptr;
     AI_NEXT_ACTION_SCHEDULER                  m_Scheduler;
     AI_NEXT_ACTION_TOOL_REGISTRY              m_Tools;
+    AI_ACTIVITY_LOG                           m_ToolActivityLog{ 4096 };
     std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> m_CurrentContextSampler;
     uint64_t                                  m_NextStepId = 1;
     uint64_t                                  m_NextObservationId = 1;

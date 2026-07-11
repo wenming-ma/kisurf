@@ -14909,10 +14909,9 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
     RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
                               m_LocalTextMemoryIndex );
-    AI_ACTIVITY_LOG  executorLog( 256 );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
-                               executorLog );
+                               m_ToolActivityLog );
 
     if( aAttempt )
     {
@@ -14929,7 +14928,7 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     toolBinding.m_AttemptSession = attemptFrame;
 
     AI_AGENT_CORE_CONTEXT coreContext;
-    coreContext.m_ActivityLog = &executorLog;
+    coreContext.m_ActivityLog = &m_ToolActivityLog;
     coreContext.m_ToolExecutor = &executor;
     coreContext.m_ToolProfileContext = &toolBinding;
     coreContext.m_PromptTraceStore = m_PromptTraceStore;
@@ -16405,10 +16404,9 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
 
     AI_TOOL_REGISTRY executorRegistry;
     RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
-    AI_ACTIVITY_LOG  executorLog( 16 );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
-                               executorLog );
+                               m_ToolActivityLog );
 
     AI_NEXT_ACTION_TOOL_EXECUTION_BINDING toolBinding;
     toolBinding.m_Tools = &m_Tools;

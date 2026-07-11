@@ -250,6 +250,8 @@ Next Action execution context：
 
 当前实现状态补充：`AI_TOOL_EXECUTOR` 的 execution id 分配会从共享 `AI_ACTIVITY_LOG` 中已有 tool result envelope 恢复最大 `execution_id + 1`。因此即使 panel 重新配置工具 registry / executor，新的 executor 也不会在同一个 activity log 中重复使用旧 execution id，`kisurf_inspect_execution` / `kisurf_revert_execution` 的引用语义保持单调且可审计。
 
+Next Action runtime 同样必须在整个 runtime 生命周期内持有一份共享 tool activity log。decision turn、hidden-attempt mutation、render / validation 和 review turn 创建的临时 executor 都写入这份 log，不能为每个阶段创建从 `execution_id=1` 开始的局部 log。这样一次语义 episode 内的 observation、attempt 和 review 结果具有严格递增且唯一的 execution id，attempt provenance 才能可靠引用具体执行。
+
 ### 2.3.3 Final Tool Module Contract
 
 2026-06 thread `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 的最终结论应作为 Tool 模块规范，而不是只作为历史讨论记录。

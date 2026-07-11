@@ -11361,6 +11361,21 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesProviderToolCallsBeforeDecisionAndReview )
     BOOST_CHECK( validationToolEnvelope["payload"].contains(
             "attempt_session_journal" ) );
 
+    const nlohmann::json attemptProvenance = nlohmann::json::parse(
+            runtime.Attempts().front().m_ProvenanceJson.ToStdString() );
+    BOOST_REQUIRE( attemptProvenance.contains( "tool_results" ) );
+    BOOST_REQUIRE( attemptProvenance["tool_results"].is_array() );
+    BOOST_REQUIRE( !attemptProvenance["tool_results"].empty() );
+    const uint64_t observationExecutionId =
+            observationToolEnvelope["execution_id"].get<uint64_t>();
+    const uint64_t mutationExecutionId =
+            attemptProvenance["tool_results"].at( 0 )["execution_id"]
+                    .get<uint64_t>();
+    const uint64_t validationExecutionId =
+            validationToolEnvelope["execution_id"].get<uint64_t>();
+    BOOST_CHECK_LT( observationExecutionId, mutationExecutionId );
+    BOOST_CHECK_LT( mutationExecutionId, validationExecutionId );
+
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(
             wxS( "\"provider_tool_results\"" ) ) );
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains(

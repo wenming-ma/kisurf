@@ -342,6 +342,8 @@ Chat registry 也加入了 `kisurf_revert_execution`，但只在运行时提供�
 
 `AI_TOOL_EXECUTOR` 分配 execution id 时会从共享 `AI_ACTIVITY_LOG` 中已有 tool result envelope 恢复最大 `execution_id + 1`。因此 panel 重新配置 registry / executor 后不会在同一个 activity log 中复用旧 id，inspect / revert execution 的引用不会因为 executor 生命周期重置而指向错误记录。
 
+Next Action runtime 的 decision、hidden attempt、render / validation 和 review 阶段也共用 runtime-owned `AI_ACTIVITY_LOG`；各阶段的临时 executor 不得拥有各自的 id 序列。observation、mutation、validation 等结果因此获得严格递增的 execution id，并可由 attempt provenance 唯一引用。
+
 ## 6. Preview 和 Accept 原则
 
 Preview-first 只属于建议型或后台型工作流，不应强行套到 Chat Agent 上。
