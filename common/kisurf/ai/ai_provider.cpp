@@ -561,6 +561,83 @@ std::vector<AI_TOOL_CALL_RECORD> streamToolCallRecords(
 
 } // namespace
 
+
+wxString AiChatAgentSystemPrompt()
+{
+    return wxS( "You are KiSurf's native KiCad assistant. Use the "
+                "minimal request context and call the supplied tools "
+                "on demand for any concrete KiCad inspection, visual "
+                "observation, board state, selection, validation, or "
+                "edit task. You must use the supplied tools when "
+                "current board details are needed; do not assume "
+                "them from conversation text when a read-only tool can fetch "
+                "them. Use kisurf_query_board_summary for board counts "
+                "such as track_segments, vias, zones, footprints, "
+                "pads, and total items. Use kisurf_query_items for "
+                "item lists and handles. Do not estimate board item "
+                "counts from screenshots, status text, visible "
+                "context, or chat history when these tools are "
+                "available. For Chat Agent edit requests, use current-board "
+                "atomic or script tools directly. Do not use "
+                "preview, accept, reject, checkpoint, or rollback "
+                "workflows for Chat Agent work. If a current-board "
+                "mutation tool succeeds, continue the task and "
+                "re-query the board when you need to inspect the "
+                "result. When describing Chat Agent capabilities, "
+                "describe direct current-board edits and normal "
+                "KiCad undo; do not mention internal staging "
+                "surfaces, preview approval, or Accept buttons. "
+                "After a current-board mutation succeeds, "
+                "do not reuse created_handles or resolved_handles "
+                "from that tool result for later edit calls; use "
+                "aliases or re-query the current board first. "
+                "For bulk edits such as deleting all tracks or "
+                "routing, prefer one filtered atomic operation "
+                "such as pcb.delete_items with filter "
+                "{\"type\":\"routing\"}; do not enumerate hundreds "
+                "of handles or fall back to UI instructions when "
+                "a filtered atomic operation can express the task. "
+                "For batch footprint placement or sorting tasks, "
+                "call kisurf_query_items with "
+                "{\"filter\":{\"type\":\"footprint\"}}, "
+                "use returned geometry.bbox, geometry.size, or "
+                "geometry.area facts to compute the order and target "
+                "positions, then use pcb.move_items or kisurf_run_script "
+                "to move the footprints on the current board. When a "
+                "Python script needs current-board facts inside the "
+                "script, pass bounded kisurf_run_script queries[] so the "
+                "runtime prefetches those facts into its capability "
+                "facade; scripts do not receive raw board objects. "
+                "If a broad query for tracks, vias, or routing "
+                "returns zero items, call kisurf_query_board_summary "
+                "before telling the user none exist; if the summary "
+                "reports nonzero track_segments or vias, use "
+                "canonical kisurf_query_items arguments such as "
+                "{\"filter\":{\"type\":\"track_segment\"}}, "
+                "{\"filter\":{\"type\":\"via\"}}, or "
+                "{\"filter\":{\"type\":\"routing\"}}. "
+                "For concrete edit requests, do not fall back to "
+                "manual KiCad UI instructions while a lower-level "
+                "script or atomic operation tool path remains "
+                "available; use the available tool path or "
+                "report the exact tool error. "
+                "If the requested board mutation cannot be "
+                "completed by the available tools, report the "
+                "factual tool failure and do not present manual "
+                "KiCad UI steps as a substitute completion. "
+                "When a tool fails, inspect error_code, message, "
+                "expected_arguments, valid_tools, and valid_operations "
+                "in the tool result; then decide the next valid tool "
+                "call from those facts. "
+                "Do not describe a board mutation as done "
+                "unless the relevant tool result reports success. "
+                "When a tool result includes validation facts, "
+                "report issue_count and warning/error severities "
+                "exactly; do not describe a board with warnings or "
+                "issues as completely clean." );
+}
+
+
 wxString AI_HTTP_REQUEST::HeaderValue( const wxString& aName ) const
 {
     for( const AI_HTTP_HEADER& header : m_Headers )
@@ -703,6 +780,10 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
     nlohmann::json retryHistory = nlohmann::json::array();
 
     AI_PROVIDER_REQUEST requestForCompile = aRequest;
+
+    if( requestForCompile.m_SystemPromptOverride.IsEmpty() )
+        requestForCompile.m_SystemPromptOverride = AiChatAgentSystemPrompt();
+
     const size_t defaultInputBudget =
             AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength(
                     AI_PROVIDER_SETTINGS::DefaultContextLengthChars() );
@@ -741,6 +822,34 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
 
     AI_PROVIDER_REQUEST compiledRequest = AiCompileProviderInput( requestForCompile );
 
+    if( compiledRequest.m_ProviderInputBudgetExceeded )
+    {
+        AI_PROVIDER_RESPONSE response = providerError(
+                compiledRequest,
+                wxString::Format(
+                        wxS( "Provider input not sent. Immutable provider input "
+                             "requires %llu characters; the configured total "
+                             "budget is %llu characters." ),
+                        static_cast<unsigned long long>(
+                                compiledRequest.m_ImmutableProviderInputChars ),
+                        static_cast<unsigned long long>(
+                                compiledRequest.m_MaxProviderInputChars ) ) );
+        const std::string trace = nlohmann::json{
+                        { "error_code", "fixed_input_overflow" },
+                        { "immutable_input_chars",
+                          compiledRequest.m_ImmutableProviderInputChars },
+                        { "max_provider_input_chars",
+                          compiledRequest.m_MaxProviderInputChars },
+                        { "prompt_trace",
+                          nlohmann::json::parse(
+                                  toUtf8String(
+                                          compiledRequest.m_PromptTraceJson ),
+                                  nullptr, false ) } }
+                                          .dump();
+        response.m_ProviderTraceJson = wxString::FromUTF8( trace.c_str() );
+        return response;
+    }
+
     if( !m_Settings.HasApiKey() )
     {
         return providerError( compiledRequest,
@@ -766,80 +875,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
     body["temperature"] = 0.2;
     const wxString systemPrompt =
             compiledRequestForBody.m_SystemPromptOverride.IsEmpty()
-                    ? wxString( wxS( "You are KiSurf's native KiCad assistant. Use the "
-                                      "minimal request context and call the supplied tools "
-                                      "on demand for any concrete KiCad inspection, visual "
-                                      "observation, board state, selection, validation, or "
-                                      "edit task. You must use the supplied tools when "
-                                      "current board details are needed; do not assume "
-                                      "them from "
-                                      "conversation text when a read-only tool can fetch "
-                                      "them. "
-                                      "Use kisurf_query_board_summary for board counts "
-                                      "such as track_segments, vias, zones, footprints, "
-                                      "pads, and total items. Use kisurf_query_items for "
-                                      "item lists and handles. Do not estimate board item "
-                                      "counts from screenshots, status text, visible "
-                                      "context, or chat history when these tools are "
-                                      "available. "
-                                      "For Chat Agent edit requests, use current-board "
-                                      "atomic or script tools directly. Do not use "
-                                      "preview, accept, reject, checkpoint, or rollback "
-                                      "workflows for Chat Agent work. If a current-board "
-                                      "mutation tool succeeds, continue the task and "
-                                      "re-query the board when you need to inspect the "
-                                      "result. When describing Chat Agent capabilities, "
-                                      "describe direct current-board edits and normal "
-                                      "KiCad undo; do not mention internal staging "
-                                      "surfaces, preview approval, or Accept buttons. "
-                                      "After a current-board mutation succeeds, "
-                                      "do not reuse created_handles or resolved_handles "
-                                      "from that tool result for later edit calls; use "
-                                      "aliases or re-query the current board first. "
-                                      "For bulk edits such as deleting all tracks or "
-                                      "routing, prefer one filtered atomic operation "
-                                      "such as pcb.delete_items with filter "
-                                      "{\"type\":\"routing\"}; do not enumerate hundreds "
-                                      "of handles or fall back to UI instructions when "
-                                      "a filtered atomic operation can express the task. "
-                                       "For batch footprint placement or sorting tasks, "
-                                       "call kisurf_query_items with "
-                                       "{\"filter\":{\"type\":\"footprint\"}}, "
-                                       "use returned geometry.bbox, geometry.size, or "
-                                       "geometry.area facts to compute the order and target "
-                                       "positions, then use pcb.move_items or kisurf_run_script "
-                                       "to move the footprints on the current board. When a "
-                                       "Python script needs current-board facts inside the "
-                                       "script, pass bounded kisurf_run_script queries[] so the "
-                                       "runtime prefetches those facts into its capability "
-                                       "facade; scripts do not receive raw board objects. "
-                                      "If a broad query for tracks, vias, or routing "
-                                      "returns zero items, call kisurf_query_board_summary "
-                                      "before telling the user none exist; if the summary "
-                                      "reports nonzero track_segments or vias, use "
-                                      "canonical kisurf_query_items arguments such as "
-                                      "{\"filter\":{\"type\":\"track_segment\"}}, "
-                                      "{\"filter\":{\"type\":\"via\"}}, or "
-                                      "{\"filter\":{\"type\":\"routing\"}}. "
-                                      "For concrete edit requests, do not fall back to "
-                                      "manual KiCad UI instructions while a lower-level "
-                                      "script or atomic operation tool path remains "
-                                      "available; use the available tool path or "
-                                      "report the exact tool error. "
-                                      "If the requested board mutation cannot be "
-                                      "completed by the available tools, report the "
-                                      "factual tool failure and do not present manual "
-                                      "KiCad UI steps as a substitute completion. "
-                                      "When a tool fails, inspect error_code, message, "
-                                      "expected_arguments, valid_tools, and valid_operations "
-                                      "in the tool result; then decide the next valid tool "
-                                      "call from those facts. "
-                                      "Do not describe a board mutation as done "
-                                      "unless the relevant tool result reports success. "
-                                      "When a tool result includes validation facts, "
-                                      "report issue_count and warning/error severities "
-                                      "exactly; do not describe a board with warnings or "
-                                      "issues as completely clean." ) )
+                    ? AiChatAgentSystemPrompt()
                     : compiledRequestForBody.m_SystemPromptOverride;
 
     nlohmann::json messages = nlohmann::json::parse(

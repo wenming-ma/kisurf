@@ -4323,6 +4323,7 @@ AI_PROVIDER_INPUT_BLOCK nextActionRuntimeFeedbackBlock(
     block.m_Kind = wxS( "next_action_runtime_feedback" );
     block.m_Source = wxS( "next_action_runtime" );
     block.m_Text = fromUtf8String( aFact.dump() );
+    block.m_Required = true;
     block.m_MetadataJson = fromUtf8String(
             nlohmann::json{
                     { "schema", "kisurf.ai.next_action_runtime_feedback" },
@@ -12264,15 +12265,15 @@ void RegisterNextActionRuntimeTools(
         { "render.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "rollback.attempt", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "placement.create_via", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "placement.move_items", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "placement.create_via", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
+        { "placement.move_items", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
         { "placement.set_footprint_orientation",
-          AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "routing.create_segment", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "routing.create_polyline", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+          AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
+        { "routing.create_segment", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
+        { "routing.create_polyline", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
         { "routing.create_bus_segments",
           AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "surface.apply_patch", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "surface.apply_patch", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
         { "kisurf_run_script", AI_TOOL_EFFECT_CLASS::HiddenMutation, true }
     };
 

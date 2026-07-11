@@ -1921,6 +1921,55 @@ BOOST_AUTO_TEST_CASE( RuntimeSubmitDelegatesProviderToolLoopToSharedAgentCore )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeInjectsChatSystemPromptBeforeProviderCompilation )
+{
+    auto* provider = new RECORDING_CHAT_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "hello" );
+
+    runtime.Submit( request );
+
+    BOOST_REQUIRE_EQUAL( provider->m_CallCount, 1 );
+    BOOST_CHECK( provider->m_LastRequest.m_ContextCompiled );
+    BOOST_CHECK( provider->m_LastRequest.m_SystemPromptOverride.Contains(
+            wxS( "KiSurf's native KiCad assistant" ) ) );
+    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
+            wxS( "system_prompt_chars" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( SharedAgentCoreRejectsImmutableOverflowBeforeProviderCall )
+{
+    RECORDING_CHAT_PROVIDER provider;
+    AI_ACTIVITY_LOG         log( 8 );
+    AI_AGENT_CORE           core;
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 777;
+    request.m_MaxProviderInputChars = 500;
+    request.m_SystemPromptOverride = wxString( 350, wxS( 's' ) );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"fixed_tool\","
+                 "\"description\":\"" )
+            + wxString( 350, wxS( 't' ) )
+            + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" );
+    request.m_UserText = wxS( "not sent" );
+
+    AI_AGENT_CORE_CONTEXT context;
+    context.m_ActivityLog = &log;
+
+    AI_AGENT_CORE_RESULT result = core.Run( provider, request, context );
+
+    BOOST_CHECK_EQUAL( provider.m_CallCount, 0 );
+    BOOST_CHECK( result.m_Response.m_Body.Contains(
+            wxS( "Immutable provider input requires" ) ) );
+    BOOST_CHECK( result.m_TraceRecord.m_Request.m_PromptTraceJson.Contains(
+            wxS( "fixed_input_overflow" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( SharedAgentCoreDelegatesChatGroundingPolicy )
 {
     const std::string source = readAiRuntimeSource();
@@ -3295,6 +3344,8 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
     request.m_MaxContextActivityRecords = 50;
     request.m_MaxToolResultChars = 50000;
     request.m_MaxRetrievedMemoryChars = 20000;
+    request.m_ToolCatalogJson =
+            singleFunctionToolCatalogJson( "observation_read" );
 
     for( int i = 0; i < 40; ++i )
     {
@@ -3651,6 +3702,36 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesPromptTraceForToolContinuationRequest )
 
     if( wxFileExists( path ) )
         wxRemoveFile( path );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeKeepsLargeToolResultContinuationWithinTotalBudget )
+{
+    auto* provider = new CONTINUATION_TOOL_CALL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    LARGE_RESULT_TOOL_CALL_HANDLER handler;
+    RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
+    tools.Install( runtime );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "use a verbose tool and continue" );
+    request.m_MaxProviderInputChars = 12000;
+    request.m_MaxToolResultChars = 6000;
+    request.m_ToolCatalogJson = singleFunctionToolCatalogJson(
+            "test.runtime_tool" );
+
+    runtime.Submit( request );
+
+    BOOST_REQUIRE_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_LE( provider->m_LastRequest.m_ContextEstimatedChars,
+                    provider->m_LastRequest.m_MaxProviderInputChars );
+    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
+            wxS( "tool_results_chars" ) ) );
+    BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
+    BOOST_CHECK( nlohmann::json::parse(
+                         provider->m_LastRequest.m_ToolResults.front()
+                                 .m_ResultJson.ToStdString(), nullptr, false )
+                         .is_object() );
 }
 
 

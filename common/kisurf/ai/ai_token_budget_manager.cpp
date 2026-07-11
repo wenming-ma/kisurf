@@ -196,6 +196,9 @@ AI_PROVIDER_REQUEST AiApplyProviderInputBudgetPlan(
     applied.m_AllowVisualPixels = aPlan.m_AllowVisualPixels;
     applied.m_ContextCompiled = false;
     applied.m_ProviderInputWasShrunk = false;
+    applied.m_ProviderInputBudgetExceeded = false;
+    applied.m_ImmutableProviderInputChars = 0;
+    applied.m_DynamicProviderInputChars = 0;
     applied.m_ContextEstimatedChars = 0;
     applied.m_CompiledUserMessageText.Clear();
     applied.m_PromptTraceJson.Clear();

@@ -26,6 +26,40 @@ std::string toUtf8String( const wxString& aText )
 nlohmann::json modelVisiblePayloadOrSelf( const nlohmann::json& aResult );
 
 
+wxString providerInputBudgetFailureMessage(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    return wxString::Format(
+            wxS( "Provider input not sent. Immutable provider input requires "
+                 "%llu characters; the configured total budget is %llu "
+                 "characters." ),
+            static_cast<unsigned long long>(
+                    aRequest.m_ImmutableProviderInputChars ),
+            static_cast<unsigned long long>(
+                    aRequest.m_MaxProviderInputChars ) );
+}
+
+
+AI_PROVIDER_RESPONSE providerInputBudgetFailureResponse(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    AI_PROVIDER_RESPONSE response;
+    response.m_RequestId = aRequest.m_RequestId;
+    response.m_Kind = AI_SUGGESTION_KIND::Chat;
+    response.m_Title = wxS( "AI Provider" );
+    response.m_Body = providerInputBudgetFailureMessage( aRequest );
+    const std::string trace = nlohmann::json{
+                    { "error_code", "fixed_input_overflow" },
+                    { "immutable_input_chars",
+                      aRequest.m_ImmutableProviderInputChars },
+                    { "max_provider_input_chars",
+                      aRequest.m_MaxProviderInputChars } }
+                                      .dump();
+    response.m_ProviderTraceJson = wxString::FromUTF8( trace.c_str() );
+    return response;
+}
+
+
 wxString fallbackToolResultEnvelopeJson( const AI_TOOL_INVOCATION_RESULT& aResult )
 {
     AI_TOOL_RESULT_ENVELOPE envelope;
@@ -1795,6 +1829,11 @@ void archiveVisualObservationForProviderInput( AI_ARTIFACT_STORE* aStore,
 class AI_CHAT_PROFILE_POLICY : public AI_AGENT_PROFILE_POLICY
 {
 public:
+    wxString SystemPrompt() const override
+    {
+        return AiChatAgentSystemPrompt();
+    }
+
     bool NeedsToolFollowUp( const AI_PROVIDER_REQUEST& aRequest,
                          const AI_PROVIDER_RESPONSE& aResponse ) const override
     {
@@ -1905,6 +1944,12 @@ public:
     }
 };
 } // namespace
+
+
+wxString AI_AGENT_PROFILE_POLICY::SystemPrompt() const
+{
+    return wxString();
+}
 
 
 bool AI_AGENT_PROFILE_POLICY::NeedsToolFollowUp(
@@ -2028,6 +2073,10 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     AI_AGENT_PROFILE_POLICY* profilePolicy = aContext.m_ProfilePolicy
                                                      ? aContext.m_ProfilePolicy
                                                      : &defaultProfilePolicy;
+
+    if( aRequest.m_SystemPromptOverride.IsEmpty() )
+        aRequest.m_SystemPromptOverride = profilePolicy->SystemPrompt();
+
     const wxString agentKind = aContext.m_AgentKind.IsEmpty()
                                        ? wxString( wxS( "agent" ) )
                                        : aContext.m_AgentKind;
@@ -2069,6 +2118,33 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     archiveVisualObservationForProviderInput( artifactStore, aRequest, agentKind );
 
     AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInputWithBudget( aRequest );
+
+    if( providerRequest.m_ProviderInputBudgetExceeded )
+    {
+        AI_PROVIDER_RESPONSE response =
+                providerInputBudgetFailureResponse( providerRequest );
+        emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
+        appendPromptTrace( traceStore, providerRequest, response );
+
+        AI_TRACE_RECORD record;
+        record.m_RequestId = aRequest.m_RequestId;
+        record.m_Request = providerRequest;
+        record.m_Response = response;
+
+        AI_RUNTIME_STREAM_EVENT finalEvent;
+        finalEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
+        finalEvent.m_RequestId = aRequest.m_RequestId;
+        finalEvent.m_Message = wxS( "Provider input rejected by context budget." );
+        finalEvent.m_TextDelta = response.m_Body;
+        finalEvent.m_Response = response;
+        emitRuntimeEvent( eventSink, finalEvent );
+
+        AI_AGENT_CORE_RESULT run;
+        run.m_Response = std::move( response );
+        run.m_TraceRecord = std::move( record );
+        return run;
+    }
+
     const AI_PROVIDER_REQUEST& initialProviderRequest =
             providerInputForCall( providerRequest, aRequest );
 

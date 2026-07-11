@@ -334,6 +334,7 @@ struct KICOMMON_API AI_PROVIDER_INPUT_BLOCK
     wxString m_Text;
     wxString m_MetadataJson;
     bool     m_Included = true;
+    bool     m_Required = false;
     wxString m_OmissionReason;
     size_t   m_OriginalChars = 0;
     size_t   m_SentChars = 0;
@@ -379,6 +380,9 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     bool                             m_IncludeContextSnapshotInPrompt = false;
     bool                             m_ContextCompiled = false;
     bool                             m_ProviderInputWasShrunk = false;
+    bool                             m_ProviderInputBudgetExceeded = false;
+    size_t                           m_ImmutableProviderInputChars = 0;
+    size_t                           m_DynamicProviderInputChars = 0;
     size_t                           m_ContextEstimatedChars = 0;
     wxString                         m_CompiledUserMessageText;
     wxString                         m_PromptTraceJson;

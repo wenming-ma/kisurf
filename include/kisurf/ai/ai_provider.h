@@ -9,6 +9,8 @@
 #include <string>
 #include <vector>
 
+KICOMMON_API wxString AiChatAgentSystemPrompt();
+
 struct KICOMMON_API AI_HTTP_HEADER
 {
     wxString m_Name;

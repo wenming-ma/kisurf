@@ -1643,6 +1643,173 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsRecentActivityAndTracesOmissions
 }
 
 
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerCountsCompleteModelInput )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 810;
+    request.m_SystemPromptOverride = wxS( "System policy." );
+    request.m_UserText = wxS( "continue routing" );
+    request.m_ConversationMessages.push_back(
+            { wxS( "user" ), wxS( "prior constraint" ) } );
+    request.m_ConversationMessages.push_back(
+            { wxS( "assistant" ), wxS( "constraint acknowledged" ) } );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"route_check\","
+                 "\"description\":\"Check routing.\",\"parameters\":{\"type\":\"object\"}}}]" );
+
+    AI_TOOL_CALL_RECORD toolResult;
+    toolResult.m_ToolCallId = wxS( "call-complete-input" );
+    toolResult.m_ToolName = wxS( "route_check" );
+    toolResult.m_ArgumentsJson = wxS( "{\"scope\":\"board\"}" );
+    toolResult.m_ResultJson = wxS( "{\"status\":\"checked\"}" );
+    toolResult.m_Allowed = true;
+    toolResult.m_Executed = true;
+    request.m_ToolResults.push_back( toolResult );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+    nlohmann::json trace = nlohmann::json::parse(
+            compiled.m_PromptTraceJson.ToStdString() );
+
+    BOOST_REQUIRE( trace.contains( "input_breakdown" ) );
+    const nlohmann::json& breakdown = trace["input_breakdown"];
+    BOOST_CHECK_EQUAL( breakdown["system_prompt_chars"].get<size_t>(),
+                       request.m_SystemPromptOverride.length() );
+    BOOST_CHECK_EQUAL( breakdown["tool_catalog_chars"].get<size_t>(),
+                       request.m_ToolCatalogJson.length() );
+    BOOST_CHECK_EQUAL( breakdown["conversation_messages_chars"].get<size_t>(),
+                       wxString( wxS( "user" ) ).length()
+                               + wxString( wxS( "prior constraint" ) ).length()
+                               + wxString( wxS( "assistant" ) ).length()
+                               + wxString( wxS( "constraint acknowledged" ) ).length() );
+    BOOST_CHECK_EQUAL( breakdown["compiled_user_input_chars"].get<size_t>(),
+                       compiled.m_CompiledUserMessageText.length() );
+    BOOST_CHECK_GT( breakdown["tool_results_chars"].get<size_t>(),
+                    compiled.m_ToolResults.front().m_ResultJson.length() );
+    BOOST_CHECK_EQUAL( breakdown["total_input_chars"].get<size_t>(),
+                       compiled.m_ContextEstimatedChars );
+    BOOST_CHECK_EQUAL(
+            breakdown["immutable_input_chars"].get<size_t>(),
+            breakdown["system_prompt_chars"].get<size_t>()
+                    + breakdown["tool_catalog_chars"].get<size_t>() );
+    BOOST_CHECK_EQUAL(
+            breakdown["dynamic_input_chars"].get<size_t>(),
+            breakdown["conversation_messages_chars"].get<size_t>()
+                    + breakdown["compiled_user_input_chars"].get<size_t>()
+                    + breakdown["tool_results_chars"].get<size_t>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerReducesDynamicInputToTotalBudget )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 811;
+    request.m_MaxProviderInputChars = 900;
+    request.m_SystemPromptOverride.Append( wxS( 's' ), 240 );
+    request.m_UserText = wxS( "keep the current request" );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"bounded_tool\","
+                 "\"description\":\"" )
+            + wxString( 260, wxS( 'd' ) )
+            + wxS( "\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]" );
+    request.m_ConversationMessages.push_back(
+            { wxS( "assistant" ), wxString( 700, wxS( 'c' ) ) } );
+
+    AI_PROVIDER_INPUT_BLOCK largeBlock;
+    largeBlock.m_Id = wxS( "chat.large_dynamic_block" );
+    largeBlock.m_Kind = wxS( "chat_history" );
+    largeBlock.m_Source = wxS( "unit_test" );
+    largeBlock.m_Text = wxString( 900, wxS( 'b' ) )
+                        + wxS( "DYNAMIC_TAIL_MUST_BE_REMOVED" );
+    request.m_ProviderInputBlocks.push_back( largeBlock );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_CHECK( compiled.m_ProviderInputWasShrunk );
+    BOOST_CHECK_LE( compiled.m_ContextEstimatedChars,
+                    compiled.m_MaxProviderInputChars );
+    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+            wxS( "DYNAMIC_TAIL_MUST_BE_REMOVED" ) ) );
+    BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 1 );
+    BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Role,
+                       request.m_ConversationMessages.front().m_Role );
+    BOOST_CHECK_LT( compiled.m_ConversationMessages.front().m_Content.length(),
+                    request.m_ConversationMessages.front().m_Content.length() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsContiguousNewestMessageSuffix )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 813;
+    request.m_MaxProviderInputChars = 800;
+    request.m_SystemPromptOverride = wxString( 100, wxS( 's' ) );
+    request.m_ToolCatalogJson = wxString( 100, wxS( 't' ) );
+    request.m_UserText = wxS( "x" );
+    request.m_ConversationMessages.push_back(
+            { wxS( "assistant" ), wxS( "OLD_MESSAGE_MUST_NOT_SURVIVE" ) } );
+    request.m_ConversationMessages.push_back(
+            { wxS( "user" ),
+              wxS( "NEWEST_MESSAGE_MUST_SURVIVE:" )
+                      + wxString( 700, wxS( 'n' ) ) } );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 1 );
+    BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Role,
+                       wxString( wxS( "user" ) ) );
+    BOOST_CHECK( compiled.m_ConversationMessages.front().m_Content.StartsWith(
+            wxS( "NEWEST_MESSAGE_MUST_SURVIVE:" ) ) );
+    BOOST_CHECK( !compiled.m_ConversationMessages.front().m_Content.Contains(
+            wxS( "OLD_MESSAGE_MUST_NOT_SURVIVE" ) ) );
+    BOOST_CHECK_LE( compiled.m_ContextEstimatedChars,
+                    compiled.m_MaxProviderInputChars );
+}
+
+
+BOOST_AUTO_TEST_CASE( OpenAiProviderRejectsImmutableInputOverflowWithoutHttpCall )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    int callCount = 0;
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            [&]( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE& aResponse, wxString& )
+            {
+                ++callCount;
+                aResponse.m_StatusCode = 200;
+                aResponse.m_Body =
+                        wxS( "{\"choices\":[{\"message\":{\"content\":\"unexpected\"}}]}" );
+                return true;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 812;
+    request.m_MaxProviderInputChars = 700;
+    request.m_SystemPromptOverride = wxString( 500, wxS( 's' ) );
+    request.m_ToolCatalogJson =
+            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"fixed_tool\","
+                 "\"description\":\"" )
+            + wxString( 500, wxS( 't' ) )
+            + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" );
+    request.m_UserText = wxS( "will not be sent" );
+
+    AI_PROVIDER_RESPONSE response = provider.Generate( request );
+    wxString lowerBody = response.m_Body.Lower();
+
+    BOOST_CHECK_EQUAL( callCount, 0 );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "Immutable provider input requires" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "configured total budget" ) ) );
+    BOOST_CHECK( !lowerBody.Contains( wxS( "retry" ) ) );
+    BOOST_CHECK( !lowerBody.Contains( wxS( "fallback" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "fixed_input_overflow" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsDefaultContextOmissionsOutOfUserMessage )
 {
     AI_PROVIDER_REQUEST request;
@@ -1773,10 +1940,11 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsProviderContractsOutOfUserMess
     BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "provider.response_format" ) ) );
-    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
             wxS( "provider.tool_catalog" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "response_schema" ) ) );
-    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "tool_catalog" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
+            wxS( "kisurf_test_tool" ) ) );
 }
 
 
@@ -1970,8 +2138,10 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeToolCatalogOutOfUserMessa
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
     BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
-    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "provider.tool_catalog" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "provider.tool_catalog" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "summarized_tool_catalog" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
+            wxS( "RAW_VERBOSE_TOOL_DESCRIPTION_NEEDLE_31" ) ) );
 }
 
 
@@ -2880,6 +3050,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
     request.m_DisableDefaultTools = true;
     request.m_ToolCatalogJson =
             registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
+    BOOST_CHECK_LE(
+            request.m_ToolCatalogJson.length()
+                    + AiChatAgentSystemPrompt().length(),
+            settings.EffectiveInputBudgetChars() );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 

@@ -55,6 +55,73 @@ nlohmann::json contextVersionJson( const AI_CONTEXT_VERSION& aVersion )
 }
 
 
+wxString boundedProviderIdentifier( const wxString& aText, size_t aMaxChars )
+{
+    if( aText.length() <= aMaxChars )
+        return aText;
+
+    const wxString suffix = wxS( "_" )
+                            + fromUtf8String( stableHashText( aText ) );
+    const size_t prefixChars = aMaxChars > suffix.length()
+                                       ? aMaxChars - suffix.length()
+                                       : 0;
+    return aText.Left( prefixChars ) + suffix.Left( aMaxChars - prefixChars );
+}
+
+
+wxString boundedProviderToolName( const wxString& aToolName )
+{
+    return boundedProviderIdentifier(
+            aToolName.IsEmpty() ? wxString( wxS( "invalid_tool_call" ) )
+                                : aToolName,
+            64 );
+}
+
+
+wxString boundedProviderText( const wxString& aText, size_t aMaxChars )
+{
+    if( aText.length() <= aMaxChars )
+        return aText;
+
+    const wxString marker = wxS( " [truncated hash=" )
+                            + fromUtf8String( stableHashText( aText ) )
+                            + wxS( "]" );
+    const size_t prefixChars = aMaxChars > marker.length()
+                                       ? aMaxChars - marker.length()
+                                       : 0;
+    return aText.Left( prefixChars ) + marker.Left( aMaxChars - prefixChars );
+}
+
+
+wxString boundedProviderArguments( const wxString& aArguments )
+{
+    constexpr size_t maxArgumentChars = 4096;
+
+    if( aArguments.length() <= maxArgumentChars )
+        return aArguments;
+
+    return fromUtf8String(
+            nlohmann::json{
+                    { "status", "arguments_omitted_from_provider_context" },
+                    { "original_chars", aArguments.length() },
+                    { "hash", stableHashText( aArguments ) } }
+                    .dump() );
+}
+
+
+AI_TOOL_CALL_RECORD boundedToolResultForProvider(
+        const AI_TOOL_CALL_RECORD& aResult )
+{
+    AI_TOOL_CALL_RECORD bounded = aResult;
+    bounded.m_ToolCallId = boundedProviderIdentifier( aResult.m_ToolCallId, 128 );
+    bounded.m_ToolName = boundedProviderToolName( aResult.m_ToolName );
+    bounded.m_ArgumentsJson = boundedProviderArguments( aResult.m_ArgumentsJson );
+    bounded.m_ErrorCode = boundedProviderText( aResult.m_ErrorCode, 128 );
+    bounded.m_Message = boundedProviderText( aResult.m_Message, 512 );
+    return bounded;
+}
+
+
 std::string editorKindName( AI_EDITOR_KIND aKind )
 {
     switch( aKind )
@@ -68,6 +135,117 @@ std::string editorKindName( AI_EDITOR_KIND aKind )
     case AI_EDITOR_KIND::Unknown:
     default:
         return "unknown";
+    }
+}
+
+
+size_t conversationMessageChars(
+        const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+{
+    return aMessage.m_Role.length() + aMessage.m_Content.length();
+}
+
+
+size_t conversationMessagesChars(
+        const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aMessages )
+{
+    size_t chars = 0;
+
+    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message : aMessages )
+        chars += conversationMessageChars( message );
+
+    return chars;
+}
+
+
+size_t toolResultChars( const AI_TOOL_CALL_RECORD& aResult )
+{
+    constexpr size_t serializedEnvelopeOverhead = 64;
+    return serializedEnvelopeOverhead
+           + aResult.m_ToolCallId.length()
+           + aResult.m_ToolName.length()
+           + aResult.m_ArgumentsJson.length()
+           + aResult.m_ResultJson.length()
+           + aResult.m_Message.length();
+}
+
+
+size_t toolResultsChars( const std::vector<AI_TOOL_CALL_RECORD>& aResults )
+{
+    size_t chars = 0;
+
+    for( const AI_TOOL_CALL_RECORD& result : aResults )
+        chars += toolResultChars( result );
+
+    return chars;
+}
+
+
+void appendFixedInputTrace( AI_PROVIDER_REQUEST& aRequest,
+                            const wxString& aId,
+                            const wxString& aSource,
+                            size_t aChars )
+{
+    AI_PROVIDER_INPUT_BLOCK block;
+    block.m_Id = aId;
+    block.m_Kind = wxS( "fixed_provider_input" );
+    block.m_Source = aSource;
+    block.m_Included = true;
+    block.m_OriginalChars = aChars;
+    block.m_SentChars = aChars;
+    aRequest.m_ProviderInputBlocks.push_back( std::move( block ) );
+}
+
+
+void fitConversationMessages( AI_PROVIDER_REQUEST& aRequest,
+                              size_t aMaxChars )
+{
+    const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> original =
+            aRequest.m_ConversationMessages;
+    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> keptReversed;
+    size_t used = 0;
+
+    for( auto it = original.rbegin(); it != original.rend(); ++it )
+    {
+        if( used >= aMaxChars )
+            break;
+
+        const size_t chars = conversationMessageChars( *it );
+        const size_t remaining = aMaxChars - used;
+
+        if( chars > remaining )
+        {
+            if( remaining <= it->m_Role.length() )
+                break;
+
+            AI_PROVIDER_CONVERSATION_MESSAGE truncated = *it;
+            truncated.m_Content = boundedProviderText(
+                    it->m_Content, remaining - it->m_Role.length() );
+            keptReversed.push_back( std::move( truncated ) );
+            used = aMaxChars;
+            break;
+        }
+
+        keptReversed.push_back( *it );
+        used += chars;
+    }
+
+    std::reverse( keptReversed.begin(), keptReversed.end() );
+    aRequest.m_ConversationMessages = std::move( keptReversed );
+
+    if( aRequest.m_ConversationMessages.size() != original.size() )
+    {
+        AI_PROVIDER_INPUT_BLOCK block;
+        block.m_Id = wxS( "conversation.messages" );
+        block.m_Kind = wxS( "message_list" );
+        block.m_Source = wxS( "agent_session" );
+        block.m_Included = !aRequest.m_ConversationMessages.empty();
+        block.m_OmissionReason = wxS( "older_messages_omitted_budget" );
+        block.m_OriginalChars = conversationMessagesChars( original );
+        block.m_SentChars =
+                conversationMessagesChars( aRequest.m_ConversationMessages );
+        aRequest.m_ProviderInputBlocks.push_back( std::move( block ) );
+        aRequest.m_ProviderInputWasShrunk = true;
     }
 }
 
@@ -97,6 +275,7 @@ nlohmann::json blockTraceJson( const AI_PROVIDER_INPUT_BLOCK& aBlock )
         { "kind", toUtf8String( aBlock.m_Kind ) },
         { "source", toUtf8String( aBlock.m_Source ) },
         { "included", aBlock.m_Included },
+        { "required", aBlock.m_Required },
         { "original_chars", aBlock.m_OriginalChars },
         { "sent_chars", aBlock.m_SentChars }
     };
@@ -265,10 +444,14 @@ void appendRetrievedMemoryBlocks( AI_PROVIDER_REQUEST& aRequest, wxString& aText
 
 
 void appendRequestInputBlocks( AI_PROVIDER_REQUEST& aRequest, wxString& aText,
-                               const std::vector<AI_PROVIDER_INPUT_BLOCK>& aBlocks )
+                               const std::vector<AI_PROVIDER_INPUT_BLOCK>& aBlocks,
+                               bool aRequired )
 {
     for( const AI_PROVIDER_INPUT_BLOCK& sourceBlock : aBlocks )
     {
+        if( sourceBlock.m_Required != aRequired )
+            continue;
+
         if( sourceBlock.m_Id == wxS( "provider.input.omissions" ) )
             continue;
 
@@ -291,7 +474,7 @@ void appendRequestInputBlocks( AI_PROVIDER_REQUEST& aRequest, wxString& aText,
                                            : sourceBlock.m_Id,
                 sourceBlock.m_Kind.IsEmpty() ? wxString( wxS( "provider_input" ) )
                                              : sourceBlock.m_Kind,
-                sourceBlock.m_Source, sourceBlock.m_Text, false,
+                sourceBlock.m_Source, sourceBlock.m_Text, aRequired,
                 sourceBlock.m_MetadataJson );
     }
 }
@@ -1059,7 +1242,24 @@ void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
         { "request_kind", static_cast<int>( aRequest.m_RequestKind ) },
         { "estimated_input_chars", aRequest.m_ContextEstimatedChars },
         { "max_provider_input_chars", aRequest.m_MaxProviderInputChars },
+        { "fixed_input_overflow", aRequest.m_ProviderInputBudgetExceeded },
         { "provider_input_was_shrunk", aRequest.m_ProviderInputWasShrunk },
+        { "input_breakdown",
+          { { "system_prompt_chars",
+              aRequest.m_SystemPromptOverride.length() },
+            { "tool_catalog_chars", aRequest.m_ToolCatalogJson.length() },
+            { "conversation_messages_chars",
+              conversationMessagesChars( aRequest.m_ConversationMessages ) },
+            { "compiled_user_input_chars",
+              aRequest.m_CompiledUserMessageText.length() },
+            { "tool_results_chars",
+              toolResultsChars( aRequest.m_ToolResults ) },
+            { "immutable_input_chars",
+              aRequest.m_ImmutableProviderInputChars },
+            { "dynamic_input_chars",
+              aRequest.m_DynamicProviderInputChars },
+            { "total_input_chars",
+              aRequest.m_ContextEstimatedChars } } },
         { "blocks", std::move( blocks ) },
         { "omitted", std::move( omitted ) }
     };
@@ -1075,12 +1275,36 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
         return aRequest;
 
     AI_PROVIDER_REQUEST compiled = aRequest;
+    const size_t totalInputBudget = aRequest.m_MaxProviderInputChars;
+    const size_t systemPromptChars = aRequest.m_SystemPromptOverride.length();
+    const size_t toolCatalogChars = aRequest.m_ToolCatalogJson.length();
+    const size_t immutableInputChars = systemPromptChars + toolCatalogChars;
+    const size_t dynamicInputBudget =
+            immutableInputChars < totalInputBudget
+                    ? totalInputBudget - immutableInputChars
+                    : 0;
+
     compiled.m_ContextCompiled = true;
     compiled.m_ProviderInputWasShrunk = false;
+    compiled.m_ProviderInputBudgetExceeded =
+            immutableInputChars > totalInputBudget;
+    compiled.m_ImmutableProviderInputChars = immutableInputChars;
+    compiled.m_DynamicProviderInputChars = 0;
     compiled.m_ContextEstimatedChars = 0;
     compiled.m_CompiledUserMessageText.Clear();
     compiled.m_PromptTraceJson.Clear();
     compiled.m_ProviderInputBlocks.clear();
+    compiled.m_MaxProviderInputChars = dynamicInputBudget;
+
+    appendFixedInputTrace( compiled, wxS( "provider.system_prompt" ),
+                           wxS( "agent_profile" ), systemPromptChars );
+    appendFixedInputTrace( compiled, wxS( "provider.tool_catalog" ),
+                           wxS( "tool_registry_projection" ),
+                           toolCatalogChars );
+
+    if( compiled.m_ProviderInputBudgetExceeded )
+        compiled.m_ProviderInputWasShrunk = true;
+
     const size_t originalActivityCount = aRequest.m_ContextSnapshot.m_RecentActivity.size();
     compiled.m_ContextSnapshot = boundedSnapshot( aRequest.m_ContextSnapshot,
                                                   aRequest.m_MaxContextActivityRecords );
@@ -1108,7 +1332,91 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
 
     maybeOmitVisualPixels( compiled );
 
+    compiled.m_ToolResults.clear();
+    compiled.m_ToolResults.reserve( aRequest.m_ToolResults.size() );
+
+    for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
+    {
+        AI_TOOL_CALL_RECORD compiledResult =
+                boundedToolResultForProvider( toolResult );
+        compiledResult.m_ResultJson = compressedToolResultJson(
+                compiledResult, aRequest.m_MaxToolResultChars );
+        compiled.m_ToolResults.push_back( std::move( compiledResult ) );
+    }
+
+    wxString requiredUserText;
+    requiredUserText << wxS( "User request:\n" ) << aRequest.m_UserText;
+    const size_t minimumUserChars =
+            std::min( requiredUserText.length(),
+                      dynamicInputBudget / 2 + dynamicInputBudget % 2 );
+    const size_t maxToolResultChars =
+            dynamicInputBudget - minimumUserChars;
+
+    if( !compiled.m_ToolResults.empty()
+        && toolResultsChars( compiled.m_ToolResults )
+                   > maxToolResultChars )
+    {
+        const size_t perResultBudget =
+                maxToolResultChars / compiled.m_ToolResults.size();
+
+        for( size_t ii = 0; ii < compiled.m_ToolResults.size(); ++ii )
+        {
+            AI_TOOL_CALL_RECORD& compiledResult =
+                    compiled.m_ToolResults.at( ii );
+            const size_t metadataChars =
+                    toolResultChars( compiledResult )
+                    - compiledResult.m_ResultJson.length();
+            const size_t payloadBudget =
+                    perResultBudget > metadataChars
+                            ? perResultBudget - metadataChars
+                            : 0;
+            AI_TOOL_CALL_RECORD sourceResult =
+                    boundedToolResultForProvider(
+                            aRequest.m_ToolResults.at( ii ) );
+            compiledResult.m_ResultJson = compressedToolResultJson(
+                    sourceResult,
+                    std::min( aRequest.m_MaxToolResultChars,
+                              payloadBudget ) );
+        }
+    }
+
+    while( !compiled.m_ToolResults.empty()
+           && toolResultsChars( compiled.m_ToolResults )
+                      > maxToolResultChars )
+    {
+        const AI_TOOL_CALL_RECORD omitted = compiled.m_ToolResults.front();
+        compiled.m_ToolResults.erase( compiled.m_ToolResults.begin() );
+
+        AI_PROVIDER_INPUT_BLOCK block;
+        block.m_Id = omitted.m_ToolCallId;
+        block.m_Kind = wxS( "tool_result" );
+        block.m_Source = omitted.m_ToolName;
+        block.m_Included = false;
+        block.m_OmissionReason = wxS( "tool_result_omitted_total_budget" );
+        block.m_OriginalChars = omitted.m_ResultJson.length();
+        compiled.m_ProviderInputBlocks.push_back( std::move( block ) );
+        compiled.m_ProviderInputWasShrunk = true;
+    }
+
+    for( size_t ii = 0; ii < compiled.m_ToolResults.size(); ++ii )
+    {
+        const size_t originalIndex =
+                aRequest.m_ToolResults.size() - compiled.m_ToolResults.size() + ii;
+        appendToolResultTrace( compiled, aRequest.m_ToolResults.at( originalIndex ),
+                               compiled.m_ToolResults.at( ii ) );
+    }
+
+    const size_t includedToolResultChars =
+            toolResultsChars( compiled.m_ToolResults );
+    compiled.m_MaxProviderInputChars =
+            dynamicInputBudget > includedToolResultChars
+                    ? dynamicInputBudget - includedToolResultChars
+                    : 0;
+
     wxString userContent;
+    appendRequestInputBlocks( compiled, userContent,
+                              aRequest.m_ProviderInputBlocks, true );
+
     wxString userBlock;
     userBlock << wxS( "User request:\n" ) << aRequest.m_UserText;
     appendContextBlock( compiled, userContent, wxS( "user.request" ),
@@ -1177,34 +1485,44 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
         }
     }
 
-    appendRequestInputBlocks( compiled, userContent, aRequest.m_ProviderInputBlocks );
+    appendRequestInputBlocks( compiled, userContent,
+                              aRequest.m_ProviderInputBlocks, false );
     appendRetrievedMemoryBlocks( compiled, userContent );
 
-    compiled.m_ToolResults.clear();
-    compiled.m_ToolResults.reserve( aRequest.m_ToolResults.size() );
+    const size_t remainingConversationChars =
+            dynamicInputBudget
+                            > userContent.length() + includedToolResultChars
+                    ? dynamicInputBudget - userContent.length()
+                              - includedToolResultChars
+                    : 0;
+    fitConversationMessages( compiled, remainingConversationChars );
 
-    for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
-    {
-        AI_TOOL_CALL_RECORD compiledResult = toolResult;
-        compiledResult.m_ResultJson = compressedToolResultJson(
-                toolResult, aRequest.m_MaxToolResultChars );
-        appendToolResultTrace( compiled, toolResult, compiledResult );
-        compiled.m_ToolResults.push_back( std::move( compiledResult ) );
-    }
+    const size_t sentConversationChars =
+            conversationMessagesChars( compiled.m_ConversationMessages );
+    const size_t maxUserContentChars =
+            dynamicInputBudget
+                            > includedToolResultChars + sentConversationChars
+                    ? dynamicInputBudget - includedToolResultChars
+                              - sentConversationChars
+                    : 0;
+    compiled.m_MaxProviderInputChars = maxUserContentChars;
 
     appendOmittedInputSummaryBlock( compiled, userContent );
 
-    compiled.m_CompiledUserMessageText = userContent;
-    compiled.m_ContextEstimatedChars = userContent.length();
-
-    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message :
-         compiled.m_ConversationMessages )
+    if( userContent.length() > maxUserContentChars )
     {
-        compiled.m_ContextEstimatedChars += message.m_Content.length();
+        userContent = userContent.Left( maxUserContentChars );
+        compiled.m_ProviderInputWasShrunk = true;
     }
 
-    for( const AI_TOOL_CALL_RECORD& toolResult : compiled.m_ToolResults )
-        compiled.m_ContextEstimatedChars += toolResult.m_ResultJson.length();
+    compiled.m_CompiledUserMessageText = userContent;
+    const size_t dynamicInputChars =
+            userContent.length()
+            + conversationMessagesChars( compiled.m_ConversationMessages )
+            + toolResultsChars( compiled.m_ToolResults );
+    compiled.m_DynamicProviderInputChars = dynamicInputChars;
+    compiled.m_ContextEstimatedChars = immutableInputChars + dynamicInputChars;
+    compiled.m_MaxProviderInputChars = totalInputBudget;
 
     finalizePromptTrace( compiled );
     return compiled;
@@ -1231,13 +1549,20 @@ AI_PROVIDER_REQUEST AiCompileProviderInputWithBudget(
 wxString AiCompileProviderMessagesJson( const AI_PROVIDER_REQUEST& aRequest,
                                         const wxString& aDefaultSystemPrompt )
 {
-    AI_PROVIDER_REQUEST compiled = aRequest.m_ContextCompiled
-                                           ? aRequest
-                                           : AiCompileProviderInput( aRequest );
+    AI_PROVIDER_REQUEST requestForCompile = aRequest;
 
-    const wxString systemPrompt = compiled.m_SystemPromptOverride.IsEmpty()
-                                          ? aDefaultSystemPrompt
-                                          : compiled.m_SystemPromptOverride;
+    if( requestForCompile.m_SystemPromptOverride.IsEmpty() )
+    {
+        requestForCompile.m_SystemPromptOverride = aDefaultSystemPrompt;
+        requestForCompile.m_ContextCompiled = false;
+    }
+
+    AI_PROVIDER_REQUEST compiled =
+            requestForCompile.m_ContextCompiled
+                    ? requestForCompile
+                    : AiCompileProviderInput( requestForCompile );
+
+    const wxString& systemPrompt = compiled.m_SystemPromptOverride;
 
     AI_VISUAL_SNAPSHOT emptyVisual;
     const AI_VISUAL_SNAPSHOT& visual =

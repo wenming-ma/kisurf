@@ -5557,6 +5557,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
 
     bool sawScriptTool = false;
     bool sawScriptRuntimeContract = false;
+    bool sawScriptAvoidsAtomicContractDuplication = false;
     bool sawVisualReferenceTool = false;
     bool sawVisualReferenceRequiredReference = false;
     bool sawVisualReferenceOptionalSidecarJson = false;
@@ -6235,6 +6236,10 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
         if( functionName == "kisurf_run_script" )
         {
             sawScriptTool = true;
+            sawScriptAvoidsAtomicContractDuplication =
+                    function["parameters"].contains( "$defs" )
+                    && !function["parameters"]["$defs"].contains(
+                               "operation_contracts" );
 
             if( function["parameters"].contains( "$defs" )
                 && function["parameters"]["$defs"].contains(
@@ -6604,46 +6609,38 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
     BOOST_CHECK( sawAtomicRunTool );
     BOOST_CHECK( sawAtomicRunCreateViaKind );
     BOOST_CHECK( sawAtomicRunOperationContracts );
-    BOOST_CHECK( sawPlacementCreateViaTool );
-    BOOST_CHECK( sawPlacementMoveItemsTool );
-    BOOST_CHECK( sawPlacementSetOrientationTool );
-    BOOST_CHECK( sawRoutingCreateSegmentTool );
-    BOOST_CHECK( sawRoutingCreatePolylineTool );
+    BOOST_CHECK( !sawPlacementCreateViaTool );
+    BOOST_CHECK( !sawPlacementMoveItemsTool );
+    BOOST_CHECK( !sawPlacementSetOrientationTool );
+    BOOST_CHECK( !sawRoutingCreateSegmentTool );
+    BOOST_CHECK( !sawRoutingCreatePolylineTool );
     BOOST_CHECK( sawRoutingCreateBusSegmentsTool );
-    BOOST_CHECK( sawSurfaceApplyPatchTool );
-    BOOST_CHECK( sawScriptSurfacePatchKind );
-    BOOST_CHECK( sawScriptShapePolygonContract );
-    BOOST_CHECK( sawScriptGeometryPatchContract );
-    BOOST_CHECK( sawScriptZoneOutlineContract );
-    BOOST_CHECK( sawScriptTypedPropsContract );
-    BOOST_CHECK( sawScriptAffectedAreaContract );
-    BOOST_CHECK( sawScriptSurfacePatchFillOpsContract );
-    BOOST_CHECK( sawScriptSurfacePatchCanonicalOperationsOnly );
+    BOOST_CHECK( !sawSurfaceApplyPatchTool );
     BOOST_CHECK( sawAtomicRunAffectedAreaContract );
     BOOST_CHECK( sawAtomicRunSurfacePatchFillOpsContract );
     BOOST_CHECK( sawAtomicRunSurfacePatchCanonicalOperationsOnly );
-    BOOST_CHECK( sawScriptMaintenanceScopeContract );
+    BOOST_CHECK( sawScriptAvoidsAtomicContractDuplication );
     BOOST_CHECK( sawAtomicRunMaintenanceScopeContract );
     BOOST_CHECK( sawAtomicRunRelativePointExpressionContract );
-    BOOST_CHECK( sawPlacementCreateRequiredPosition );
-    BOOST_CHECK( sawPlacementMoveRequiredHandles );
-    BOOST_CHECK( sawPlacementOrientationRequiredFacts );
-    BOOST_CHECK( sawRoutingCreateRequiredSegment );
-    BOOST_CHECK( sawRoutingCreatePolylineRequiredPoints );
+    BOOST_CHECK( !sawPlacementCreateRequiredPosition );
+    BOOST_CHECK( !sawPlacementMoveRequiredHandles );
+    BOOST_CHECK( !sawPlacementOrientationRequiredFacts );
+    BOOST_CHECK( !sawRoutingCreateRequiredSegment );
+    BOOST_CHECK( !sawRoutingCreatePolylineRequiredPoints );
     BOOST_CHECK( sawRoutingCreateBusRequiredSegments );
-    BOOST_CHECK( sawPlacementCreatePointSchema );
-    BOOST_CHECK( sawPlacementMoveDeltaPointSchema );
-    BOOST_CHECK( sawRoutingCreateSegmentPointSchema );
-    BOOST_CHECK( sawRoutingPolylinePointSchema );
+    BOOST_CHECK( !sawPlacementCreatePointSchema );
+    BOOST_CHECK( !sawPlacementMoveDeltaPointSchema );
+    BOOST_CHECK( !sawRoutingCreateSegmentPointSchema );
+    BOOST_CHECK( !sawRoutingPolylinePointSchema );
     BOOST_CHECK( sawRoutingBusSegmentPointSchema );
-    BOOST_CHECK( sawPlacementMoveHandleSchema );
-    BOOST_CHECK( sawPlacementOrientationHandleSchema );
+    BOOST_CHECK( !sawPlacementMoveHandleSchema );
+    BOOST_CHECK( !sawPlacementOrientationHandleSchema );
     BOOST_CHECK( sawRenderHiddenAttemptTypedArgs );
     BOOST_CHECK( sawValidateHiddenAttemptTypedArgs );
-    BOOST_CHECK( sawSurfaceApplyRequiredPatch );
-    BOOST_CHECK( sawSurfaceApplyExpectedMetadata );
-    BOOST_CHECK( sawSurfaceApplyWritePolicy );
-    BOOST_CHECK( sawSurfaceApplyPatchFillOpsContract );
+    BOOST_CHECK( !sawSurfaceApplyRequiredPatch );
+    BOOST_CHECK( !sawSurfaceApplyExpectedMetadata );
+    BOOST_CHECK( !sawSurfaceApplyWritePolicy );
+    BOOST_CHECK( !sawSurfaceApplyPatchFillOpsContract );
     BOOST_CHECK( !projectedNextActionToolCatalogJson().Contains(
             wxS( "publish_preview" ) ) );
     BOOST_CHECK( !projectedNextActionToolCatalogJson().Contains(
@@ -6719,20 +6716,20 @@ BOOST_AUTO_TEST_CASE( NextActionRegistryProjectionUsesCapabilityKindMetadata )
     BOOST_CHECK_EQUAL( scriptFlags.value( "namespace", std::string() ),
                        "script" );
 
-    nlohmann::json placementFlags =
-            capabilityFlagsFor( wxS( "placement_create_via" ) );
-    BOOST_CHECK_EQUAL( placementFlags.value( "capability_kind",
-                                             std::string() ),
+    nlohmann::json busFlags =
+            capabilityFlagsFor( wxS( "routing_create_bus_segments" ) );
+    BOOST_CHECK_EQUAL( busFlags.value( "capability_kind",
+                                      std::string() ),
                        "wrapper" );
-    BOOST_CHECK_EQUAL( placementFlags.value( "wrapper_subtype",
-                                             std::string() ),
+    BOOST_CHECK_EQUAL( busFlags.value( "wrapper_subtype",
+                                      std::string() ),
                        "edit" );
-    BOOST_CHECK_EQUAL( placementFlags.value( "namespace", std::string() ),
-                       "placement" );
+    BOOST_CHECK_EQUAL( busFlags.value( "namespace", std::string() ),
+                       "routing" );
 }
 
 
-BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedOperationContracts )
+BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedSdkWithoutDuplicatingAtomicContracts )
 {
     nlohmann::json callable =
             nlohmann::json::parse(
@@ -6765,14 +6762,17 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptUsesSharedOperationContracts )
         sawScriptTool = true;
         BOOST_REQUIRE( function.contains( "parameters" ) );
         BOOST_REQUIRE( function["parameters"].contains( "$defs" ) );
-        BOOST_REQUIRE( function["parameters"]["$defs"].contains(
+        BOOST_CHECK( !function["parameters"]["$defs"].contains(
                 "operation_contracts" ) );
+        BOOST_REQUIRE( function["parameters"]["$defs"].contains(
+                "script_runtime_contract" ) );
         BOOST_REQUIRE( function["parameters"]["$defs"].contains(
                 "python_sdk_contract" ) );
 
         BOOST_CHECK_EQUAL(
-                function["parameters"]["$defs"]["operation_contracts"].dump(),
-                KISURF_AI_SCRIPT_TOOL_CONTRACT::OperationContractsJson().dump() );
+                function["parameters"]["$defs"]["script_runtime_contract"]
+                        ["atomic_operation_entries"].dump(),
+                KISURF_AI_SCRIPT_TOOL_CONTRACT::AtomicOperationEntriesJson().dump() );
 
         const nlohmann::json& sdkContract =
                 function["parameters"]["$defs"]["python_sdk_contract"];
@@ -6892,13 +6892,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
         "render_hidden_attempt",
         "validate_hidden_attempt",
         "rollback_attempt",
-        "placement_create_via",
-        "placement_move_items",
-        "placement_set_footprint_orientation",
-        "routing_create_segment",
-        "routing_create_polyline",
         "routing_create_bus_segments",
-        "surface_apply_patch",
         "kisurf_run_script"
     };
 
@@ -13360,8 +13354,17 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintRerouteWhenHintedValidationPrecedes
     BOOST_CHECK_EQUAL(
             toolResults.at( 2 ).m_ToolCallId,
             wxString( wxS( "call_execute_candidate_plan" ) ) );
-    BOOST_CHECK( toolResults.at( 2 ).m_ResultJson.Contains(
-            wxS( "\"status\":\"script_executed\"" ) ) );
+    const nlohmann::json scriptResult =
+            toolResultPayloadJson( toolResults.at( 2 ) );
+    const std::string scriptStatus =
+            scriptResult.value( "status", std::string() )
+                            == "compressed_tool_result"
+                    && scriptResult.contains( "semantic_summary" )
+                    && scriptResult["semantic_summary"].is_object()
+                    ? scriptResult["semantic_summary"].value(
+                              "payload_status", std::string() )
+                    : scriptResult.value( "status", std::string() );
+    BOOST_CHECK_EQUAL( scriptStatus, "script_executed" );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
