@@ -753,6 +753,28 @@ nlohmann::json OperationContractsJson()
 }
 
 
+nlohmann::json AtomicOperationParametersJson()
+{
+    return {
+        { "type", "object" },
+        { "required", nlohmann::json::array( { "kind", "arguments" } ) },
+        { "$defs", { { "operation_contracts", OperationContractsJson() } } },
+        { "properties",
+          { { "kind",
+              { { "type", "string" },
+                { "enum", AtomicOperationEntriesJson() },
+                { "description", "Approved typed atomic operation to run." } } },
+            { "arguments",
+              { { "type", "object" },
+                { "description",
+                  "Arguments for the selected atomic operation. Per-kind "
+                  "contracts are published in $defs.operation_contracts." },
+                { "additionalProperties", true } } } } },
+        { "additionalProperties", false }
+    };
+}
+
+
 nlohmann::json CurrentBoardQueryFilterSchemaJson()
 {
     return currentBoardQueryFilterSchemaJson();

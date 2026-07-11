@@ -4,6 +4,7 @@
 #include <kisurf/ai/ai_activity_log.h>
 #include <kisurf/ai/ai_types.h>
 
+#include <functional>
 #include <memory>
 #include <set>
 #include <vector>
@@ -129,6 +130,37 @@ public:
 
     virtual AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
                                               const nlohmann::json& aArguments ) = 0;
+};
+
+
+class KICOMMON_API AI_ATOMIC_OPERATION_TOOL : public AI_TOOL_BASE
+{
+public:
+    using EXECUTION_CALLBACK = std::function<AI_TOOL_EXECUTION_OUTPUT(
+            const AI_TOOL_EXECUTION_CONTEXT&, const nlohmann::json& )>;
+
+    AI_ATOMIC_OPERATION_TOOL( AI_TOOL_EFFECT_CLASS aEffectClass,
+                              AI_AGENT_PROFILE_KIND aProfile,
+                              EXECUTION_CALLBACK aExecutionCallback );
+
+    wxString Name() const override;
+    wxString Description() const override;
+    wxString ParametersSchemaJson() const override;
+    wxString ResultSchemaJson() const override;
+    AI_TOOL_EFFECT_CLASS EffectClass() const override;
+    wxString CapabilityFlagsJson() const override;
+    wxString TargetRequirementsJson() const override;
+    wxString PolicyRequirementsJson() const override;
+    wxString ObservabilityMetadataJson() const override;
+    bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
+
+    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                      const nlohmann::json& aArguments ) override;
+
+private:
+    AI_TOOL_EFFECT_CLASS  m_EffectClass;
+    AI_AGENT_PROFILE_KIND m_Profile;
+    EXECUTION_CALLBACK    m_ExecutionCallback;
 };
 
 

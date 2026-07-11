@@ -39,6 +39,25 @@ std::string readRepoFile( std::initializer_list<const char*> aParts )
 
 BOOST_AUTO_TEST_SUITE( AiArchitectureDocs )
 
+BOOST_AUTO_TEST_CASE( ProductionRuntimeDoesNotExposeLegacyAtomicOperationToolName )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "include", "kisurf", "ai", "ai_tool_execution.h" },
+        { "include", "kisurf", "ai", "ai_session_tool_call_handler.h" },
+        { "include", "kisurf", "ai", "ai_next_action_runtime.h" },
+        { "common", "kisurf", "ai", "ai_tool_execution.cpp" },
+        { "common", "kisurf", "ai", "ai_session_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" }
+    };
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+        BOOST_CHECK_EQUAL( source.find( "atomic_run_operation" ),
+                           std::string::npos );
+    }
+}
+
 BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
 {
     const std::string spec = readRepoFile( {

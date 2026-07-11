@@ -3,6 +3,7 @@
 #include <kisurf/ai/ai_local_text_memory.h>
 #include <kisurf/ai/ai_memory_store.h>
 #include <kisurf/ai/ai_runtime.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 #include <remote_provider_utils.h>
 
 #include <nlohmann/json-schema.hpp>
@@ -722,6 +723,111 @@ bool AI_TOOL_BASE::VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const
 bool AI_TOOL_BASE::AcceptsRawArguments() const
 {
     return false;
+}
+
+
+AI_ATOMIC_OPERATION_TOOL::AI_ATOMIC_OPERATION_TOOL(
+        AI_TOOL_EFFECT_CLASS aEffectClass,
+        AI_AGENT_PROFILE_KIND aProfile,
+        EXECUTION_CALLBACK aExecutionCallback ) :
+        m_EffectClass( aEffectClass ),
+        m_Profile( aProfile ),
+        m_ExecutionCallback( std::move( aExecutionCallback ) )
+{
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::Name() const
+{
+    return wxS( "kisurf_run_atomic_operation" );
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::Description() const
+{
+    return wxS( "Run one typed atomic operation against the active PCB "
+                "execution target." );
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::ParametersSchemaJson() const
+{
+    const std::string schema = KISURF_AI_SCRIPT_TOOL_CONTRACT::
+            AtomicOperationParametersJson().dump();
+    return wxString::FromUTF8( schema.c_str() );
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::ResultSchemaJson() const
+{
+    return AiToolResultEnvelopeSchemaJson(
+            { { "type", "object" }, { "additionalProperties", true } } );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_ATOMIC_OPERATION_TOOL::EffectClass() const
+{
+    return m_EffectClass;
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::CapabilityFlagsJson() const
+{
+    return wxS( R"({"capability_kind":"atomic","namespace":"atomic",)"
+                R"("role":"edit_apply","raw_board_access":false,)"
+                R"("direct_publish":false})" );
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::TargetRequirementsJson() const
+{
+    if( m_Profile == AI_AGENT_PROFILE_KIND::Chat )
+    {
+        return wxS( R"({"editor":"pcb","target":"current_board",)"
+                    R"("current_board_implicit":true,)"
+                    R"("requires_current_board_apply_adapter":true})" );
+    }
+
+    return wxS( R"({"editor":"pcb","target":"active_hidden_attempt",)"
+                R"("requires_attempt_context":true})" );
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::PolicyRequirementsJson() const
+{
+    if( m_EffectClass == AI_TOOL_EFFECT_CLASS::LiveMutation )
+    {
+        return wxS( R"({"mutation_target":"current_board",)"
+                    R"("undo_policy":"one_undo_commit_per_tool_execution"})" );
+    }
+
+    return wxS( R"({"mutation_target":"hidden_attempt",)"
+                R"("publish_allowed":false})" );
+}
+
+
+wxString AI_ATOMIC_OPERATION_TOOL::ObservabilityMetadataJson() const
+{
+    return wxS( R"({"trace_kind":"tool_execution",)"
+                R"("records_execution_id":true,"records_tool_call":true,)"
+                R"("records_result_envelope":true,)"
+                R"("records_board_changed":true,)"
+                R"("source":"kisurf_run_atomic_operation"})" );
+}
+
+
+bool AI_ATOMIC_OPERATION_TOOL::SupportsProfile(
+        AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return aProfile == m_Profile;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_ATOMIC_OPERATION_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext,
+        const nlohmann::json& aArguments )
+{
+    return m_ExecutionCallback( aContext, aArguments );
 }
 
 

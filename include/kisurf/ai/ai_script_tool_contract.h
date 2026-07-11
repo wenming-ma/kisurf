@@ -21,6 +21,7 @@ namespace KISURF_AI_SCRIPT_TOOL_CONTRACT
 
 KICOMMON_API nlohmann::json AtomicOperationEntriesJson();
 KICOMMON_API nlohmann::json OperationContractsJson();
+KICOMMON_API nlohmann::json AtomicOperationParametersJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryItemTypeFilterEnumJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryFilterSchemaJson();
 KICOMMON_API nlohmann::json RuntimeContractJson(

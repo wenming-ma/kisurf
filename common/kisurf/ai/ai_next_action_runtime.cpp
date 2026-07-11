@@ -1292,7 +1292,7 @@ std::string providerVisibleNextActionToolName( const std::string& aToolName )
         return "shadow_apply_candidate";
 
     if( aToolName == "atomic.run_operation" )
-        return "atomic_run_operation";
+        return "kisurf_run_atomic_operation";
 
     if( aToolName == "render.hidden_attempt" )
         return "render_hidden_attempt";
@@ -12037,7 +12037,7 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::CapabilityFlagsJson() const
                 return aName == "observation_read"
                        || aName == "observation_resolve_visual_reference"
                        || aName == "shadow_apply_candidate"
-                       || aName == "atomic_run_operation"
+                       || aName == "kisurf_run_atomic_operation"
                        || aName == "render_hidden_attempt"
                        || aName == "validate_hidden_attempt"
                        || aName == "rollback_attempt";
@@ -12104,28 +12104,6 @@ AI_TOOL_EXECUTION_OUTPUT AI_NEXT_ACTION_RUNTIME_TOOL::Execute(
     const nlohmann::json originalArguments =
             nlohmann::json::parse( toUtf8String( delegatedCall.m_ArgumentsJson ),
                                    nullptr, false );
-
-    if( m_Name == wxS( "atomic_run_operation" ) && originalArguments.is_object()
-        && ( !originalArguments.contains( "kind" )
-             || !originalArguments.contains( "arguments" ) ) )
-    {
-        nlohmann::json missing = nlohmann::json::array();
-
-        if( !originalArguments.contains( "kind" ) )
-            missing.push_back( "kind" );
-
-        if( !originalArguments.contains( "arguments" ) )
-            missing.push_back( "arguments" );
-
-        return outputWithPayload(
-                false, wxS( "failed" ), wxS( "invalid_arguments" ),
-                wxS( "atomic_run_operation requires kind and arguments." ),
-                { { "tool", toUtf8String( m_Name ) },
-                  { "status", "failed" },
-                  { "error_code", "invalid_arguments" },
-                  { "missing_arguments", std::move( missing ) },
-                  { "effect", "no_state_change" } } );
-    }
 
     if( m_Name == wxS( "rollback_attempt" ) && originalArguments.is_object()
         && !originalArguments.contains( "checkpoint_id" ) )
@@ -12208,6 +12186,79 @@ void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
         const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
 {
+    aRegistry.Register( std::make_unique<AI_ATOMIC_OPERATION_TOOL>(
+            AI_TOOL_EFFECT_CLASS::HiddenMutation,
+            AI_AGENT_PROFILE_KIND::NextAction,
+            [&aTools]( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                       const nlohmann::json& aArguments )
+            {
+                const auto* binding = static_cast<
+                        const AI_NEXT_ACTION_TOOL_EXECUTION_BINDING*>(
+                                aContext.m_ProfileContext );
+
+                if( !binding || !binding->m_Tools || !binding->m_Observation )
+                {
+                    AI_TOOL_EXECUTION_OUTPUT output;
+                    output.m_Allowed = false;
+                    output.m_Succeeded = false;
+                    output.m_Status = wxS( "failed" );
+                    output.m_ErrorCode = wxS( "missing_next_action_context" );
+                    output.m_Message = wxS( "Next Action atomic operation "
+                                            "requires bound observation context." );
+                    output.m_PayloadJson = wxS(
+                            R"({"tool":"kisurf_run_atomic_operation",)"
+                            R"("status":"missing_next_action_context"})" );
+                    return output;
+                }
+
+                AI_TOOL_CALL_RECORD delegatedCall = aContext.m_ToolCall;
+                delegatedCall.m_ToolName =
+                        wxS( "kisurf_run_atomic_operation" );
+                delegatedCall.m_ArgumentsJson =
+                        fromUtf8String( aArguments.dump() );
+
+                AI_TOOL_INVOCATION_RESULT delegated =
+                        aTools.HandleToolCall(
+                                aContext.m_Request, delegatedCall,
+                                *binding->m_Observation, binding->m_Attempt,
+                                binding->m_AttemptSession );
+                nlohmann::json payload = nlohmann::json::parse(
+                        toUtf8String( delegated.m_ResultJson ), nullptr, false );
+
+                if( payload.is_discarded() )
+                {
+                    payload = {
+                        { "text", toUtf8String( delegated.m_ResultJson ) }
+                    };
+                }
+
+                AI_TOOL_EXECUTION_OUTPUT output;
+                output.m_Allowed = delegated.m_Allowed;
+                output.m_Succeeded =
+                        delegated.m_Allowed && delegated.m_ErrorCode.IsEmpty();
+                output.m_Status = payload.is_object()
+                                          && payload.contains( "status" )
+                                          && payload["status"].is_string()
+                                          ? fromUtf8String(
+                                                    payload["status"]
+                                                            .get<std::string>() )
+                                          : output.m_Succeeded
+                                                    ? wxString( wxS( "success" ) )
+                                                    : wxString( wxS( "failed" ) );
+                output.m_ErrorCode = delegated.m_ErrorCode;
+                output.m_Message = delegated.m_Message;
+                output.m_PayloadJson = fromUtf8String( payload.dump() );
+                output.m_StateChanged = delegated.m_Executed;
+
+                if( binding->m_Attempt )
+                {
+                    output.m_HasAttemptId = true;
+                    output.m_AttemptId = binding->m_Attempt->m_Id;
+                }
+
+                return output;
+            } ) );
+
     struct TOOL_DEFINITION
     {
         const char*          m_RuntimeName;
@@ -12220,7 +12271,6 @@ void RegisterNextActionRuntimeTools(
         { "observation.resolve_visual_reference",
           AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "shadow.apply_candidate", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "atomic.run_operation", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
         { "render.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "rollback.attempt", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
@@ -12726,13 +12776,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                             };
                         };
 
-                auto atomicOperationContracts =
-                        [&]()
-                        {
-                            return KISURF_AI_SCRIPT_TOOL_CONTRACT::
-                                    OperationContractsJson();
-                        };
-
                 auto busSegmentSchema =
                         [&]()
                         {
@@ -12770,29 +12813,7 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                             };
                         };
 
-                if( isAtomicRunOperationTool( aName ) )
-                {
-                    parameters["properties"]["kind"] =
-                            { { "type", "string" },
-                              { "enum",
-                                KISURF_AI_SCRIPT_TOOL_CONTRACT::
-                                        AtomicOperationEntriesJson() },
-                              { "description",
-                                "Approved typed atomic operation to run in the hidden attempt." } };
-                    parameters["properties"]["arguments"] =
-                            { { "type", "object" },
-                              { "description",
-                                "Arguments for the selected atomic operation. Handles must "
-                                "come from the current hidden attempt journal or aliases. "
-                                "Per-kind argument contracts are published in "
-                                "$defs.operation_contracts." },
-                              { "additionalProperties", true } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "kind", "arguments" } );
-                    parameters["$defs"] =
-                            { { "operation_contracts", atomicOperationContracts() } };
-                }
-                else if( aName == "shadow.apply_candidate" )
+                if( aName == "shadow.apply_candidate" )
                 {
                     parameters["properties"]["candidate_index"] =
                             { { "type", "integer" },
@@ -13456,7 +13477,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     return std::string( "shadow.apply_candidate" );
                 }
 
-                if( name == "atomic_run_operation" )
+                if( name == "kisurf_run_atomic_operation" )
                 {
                     return std::string( "atomic.run_operation" );
                 }

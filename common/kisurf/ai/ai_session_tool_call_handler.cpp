@@ -674,12 +674,6 @@ nlohmann::json catalogTypedPropertiesSchema()
 }
 
 
-nlohmann::json sessionAtomicOperationContractsJson()
-{
-    return KISURF_AI_SCRIPT_TOOL_CONTRACT::OperationContractsJson();
-}
-
-
 void replaceAll( std::string& aText, const std::string& aNeedle,
                  const std::string& aReplacement )
 {
@@ -884,18 +878,7 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
     }
 
     if( aToolName == wxS( "kisurf_run_atomic_operation" ) )
-    {
-        return { { "type", "object" },
-                 { "required", nlohmann::json::array( { "kind", "arguments" } ) },
-                 { "$defs",
-                   { { "operation_contracts",
-                       sessionAtomicOperationContractsJson() } } },
-                 { "properties",
-                   { { "kind",
-                       { { "type", "string" },
-                         { "enum", sessionAtomicOperationSetJson() } } },
-                     { "arguments", { { "type", "object" } } } } } };
-    }
+        return KISURF_AI_SCRIPT_TOOL_CONTRACT::AtomicOperationParametersJson();
 
     if( aToolName == wxS( "kisurf_render_preview" ) )
         return catalogRenderPreviewArgumentsSchema();
@@ -4250,6 +4233,22 @@ void RegisterChatSessionRuntimeTools(
         AI_TOOL_EFFECT_CLASS m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
     };
 
+    aRegistry.Register( std::make_unique<AI_ATOMIC_OPERATION_TOOL>(
+            AI_TOOL_EFFECT_CLASS::LiveMutation, AI_AGENT_PROFILE_KIND::Chat,
+            [&aSessionHandler]( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                const nlohmann::json& aArguments )
+            {
+                AI_TOOL_CALL_RECORD toolCall = aContext.m_ToolCall;
+                toolCall.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                toolCall.m_ArgumentsJson = fromJson( aArguments );
+
+                AI_TOOL_INVOCATION_RESULT delegated =
+                        aSessionHandler.HandleToolCall( aContext.m_Request,
+                                                        toolCall );
+                return toolOutputFromInvocationResult(
+                        delegated, AI_TOOL_EFFECT_CLASS::LiveMutation );
+            } ) );
+
     const std::vector<TOOL_SPEC> tools =
             { { wxS( "kisurf_run_script" ),
                 wxS( "Execute Python code through the shared KiSurf script "
@@ -4271,9 +4270,6 @@ void RegisterChatSessionRuntimeTools(
                      "sorting, loops, and batch planning. The script lowers to "
                      "typed atomic operations and one tool execution becomes one normal "
                      "KiCad undo step." ),
-                AI_TOOL_EFFECT_CLASS::LiveMutation },
-              { wxS( "kisurf_run_atomic_operation" ),
-                wxS( "Run one typed atomic operation on the current board." ),
                 AI_TOOL_EFFECT_CLASS::LiveMutation },
               { wxS( "kisurf_query_board_summary" ),
                 wxS( "Query the current board summary." ),

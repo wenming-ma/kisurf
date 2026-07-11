@@ -1696,7 +1696,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_atomic_operation" );
-                call.m_ToolName = wxS( "atomic_run_operation" );
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
                 call.m_ArgumentsJson =
                         wxS( "{\"kind\":\"pcb.create_via\","
                              "\"arguments\":{\"position\":{\"x\":1600000,\"y\":2400000},"
@@ -5869,7 +5869,7 @@ BOOST_AUTO_TEST_CASE( ProjectedNextActionCatalogUsesProviderFunctionToolSchema )
         const std::string description =
                 function.value( "description", std::string() );
 
-        if( functionName == "atomic_run_operation" )
+        if( functionName == "kisurf_run_atomic_operation" )
         {
             sawAtomicRunTool = true;
             const nlohmann::json& required =
@@ -6663,7 +6663,7 @@ BOOST_AUTO_TEST_CASE( NextActionRegistryProjectionUsesCapabilityKindMetadata )
                        "observation" );
 
     nlohmann::json atomicFlags =
-            capabilityFlagsFor( wxS( "atomic_run_operation" ) );
+            capabilityFlagsFor( wxS( "kisurf_run_atomic_operation" ) );
     BOOST_CHECK_EQUAL( atomicFlags.value( "capability_kind",
                                           std::string() ),
                        "atomic" );
@@ -6850,7 +6850,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
         "observation_read",
         "observation_resolve_visual_reference",
         "shadow_apply_candidate",
-        "atomic_run_operation",
+        "kisurf_run_atomic_operation",
         "render_hidden_attempt",
         "validate_hidden_attempt",
         "rollback_attempt",
@@ -7490,7 +7490,7 @@ BOOST_AUTO_TEST_CASE( NextActionStableRuntimeToolsValidateBeforeContextBinding )
     AI_TOOL_CALL_RECORD call;
     call.m_RequestId = request.m_RequestId;
     call.m_ToolCallId = wxS( "call_bad_atomic" );
-    call.m_ToolName = wxS( "atomic_run_operation" );
+    call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
     call.m_ArgumentsJson = wxS( "{}" );
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
@@ -7505,7 +7505,7 @@ BOOST_AUTO_TEST_CASE( NextActionStableRuntimeToolsValidateBeforeContextBinding )
     const nlohmann::json envelope =
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
-                       "atomic_run_operation" );
+                       "kisurf_run_atomic_operation" );
     BOOST_CHECK( !envelope["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "invalid" );
     BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
@@ -9168,7 +9168,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "_candidates" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "atomic_run_operation" ) ) );
+            wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "atomic.run_operation" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
@@ -12003,7 +12003,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesAtomicOperationToolAgainstHiddenAttempt )
     BOOST_CHECK_EQUAL( result.m_ToolCallId,
                        wxString( wxS( "call_atomic_operation" ) ) );
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "atomic_run_operation" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( result.m_ResultJson.Contains(
@@ -14914,7 +14914,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsScriptPlanDirectPublishBeforeHiddenMutation 
 BOOST_AUTO_TEST_CASE( RuntimeRejectsAtomicOperationRawBoardAccessBeforeHiddenMutation )
 {
     auto* provider = new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER(
-            wxS( "atomic_run_operation" ),
+            wxS( "kisurf_run_atomic_operation" ),
             wxS( "{\"kind\":\"pcb.create_via\","
                  "\"arguments\":{\"position\":{\"x\":1000,\"y\":2000},"
                  "\"net\":\"GND\",\"diameter\":600,\"drill\":300,"
@@ -14938,7 +14938,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsAtomicOperationRawBoardAccessBeforeHiddenMut
     const AI_TOOL_CALL_RECORD& result =
             provider->m_Requests.at( 2 ).m_ToolResults.front();
     BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "atomic_run_operation" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,

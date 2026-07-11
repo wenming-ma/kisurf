@@ -4,6 +4,7 @@
 #include <kisurf/ai/ai_activity_log.h>
 #include <kisurf/ai/ai_local_text_memory.h>
 #include <kisurf/ai/ai_memory_store.h>
+#include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_runtime.h>
 #include <kisurf/ai/ai_script_operation_runtime.h>
@@ -310,6 +311,46 @@ public:
 
 
 BOOST_AUTO_TEST_SUITE( AiToolExecution )
+
+
+BOOST_AUTO_TEST_CASE( AtomicOperationToolContractIsSharedAcrossProfiles )
+{
+    FAKE_HANDLER_TOOL_TARGET         chatTarget;
+    AI_NEXT_ACTION_TOOL_REGISTRY     nextActionTarget;
+    AI_TOOL_REGISTRY                 chatRegistry;
+    AI_TOOL_REGISTRY                 nextActionRegistry;
+
+    RegisterChatSessionRuntimeTools( chatRegistry, chatTarget );
+    RegisterNextActionRuntimeTools( nextActionRegistry, nextActionTarget );
+
+    const AI_TOOL_BASE* chatTool =
+            chatRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
+    const AI_TOOL_BASE* nextActionTool =
+            nextActionRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
+
+    BOOST_REQUIRE( chatTool );
+    BOOST_REQUIRE( nextActionTool );
+    BOOST_CHECK( !chatRegistry.Find( wxS( "atomic_run_operation" ) ) );
+    BOOST_CHECK( !nextActionRegistry.Find( wxS( "atomic_run_operation" ) ) );
+    BOOST_CHECK( typeid( *chatTool ) == typeid( *nextActionTool ) );
+
+    const nlohmann::json chatSchema = nlohmann::json::parse(
+            chatTool->ParametersSchemaJson().ToStdString() );
+    const nlohmann::json nextActionSchema = nlohmann::json::parse(
+            nextActionTool->ParametersSchemaJson().ToStdString() );
+
+    BOOST_CHECK_EQUAL( chatSchema.dump(), nextActionSchema.dump() );
+    BOOST_REQUIRE( chatSchema.contains( "$defs" ) );
+    BOOST_REQUIRE( chatSchema["$defs"].contains( "operation_contracts" ) );
+    BOOST_CHECK( chatSchema["$defs"]["operation_contracts"].contains(
+            "pcb.create_via" ) );
+    BOOST_CHECK( chatSchema["$defs"]["operation_contracts"].contains(
+            "surface.apply_patch" ) );
+    BOOST_CHECK( chatTool->EffectClass()
+                 == AI_TOOL_EFFECT_CLASS::LiveMutation );
+    BOOST_CHECK( nextActionTool->EffectClass()
+                 == AI_TOOL_EFFECT_CLASS::HiddenMutation );
+}
 
 
 BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresAtomicOperationEntries )
