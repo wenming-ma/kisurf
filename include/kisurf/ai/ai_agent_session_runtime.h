@@ -49,7 +49,9 @@ public:
     static AI_PROVIDER_INPUT_BLOCK BuildCompactionNoticeBlock(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
-            size_t aMaxProviderInputChars );
+            size_t aMaxProviderInputChars,
+            const wxString& aContextLabel,
+            const wxString& aBlockNamespace );
     static std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> BuildProviderConversationMessages(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             size_t aMaxProviderInputChars );

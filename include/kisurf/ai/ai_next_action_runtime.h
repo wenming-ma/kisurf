@@ -11,6 +11,7 @@
 #pragma once
 
 #include <kicommon.h>
+#include <kisurf/ai/ai_agent_session_runtime.h>
 #include <kisurf/ai/ai_edit_session.h>
 #include <kisurf/ai/ai_execution_session.h>
 #include <kisurf/ai/ai_preview_manager.h>
@@ -582,6 +583,7 @@ public:
     void SetLocalTextMemoryIndex( AI_LOCAL_TEXT_MEMORY_INDEX* aIndex );
     void SetArtifactStore( AI_ARTIFACT_STORE* aStore );
     void SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aStore );
+    void SetModelContextLengthChars( size_t aContextLengthChars );
 
     std::optional<AI_SUGGESTION_RECORD> Update( const AI_SUGGESTION_TRIGGER& aTrigger );
     std::optional<AI_SUGGESTION_RECORD> AddPublishedSuggestion(
@@ -647,6 +649,11 @@ private:
     AI_SUGGESTION_RECORD* findMutable( uint64_t aSuggestionId );
     void recordAcceptedSuggestionMemory( const AI_SUGGESTION_RECORD& aSuggestion ) const;
     uint64_t conversationIdForEvent( const AI_SEMANTIC_EVENT& aEvent );
+    AI_AGENT_SESSION_RUNTIME& sessionRuntimeForConversation(
+            uint64_t aConversationId );
+    void prepareProviderMessageContext( AI_PROVIDER_REQUEST& aRequest );
+    void recordProviderExchange( const AI_PROVIDER_REQUEST& aRequest,
+                                 const AI_PROVIDER_RESPONSE& aResponse );
     void persistSession( uint64_t aConversationId ) const;
 
     std::unique_ptr<AI_PROVIDER>              m_Provider;
@@ -666,6 +673,9 @@ private:
     uint64_t                                  m_NextConversationId = 1;
     uint64_t                                  m_ActiveConversationId = 0;
     wxString                                  m_ActiveConversationKey;
+    size_t                                    m_ModelContextLengthChars = 0;
+    std::map<uint64_t, AI_AGENT_SESSION_RUNTIME> m_ConversationSessions;
+    std::map<uint64_t, wxString>              m_ConversationKeys;
     std::vector<AI_NEXT_ACTION_RUNTIME_STEP>  m_Steps;
     std::vector<AI_NEXT_ACTION_ATTEMPT_RECORD> m_Attempts;
     std::map<uint64_t, std::unique_ptr<AI_EXECUTION_SESSION>> m_AttemptFrames;

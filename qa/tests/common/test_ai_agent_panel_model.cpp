@@ -1239,9 +1239,11 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_surface_patch" );
-                call.m_ToolName = wxS( "surface_apply_patch" );
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"surface_id\":\"board_setup.clearance\","
+                        wxS( "{\"kind\":\"surface.apply_patch\","
+                             "\"arguments\":{"
+                             "\"surface_id\":\"board_setup.clearance\","
                              "\"table_id\":\"clearance.rules\","
                              "\"expected_surface_revision\":17,"
                              "\"expected_schema_version\":\"net-class-v1\","
@@ -1258,7 +1260,8 @@ public:
                              "\"column_id\":\"class\",\"value\":\"Power\"},"
                              "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
                              "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
-                             "\"alias\":\"panel_surface_patch_fill_class\"}" );
+                             "\"write_policy\":\"fill_empty_only\","
+                             "\"alias\":\"panel_surface_patch_fill_class\"}}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
@@ -2424,7 +2427,7 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionThroughRuntimeCan
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextDoesNotAutoAcceptCompletedChatExecutionSession )
+BOOST_AUTO_TEST_CASE( SendUserTextBlocksClaimForUnmaterializedChatSessionMutation )
 {
     auto* provider = new SESSION_MUTATION_CHAT_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2444,8 +2447,9 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotAutoAcceptCompletedChatExecutionSession
             model.SendUserText( wxS( "place one via" ), AI_EDITOR_KIND::Pcb,
                                 snapshot );
 
-    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "Placed the via." ) ) );
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK( response.m_Body.Contains(
+            wxS( "without a successful mutation-capable KiSurf tool execution" ) ) );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
     BOOST_CHECK_EQUAL( acceptAdapter.m_BeginCount, 0 );
     BOOST_CHECK_EQUAL( acceptAdapter.m_CommitCount, 0 );
     BOOST_CHECK( acceptAdapter.m_OperationKinds.empty() );

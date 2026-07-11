@@ -361,7 +361,9 @@ AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
 AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
         const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
-        size_t aMaxProviderInputChars )
+        size_t aMaxProviderInputChars,
+        const wxString& aContextLabel,
+        const wxString& aBlockNamespace )
 {
     AI_PROVIDER_INPUT_BLOCK block;
 
@@ -382,8 +384,11 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
     const wxString summary = TranscriptSummary( aMessages );
 
     wxString text;
-    text << wxS( "Chat context compaction notice: older chat messages were omitted "
-                 "because the active chat reached the provider input budget. "
+    text << aContextLabel
+         << wxS( " context compaction notice: older " )
+         << aContextLabel.Lower()
+         << wxS( " messages were omitted "
+                 "because the active context reached the provider input budget. "
                  "Recent complete messages are still provided as role messages." );
     text << wxS( "\nConversation summary: " ) << summary;
     text << wxS( "\nOmitted message count: " )
@@ -399,12 +404,14 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
         { "max_projected_chars",
           recentTurnsTextBudget( aMaxProviderInputChars ) },
         { "summary", toUtf8String( summary ) },
+        { "context_label", toUtf8String( aContextLabel ) },
+        { "block_namespace", toUtf8String( aBlockNamespace ) },
         { "compression_policy", "message_list_budget_notice" }
     };
 
-    block.m_Id = wxS( "chat.context_compaction" );
-    block.m_Kind = wxS( "chat_context_compaction" );
-    block.m_Source = wxS( "chat_session" );
+    block.m_Id = aBlockNamespace + wxS( ".context_compaction" );
+    block.m_Kind = aBlockNamespace + wxS( "_context_compaction" );
+    block.m_Source = aBlockNamespace + wxS( "_session" );
     block.m_Text = text;
     block.m_OriginalChars = originalChars;
     block.m_SentChars = text.length();

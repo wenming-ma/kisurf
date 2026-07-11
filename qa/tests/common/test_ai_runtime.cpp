@@ -2037,6 +2037,39 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreUsesContextAgentKindForArtifacts )
 }
 
 
+BOOST_AUTO_TEST_CASE( SharedAgentCoreUsesInjectedRuntimeIdentity )
+{
+    const std::string source = readAiRuntimeSource();
+    const std::string runtimeHeader = readRepoRelativeFile(
+            wxS( "include/kisurf/ai/ai_runtime.h" ) );
+    const std::string nextActionSource = readRepoRelativeFile(
+            wxS( "common/kisurf/ai/ai_next_action_runtime.cpp" ) );
+    const std::string coreContextBody = runtimeSourceFunctionBody(
+            runtimeHeader,
+            "struct KICOMMON_API AI_AGENT_CORE_CONTEXT",
+            "struct KICOMMON_API AI_AGENT_CORE_RESULT" );
+    const std::string coreBody = runtimeSourceFunctionBody(
+            source,
+            "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest," );
+    const std::string submitBody = runtimeSourceFunctionBody(
+            source,
+            "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,",
+            "bool AI_RUNTIME::Cancel(" );
+
+    BOOST_CHECK( coreContextBody.find( "m_RuntimeName" ) != std::string::npos );
+    BOOST_CHECK( coreBody.find( "aContext.m_RuntimeName" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( coreBody.find( "agentKind == wxS( \"next_action\" )" ),
+                       std::string::npos );
+    BOOST_CHECK( submitBody.find(
+                         "context.m_RuntimeName = wxS( \"AI_RUNTIME\" )" )
+                 != std::string::npos );
+    BOOST_CHECK( nextActionSource.find(
+                         "coreContext.m_RuntimeName = wxS( \"AI_NEXT_ACTION_RUNTIME\" )" )
+                 != std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( SharedAgentCoreOnlyDependsOnToolExecutor )
 {
     const std::string source = readAiRuntimeSource();

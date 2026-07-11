@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kicommon.h>
+#include <kisurf/ai/ai_agent_session_runtime.h>
 
 #include <cstdint>
 #include <vector>
@@ -32,6 +33,7 @@ struct KICOMMON_API AI_NEXT_ACTION_SESSION_RECORD
     wxString m_ProjectId;
     wxString m_DocumentId;
     wxString m_ContextKey;
+    std::vector<AI_AGENT_MESSAGE> m_Messages;
     std::vector<AI_NEXT_ACTION_SESSION_STEP_RECORD> m_Steps;
 };
 

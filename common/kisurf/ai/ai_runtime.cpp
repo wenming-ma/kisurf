@@ -2080,10 +2080,9 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     const wxString agentKind = aContext.m_AgentKind.IsEmpty()
                                        ? wxString( wxS( "agent" ) )
                                        : aContext.m_AgentKind;
-    const wxString runtimeName =
-            agentKind == wxS( "next_action" )
-                    ? wxString( wxS( "AI_NEXT_ACTION_RUNTIME" ) )
-                    : wxString( wxS( "AI_RUNTIME" ) );
+    const wxString runtimeName = aContext.m_RuntimeName.IsEmpty()
+                                         ? wxString( wxS( "AI_AGENT_CORE" ) )
+                                         : aContext.m_RuntimeName;
     const auto runtimeCancelled =
             [&aContext]() -> bool
             {
@@ -2580,6 +2579,7 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
     context.m_CancelCheck = std::move( aCancelCheck );
     context.m_ProfilePolicy = &chatPolicy;
     context.m_AgentKind = wxS( "chat" );
+    context.m_RuntimeName = wxS( "AI_RUNTIME" );
 
     {
         std::lock_guard<std::mutex> lock( m_Mutex );

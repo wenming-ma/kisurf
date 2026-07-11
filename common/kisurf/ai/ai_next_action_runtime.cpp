@@ -2533,105 +2533,6 @@ wxString acceptedSuggestionMemoryText( const AI_SUGGESTION_RECORD& aSuggestion )
 }
 
 
-AI_PROVIDER_INPUT_BLOCK recentNextActionStepsBlock(
-        const std::vector<AI_NEXT_ACTION_RUNTIME_STEP>& aSteps,
-        uint64_t aConversationId )
-{
-    constexpr size_t RECENT_STEP_LIMIT = 6;
-
-    std::vector<const AI_NEXT_ACTION_RUNTIME_STEP*> sessionSteps;
-
-    for( const AI_NEXT_ACTION_RUNTIME_STEP& step : aSteps )
-    {
-        if( step.m_ConversationId == aConversationId )
-            sessionSteps.push_back( &step );
-    }
-
-    AI_PROVIDER_INPUT_BLOCK block;
-
-    if( sessionSteps.empty() )
-        return block;
-
-    const size_t start = sessionSteps.size() > RECENT_STEP_LIMIT
-                         ? sessionSteps.size() - RECENT_STEP_LIMIT : 0;
-    nlohmann::json steps = nlohmann::json::array();
-
-    for( size_t ii = start; ii < sessionSteps.size(); ++ii )
-    {
-        const AI_NEXT_ACTION_RUNTIME_STEP& step = *sessionSteps[ii];
-        const nlohmann::json semantic = parseObjectBody( step.m_SemanticEventJson );
-        const nlohmann::json decision = parseObjectBody( step.m_LlmDecisionJson );
-        const nlohmann::json review = parseObjectBody( step.m_ReviewDecisionJson );
-
-        nlohmann::json item = {
-            { "step_id", step.m_Id },
-            { "status", nextActionStepStatusJsonName( step.m_Status ) },
-            { "observation_packet_id", step.m_ObservationPacketId },
-            { "attempt_count", step.m_AttemptIds.size() },
-            { "published_suggestion_id", step.m_PublishedSuggestionId }
-        };
-
-        if( semantic.is_object() )
-        {
-            item["semantic_event"] = {
-                { "slot_id", semantic.value( "slot_id", std::string() ) },
-                { "kind", semantic.value( "kind", std::string() ) },
-                { "reason", semantic.value( "reason", std::string() ) }
-            };
-        }
-
-        if( decision.is_object() )
-        {
-            item["decision"] = {
-                { "decision_kind",
-                  decision.value( "decision_kind", std::string() ) },
-                { "opportunity_type",
-                  decision.value( "opportunity_type", std::string() ) },
-                { "reason_code", decision.value( "reason_code", std::string() ) }
-            };
-        }
-
-        if( review.is_object() )
-        {
-            item["review"] = {
-                { "decision_kind",
-                  review.value( "decision_kind", std::string() ) },
-                { "reason_code", review.value( "reason_code", std::string() ) }
-            };
-        }
-
-        steps.push_back( std::move( item ) );
-    }
-
-    nlohmann::json payload = {
-        { "schema",
-          { { "name", "kisurf.ai.next_action_recent_steps" },
-            { "version", 1 } } },
-        { "conversation_id", aConversationId },
-        { "original_step_count", sessionSteps.size() },
-        { "sent_step_count", sessionSteps.size() - start },
-        { "steps", std::move( steps ) }
-    };
-
-    wxString text;
-    text << wxS( "Previous Next Action steps (current active session):\n" )
-         << fromUtf8String( payload.dump() );
-
-    block.m_Id = wxS( "next_action.recent_steps" );
-    block.m_Kind = wxS( "next_action_recent_steps" );
-    block.m_Source = wxS( "next_action_session" );
-    block.m_Text = text;
-    block.m_OriginalChars = text.length();
-    block.m_MetadataJson = wxString::Format(
-            wxS( "{\"conversation_id\":%llu,\"original_step_count\":%llu,"
-                 "\"sent_step_count\":%llu}" ),
-            static_cast<unsigned long long>( aConversationId ),
-            static_cast<unsigned long long>( sessionSteps.size() ),
-            static_cast<unsigned long long>( sessionSteps.size() - start ) );
-    return block;
-}
-
-
 wxString nextActionSessionTypeForStep( const AI_NEXT_ACTION_RUNTIME_STEP& aStep )
 {
     const nlohmann::json semantic = parseObjectBody( aStep.m_SemanticEventJson );
@@ -14610,6 +14511,19 @@ void AI_NEXT_ACTION_RUNTIME::SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aSto
 }
 
 
+void AI_NEXT_ACTION_RUNTIME::SetModelContextLengthChars(
+        size_t aContextLengthChars )
+{
+    m_ModelContextLengthChars = aContextLengthChars;
+
+    for( auto& [conversationId, session] : m_ConversationSessions )
+    {
+        wxUnusedVar( conversationId );
+        session.SetModelContextLengthChars( aContextLengthChars );
+    }
+}
+
+
 namespace
 {
 bool isNextActionScriptOutputTool( const wxString& aToolName )
@@ -15021,6 +14935,7 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     coreContext.m_PromptTraceStore = m_PromptTraceStore;
     coreContext.m_ArtifactStore = m_ArtifactStore;
     coreContext.m_AgentKind = wxS( "next_action" );
+    coreContext.m_RuntimeName = wxS( "AI_NEXT_ACTION_RUNTIME" );
     coreContext.m_AfterToolResult =
             [&]( AI_TOOL_CALL_RECORD& aToolCall,
                  AI_TOOL_INVOCATION_RESULT& aResult )
@@ -15136,6 +15051,59 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
 }
 
 
+AI_AGENT_SESSION_RUNTIME& AI_NEXT_ACTION_RUNTIME::sessionRuntimeForConversation(
+        uint64_t aConversationId )
+{
+    auto [it, inserted] = m_ConversationSessions.try_emplace( aConversationId );
+
+    if( inserted )
+        it->second.StartNewConversation( aConversationId );
+
+    it->second.SetModelContextLengthChars( m_ModelContextLengthChars );
+    return it->second;
+}
+
+
+void AI_NEXT_ACTION_RUNTIME::prepareProviderMessageContext(
+        AI_PROVIDER_REQUEST& aRequest )
+{
+    AI_AGENT_SESSION_RUNTIME& session =
+            sessionRuntimeForConversation( aRequest.m_ConversationId );
+    const std::vector<AI_AGENT_MESSAGE> priorMessages = session.Messages();
+
+    aRequest.m_MaxProviderInputChars = session.ProviderInputBudgetChars();
+    aRequest.m_ConversationMessages =
+            AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
+                    priorMessages, aRequest.m_MaxProviderInputChars );
+
+    if( session.ShouldCompactMessages() )
+    {
+        AI_PROVIDER_INPUT_BLOCK compactionNotice =
+                AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
+                        priorMessages, aRequest.m_ConversationMessages,
+                        aRequest.m_MaxProviderInputChars,
+                        wxS( "Next Action episode" ), wxS( "next_action" ) );
+
+        if( !compactionNotice.m_Text.IsEmpty() )
+            aRequest.m_ProviderInputBlocks.push_back(
+                    std::move( compactionNotice ) );
+    }
+
+    session.RecordUserMessage( aRequest.m_UserText );
+}
+
+
+void AI_NEXT_ACTION_RUNTIME::recordProviderExchange(
+        const AI_PROVIDER_REQUEST& aRequest,
+        const AI_PROVIDER_RESPONSE& aResponse )
+{
+    AI_AGENT_SESSION_RUNTIME& session =
+            sessionRuntimeForConversation( aRequest.m_ConversationId );
+    session.RecordToolResultMessages( aResponse.m_ToolCalls );
+    session.RecordAssistantMessage( aResponse.m_Body );
+}
+
+
 uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
         const AI_SEMANTIC_EVENT& aEvent )
 {
@@ -15144,8 +15112,17 @@ uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
     if( m_ActiveConversationId == 0
         || m_ActiveConversationKey != conversationKey )
     {
+        if( m_ActiveConversationId != 0 )
+        {
+            persistSession( m_ActiveConversationId );
+            m_ConversationSessions.erase( m_ActiveConversationId );
+            m_ConversationKeys.erase( m_ActiveConversationId );
+        }
+
         m_ActiveConversationKey = conversationKey;
         m_ActiveConversationId = m_NextConversationId++;
+        m_ConversationKeys[m_ActiveConversationId] = conversationKey;
+        sessionRuntimeForConversation( m_ActiveConversationId );
     }
 
     return m_ActiveConversationId;
@@ -15228,8 +15205,15 @@ void AI_NEXT_ACTION_RUNTIME::persistSession( uint64_t aConversationId ) const
     if( record.m_SessionType.IsEmpty() )
         record.m_SessionType = wxS( "next_action" );
 
-    if( aConversationId == m_ActiveConversationId )
-        record.m_ContextKey = m_ActiveConversationKey;
+    auto sessionIt = m_ConversationSessions.find( aConversationId );
+
+    if( sessionIt != m_ConversationSessions.end() )
+        record.m_Messages = sessionIt->second.Messages();
+
+    auto contextKeyIt = m_ConversationKeys.find( aConversationId );
+
+    if( contextKeyIt != m_ConversationKeys.end() )
+        record.m_ContextKey = contextKeyIt->second;
 
     wxString error;
     m_SessionStore->WriteSession( record, error );
@@ -16145,14 +16129,11 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_MaxToolRounds =
             attemptPolicyForWorkState( aObservation.m_Kind ).m_MaxToolRounds;
     request.m_DisableDefaultTools = true;
-    AI_PROVIDER_INPUT_BLOCK recentSteps =
-            recentNextActionStepsBlock( m_Steps, aStep.m_ConversationId );
-
-    if( !recentSteps.m_Id.IsEmpty() )
-        request.m_ProviderInputBlocks.push_back( std::move( recentSteps ) );
+    prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
             generateWithToolLoop( request, aObservation, nullptr );
+    recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
     attachProviderToolResults( parsed, response );
 
@@ -16331,14 +16312,11 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     request.m_ProviderInputBlocks.insert(
             request.m_ProviderInputBlocks.end(), aRuntimeFeedbackBlocks.begin(),
             aRuntimeFeedbackBlocks.end() );
-    AI_PROVIDER_INPUT_BLOCK recentSteps =
-            recentNextActionStepsBlock( m_Steps, aStep.m_ConversationId );
-
-    if( !recentSteps.m_Id.IsEmpty() )
-        request.m_ProviderInputBlocks.push_back( std::move( recentSteps ) );
+    prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
             generateWithToolLoop( request, aObservation, &aAttempt );
+    recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
     attachProviderToolResults( parsed, response );
 

@@ -446,7 +446,8 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
         AI_PROVIDER_INPUT_BLOCK compactionNotice =
                 AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
                         priorMessages, request.m_ConversationMessages,
-                        request.m_MaxProviderInputChars );
+                        request.m_MaxProviderInputChars,
+                        wxS( "Chat" ), wxS( "chat" ) );
 
         if( !compactionNotice.m_Text.IsEmpty() )
             request.m_ProviderInputBlocks.push_back(
@@ -1023,6 +1024,9 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
         if( m_NextActionSessionStore )
             m_NextActionRuntime->SetSessionStore( m_NextActionSessionStore );
 
+        m_NextActionRuntime->SetModelContextLengthChars(
+                m_ChatSessionRuntime.EffectiveContextLengthChars() );
+
         if( m_NextActionPythonWorker )
             m_NextActionRuntime->SetPythonWorker( m_NextActionPythonWorker.get() );
     }
@@ -1037,6 +1041,9 @@ void AI_AGENT_PANEL_MODEL::SetModelContextLengthChars( size_t aContextLengthChar
 {
     m_ChatSessionRuntime.SetModelContextLengthChars( aContextLengthChars );
     m_ProviderInputBudgetChars = m_ChatSessionRuntime.ProviderInputBudgetChars();
+
+    if( m_NextActionRuntime )
+        m_NextActionRuntime->SetModelContextLengthChars( aContextLengthChars );
 }
 
 

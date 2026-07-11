@@ -109,6 +109,7 @@ struct KICOMMON_API AI_AGENT_CORE_CONTEXT
     AI_ARTIFACT_STORE*            m_ArtifactStore = nullptr;
     bool                          m_ProviderReceivesCompiledInput = true;
     wxString                      m_AgentKind;
+    wxString                      m_RuntimeName;
 };
 
 struct KICOMMON_API AI_AGENT_CORE_RESULT

@@ -13856,7 +13856,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotConstructInternalFeedbackAsToolCallRecords )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeCarriesRecentStepsInsideActiveNextActionSession )
+BOOST_AUTO_TEST_CASE( RuntimeCarriesMessageListAcrossActiveNextActionEvents )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"attempt\","
@@ -13892,10 +13892,50 @@ BOOST_AUTO_TEST_CASE( RuntimeCarriesRecentStepsInsideActiveNextActionSession )
                 return aBlock.m_Id == wxS( "next_action.recent_steps" );
             } );
 
-    BOOST_REQUIRE( recentStepsBlock != secondDecision.m_ProviderInputBlocks.end() );
-    BOOST_CHECK( recentStepsBlock->m_Text.Contains( wxS( "first_step" ) ) );
-    BOOST_CHECK( recentStepsBlock->m_Text.Contains( wxS( "published" ) ) );
-    BOOST_CHECK( !recentStepsBlock->m_Text.Contains( wxS( "second_step" ) ) );
+    BOOST_CHECK( recentStepsBlock == secondDecision.m_ProviderInputBlocks.end() );
+    BOOST_CHECK( firstDecision.m_ConversationMessages.empty() );
+    BOOST_REQUIRE( !secondDecision.m_ConversationMessages.empty() );
+
+    const auto firstStepMessage = std::find_if(
+            secondDecision.m_ConversationMessages.begin(),
+            secondDecision.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "first_step" ) );
+            } );
+    const auto firstReviewMessage = std::find_if(
+            secondDecision.m_ConversationMessages.begin(),
+            secondDecision.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "acceptable" ) );
+            } );
+    const auto secondStepMessage = std::find_if(
+            secondDecision.m_ConversationMessages.begin(),
+            secondDecision.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "second_step" ) );
+            } );
+
+    BOOST_CHECK( firstStepMessage != secondDecision.m_ConversationMessages.end() );
+    BOOST_CHECK( firstReviewMessage != secondDecision.m_ConversationMessages.end() );
+    BOOST_CHECK( secondStepMessage == secondDecision.m_ConversationMessages.end() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredContextBudgetForNextActionEpisodes )
+{
+    auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { wxS( "{\"decision_kind\":\"abandon\","
+                   "\"reason_code\":\"budget_probe\"}" ) } );
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    runtime.SetModelContextLengthChars( 300000 );
+
+    BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
+    BOOST_CHECK_EQUAL( provider->m_Requests.front().m_MaxProviderInputChars,
+                       240000 );
 }
 
 
@@ -13958,6 +13998,20 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesNextActionSessionJsonPerActiveActionState )
     BOOST_CHECK( placementContent.Contains( wxS( "placement_first" ) ) );
     BOOST_CHECK( placementContent.Contains( wxS( "placement_second" ) ) );
     BOOST_CHECK_EQUAL( placementJson["step_count"].get<int>(), 2 );
+    BOOST_REQUIRE( placementJson.contains( "messages" ) );
+    BOOST_REQUIRE( placementJson["messages"].is_array() );
+    BOOST_CHECK_EQUAL( placementJson["message_count"].get<size_t>(),
+                       placementJson["messages"].size() );
+    BOOST_CHECK_GT( placementJson["message_count"].get<size_t>(), 0 );
+
+    wxString loadError;
+    AI_NEXT_ACTION_SESSION_RECORD placementSession =
+            store.LoadSession( placementConversationId, loadError );
+    BOOST_CHECK( loadError.IsEmpty() );
+    BOOST_CHECK_EQUAL( placementSession.m_ConversationId,
+                       placementConversationId );
+    BOOST_CHECK_EQUAL( placementSession.m_Messages.size(),
+                       placementJson["messages"].size() );
 
     AI_SUGGESTION_TRIGGER routing = makeRoutingTrigger();
     routing.m_ContextSnapshot.m_ProjectId = wxS( "project-session" );
@@ -13984,6 +14038,9 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesNextActionSessionJsonPerActiveActionState )
                        std::string( "routing" ) );
     BOOST_CHECK( routingContent.Contains( wxS( "routing_first" ) ) );
     BOOST_CHECK( !routingContent.Contains( wxS( "placement_first" ) ) );
+    BOOST_REQUIRE_GE( provider->m_Requests.size(), 5 );
+    const AI_PROVIDER_REQUEST& routingDecision = provider->m_Requests.at( 4 );
+    BOOST_CHECK( routingDecision.m_ConversationMessages.empty() );
 
     wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
 }
