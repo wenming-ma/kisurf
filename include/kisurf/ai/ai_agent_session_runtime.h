@@ -66,8 +66,8 @@ public:
     bool LastMessageIs( const wxString& aRole, const wxString& aText ) const;
     bool RecordUserMessage( const wxString& aText );
     void RecordAssistantMessage( const wxString& aText, size_t aOutputTokens = 0 );
-    void RecordToolResultMessage( const AI_TOOL_CALL_RECORD& aToolCall );
-    void RecordToolResultMessages( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls );
+    void RecordToolCallMessages( const AI_TOOL_CALL_RECORD& aToolCall );
+    void RecordToolCallMessages( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls );
     void StartNewConversation( uint64_t aConversationId );
 
 private:

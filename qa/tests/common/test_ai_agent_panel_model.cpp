@@ -2290,10 +2290,14 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestStreamsRuntimeProgressEvents )
                        static_cast<int>( AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse ) );
 
     model.FinishPreparedChatRequest( std::move( state ), response );
-    BOOST_REQUIRE_EQUAL( model.Messages().size(), 3 );
+    BOOST_REQUIRE_EQUAL( model.Messages().size(), 4 );
     BOOST_CHECK_EQUAL( model.Messages().at( 1 ).m_Role,
-                       wxString( wxS( "tool_result" ) ) );
+                       wxString( wxS( "tool_call" ) ) );
     BOOST_CHECK( model.Messages().at( 1 ).m_Text.Contains(
+            wxS( "call_panel" ) ) );
+    BOOST_CHECK_EQUAL( model.Messages().at( 2 ).m_Role,
+                       wxString( wxS( "tool_result" ) ) );
+    BOOST_CHECK( model.Messages().at( 2 ).m_Text.Contains(
             wxS( "call_panel" ) ) );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Text,
                        wxString( wxS( "Tool result received." ) ) );
@@ -2793,6 +2797,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextPersistsToolResultsAsConversationMessages )
                         } );
             };
 
+    BOOST_CHECK( hasConversationNeedle( wxS( "tool_call" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "tool_result" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_1" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_2" ) ) );

@@ -534,7 +534,7 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
 
     preserveLiveToolCompletionForProviderFailure( aResponse );
 
-    m_ChatSessionRuntime.RecordToolResultMessages( aResponse.m_ToolCalls );
+    m_ChatSessionRuntime.RecordToolCallMessages( aResponse.m_ToolCalls );
     m_ChatSessionRuntime.RecordAssistantMessage( aResponse.m_Body,
                                                   aResponse.m_OutputTokens );
     persistActiveChatSession();

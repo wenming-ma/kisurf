@@ -14721,7 +14721,7 @@ void AI_NEXT_ACTION_RUNTIME::recordProviderExchange(
 {
     AI_AGENT_SESSION_RUNTIME& session =
             sessionRuntimeForConversation( aRequest.m_ConversationId );
-    session.RecordToolResultMessages( aResponse.m_ToolCalls );
+    session.RecordToolCallMessages( aResponse.m_ToolCalls );
     session.RecordAssistantMessage( aResponse.m_Body, aResponse.m_OutputTokens );
 }
 

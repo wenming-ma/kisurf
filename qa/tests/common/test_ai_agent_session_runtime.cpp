@@ -64,7 +64,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeStartsCompactionOnlyNearBudget )
     AI_TOOL_CALL_RECORD toolCall;
     toolCall.m_ToolName = wxS( "kisurf_query_items" );
     toolCall.m_ResultJson = wxString( 'x', 20000 );
-    runtime.RecordToolResultMessage( toolCall );
+    runtime.RecordToolCallMessages( toolCall );
     BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 0 );
     BOOST_CHECK( !runtime.ShouldCompactMessages() );
 
@@ -105,7 +105,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeBuildsRecentTurnsProviderBlock )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolResultMessageKeepsCompleteResult )
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeKeepsSeparateCompleteToolCallAndResultMessages )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
     AI_TOOL_CALL_RECORD      toolCall;
@@ -126,23 +126,29 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolResultMessageKeepsCompleteResult )
                    "\"effect\":\"live_mutation\","
                    "\"details\":{\"modified_handles\":[\"H1\"]}}" );
 
-    runtime.RecordToolResultMessage( toolCall );
+    runtime.RecordToolCallMessages( toolCall );
 
-    BOOST_REQUIRE_EQUAL( runtime.Messages().size(), 1 );
+    BOOST_REQUIRE_EQUAL( runtime.Messages().size(), 2 );
     BOOST_CHECK_EQUAL( runtime.Messages().front().m_Role,
+                       wxString( wxS( "tool_call" ) ) );
+    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+            wxS( "\"tool_name\":\"kisurf_run_script\"" ) ) );
+    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+            wxS( "\"script\":\"session.move_items(...)\"" ) ) );
+    BOOST_CHECK_EQUAL( runtime.Messages().back().m_Role,
                        wxString( wxS( "tool_result" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+    BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
             wxS( "\"status\":\"success\"" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+    BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
             wxS( "\"execution_id\":\"exec-large-1\"" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+    BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
             wxS( "\"effect\":\"live_mutation\"" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+    BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
             wxS( "\"details\"" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
+    BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
             wxS( "\"modified_handles\"" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains( wxString( 'x', 1600 ) ) );
-    BOOST_CHECK( !runtime.Messages().front().m_Text.Contains(
+    BOOST_CHECK( runtime.Messages().back().m_Text.Contains( wxString( 'x', 1600 ) ) );
+    BOOST_CHECK( !runtime.Messages().back().m_Text.Contains(
             wxS( "[truncated]" ) ) );
 }
 
@@ -182,13 +188,13 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionExcludesToolResult
     AI_TOOL_CALL_RECORD toolCall;
     toolCall.m_ToolName = wxS( "kisurf_get_board_view" );
     toolCall.m_ResultJson = wxString( 'v', 20000 );
-    runtime.RecordToolResultMessage( toolCall );
+    runtime.RecordToolCallMessages( toolCall );
     runtime.RecordAssistantMessage( wxS( "small recent answer" ), 20 );
 
     std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages =
             runtime.BuildProviderConversationMessages( 80 );
 
-    BOOST_REQUIRE_EQUAL( messages.size(), 3 );
+    BOOST_REQUIRE_EQUAL( messages.size(), 4 );
     BOOST_CHECK_EQUAL( messages.back().m_Content,
                        wxString( wxS( "small recent answer" ) ) );
 }

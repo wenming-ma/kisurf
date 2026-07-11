@@ -43,7 +43,6 @@ wxString toolResultConversationText( const AI_TOOL_CALL_RECORD& aToolCall )
         { "executed", aToolCall.m_Executed },
         { "error_code", toUtf8String( aToolCall.m_ErrorCode ) },
         { "message", toUtf8String( aToolCall.m_Message ) },
-        { "arguments", jsonValueOrText( aToolCall.m_ArgumentsJson ) },
         { "result", jsonValueOrText( aToolCall.m_ResultJson ) }
     };
 
@@ -51,9 +50,23 @@ wxString toolResultConversationText( const AI_TOOL_CALL_RECORD& aToolCall )
 }
 
 
+wxString toolCallConversationText( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    nlohmann::json payload = {
+        { "kind", "tool_call" },
+        { "request_id", aToolCall.m_RequestId },
+        { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) },
+        { "tool_name", toUtf8String( aToolCall.m_ToolName ) },
+        { "arguments", jsonValueOrText( aToolCall.m_ArgumentsJson ) }
+    };
+
+    return wxS( "Tool call:\n" ) + fromUtf8String( payload.dump() );
+}
+
+
 wxString providerRoleForMessage( const wxString& aRole )
 {
-    if( aRole == wxS( "tool_result" ) )
+    if( aRole == wxS( "tool_call" ) || aRole == wxS( "tool_result" ) )
         return wxS( "assistant" );
 
     return aRole;
@@ -420,19 +433,21 @@ void AI_AGENT_SESSION_RUNTIME::RecordAssistantMessage( const wxString& aText,
 }
 
 
-void AI_AGENT_SESSION_RUNTIME::RecordToolResultMessage(
+void AI_AGENT_SESSION_RUNTIME::RecordToolCallMessages(
         const AI_TOOL_CALL_RECORD& aToolCall )
 {
+    m_Messages.push_back(
+            { wxS( "tool_call" ), toolCallConversationText( aToolCall ), 0 } );
     m_Messages.push_back(
             { wxS( "tool_result" ), toolResultConversationText( aToolCall ), 0 } );
 }
 
 
-void AI_AGENT_SESSION_RUNTIME::RecordToolResultMessages(
+void AI_AGENT_SESSION_RUNTIME::RecordToolCallMessages(
         const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
 {
     for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
-        RecordToolResultMessage( toolCall );
+        RecordToolCallMessages( toolCall );
 }
 
 
