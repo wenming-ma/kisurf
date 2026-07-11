@@ -13649,11 +13649,11 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
     if( toolName == "shadow.apply_candidate" )
     {
-        if( !aAttempt )
+        if( !aAttempt || !aAttemptSession )
         {
             return makeResult(
                     false, false, wxS( "missing_attempt_context" ),
-                    wxS( "shadow.apply_candidate requires an active attempt." ),
+                    wxS( "shadow.apply_candidate requires an active attempt session." ),
                     { { "tool", "shadow.apply_candidate" },
                       { "status", "missing_attempt_context" } } );
         }
@@ -13695,24 +13695,139 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "active_candidate_index", aAttempt->m_CandidateIndex } } );
         }
 
-        nlohmann::json mutation =
-                objectFromJsonText( BuildHiddenMutationResult(
-                        aAttempt->m_Candidate ) );
+        std::optional<AI_ATOMIC_EXECUTION_RESULT> failedExecution;
+
+        auto appendFailedOperation =
+                [&]( AI_SESSION_OPERATION_KIND aKind,
+                     const wxString& aArgumentsJson,
+                     const AI_ATOMIC_EXECUTION_RESULT& aExecution )
+                {
+                    AI_SESSION_OPERATION_RECORD operation;
+                    operation.m_Kind = aKind;
+                    operation.m_ArgumentsJson = aArgumentsJson;
+                    operation.m_ResultJson =
+                            atomicFailureResultJson( aExecution,
+                                                     "operation_failed" );
+                    operation.m_Warnings = aExecution.m_Warnings;
+                    aAttemptSession->AppendOperation( std::move( operation ) );
+                };
+
+        const bool mutationExecuted = aAttempt->m_JournalJson.IsEmpty();
+
+        if( mutationExecuted )
+        {
+            const wxString argumentsJson =
+                    aAttempt->m_Candidate.m_ArgumentsJson.IsEmpty()
+                            ? wxString( wxS( "{}" ) )
+                            : aAttempt->m_Candidate.m_ArgumentsJson;
+            const nlohmann::json candidateArguments =
+                    objectFromJsonText( argumentsJson );
+
+            if( candidateArgumentsHaveExecutablePlan( candidateArguments ) )
+            {
+                for( const nlohmann::json& operation :
+                     candidateArguments["plan"]["operations"] )
+                {
+                    const AI_SESSION_OPERATION_KIND operationKind =
+                            sessionOperationKindFromId(
+                                    operation["kind"].get<std::string>() );
+                    const nlohmann::json operationArguments =
+                            operation.contains( "arguments" )
+                            && operation["arguments"].is_object()
+                                    ? operation["arguments"]
+                                    : nlohmann::json::object();
+                    const wxString operationArgumentsJson =
+                            fromUtf8String( operationArguments.dump() );
+                    AI_ATOMIC_EXECUTION_RESULT execution =
+                            AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                                    *aAttemptSession, operationKind,
+                                    operationArgumentsJson );
+
+                    if( !execution.m_Ok )
+                    {
+                        appendFailedOperation( operationKind,
+                                               operationArgumentsJson,
+                                               execution );
+                        failedExecution = std::move( execution );
+                        break;
+                    }
+                }
+            }
+            else
+            {
+                const AI_SESSION_OPERATION_KIND operationKind =
+                        sessionOperationKindForCandidate(
+                                aAttempt->m_Candidate );
+                nlohmann::json atomicArguments = candidateArguments;
+
+                if( std::optional<AI_SUGGESTION_OPERATION> operation =
+                            ParseAiSuggestionOperation(
+                                    aAttempt->m_Candidate.m_ArgumentsJson ) )
+                {
+                    atomicArguments = atomicArgumentsForCandidateOperation(
+                            *operation, candidateArguments );
+                }
+
+                const wxString atomicArgumentsJson =
+                        fromUtf8String( atomicArguments.dump() );
+                AI_ATOMIC_EXECUTION_RESULT execution =
+                        AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                                *aAttemptSession, operationKind,
+                                atomicArgumentsJson );
+
+                if( !execution.m_Ok )
+                {
+                    appendFailedOperation( operationKind,
+                                           atomicArgumentsJson, execution );
+                    failedExecution = std::move( execution );
+                }
+            }
+        }
+
+        AI_SESSION_OBSERVATION journalObservation;
+        journalObservation.m_Epoch = aAttemptSession->Epoch();
+        journalObservation.m_OperationCount =
+                aAttemptSession->Journal().Operations().size();
+        journalObservation.m_Summary = failedExecution
+                                               ? wxString( wxS( "candidate_failed" ) )
+                                               : wxString( wxS( "candidate_applied" ) );
+        aAttempt->m_JournalJson =
+                sessionJournalJson( *aAttemptSession, journalObservation );
+
+        nlohmann::json mutation = objectFromJsonText(
+                BuildHiddenMutationResult( aAttempt->m_Candidate ) );
         nlohmann::json journal = objectFromJsonText( aAttempt->m_JournalJson );
 
         mutation["tool"] = "shadow.apply_candidate";
-        mutation["status"] = "candidate_applied";
+        mutation["status"] = failedExecution ? "candidate_failed"
+                                               : "candidate_applied";
         mutation["candidate_index"] = aAttempt->m_CandidateIndex;
         mutation["attempt_id"] = aAttempt->m_Id;
         mutation["hidden_session_id"] = aAttempt->m_HiddenSessionId;
         mutation["checkpoint_id"] = aAttempt->m_BaseCheckpointId;
         mutation["hidden_step_id"] = aAttempt->m_HiddenStepId;
-        mutation["mutation_applied"] = true;
+        mutation["mutation_applied"] = !failedExecution;
         mutation["checkpoint_first"] = aAttempt->m_BaseCheckpointId != 0;
         mutation["journal_first"] = journal.contains( "operations" );
         mutation["session_journal"] = std::move( journal );
 
-        return makeResult( true, true, wxString(),
+        if( failedExecution )
+        {
+            const wxString errorCode =
+                    failedExecution->m_ErrorCode.IsEmpty()
+                            ? wxString( wxS( "operation_failed" ) )
+                            : failedExecution->m_ErrorCode;
+            const wxString message =
+                    failedExecution->m_Message.IsEmpty()
+                            ? wxString( wxS( "Candidate mutation failed." ) )
+                            : failedExecution->m_Message;
+            mutation["error_code"] = toUtf8String( errorCode );
+            mutation["message"] = toUtf8String( message );
+            return makeResult( false, false, errorCode, message,
+                               std::move( mutation ) );
+        }
+
+        return makeResult( true, mutationExecuted, wxString(),
                            wxS( "Candidate applied in hidden attempt." ),
                            std::move( mutation ) );
     }
@@ -16809,83 +16924,44 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
     attempt.m_HiddenStepId =
             session->BeginStep( wxS( "next action hidden attempt" ) );
 
-    const wxString argumentsJson = aCandidate.m_ArgumentsJson.IsEmpty()
-                                           ? wxString( wxS( "{}" ) )
-                                           : aCandidate.m_ArgumentsJson;
-    const nlohmann::json candidateArguments =
-            objectFromJsonText( argumentsJson );
+    AI_TOOL_REGISTRY executorRegistry;
+    RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
+    AI_ACTIVITY_LOG  executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( executorRegistry,
+                               AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
 
-    auto appendFailedOperation =
-            [&]( AI_SESSION_OPERATION_KIND aKind,
-                 const wxString& aArgumentsJson,
-                 const AI_ATOMIC_EXECUTION_RESULT& aExecution )
-            {
-                AI_SESSION_OPERATION_RECORD operation;
-                operation.m_Kind = aKind;
-                operation.m_ArgumentsJson = aArgumentsJson;
-                operation.m_ResultJson =
-                        atomicFailureResultJson( aExecution,
-                                                 "operation_failed" );
-                operation.m_Warnings = aExecution.m_Warnings;
-                session->AppendOperation( std::move( operation ) );
-            };
+    AI_NEXT_ACTION_TOOL_EXECUTION_BINDING toolBinding;
+    toolBinding.m_Tools = &m_Tools;
+    toolBinding.m_Observation = &aObservation;
+    toolBinding.m_Attempt = &attempt;
+    toolBinding.m_AttemptSession = session.get();
 
-    if( candidateArgumentsHaveExecutablePlan( candidateArguments ) )
-    {
-        for( const nlohmann::json& operation :
-             candidateArguments["plan"]["operations"] )
-        {
-            const AI_SESSION_OPERATION_KIND operationKind =
-                    sessionOperationKindFromId(
-                            operation["kind"].get<std::string>() );
-            const nlohmann::json operationArguments =
-                    operation.contains( "arguments" )
-                    && operation["arguments"].is_object()
-                            ? operation["arguments"]
-                            : nlohmann::json::object();
-            const wxString operationArgumentsJson =
-                    fromUtf8String( operationArguments.dump() );
-            AI_ATOMIC_EXECUTION_RESULT execution =
-                    AI_ATOMIC_OPERATION_EXECUTOR::Execute(
-                            *session, operationKind, operationArgumentsJson );
+    AI_PROVIDER_REQUEST mutationRequest;
+    mutationRequest.m_RequestId = aStep.m_Id;
+    mutationRequest.m_ConversationId = aStep.m_ConversationId;
+    mutationRequest.m_RequestKind =
+            AI_PROVIDER_REQUEST_KIND::NextActionReview;
+    mutationRequest.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
+    mutationRequest.m_ContextVersion = aStep.m_ContextVersion.m_ContextVersion;
 
-            if( !execution.m_Ok )
-            {
-                appendFailedOperation( operationKind, operationArgumentsJson,
-                                       execution );
-                break;
-            }
-        }
-    }
-    else
-    {
-        const AI_SESSION_OPERATION_KIND operationKind =
-                sessionOperationKindForCandidate( aCandidate );
-        nlohmann::json atomicArguments = candidateArguments;
+    AI_TOOL_CALL_RECORD mutationCall;
+    mutationCall.m_RequestId = mutationRequest.m_RequestId;
+    mutationCall.m_ToolCallId = fromUtf8String(
+            "runtime_candidate_mutation_" + std::to_string( attempt.m_Id ) );
+    mutationCall.m_ToolName = wxS( "shadow_apply_candidate" );
+    mutationCall.m_ArgumentsJson = fromUtf8String(
+            nlohmann::json( { { "candidate_index", aCandidateIndex } } ).dump() );
 
-        if( std::optional<AI_SUGGESTION_OPERATION> operation =
-                    ParseAiSuggestionOperation( aCandidate.m_ArgumentsJson ) )
-        {
-            atomicArguments =
-                    atomicArgumentsForCandidateOperation( *operation,
-                                                          candidateArguments );
-        }
-
-        const wxString atomicArgumentsJson =
-                fromUtf8String( atomicArguments.dump() );
-        AI_ATOMIC_EXECUTION_RESULT execution =
-                AI_ATOMIC_OPERATION_EXECUTOR::Execute( *session, operationKind,
-                                                       atomicArgumentsJson );
-
-        if( !execution.m_Ok )
-            appendFailedOperation( operationKind, atomicArgumentsJson, execution );
-    }
+    const AI_TOOL_INVOCATION_RESULT mutationExecution =
+            executor.HandleToolCall( mutationRequest, mutationCall,
+                                     &toolBinding );
 
     AI_SESSION_OBSERVATION sessionObservation =
             session->EndStep( attempt.m_HiddenStepId );
     attempt.m_JournalJson = sessionJournalJson( *session, sessionObservation );
 
-    wxString mutationResult = m_Tools.BuildHiddenMutationResult( aCandidate );
+    const wxString mutationResult = mutationExecution.m_ResultJson;
     attempt.m_RenderOutputsJson = m_Tools.RenderAttempt( *session, aCandidate );
     attempt.m_ValidationFactsJson = m_Tools.ValidateAttempt( *session, aCandidate );
     attempt.m_BudgetCounters =

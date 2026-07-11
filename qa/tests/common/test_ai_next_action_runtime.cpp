@@ -13472,6 +13472,72 @@ BOOST_AUTO_TEST_CASE( RuntimeHiddenAttemptExecutesAtomicOperationIntoShadowJourn
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeCandidateMutationProvenanceComesFromUnifiedExecutor )
+{
+    auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { wxS( "{\"decision_kind\":\"attempt\","
+                   "\"opportunity_type\":\"placement\"}" ),
+              publishReview() } );
+
+    PUBLISH_READY_NEXT_ACTION_SERVICES services;
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
+                                    &services.m_Validation,
+                                    &services.m_Preview };
+    attachDefaultNextActionScriptWorker( runtime );
+
+    BOOST_REQUIRE( runtime.Update( makeViaTrigger() ).has_value() );
+    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+
+    const AI_NEXT_ACTION_ATTEMPT_RECORD& attempt = runtime.Attempts().front();
+    const nlohmann::json provenance = nlohmann::json::parse(
+            attempt.m_ProvenanceJson.ToStdString(), nullptr, false );
+    BOOST_REQUIRE( provenance.is_object() );
+    BOOST_REQUIRE( provenance.contains( "tool_results" ) );
+    BOOST_REQUIRE( provenance["tool_results"].is_array() );
+    BOOST_REQUIRE_GE( provenance["tool_results"].size(), 1 );
+
+    const nlohmann::json& mutation = provenance["tool_results"].front();
+    BOOST_CHECK_EQUAL( mutation.value( "tool", std::string() ),
+                       "shadow_apply_candidate" );
+    BOOST_CHECK_EQUAL( mutation.value( "effect", std::string() ),
+                       "hidden_mutation" );
+    BOOST_CHECK_GT( mutation.value( "execution_id", uint64_t{ 0 } ), 0 );
+    BOOST_CHECK_EQUAL( mutation.value( "attempt_id", uint64_t{ 0 } ),
+                       attempt.m_Id );
+    BOOST_CHECK( mutation.value( "state_changed", false ) );
+    BOOST_CHECK( mutation.value( "board_changed", false ) );
+    BOOST_REQUIRE( mutation.contains( "payload" ) );
+    BOOST_REQUIRE( mutation["payload"].is_object() );
+    BOOST_CHECK_EQUAL( mutation["payload"].value( "tool", std::string() ),
+                       "shadow.apply_candidate" );
+    BOOST_CHECK_EQUAL( mutation["payload"].value( "attempt_id", uint64_t{ 0 } ),
+                       attempt.m_Id );
+    BOOST_CHECK_EQUAL( mutation["payload"].value( "candidate_index", size_t{ 1 } ),
+                       attempt.m_CandidateIndex );
+    BOOST_CHECK( mutation["payload"].value( "mutation_applied", false ) );
+    BOOST_CHECK( !mutation["payload"].value( "live_board_touched", true ) );
+    BOOST_CHECK( mutation["payload"].contains( "session_journal" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeBuildAttemptDoesNotCallAtomicExecutorDirectly )
+{
+    const std::string runtimeSource = readNextActionRuntimeSource();
+    const std::string buildAttemptBody = nextActionSourceFunctionBody(
+            runtimeSource,
+            "AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(",
+            "AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(" );
+
+    BOOST_CHECK_EQUAL(
+            buildAttemptBody.find( "AI_ATOMIC_OPERATION_EXECUTOR::Execute" ),
+            std::string::npos );
+    BOOST_CHECK( buildAttemptBody.find( "AI_TOOL_EXECUTOR" )
+                 != std::string::npos );
+    BOOST_CHECK( buildAttemptBody.find( "shadow_apply_candidate" )
+                 != std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeCoercesMalformedReviewBeforeAbandoningActiveToolPreview )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
