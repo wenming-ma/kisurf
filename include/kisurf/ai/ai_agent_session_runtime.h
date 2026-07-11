@@ -12,6 +12,7 @@ struct KICOMMON_API AI_AGENT_MESSAGE
 {
     wxString m_Role;
     wxString m_Text;
+    size_t   m_ModelOutputTokens = 0;
 };
 
 struct KICOMMON_API AI_CHAT_TRANSCRIPT_ARCHIVE
@@ -33,28 +34,29 @@ public:
     bool Empty() const { return m_Messages.empty(); }
     size_t MessageCount() const { return m_Messages.size(); }
     size_t MessageTextChars() const;
+    size_t ModelOutputTokens() const;
     wxString TranscriptSummary() const;
     AI_CHAT_TRANSCRIPT_ARCHIVE BuildTranscriptArchive() const;
 
-    void SetModelContextLengthChars( size_t aContextLengthChars );
-    size_t EffectiveContextLengthChars() const;
-    size_t ProviderInputBudgetChars() const;
+    void SetModelContextLengthTokens( size_t aContextLengthTokens );
+    size_t EffectiveContextLengthTokens() const;
+    size_t ContextOutputTokenLimit() const;
     bool ShouldCompactMessages() const;
-    AI_PROVIDER_INPUT_BLOCK BuildRecentTurnsBlock( size_t aMaxProviderInputChars ) const;
+    AI_PROVIDER_INPUT_BLOCK BuildRecentTurnsBlock( size_t aOutputTokenLimit ) const;
     std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> BuildProviderConversationMessages(
-            size_t aMaxProviderInputChars ) const;
+            size_t aOutputTokenLimit ) const;
     static AI_PROVIDER_INPUT_BLOCK BuildRecentTurnsBlock(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
-            size_t aMaxProviderInputChars );
+            size_t aOutputTokenLimit );
     static AI_PROVIDER_INPUT_BLOCK BuildCompactionNoticeBlock(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
-            size_t aMaxProviderInputChars,
+            size_t aOutputTokenLimit,
             const wxString& aContextLabel,
             const wxString& aBlockNamespace );
     static std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> BuildProviderConversationMessages(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
-            size_t aMaxProviderInputChars );
+            size_t aOutputTokenLimit );
     static wxString TranscriptSummary(
             const std::vector<AI_AGENT_MESSAGE>& aMessages );
     static AI_CHAT_TRANSCRIPT_ARCHIVE BuildTranscriptArchive(
@@ -63,15 +65,15 @@ public:
 
     bool LastMessageIs( const wxString& aRole, const wxString& aText ) const;
     bool RecordUserMessage( const wxString& aText );
-    void RecordAssistantMessage( const wxString& aText );
+    void RecordAssistantMessage( const wxString& aText, size_t aOutputTokens = 0 );
     void RecordToolResultMessage( const AI_TOOL_CALL_RECORD& aToolCall );
     void RecordToolResultMessages( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls );
     void StartNewConversation( uint64_t aConversationId );
 
 private:
-    static constexpr size_t DEFAULT_CONTEXT_LENGTH_CHARS = 200000;
+    static constexpr size_t DEFAULT_CONTEXT_LENGTH_TOKENS = 200000;
 
     uint64_t                      m_ActiveConversationId = 1;
-    size_t                        m_ContextLengthChars = 0;
+    size_t                        m_ContextLengthTokens = 0;
     std::vector<AI_AGENT_MESSAGE> m_Messages;
 };

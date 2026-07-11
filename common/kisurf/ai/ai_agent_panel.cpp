@@ -576,7 +576,7 @@ public:
                 this, wxID_ANY,
                 wxString::Format( wxS( "%llu" ),
                                   static_cast<unsigned long long>(
-                                          m_Config.m_ContextLengthChars ) ) );
+                                          m_Config.m_ContextLengthTokens ) ) );
         m_FormSizer->Add( m_ContextLengthLabel, 0, wxALIGN_CENTER_VERTICAL, 0 );
         m_FormSizer->Add( m_ContextLength, 0, wxEXPAND, 0 );
         m_ApiKey->SetValue( m_Config.m_ApiKey );
@@ -612,7 +612,7 @@ public:
         if( m_ContextLength
             && m_ContextLength->GetValue().ToULongLong( &contextLength ) )
         {
-            config.m_ContextLengthChars = static_cast<size_t>( contextLength );
+            config.m_ContextLengthTokens = static_cast<size_t>( contextLength );
         }
 
         config.Normalize();
@@ -1146,7 +1146,7 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
     m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 
     AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
-    m_Model->SetModelContextLengthChars( config.m_ContextLengthChars );
+    m_Model->SetModelContextLengthTokens( config.m_ContextLengthTokens );
 
     updateModeControls();
     RefreshTranscript();
@@ -1645,7 +1645,7 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
         return false;
     }
 
-    m_Model->SetModelContextLengthChars( savedConfig.m_ContextLengthChars );
+    m_Model->SetModelContextLengthTokens( savedConfig.m_ContextLengthTokens );
     m_Model->SetProvider( MakeAiProviderFromModelConfig( savedConfig ) );
     m_Model->SetNextActionProvider( MakeAiProviderFromModelConfig( savedConfig ) );
     RefreshLog();

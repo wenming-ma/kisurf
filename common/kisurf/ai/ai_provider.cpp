@@ -1,7 +1,6 @@
 #include <kisurf/ai/ai_provider.h>
 
 #include <kisurf/ai/ai_provider_input_compiler.h>
-#include <kisurf/ai/ai_token_budget_manager.h>
 
 #include <curl/curl.h>
 #include <kicad_curl/kicad_curl_easy.h>
@@ -186,34 +185,9 @@ wxString providerRetryReason( int aStatusCode, const wxString& aBody )
 }
 
 
-bool providerFailureAllowsShrinkRetry( int aStatusCode, const wxString& aBody,
-                                       const AI_PROVIDER_REQUEST& aRequest,
-                                       size_t aRequestBodyChars )
+bool providerFailureAllowsTransientRetry( int aStatusCode )
 {
-    if( providerFailureSuggestsContextLimit( aStatusCode, aBody ) )
-        return true;
-
-    const bool transientGatewayFailure =
-            aStatusCode == 502 || aStatusCode == 503 || aStatusCode == 504;
-
-    if( !transientGatewayFailure )
-        return false;
-
-    constexpr size_t largeProviderRequestChars = 6000;
-    constexpr size_t largeCompiledContextChars = 4000;
-
-    return aRequestBodyChars > largeProviderRequestChars
-           || aRequest.m_ContextEstimatedChars > largeCompiledContextChars
-           || aRequest.m_ContextSnapshot.m_Visual.HasPixels();
-}
-
-
-AI_PROVIDER_REQUEST shrinkProviderRequestForRetry( const AI_PROVIDER_REQUEST& aRequest )
-{
-    const AI_TOKEN_BUDGET_POLICY policy = AiProviderShrinkRetryBudgetPolicy();
-    const AI_TOKEN_BUDGET_PLAN   plan = AiPlanProviderInputBudget( aRequest, policy );
-    AI_PROVIDER_REQUEST          shrunk = AiApplyProviderInputBudgetPlan( aRequest, plan );
-    return AiCompileProviderInput( shrunk );
+    return aStatusCode == 502 || aStatusCode == 503 || aStatusCode == 504;
 }
 
 
@@ -368,8 +342,51 @@ struct OPENAI_STREAM_STATE
     std::vector<OPENAI_STREAM_TOOL_CALL_PART> m_ToolCalls;
     bool                                   m_SawEvent = false;
     bool                                   m_Done = false;
+    size_t                                 m_OutputTokens = 0;
     wxString                               m_Error;
 };
+
+
+size_t outputTokensFromUsage( const nlohmann::json& aPayload )
+{
+    if( !aPayload.is_object() || !aPayload.contains( "usage" )
+        || !aPayload["usage"].is_object() )
+    {
+        return 0;
+    }
+
+    const nlohmann::json& usage = aPayload["usage"];
+
+    for( const char* field : { "completion_tokens", "output_tokens" } )
+    {
+        if( usage.contains( field ) && usage[field].is_number_unsigned() )
+            return usage[field].get<size_t>();
+
+        if( usage.contains( field ) && usage[field].is_number_integer() )
+        {
+            const int64_t value = usage[field].get<int64_t>();
+            return value > 0 ? static_cast<size_t>( value ) : 0;
+        }
+    }
+
+    return 0;
+}
+
+
+size_t estimatedProviderOutputTokens(
+        const wxString& aContent,
+        const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
+{
+    size_t tokens = AiEstimateTextTokens( aContent );
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
+    {
+        tokens += AiEstimateTextTokens( toolCall.m_ToolName );
+        tokens += AiEstimateTextTokens( toolCall.m_ArgumentsJson );
+    }
+
+    return tokens;
+}
 
 
 std::string trimSseDataPrefix( std::string aLine )
@@ -465,6 +482,11 @@ void processOpenAiStreamData( OPENAI_STREAM_STATE& aState,
         aState.m_Error = wxS( "AI provider returned malformed stream data." );
         return;
     }
+
+    const size_t outputTokens = outputTokensFromUsage( parsed );
+
+    if( outputTokens > 0 )
+        aState.m_OutputTokens = outputTokens;
 
     if( !parsed.contains( "choices" ) || !parsed["choices"].is_array() )
         return;
@@ -657,16 +679,16 @@ bool AI_PROVIDER_SETTINGS::HasApiKey() const
 }
 
 
-size_t AI_PROVIDER_SETTINGS::EffectiveContextLengthChars() const
+size_t AI_PROVIDER_SETTINGS::EffectiveContextLengthTokens() const
 {
-    return m_ContextLengthChars > 0 ? m_ContextLengthChars
-                                    : DefaultContextLengthChars();
+    return m_ContextLengthTokens > 0 ? m_ContextLengthTokens
+                                     : DefaultContextLengthTokens();
 }
 
 
-size_t AI_PROVIDER_SETTINGS::EffectiveInputBudgetChars() const
+size_t AI_PROVIDER_SETTINGS::ContextOutputTokenLimit() const
 {
-    return InputBudgetCharsForContextLength( EffectiveContextLengthChars() );
+    return OutputTokenLimitForContextLength( EffectiveContextLengthTokens() );
 }
 
 
@@ -682,18 +704,18 @@ wxString AI_PROVIDER_SETTINGS::DefaultModel()
 }
 
 
-size_t AI_PROVIDER_SETTINGS::DefaultContextLengthChars()
+size_t AI_PROVIDER_SETTINGS::DefaultContextLengthTokens()
 {
     return 200000;
 }
 
 
-size_t AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength(
-        size_t aContextLengthChars )
+size_t AI_PROVIDER_SETTINGS::OutputTokenLimitForContextLength(
+        size_t aContextLengthTokens )
 {
     const size_t contextLength =
-            aContextLengthChars > 0 ? aContextLengthChars
-                                    : DefaultContextLengthChars();
+            aContextLengthTokens > 0 ? aContextLengthTokens
+                                     : DefaultContextLengthTokens();
     return std::max<size_t>( 1, ( contextLength * 8 ) / 10 );
 }
 
@@ -785,71 +807,10 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
     if( requestForCompile.m_SystemPromptOverride.IsEmpty() )
         requestForCompile.m_SystemPromptOverride = AiChatAgentSystemPrompt();
 
-    const size_t defaultInputBudget =
-            AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength(
-                    AI_PROVIDER_SETTINGS::DefaultContextLengthChars() );
-    const size_t configuredInputBudget = m_Settings.EffectiveInputBudgetChars();
-
-    if( requestForCompile.m_MaxProviderInputChars >= defaultInputBudget )
-        requestForCompile.m_MaxProviderInputChars = configuredInputBudget;
-    else
-        requestForCompile.m_MaxProviderInputChars =
-                std::min( requestForCompile.m_MaxProviderInputChars,
-                          configuredInputBudget );
-
-    const AI_TOKEN_BUDGET_PLAN preflightPlan =
-            AiPlanProviderInputBudgetForRequest( requestForCompile );
-
-    if( preflightPlan.m_ShouldShrink )
-    {
-        retryHistory.push_back( {
-                { "attempt", 0 },
-                { "reason", "preflight_budget" },
-                { "action", "preflight_budget" },
-                { "budget_reason", toUtf8String( preflightPlan.m_Reason ) },
-                { "max_provider_input_chars", preflightPlan.m_MaxProviderInputChars },
-                { "max_tool_result_chars", preflightPlan.m_MaxToolResultChars },
-                { "max_context_activity_records",
-                  preflightPlan.m_MaxContextActivityRecords },
-                { "max_retrieved_memory_chars",
-                  preflightPlan.m_MaxRetrievedMemoryChars },
-                { "max_visual_data_uri_chars",
-                  preflightPlan.m_MaxVisualDataUriChars },
-                { "allow_visual_pixels", preflightPlan.m_AllowVisualPixels }
-        } );
-        requestForCompile =
-                AiApplyProviderInputBudgetPlan( requestForCompile, preflightPlan );
-    }
+    requestForCompile.m_ContextOutputTokenLimit =
+            m_Settings.ContextOutputTokenLimit();
 
     AI_PROVIDER_REQUEST compiledRequest = AiCompileProviderInput( requestForCompile );
-
-    if( compiledRequest.m_ProviderInputBudgetExceeded )
-    {
-        AI_PROVIDER_RESPONSE response = providerError(
-                compiledRequest,
-                wxString::Format(
-                        wxS( "Provider input not sent. Immutable provider input "
-                             "requires %llu characters; the configured total "
-                             "budget is %llu characters." ),
-                        static_cast<unsigned long long>(
-                                compiledRequest.m_ImmutableProviderInputChars ),
-                        static_cast<unsigned long long>(
-                                compiledRequest.m_MaxProviderInputChars ) ) );
-        const std::string trace = nlohmann::json{
-                        { "error_code", "fixed_input_overflow" },
-                        { "immutable_input_chars",
-                          compiledRequest.m_ImmutableProviderInputChars },
-                        { "max_provider_input_chars",
-                          compiledRequest.m_MaxProviderInputChars },
-                        { "prompt_trace",
-                          nlohmann::json::parse(
-                                  toUtf8String(
-                                          compiledRequest.m_PromptTraceJson ),
-                                  nullptr, false ) } }
-                                          .dump();
-        response.m_ProviderTraceJson = wxString::FromUTF8( trace.c_str() );
-        return response;
-    }
 
     if( !m_Settings.HasApiKey() )
     {
@@ -982,14 +943,11 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
         if( httpResponse.m_StatusCode >= 200 && httpResponse.m_StatusCode < 300 )
             break;
 
-        const bool canShrinkRetry =
-                providerAttempt == 0
-                && providerFailureAllowsShrinkRetry( httpResponse.m_StatusCode,
-                                                     httpResponse.m_Body,
-                                                     compiledRequest,
-                                                     request.m_Body.length() );
+        const bool canRetry = providerAttempt == 0
+                              && providerFailureAllowsTransientRetry(
+                                      httpResponse.m_StatusCode );
 
-        if( canShrinkRetry )
+        if( canRetry )
         {
             retryHistory.push_back( {
                     { "attempt", providerAttempt + 1 },
@@ -997,12 +955,9 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
                     { "reason", toUtf8String( providerRetryReason(
                                           httpResponse.m_StatusCode,
                                           httpResponse.m_Body ) ) },
-                    { "action", "shrunk_retry" },
-                    { "request_body_chars", request.m_Body.length() },
-                    { "estimated_input_chars", compiledRequest.m_ContextEstimatedChars },
-                    { "max_provider_input_chars", compiledRequest.m_MaxProviderInputChars }
+                    { "action", "same_request_transient_retry" },
+                    { "request_body_chars", request.m_Body.length() }
             } );
-            compiledRequest = shrinkProviderRequestForRetry( requestForCompile );
             continue;
         }
 
@@ -1056,6 +1011,11 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
                                       : streamState.m_Content;
             response.m_ProviderTraceJson = providerTraceJson( retryHistory );
             response.m_ToolCalls = std::move( streamedToolCalls );
+            response.m_OutputTokens =
+                    streamState.m_OutputTokens > 0
+                            ? streamState.m_OutputTokens
+                            : estimatedProviderOutputTokens(
+                                      response.m_Body, response.m_ToolCalls );
             return response;
         }
     }
@@ -1102,6 +1062,14 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
         response.m_Body = content.IsEmpty() ? wxString( wxS( "Tool call requested." ) ) : content;
         response.m_ProviderTraceJson = providerTraceJson( retryHistory );
         response.m_ToolCalls = std::move( toolCalls );
+        response.m_OutputTokens = outputTokensFromUsage( parsed );
+
+        if( response.m_OutputTokens == 0 )
+        {
+            response.m_OutputTokens = estimatedProviderOutputTokens(
+                    response.m_Body, response.m_ToolCalls );
+        }
+
         return response;
     }
     catch( const std::exception& e )
@@ -1149,7 +1117,7 @@ std::unique_ptr<AI_PROVIDER> MakeAiProviderFromModelConfig(
     settings.m_BaseUrl = config.m_BaseUrl;
     settings.m_ApiKey = config.m_ApiKey;
     settings.m_Model = config.m_Model;
-    settings.m_ContextLengthChars = config.m_ContextLengthChars;
+    settings.m_ContextLengthTokens = config.m_ContextLengthTokens;
 
     if( aHandler )
         return std::make_unique<AI_OPENAI_COMPAT_PROVIDER>( std::move( settings ),

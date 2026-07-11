@@ -52,6 +52,14 @@ It also records the current context rule: durable memory and local text memory
 are not automatically injected into every provider request. They are accessed
 through model-facing tools such as `kisurf_search_memory`, and the returned
 facts enter later turns as tool results.
+The only current compaction threshold is cumulative model-generated output
+tokens: 80% of the configured model context length, or 160K when the context
+length is unknown and the 200K default applies. User/system text, tool catalogs,
+tool execution results, and typed images do not count toward that threshold.
+There are no separate Chat/Next Action, tool-result, visual, activity, or memory
+context budgets. Current tool continuations and session history retain complete
+tool results; audit artifact storage is independent and never replaces the
+model-visible result.
 
 It has also absorbed the core conclusions from
 `In-Process Tool Architecture for an AI-Native KiCad Editor.md`: KiSurf should

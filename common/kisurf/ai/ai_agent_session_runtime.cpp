@@ -19,121 +19,16 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
-wxString boundedTextPreview( const wxString& aText )
+nlohmann::json jsonValueOrText( const wxString& aText )
 {
-    constexpr size_t MAX_TEXT_PREVIEW_CHARS = 768;
-
-    if( aText.length() <= MAX_TEXT_PREVIEW_CHARS )
-        return aText;
-
-    return aText.Left( MAX_TEXT_PREVIEW_CHARS )
-           + wxS( "...[truncated]" );
-}
-
-
-nlohmann::json boundedJsonValue( const nlohmann::json& aValue,
-                                 size_t aDepth = 0 )
-{
-    if( aDepth >= 3 )
+    if( aText.IsEmpty() )
         return nlohmann::json();
 
-    if( aValue.is_null() || aValue.is_boolean() || aValue.is_number() )
-        return aValue;
-
-    if( aValue.is_string() )
-    {
-        std::string value = aValue.get<std::string>();
-
-        if( value.size() > 240 )
-            value = value.substr( 0, 240 ) + "...";
-
-        return value;
-    }
-
-    if( aValue.is_array() )
-    {
-        nlohmann::json array = nlohmann::json::array();
-        const size_t    limit = std::min<size_t>( aValue.size(), 8 );
-
-        for( size_t ii = 0; ii < limit; ++ii )
-        {
-            nlohmann::json child = boundedJsonValue( aValue[ii], aDepth + 1 );
-
-            if( !child.is_discarded() && !child.is_null() )
-                array.push_back( std::move( child ) );
-        }
-
-        if( aValue.size() > limit )
-            array.push_back( { { "omitted_count", aValue.size() - limit } } );
-
-        return array;
-    }
-
-    if( aValue.is_object() )
-    {
-        nlohmann::json object = nlohmann::json::object();
-        size_t         copied = 0;
-
-        for( const auto& [key, value] : aValue.items() )
-        {
-            if( copied >= 16 )
-            {
-                object["_omitted_fields"] = aValue.size() - copied;
-                break;
-            }
-
-            nlohmann::json child = boundedJsonValue( value, aDepth + 1 );
-
-            if( !child.is_discarded() && !child.is_null() )
-            {
-                object[key] = std::move( child );
-                ++copied;
-            }
-        }
-
-        return object;
-    }
-
-    return nlohmann::json();
-}
-
-
-void copyEnvelopeField( nlohmann::json& aSummary,
-                        const nlohmann::json& aSource,
-                        const char* aField )
-{
-    if( !aSource.is_object() || !aSource.contains( aField ) )
-        return;
-
-    nlohmann::json value = boundedJsonValue( aSource[aField] );
-
-    if( !value.is_discarded() && !value.is_null() )
-        aSummary[aField] = std::move( value );
-}
-
-
-nlohmann::json toolResultEnvelopeSummary( const wxString& aRaw )
-{
-    nlohmann::json root = nlohmann::json::parse( toUtf8String( aRaw ), nullptr,
+    nlohmann::json value = nlohmann::json::parse( toUtf8String( aText ), nullptr,
                                                  false );
 
-    if( root.is_discarded() || !root.is_object() )
-        return nlohmann::json();
-
-    nlohmann::json summary = nlohmann::json::object();
-
-    for( const char* field :
-         { "status", "execution_id", "attempt_id", "effect", "error_code",
-           "message", "details", "diagnostics", "blocking_state",
-           "state_changed", "board_changed" } )
-    {
-        copyEnvelopeField( summary, root, field );
-    }
-
-    if( summary.empty() )
-        return nlohmann::json();
-
-    return summary;
+    return value.is_discarded() ? nlohmann::json( toUtf8String( aText ) )
+                                : value;
 }
 
 
@@ -148,19 +43,9 @@ wxString toolResultConversationText( const AI_TOOL_CALL_RECORD& aToolCall )
         { "executed", aToolCall.m_Executed },
         { "error_code", toUtf8String( aToolCall.m_ErrorCode ) },
         { "message", toUtf8String( aToolCall.m_Message ) },
-        { "arguments_chars", aToolCall.m_ArgumentsJson.length() },
-        { "arguments_preview",
-          toUtf8String( boundedTextPreview( aToolCall.m_ArgumentsJson ) ) },
-        { "result_chars", aToolCall.m_ResultJson.length() },
-        { "result_preview",
-          toUtf8String( boundedTextPreview( aToolCall.m_ResultJson ) ) }
+        { "arguments", jsonValueOrText( aToolCall.m_ArgumentsJson ) },
+        { "result", jsonValueOrText( aToolCall.m_ResultJson ) }
     };
-
-    nlohmann::json resultSummary =
-            toolResultEnvelopeSummary( aToolCall.m_ResultJson );
-
-    if( resultSummary.is_object() && !resultSummary.empty() )
-        payload["result_summary"] = std::move( resultSummary );
 
     return wxS( "Tool result:\n" ) + fromUtf8String( payload.dump() );
 }
@@ -175,27 +60,22 @@ wxString providerRoleForMessage( const wxString& aRole )
 }
 
 
-size_t recentTurnsTextBudget( size_t aMaxProviderInputChars )
+size_t messageOutputTokens( const AI_AGENT_MESSAGE& aMessage )
 {
-    constexpr size_t MIN_RECENT_TURNS_TEXT_BUDGET = 16000;
-    constexpr size_t FIXED_CONTEXT_RESERVE_CHARS = 8000;
+    return aMessage.m_Role == wxS( "assistant" )
+                   ? aMessage.m_ModelOutputTokens
+                   : 0;
+}
 
-    if( aMaxProviderInputChars == 0 )
-        return 0;
 
-    if( aMaxProviderInputChars <= FIXED_CONTEXT_RESERVE_CHARS )
-        return aMaxProviderInputChars;
+size_t messagesOutputTokens( const std::vector<AI_AGENT_MESSAGE>& aMessages )
+{
+    size_t tokens = 0;
 
-    const size_t reserveAdjusted =
-            aMaxProviderInputChars - FIXED_CONTEXT_RESERVE_CHARS;
+    for( const AI_AGENT_MESSAGE& message : aMessages )
+        tokens += messageOutputTokens( message );
 
-    if( aMaxProviderInputChars
-        <= FIXED_CONTEXT_RESERVE_CHARS + MIN_RECENT_TURNS_TEXT_BUDGET )
-    {
-        return reserveAdjusted;
-    }
-
-    return std::max( MIN_RECENT_TURNS_TEXT_BUDGET, reserveAdjusted );
+    return tokens;
 }
 }
 
@@ -213,6 +93,12 @@ size_t AI_AGENT_SESSION_RUNTIME::MessageTextChars() const
         chars += message.m_Text.length();
 
     return chars;
+}
+
+
+size_t AI_AGENT_SESSION_RUNTIME::ModelOutputTokens() const
+{
+    return messagesOutputTokens( m_Messages );
 }
 
 
@@ -251,7 +137,8 @@ AI_CHAT_TRANSCRIPT_ARCHIVE AI_AGENT_SESSION_RUNTIME::BuildTranscriptArchive(
     {
         messages.push_back( {
                 { "role", toUtf8String( message.m_Role ) },
-                { "text", toUtf8String( message.m_Text ) } } );
+                { "text", toUtf8String( message.m_Text ) },
+                { "model_output_tokens", message.m_ModelOutputTokens } } );
     }
 
     const wxString summaryText = TranscriptSummary( aMessages );
@@ -261,12 +148,14 @@ AI_CHAT_TRANSCRIPT_ARCHIVE AI_AGENT_SESSION_RUNTIME::BuildTranscriptArchive(
                       { "version", 1 } } },
         { "conversation_id", aConversationId },
         { "message_count", aMessages.size() },
+        { "model_output_tokens", messagesOutputTokens( aMessages ) },
         { "summary", toUtf8String( summaryText ) },
         { "messages", std::move( messages ) } };
 
     nlohmann::json metadata = {
         { "conversation_id", aConversationId },
         { "message_count", aMessages.size() },
+        { "model_output_tokens", messagesOutputTokens( aMessages ) },
         { "summary_chars", summaryText.length() } };
 
     AI_CHAT_TRANSCRIPT_ARCHIVE archive;
@@ -279,68 +168,68 @@ AI_CHAT_TRANSCRIPT_ARCHIVE AI_AGENT_SESSION_RUNTIME::BuildTranscriptArchive(
 }
 
 
-void AI_AGENT_SESSION_RUNTIME::SetModelContextLengthChars( size_t aContextLengthChars )
+void AI_AGENT_SESSION_RUNTIME::SetModelContextLengthTokens( size_t aContextLengthTokens )
 {
-    m_ContextLengthChars = aContextLengthChars;
+    m_ContextLengthTokens = aContextLengthTokens;
 }
 
 
-size_t AI_AGENT_SESSION_RUNTIME::EffectiveContextLengthChars() const
+size_t AI_AGENT_SESSION_RUNTIME::EffectiveContextLengthTokens() const
 {
-    return m_ContextLengthChars > 0 ? m_ContextLengthChars
-                                    : DEFAULT_CONTEXT_LENGTH_CHARS;
+    return m_ContextLengthTokens > 0 ? m_ContextLengthTokens
+                                     : DEFAULT_CONTEXT_LENGTH_TOKENS;
 }
 
 
-size_t AI_AGENT_SESSION_RUNTIME::ProviderInputBudgetChars() const
+size_t AI_AGENT_SESSION_RUNTIME::ContextOutputTokenLimit() const
 {
-    return std::max<size_t>( 1, ( EffectiveContextLengthChars() * 8 ) / 10 );
+    return std::max<size_t>( 1, ( EffectiveContextLengthTokens() * 8 ) / 10 );
 }
 
 
 bool AI_AGENT_SESSION_RUNTIME::ShouldCompactMessages() const
 {
-    return MessageTextChars() >= ProviderInputBudgetChars();
+    return ModelOutputTokens() >= ContextOutputTokenLimit();
 }
 
 
 AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
-        size_t aMaxProviderInputChars ) const
+        size_t aOutputTokenLimit ) const
 {
-    return BuildRecentTurnsBlock( m_Messages, aMaxProviderInputChars );
+    return BuildRecentTurnsBlock( m_Messages, aOutputTokenLimit );
 }
 
 
 std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>
 AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
-        size_t aMaxProviderInputChars ) const
+        size_t aOutputTokenLimit ) const
 {
-    return BuildProviderConversationMessages( m_Messages, aMaxProviderInputChars );
+    return BuildProviderConversationMessages( m_Messages, aOutputTokenLimit );
 }
 
 
 std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>
 AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
-        size_t aMaxProviderInputChars )
+        size_t aOutputTokenLimit )
 {
-    const size_t textBudget = recentTurnsTextBudget( aMaxProviderInputChars );
-
-    size_t projectedChars = 0;
+    size_t projectedOutputTokens = 0;
     std::vector<size_t> includedMessageIndexes;
 
     for( size_t offset = 0; offset < aMessages.size(); ++offset )
     {
         const size_t            index = aMessages.size() - 1 - offset;
         const AI_AGENT_MESSAGE& message = aMessages[index];
-        const size_t            entryChars =
-                message.m_Role.length() + message.m_Text.length();
+        const size_t entryTokens = messageOutputTokens( message );
 
-        if( projectedChars + entryChars > textBudget )
+        if( entryTokens > 0
+            && projectedOutputTokens + entryTokens > aOutputTokenLimit )
+        {
             break;
+        }
 
         includedMessageIndexes.push_back( index );
-        projectedChars += entryChars;
+        projectedOutputTokens += entryTokens;
     }
 
     std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages;
@@ -361,7 +250,7 @@ AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
 AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
         const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
-        size_t aMaxProviderInputChars,
+        size_t aOutputTokenLimit,
         const wxString& aContextLabel,
         const wxString& aBlockNamespace )
 {
@@ -400,9 +289,8 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
         { "omitted_message_count", omittedMessageCount },
         { "original_message_chars", originalChars },
         { "sent_message_chars", sentMessageChars },
-        { "max_provider_input_chars", aMaxProviderInputChars },
-        { "max_projected_chars",
-          recentTurnsTextBudget( aMaxProviderInputChars ) },
+        { "model_output_tokens", messagesOutputTokens( aMessages ) },
+        { "context_output_token_limit", aOutputTokenLimit },
         { "summary", toUtf8String( summary ) },
         { "context_label", toUtf8String( aContextLabel ) },
         { "block_namespace", toUtf8String( aBlockNamespace ) },
@@ -422,10 +310,8 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
 
 AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
-        size_t aMaxProviderInputChars )
+        size_t aOutputTokenLimit )
 {
-    const size_t textBudget = recentTurnsTextBudget( aMaxProviderInputChars );
-
     AI_PROVIDER_INPUT_BLOCK block;
 
     if( aMessages.empty() )
@@ -434,7 +320,7 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
     const wxString header = wxS( "Previous chat turns (current chat only):" );
     size_t         originalChars = 0;
     size_t         sentMessageChars = 0;
-    size_t         projectedChars = header.length();
+    size_t         projectedOutputTokens = 0;
     size_t         omittedMessageCount = 0;
     std::vector<size_t> includedMessageIndexes;
 
@@ -445,14 +331,16 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
     {
         const size_t            index = aMessages.size() - 1 - offset;
         const AI_AGENT_MESSAGE& message = aMessages[index];
-        const size_t            entryChars =
-                1 + message.m_Role.length() + 2 + message.m_Text.length();
+        const size_t entryTokens = messageOutputTokens( message );
 
-        if( projectedChars + entryChars > textBudget )
+        if( entryTokens > 0
+            && projectedOutputTokens + entryTokens > aOutputTokenLimit )
+        {
             break;
+        }
 
         includedMessageIndexes.push_back( index );
-        projectedChars += entryChars;
+        projectedOutputTokens += entryTokens;
         sentMessageChars += message.m_Text.length();
     }
 
@@ -484,10 +372,11 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
         { "truncated_chat_turn_count", 0 },
         { "original_message_chars", originalChars },
         { "sent_message_chars", sentMessageChars },
-        { "max_projected_chars", textBudget },
-        { "max_provider_input_chars", aMaxProviderInputChars },
+        { "model_output_tokens", messagesOutputTokens( aMessages ) },
+        { "sent_model_output_tokens", projectedOutputTokens },
+        { "context_output_token_limit", aOutputTokenLimit },
         { "compression_policy",
-          "recent_complete_messages_at_model_context_threshold" }
+          "recent_complete_messages_at_model_output_token_threshold" }
     };
 
     block.m_Id = wxS( "chat.recent_turns" );
@@ -517,14 +406,17 @@ bool AI_AGENT_SESSION_RUNTIME::RecordUserMessage( const wxString& aText )
     if( LastMessageIs( wxS( "user" ), aText ) )
         return false;
 
-    m_Messages.push_back( { wxS( "user" ), aText } );
+    m_Messages.push_back( { wxS( "user" ), aText, 0 } );
     return true;
 }
 
 
-void AI_AGENT_SESSION_RUNTIME::RecordAssistantMessage( const wxString& aText )
+void AI_AGENT_SESSION_RUNTIME::RecordAssistantMessage( const wxString& aText,
+                                                        size_t aOutputTokens )
 {
-    m_Messages.push_back( { wxS( "assistant" ), aText } );
+    const size_t outputTokens = aOutputTokens > 0 ? aOutputTokens
+                                                  : AiEstimateTextTokens( aText );
+    m_Messages.push_back( { wxS( "assistant" ), aText, outputTokens } );
 }
 
 
@@ -532,7 +424,7 @@ void AI_AGENT_SESSION_RUNTIME::RecordToolResultMessage(
         const AI_TOOL_CALL_RECORD& aToolCall )
 {
     m_Messages.push_back(
-            { wxS( "tool_result" ), toolResultConversationText( aToolCall ) } );
+            { wxS( "tool_result" ), toolResultConversationText( aToolCall ), 0 } );
 }
 
 

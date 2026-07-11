@@ -64,7 +64,7 @@ Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或
 
 当前实现状态补充：`AI_AGENT_CORE_CONTEXT` 已加入 `m_ToolProfileContext`。Core 仍然只依赖 `AI_TOOL_EXECUTOR`，但在执行 provider tool call 时会把该 workflow/profile context 原样透传给 executor；具体 tool 可以继续通过 `AI_TOOL_EXECUTION_CONTEXT::m_ProfileContext` 获取 Next Action attempt binding、surface binding 或其他 workflow runtime state。
 
-当前实现状态补充：Next Action 的 provider/tool-call loop 已迁移到共享 `AI_AGENT_CORE`。`AI_NEXT_ACTION_RUNTIME::generateWithToolLoop()` 不再自己调用 `m_Provider->Generate()` 维护本地工具循环，而是构建 `AI_TOOL_REGISTRY + AI_TOOL_EXECUTOR + AI_AGENT_CORE_CONTEXT` 后调用 `AI_AGENT_CORE::Run()`。Next Action 的差异通过 Core context 注入：`m_AgentKind=next_action` 保证 visual / recovery artifact provenance 正确，`m_RuntimeName=AI_NEXT_ACTION_RUNTIME` 提供独立 runtime identity；provider 现在接收标准 compiled provider input，decision / review request 会先套用 Next Action request-kind 的 tool-result、activity、memory 和 visual 预算；大 tool result 通过 compiled `compressed_tool_result` / artifact ref 投影给 provider，同时 semantic summary 保留 envelope 和 payload 关键事实，例如 execution id、attempt id、error code、diagnostics、payload status、valid tools 和 operation counts；`m_AfterToolResult` 负责 validation crop/report、大工具结果归档和 attempt validation facts 写回；`m_AfterToolRound` 负责 attempt budget/provenance 同步；`m_OnToolRoundBudgetExceeded` 把预算耗尽的未执行 tool call 写成结构化失败事实，供 review/publish gate 使用。Core 本身仍不知道 hidden attempt、preview、validation 或 KiCad 对象细节。
+当前实现状态补充：Next Action 的 provider/tool-call loop 已迁移到共享 `AI_AGENT_CORE`。`AI_NEXT_ACTION_RUNTIME::generateWithToolLoop()` 不再自己调用 `m_Provider->Generate()` 维护本地工具循环，而是构建 `AI_TOOL_REGISTRY + AI_TOOL_EXECUTOR + AI_AGENT_CORE_CONTEXT` 后调用 `AI_AGENT_CORE::Run()`。Next Action 的差异通过 Core context 注入：`m_AgentKind=next_action` 保证 visual / recovery artifact provenance 正确，`m_RuntimeName=AI_NEXT_ACTION_RUNTIME` 提供独立 runtime identity；`m_AfterToolResult` 负责 validation crop/report、审计归档和 attempt validation facts 写回；`m_AfterToolRound` 负责 attempt provenance 同步；已有的 max-tool-round stop condition 保持不变。Chat 与 Next Action 不再拥有独立的 tool-result、activity、memory 或 visual context budget；当前工具结果原样进入同一轮 provider continuation，类型化图像原样进入多模态消息。Core 本身仍不知道 hidden attempt、preview、validation 或 KiCad 对象细节。
 
 当前实现状态补充：共享 Core 只接受 provider 返回的结构化 tool call，不再把 assistant 普通文本中的 `call tool(...)` 或 `call:tool{...}` 解析成工具调用。Core 不针对任何具体工具做参数形状归一化；参数格式错误统一交给 `AI_TOOL_EXECUTOR` 的 schema validation 和工具 contract 返回 `invalid_arguments` / factual envelope。这样 Core 不承担 provider 兼容解析或单个工具的参数修正职责。
 
@@ -98,11 +98,11 @@ AI_PROVIDER_CONTEXT =
 
 board state、visual frame、activity timeline、DRC、selection、nets、layers、durable memory、local text memory 等不默认塞进 message list。它们通过工具按需获取，并以 tool result 的形式进入后续上下文。
 
-当前实现状态：Chat session runtime 维护当前会话 message list，并在一轮工具调用结束后把 bounded tool call / tool result facts 追加为内部 `tool_result` message，包括 tool name、tool_call_id、执行状态、错误码、message、bounded arguments preview 和 bounded result preview。对于较大的 unified tool-result envelope，message-list 记录还会额外保留 bounded `result_summary`，包含 `status`、`execution_id`、`attempt_id`、`effect`、`details`、`diagnostics`、`blocking_state` 等关键字段，避免模型后续只能看到截断 JSON 前缀而丢失回退和诊断所需事实。投影给 provider 时，`tool_result` 会转换为普通 assistant 上下文事实，避免 provider message 缺少原生 `tool_call_id` 的格式问题。`AI_AGENT_PANEL_MODEL` 不再每轮从 runtime trace 额外注入 `chat.recent_tool_calls` block；跨轮工具事实和 user / assistant 文本走同一个 message-list budget / projection 路径。即使模型配置给出很小的 provider input budget，message-list projection 也必须 clamp 到该预算以内，不能因为内部 keep-recent 下限而超额。
+当前实现状态：Chat session runtime 维护当前会话 message list，并在一轮工具调用结束后把完整 tool call arguments 和完整 tool result 追加为内部 `tool_result` message，不再生成上下文截断替代物。投影给 provider 时，历史 `tool_result` 转换为普通 assistant 上下文事实，避免 provider message 缺少原生 `tool_call_id` 的格式问题；当前 provider/tool-call continuation 仍使用 provider 原生 tool-result 消息和类型化视觉 sidecar。`AI_AGENT_PANEL_MODEL` 不再每轮从 runtime trace 额外注入 `chat.recent_tool_calls` block。
 
-当前实现状态补充：Next Action 也复用 `AI_AGENT_SESSION_RUNTIME` 的 message-list 与 context-budget 机制，但 session boundary 是短生命周期的语义 episode，而不是全局后台消息流。相同 conversation key 下的多个 semantic event 会把本轮 observation request、bounded tool results、decision/review assistant result 依次追加为 role messages，下一事件从同一消息主干投影 prior messages；切换 Placement、Routing、structured-surface focus 或其他 conversation key 时创建新的空 episode，不带入上一工作状态的 raw working transcript。旧的固定 `next_action.recent_steps` 六步摘要块已删除。模型配置的 context length 同时注入 Chat 和 Next Action；获取不到时仍按 200K、80% 输入预算处理，接近预算时只投影最近完整消息并注入 compaction notice。Next Action session store 已直接升级为包含 messages 的新 schema，不保留旧持久化格式兼容分支。
+当前实现状态补充：Next Action 也复用 `AI_AGENT_SESSION_RUNTIME` 的 message-list 与 context-output-token 机制，但 session boundary 是短生命周期的语义 episode，而不是全局后台消息流。相同 conversation key 下的多个 semantic event 会把本轮 observation request、完整 tool results、decision/review assistant result 依次追加为 role messages，下一事件从同一消息主干投影 prior messages；切换 Placement、Routing、structured-surface focus 或其他 conversation key 时创建新的空 episode，不带入上一工作状态的 raw working transcript。旧的固定 `next_action.recent_steps` 六步摘要块已删除。模型配置的 context length 同时注入 Chat 和 Next Action；获取不到时按 200K 处理，累计模型输出达到 80% 时才投影最近完整消息并注入 compaction notice。Next Action session store 已直接升级为记录每条 assistant message 输出 token 数的新 schema，不保留旧持久化格式兼容分支。
 
-当前实现状态补充：同一 provider/tool-call loop 内的大 tool result 也遵循同样原则。`AI_PROVIDER_INPUT_COMPILER` 在把 oversized result 压缩成 `compressed_tool_result` 时，会把 `status`、`execution_id`、`attempt_id`、`effect`、`details`、`diagnostics`、`blocking_state`、state / board changed 等事实写入 `semantic_summary`，并为完整原文保留 artifact reference / hash。这样模型下一轮调用工具时仍能看到执行 id、失败/诊断事实和变更语义，而不是被迫依赖被截断的 retained prefix。
+当前实现状态补充：`AI_PROVIDER_INPUT_COMPILER` 原样保留大 tool result，也不因图像 Data URI 大小删除像素。工具结果和类型化图像不计入当前 context-output-token 阈值。超过固定审计阈值的结果仍可由 artifact store 独立归档，但归档不替换、不截断 provider 可见结果，也不是第二套 context budget。
 
 当前实现状态补充：New Chat 已作为真实 session boundary 处理。`AI_AGENT_PANEL_MODEL::StartNewChat()` 不再只依赖 `dynamic_cast<AI_SESSION_TOOL_CALL_HANDLER*>` 猜测当前 handler 类型，而是支持由装配层注入 active tool session cancel hook。真实 panel 使用 marshalled handler 时，new chat 仍会取消底层 active execution session、清理 pending preview，并 expire active Next Action preview。
 
@@ -794,10 +794,8 @@ AI_PROVIDER_CONTEXT =
 `AI_CONTEXT_TRANSFORM` 在 provider call 前执行：
 
 - message filtering；
-- compaction；
+- 根据累计模型输出 token 触发 message-list compaction；
 - optional summary injection only for already-selected session summaries；
-- large tool-result truncation；
-- image/artifact reference compaction；
 - keep-recent selection；
 - unresolved-task preservation；
 - execution id preservation。
@@ -843,12 +841,14 @@ Observation 工具必须是 scoped、filterable、bounded 的，不应变成“�
 
 当前默认 policy：
 
-- 能从模型配置读取 context length 时，达到 80% 开始压缩；
-- 读取不到模型 context length 时，按 200K context length 处理；
+- 能从模型配置读取 context length 时，以其 80% 作为累计模型输出 token 的压缩阈值；
+- 读取不到模型 context length 时，按 200K 处理，阈值为 160K 模型输出 token；
 - 不要每次 provider call 都压缩；
-- 后续可以增加 reserve budget、keep-recent budget、tool-result budget、image budget。
+- provider usage 中的 completion/output token 是首选计数；缺失时才估算 assistant text 和模型生成的 tool-call 内容；
+- user/system text、tool catalog、tool execution result 和类型化图像当前都不计入这个阈值；
+- Chat 与 Next Action 共用这一条 policy，不增加 tool-result、visual、activity、memory 或 request-kind 专用预算。
 
-这只是 KiSurf 当前默认 policy，不是硬编码架构。
+这只是 KiSurf 当前默认 policy，不是模型真实 context-window 占用的精确测量。它严格按当前产品决策实现，后续只有在明确修改规范时才调整。
 
 当前阶段 memory/retrieval 只做本地纯文本检索，不引入 embedding。
 
@@ -982,8 +982,8 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 6. **Message-list context runtime**
    - 明确 `AI_SESSION_ENTRY`、`AI_AGENT_MESSAGE_LIST`、`AI_PROVIDER_CONTEXT`、`AI_CONTEXT_TRANSFORM`。
-   - 实现 80%/200K 默认 context budget policy。
-   - 当前 `AI_AGENT_SESSION_RUNTIME` 已实现默认 200000 context length、80% provider input budget、接近预算才触发 message projection/omission 的策略；`AI_AGENT_PANEL_MODEL` 会把模型配置中的 context length 注入 session runtime，并把计算后的 `m_MaxProviderInputChars` 传给 provider request。Provider input compiler 现在对 `system prompt + tool catalog + current user input + conversation messages + tool results` 做同一个总预算核算，而不是只估算动态 user block；system prompt 和 tool catalog 已超过总预算时会在本地返回事实性 `fixed_input_overflow`，不发送必然失败的 HTTP 请求。当前轮 tool result 会做有界语义压缩并保留 artifact reference，runtime gate feedback 等 required fact block 优先保留，历史 conversation message 最后使用剩余空间。Chat 工具调用完成后，bounded tool result facts 会进入 session message list，而不是作为每轮额外 `recent_tool_calls` block 注入。Conversation projection 对小预算做硬性 clamp，保证最终 provider 投影不超过 `m_MaxProviderInputChars`。Provider input compiler 继续按 block 记录 included/omitted/truncated trace，避免每轮把完整 board state、视觉 sidecar 或大 tool result 重新塞回上下文。
+   - 实现“模型 context length 的 80%，未知则 200K/160K”的单一 model-output-token policy。
+   - 当前 `AI_AGENT_SESSION_RUNTIME` 只累计 assistant/model 生成的输出 token；provider usage 优先，缺失时使用估算值。User text、system prompt、tool catalog、tool execution result 和类型化图像不计入这一阈值。达到阈值前不做 message compaction；达到阈值后只投影最近的完整消息后缀并注入 compaction notice。当前 provider/tool-call continuation 保留完整 tool result 和完整视觉 sidecar，session history 也保存完整参数与结果。`AI_PROVIDER_INPUT_COMPILER` 不做固定输入预检拒绝、工具结果压缩或视觉像素省略。超过固定审计阈值的结果可以独立写入 artifact store，但模型仍收到完整结果。
    - Board/visual/activity/panel 信息都不自动注入。结构化事实由对应 bounded query 按需获取；板上图像只由 `kisurf_get_board_view` 在模型调用时捕获一次，避免定时截图或每轮把工作区状态重新塞入 message list。
    - 当前 `kisurf_query_items` 已按 bounded observation 原则收敛：current-board adapter 和 session/shadow query 默认最多返回 200 个 item，模型可通过 `filter.max_items` 显式控制返回量，硬上限 1000，并可通过 0-based `filter.offset` 翻页。工具结果会同时返回 `total_count`、`returned_count`、`truncated`、`max_items`、`offset`；如果 `truncated=true`，模型应通过更具体的 `filter` 或 `filter.offset + filter.max_items` 后续查询继续获取所需对象，而不是依赖一次全量 board dump。真实项目 E2E 必须把默认 bounded query 和显式大页查询分开验证：默认查询验证 `total_count / truncated` 语义，只有显式 `filter.max_items` 足够覆盖目标集合时，才允许用返回 handles 做全量枚举式 mutation。
    - 当前 provider input compiler 的 context-access hint 从实际 catalog 投影：Chat 与 Next Action 都可按需使用 `kisurf_get_board_view` 获取图像；Next Action 另用 `observation_read` 获取 semantic-event facts。Next Action decision input 只给 callable tool names，不再把 internal dotted catalog 塞入 user text。
@@ -1075,7 +1075,7 @@ Tool 模块还必须遵守下面的最终规则：
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
 - Tool result 必须由 executor 包装成统一 `AI_TOOL_RESULT_ENVELOPE`。成功、失败、blocked、invalid、conflict、partial、no_change、changed handles、validation facts、diagnostics、execution id / attempt id 都是事实；工具内部不得绕过 envelope 形成第二套模型可见结果协议。
-- 上下文主干是 `system prompt + message list + tools projection`。Board state、visual frame、activity timeline、DRC、memory search 等能力通过工具按需获取，作为 tool result 进入 message list；context 接近预算时优化 message list，而不是重建或持续注入巨大 board packet。
+- 上下文主干是 `system prompt + message list + tools projection`。Board state、visual frame、activity timeline、DRC、memory search 等能力通过工具按需获取，作为 tool result 进入 message list；唯一压缩阈值只累计模型输出 token，达到配置 context length 的 80%（未知则 200K/160K）时才优化 message list。工具结果和类型化图像不计入该阈值，也不设置独立预算。
 - 不做旧 schema、旧工具名、旧参数快捷写法的兼容层。规范变化时按最新 registry projection 直接替换。
 
 这就是 KiSurf 后续开发需要遵守的边界。

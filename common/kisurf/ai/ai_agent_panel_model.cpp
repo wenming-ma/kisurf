@@ -406,7 +406,8 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     request.m_EditorKind = aEditorKind;
     request.m_ContextSnapshot = std::move( aContextSnapshot );
-    request.m_MaxProviderInputChars = m_ProviderInputBudgetChars;
+    request.m_ContextOutputTokenLimit = m_ContextOutputTokenLimit;
+    request.m_ContextOutputTokens = m_ChatSessionRuntime.ModelOutputTokens();
 
     if( request.m_ContextSnapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
         request.m_ContextSnapshot.m_EditorKind = aEditorKind;
@@ -439,14 +440,14 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
 
     request.m_ConversationMessages =
             AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
-                    priorMessages, request.m_MaxProviderInputChars );
+                    priorMessages, request.m_ContextOutputTokenLimit );
 
     if( m_ChatSessionRuntime.ShouldCompactMessages() )
     {
         AI_PROVIDER_INPUT_BLOCK compactionNotice =
                 AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
                         priorMessages, request.m_ConversationMessages,
-                        request.m_MaxProviderInputChars,
+                        request.m_ContextOutputTokenLimit,
                         wxS( "Chat" ), wxS( "chat" ) );
 
         if( !compactionNotice.m_Text.IsEmpty() )
@@ -534,7 +535,8 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
     preserveLiveToolCompletionForProviderFailure( aResponse );
 
     m_ChatSessionRuntime.RecordToolResultMessages( aResponse.m_ToolCalls );
-    m_ChatSessionRuntime.RecordAssistantMessage( aResponse.m_Body );
+    m_ChatSessionRuntime.RecordAssistantMessage( aResponse.m_Body,
+                                                  aResponse.m_OutputTokens );
     persistActiveChatSession();
 
     return aResponse;
@@ -775,6 +777,7 @@ void AI_AGENT_PANEL_MODEL::persistActiveChatSession()
         AI_CHAT_SESSION_MESSAGE_RECORD stored;
         stored.m_Role = message.m_Role;
         stored.m_Text = message.m_Text;
+        stored.m_ModelOutputTokens = message.m_ModelOutputTokens;
         record.m_Messages.push_back( std::move( stored ) );
     }
 
@@ -1024,8 +1027,8 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
         if( m_NextActionSessionStore )
             m_NextActionRuntime->SetSessionStore( m_NextActionSessionStore );
 
-        m_NextActionRuntime->SetModelContextLengthChars(
-                m_ChatSessionRuntime.EffectiveContextLengthChars() );
+        m_NextActionRuntime->SetModelContextLengthTokens(
+                m_ChatSessionRuntime.EffectiveContextLengthTokens() );
 
         if( m_NextActionPythonWorker )
             m_NextActionRuntime->SetPythonWorker( m_NextActionPythonWorker.get() );
@@ -1037,13 +1040,13 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
 }
 
 
-void AI_AGENT_PANEL_MODEL::SetModelContextLengthChars( size_t aContextLengthChars )
+void AI_AGENT_PANEL_MODEL::SetModelContextLengthTokens( size_t aContextLengthTokens )
 {
-    m_ChatSessionRuntime.SetModelContextLengthChars( aContextLengthChars );
-    m_ProviderInputBudgetChars = m_ChatSessionRuntime.ProviderInputBudgetChars();
+    m_ChatSessionRuntime.SetModelContextLengthTokens( aContextLengthTokens );
+    m_ContextOutputTokenLimit = m_ChatSessionRuntime.ContextOutputTokenLimit();
 
     if( m_NextActionRuntime )
-        m_NextActionRuntime->SetModelContextLengthChars( aContextLengthChars );
+        m_NextActionRuntime->SetModelContextLengthTokens( aContextLengthTokens );
 }
 
 
@@ -1154,7 +1157,7 @@ std::optional<wxString> AI_AGENT_PANEL_MODEL::ActiveDocumentWriteOwnerNamespace(
 void AI_AGENT_PANEL_MODEL::ReloadDefaultProviders()
 {
     AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
-    SetModelContextLengthChars( config.m_ContextLengthChars );
+    SetModelContextLengthTokens( config.m_ContextLengthTokens );
     SetProvider( MakeAiProviderFromModelConfig( config ) );
     SetNextActionProvider( MakeAiProviderFromModelConfig( config ) );
 }

@@ -26,37 +26,20 @@ std::string toUtf8String( const wxString& aText )
 nlohmann::json modelVisiblePayloadOrSelf( const nlohmann::json& aResult );
 
 
-wxString providerInputBudgetFailureMessage(
-        const AI_PROVIDER_REQUEST& aRequest )
+size_t providerOutputTokens( const AI_PROVIDER_RESPONSE& aResponse )
 {
-    return wxString::Format(
-            wxS( "Provider input not sent. Immutable provider input requires "
-                 "%llu characters; the configured total budget is %llu "
-                 "characters." ),
-            static_cast<unsigned long long>(
-                    aRequest.m_ImmutableProviderInputChars ),
-            static_cast<unsigned long long>(
-                    aRequest.m_MaxProviderInputChars ) );
-}
+    if( aResponse.m_OutputTokens > 0 )
+        return aResponse.m_OutputTokens;
 
+    size_t tokens = AiEstimateTextTokens( aResponse.m_Body );
 
-AI_PROVIDER_RESPONSE providerInputBudgetFailureResponse(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    AI_PROVIDER_RESPONSE response;
-    response.m_RequestId = aRequest.m_RequestId;
-    response.m_Kind = AI_SUGGESTION_KIND::Chat;
-    response.m_Title = wxS( "AI Provider" );
-    response.m_Body = providerInputBudgetFailureMessage( aRequest );
-    const std::string trace = nlohmann::json{
-                    { "error_code", "fixed_input_overflow" },
-                    { "immutable_input_chars",
-                      aRequest.m_ImmutableProviderInputChars },
-                    { "max_provider_input_chars",
-                      aRequest.m_MaxProviderInputChars } }
-                                      .dump();
-    response.m_ProviderTraceJson = wxString::FromUTF8( trace.c_str() );
-    return response;
+    for( const AI_TOOL_CALL_RECORD& toolCall : aResponse.m_ToolCalls )
+    {
+        tokens += AiEstimateTextTokens( toolCall.m_ToolName );
+        tokens += AiEstimateTextTokens( toolCall.m_ArgumentsJson );
+    }
+
+    return tokens;
 }
 
 
@@ -1697,8 +1680,10 @@ void archiveLargeToolResult( AI_ARTIFACT_STORE* aStore,
                              const AI_TOOL_CALL_RECORD& aToolCall,
                              const wxString& aAgentKind )
 {
+    constexpr size_t ARTIFACT_ARCHIVE_THRESHOLD_CHARS = 65536;
+
     if( !aStore || aToolCall.m_ResultJson.IsEmpty()
-        || aToolCall.m_ResultJson.length() <= aRequest.m_MaxToolResultChars )
+        || aToolCall.m_ResultJson.length() <= ARTIFACT_ARCHIVE_THRESHOLD_CHARS )
     {
         return;
     }
@@ -2117,41 +2102,23 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
 
     archiveVisualObservationForProviderInput( artifactStore, aRequest, agentKind );
 
-    AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInputWithBudget( aRequest );
-
-    if( providerRequest.m_ProviderInputBudgetExceeded )
-    {
-        AI_PROVIDER_RESPONSE response =
-                providerInputBudgetFailureResponse( providerRequest );
-        emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
-        appendPromptTrace( traceStore, providerRequest, response );
-
-        AI_TRACE_RECORD record;
-        record.m_RequestId = aRequest.m_RequestId;
-        record.m_Request = providerRequest;
-        record.m_Response = response;
-
-        AI_RUNTIME_STREAM_EVENT finalEvent;
-        finalEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
-        finalEvent.m_RequestId = aRequest.m_RequestId;
-        finalEvent.m_Message = wxS( "Provider input rejected by context budget." );
-        finalEvent.m_TextDelta = response.m_Body;
-        finalEvent.m_Response = response;
-        emitRuntimeEvent( eventSink, finalEvent );
-
-        AI_AGENT_CORE_RESULT run;
-        run.m_Response = std::move( response );
-        run.m_TraceRecord = std::move( record );
-        return run;
-    }
+    AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInput( aRequest );
 
     const AI_PROVIDER_REQUEST& initialProviderRequest =
             providerInputForCall( providerRequest, aRequest );
+
+    size_t totalOutputTokens = 0;
+    const auto accumulateOutputTokens =
+            [&totalOutputTokens]( const AI_PROVIDER_RESPONSE& aResponse )
+            {
+                totalOutputTokens += providerOutputTokens( aResponse );
+            };
 
     AI_PROVIDER_RESPONSE response = aProvider.Generate(
             initialProviderRequest,
             providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                           initialProviderRequest ) );
+    accumulateOutputTokens( response );
     emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
 
     appendPromptTrace( traceStore, providerRequest, response );
@@ -2172,13 +2139,14 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         followUpRequest.m_RequireToolCall = true;
         followUpRequest.m_ProviderInputBlocks.push_back( toolRequiredFollowUpBlock() );
 
-        providerRequest = AiCompileProviderInputWithBudget( followUpRequest );
+        providerRequest = AiCompileProviderInput( followUpRequest );
         const AI_PROVIDER_REQUEST& followUpProviderRequest =
                 providerInputForCall( providerRequest, followUpRequest );
         response = aProvider.Generate(
                 followUpProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                               followUpProviderRequest ) );
+        accumulateOutputTokens( response );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
         appendPromptTrace( traceStore, providerRequest, response );
 
@@ -2293,7 +2261,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         continuationRequest.m_CompiledUserMessageText.Clear();
         continuationRequest.m_PromptTraceJson.Clear();
 
-        providerRequest = AiCompileProviderInputWithBudget( continuationRequest );
+        providerRequest = AiCompileProviderInput( continuationRequest );
         const AI_PROVIDER_REQUEST& continuationProviderRequest =
                 providerInputForCall( providerRequest, continuationRequest );
 
@@ -2301,6 +2269,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 continuationProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                               continuationProviderRequest ) );
+        accumulateOutputTokens( continuationResponse );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, continuationResponse );
         markPostSideEffectProviderFailure( continuationResponse, providerRequest,
                                            handledToolCalls );
@@ -2328,13 +2297,14 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     profilePolicy->MakePostToolSummaryRequest( aRequest,
                                                                handledToolCalls );
 
-            providerRequest = AiCompileProviderInputWithBudget( summaryRequest );
+            providerRequest = AiCompileProviderInput( summaryRequest );
             const AI_PROVIDER_REQUEST& summaryProviderRequest =
                     providerInputForCall( providerRequest, summaryRequest );
             continuationResponse = aProvider.Generate(
                     summaryProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   summaryProviderRequest ) );
+            accumulateOutputTokens( continuationResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
             markPostSideEffectProviderFailure( continuationResponse, providerRequest,
@@ -2355,13 +2325,14 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     profilePolicy->MakePostToolVerificationRequest(
                             aRequest, handledToolCalls );
 
-            providerRequest = AiCompileProviderInputWithBudget( verifyRequest );
+            providerRequest = AiCompileProviderInput( verifyRequest );
             const AI_PROVIDER_REQUEST& verifyProviderRequest =
                     providerInputForCall( providerRequest, verifyRequest );
             continuationResponse = aProvider.Generate(
                     verifyProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   verifyProviderRequest ) );
+            accumulateOutputTokens( continuationResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
             markPostSideEffectProviderFailure( continuationResponse, providerRequest,
@@ -2385,7 +2356,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 finalAnswerRequestAfterTerminalToolFailure(
                         aRequest, handledToolCalls, *terminalToolFailure );
 
-        providerRequest = AiCompileProviderInputWithBudget( finalRequest );
+        providerRequest = AiCompileProviderInput( finalRequest );
         const AI_PROVIDER_REQUEST& terminalFailureProviderRequest =
                 providerInputForCall( providerRequest, finalRequest );
 
@@ -2393,6 +2364,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 terminalFailureProviderRequest,
                 providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                               terminalFailureProviderRequest ) );
+        accumulateOutputTokens( finalResponse );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
         markPostSideEffectProviderFailure( finalResponse, providerRequest,
                                            handledToolCalls );
@@ -2443,7 +2415,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     finalAnswerRequestAfterToolBudget( aRequest, handledToolCalls,
                                                        toolRounds );
 
-            providerRequest = AiCompileProviderInputWithBudget( finalRequest );
+            providerRequest = AiCompileProviderInput( finalRequest );
             const AI_PROVIDER_REQUEST& budgetProviderRequest =
                     providerInputForCall( providerRequest, finalRequest );
 
@@ -2451,6 +2423,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     budgetProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   budgetProviderRequest ) );
+            accumulateOutputTokens( finalResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
             markPostSideEffectProviderFailure( finalResponse, providerRequest,
                                                handledToolCalls );
@@ -2484,7 +2457,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 profilePolicy->MakeGroundingRepairRequest( aRequest, response,
                                                            handledToolCalls ) )
         {
-            providerRequest = AiCompileProviderInputWithBudget( *groundingFollowUpRequest );
+            providerRequest = AiCompileProviderInput( *groundingFollowUpRequest );
             const AI_PROVIDER_REQUEST& groundingProviderRequest =
                     providerInputForCall( providerRequest, *groundingFollowUpRequest );
 
@@ -2492,6 +2465,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     groundingProviderRequest,
                     providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
                                                   groundingProviderRequest ) );
+            accumulateOutputTokens( groundingFollowUpResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        groundingFollowUpResponse );
             markPostSideEffectProviderFailure( groundingFollowUpResponse, providerRequest,
@@ -2534,6 +2508,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         response = profilePolicy->GuardFinalAnswer( aRequest, std::move( response ),
                                                     handledToolCalls );
     }
+
+    response.m_OutputTokens = totalOutputTokens;
 
     if( !handledToolCalls.empty() )
         response.m_ToolCalls = std::move( handledToolCalls );

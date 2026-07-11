@@ -85,19 +85,19 @@ BOOST_AUTO_TEST_CASE( DefaultsUseOpenAiCompatibleEndpoint )
     BOOST_CHECK_EQUAL( config.m_BaseUrl,
                        wxString( wxS( "https://sub2api.wenming-dev.org/v1" ) ) );
     BOOST_CHECK_EQUAL( config.m_Model, AI_PROVIDER_SETTINGS::DefaultModel() );
-    BOOST_CHECK_EQUAL( config.m_ContextLengthChars,
-                       AI_PROVIDER_SETTINGS::DefaultContextLengthChars() );
+    BOOST_CHECK_EQUAL( config.m_ContextLengthTokens,
+                       AI_PROVIDER_SETTINGS::DefaultContextLengthTokens() );
     BOOST_CHECK( config.m_ApiKey.IsEmpty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( DefaultContextLengthUsesEightyPercentInputBudget )
+BOOST_AUTO_TEST_CASE( DefaultContextLengthUsesEightyPercentOutputTokenLimit )
 {
-    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::DefaultContextLengthChars(),
+    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::DefaultContextLengthTokens(),
                        static_cast<size_t>( 200000 ) );
-    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength( 0 ),
+    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::OutputTokenLimitForContextLength( 0 ),
                        static_cast<size_t>( 160000 ) );
-    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::InputBudgetCharsForContextLength( 128000 ),
+    BOOST_CHECK_EQUAL( AI_PROVIDER_SETTINGS::OutputTokenLimitForContextLength( 128000 ),
                        static_cast<size_t>( 102400 ) );
 }
 
@@ -112,7 +112,7 @@ BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
     config.m_BaseUrl = wxS( "https://unit.example.test/v1/" );
     config.m_Model = wxS( "unit-model" );
     config.m_ApiKey = wxS( "unit-test-key" );
-    config.m_ContextLengthChars = 128000;
+    config.m_ContextLengthTokens = 128000;
 
     wxString error;
     AI_MODEL_CONFIG_STORE saveStore(
@@ -125,7 +125,8 @@ BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
     BOOST_CHECK( payload.find( "openai-compatible" ) != std::string::npos );
     BOOST_CHECK( payload.find( "https://unit.example.test/v1" ) != std::string::npos );
     BOOST_CHECK( payload.find( "research_folder" ) == std::string::npos );
-    BOOST_CHECK( payload.find( "\"context_length_chars\": 128000" ) != std::string::npos );
+    BOOST_CHECK( payload.find( "\"context_length_tokens\": 128000" ) != std::string::npos );
+    BOOST_CHECK( payload.find( "context_length_chars" ) == std::string::npos );
 
     AI_MODEL_CONFIG loaded;
     AI_MODEL_CONFIG_STORE loadStore(
@@ -137,7 +138,7 @@ BOOST_AUTO_TEST_CASE( StorePersistsNonSecretJsonAndSecretBackedApiKey )
                        wxString( wxS( "https://unit.example.test/v1" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_Model, wxString( wxS( "unit-model" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_ApiKey, wxString( wxS( "unit-test-key" ) ) );
-    BOOST_CHECK_EQUAL( loaded.m_ContextLengthChars, 128000 );
+    BOOST_CHECK_EQUAL( loaded.m_ContextLengthTokens, 128000 );
 }
 
 

@@ -1,15 +1,8 @@
 #include <kisurf/ai/ai_provider_input_compiler.h>
 
-#include <kisurf/ai/ai_token_budget_manager.h>
-#include <kisurf/ai/ai_visual_snapshot.h>
-
 #include <nlohmann/json.hpp>
 
-#include <algorithm>
 #include <cstddef>
-#include <cstdint>
-#include <iomanip>
-#include <sstream>
 #include <string>
 #include <vector>
 
@@ -28,23 +21,6 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
-std::string stableHashText( const wxString& aText )
-{
-    const std::string text = toUtf8String( aText );
-    uint64_t          hash = 1469598103934665603ull;
-
-    for( unsigned char ch : text )
-    {
-        hash ^= ch;
-        hash *= 1099511628211ull;
-    }
-
-    std::ostringstream stream;
-    stream << std::hex << std::setw( 16 ) << std::setfill( '0' ) << hash;
-    return stream.str();
-}
-
-
 nlohmann::json contextVersionJson( const AI_CONTEXT_VERSION& aVersion )
 {
     return {
@@ -52,73 +28,6 @@ nlohmann::json contextVersionJson( const AI_CONTEXT_VERSION& aVersion )
         { "selection_revision", aVersion.m_SelectionRevision },
         { "view_revision", aVersion.m_ViewRevision }
     };
-}
-
-
-wxString boundedProviderIdentifier( const wxString& aText, size_t aMaxChars )
-{
-    if( aText.length() <= aMaxChars )
-        return aText;
-
-    const wxString suffix = wxS( "_" )
-                            + fromUtf8String( stableHashText( aText ) );
-    const size_t prefixChars = aMaxChars > suffix.length()
-                                       ? aMaxChars - suffix.length()
-                                       : 0;
-    return aText.Left( prefixChars ) + suffix.Left( aMaxChars - prefixChars );
-}
-
-
-wxString boundedProviderToolName( const wxString& aToolName )
-{
-    return boundedProviderIdentifier(
-            aToolName.IsEmpty() ? wxString( wxS( "invalid_tool_call" ) )
-                                : aToolName,
-            64 );
-}
-
-
-wxString boundedProviderText( const wxString& aText, size_t aMaxChars )
-{
-    if( aText.length() <= aMaxChars )
-        return aText;
-
-    const wxString marker = wxS( " [truncated hash=" )
-                            + fromUtf8String( stableHashText( aText ) )
-                            + wxS( "]" );
-    const size_t prefixChars = aMaxChars > marker.length()
-                                       ? aMaxChars - marker.length()
-                                       : 0;
-    return aText.Left( prefixChars ) + marker.Left( aMaxChars - prefixChars );
-}
-
-
-wxString boundedProviderArguments( const wxString& aArguments )
-{
-    constexpr size_t maxArgumentChars = 4096;
-
-    if( aArguments.length() <= maxArgumentChars )
-        return aArguments;
-
-    return fromUtf8String(
-            nlohmann::json{
-                    { "status", "arguments_omitted_from_provider_context" },
-                    { "original_chars", aArguments.length() },
-                    { "hash", stableHashText( aArguments ) } }
-                    .dump() );
-}
-
-
-AI_TOOL_CALL_RECORD boundedToolResultForProvider(
-        const AI_TOOL_CALL_RECORD& aResult )
-{
-    AI_TOOL_CALL_RECORD bounded = aResult;
-    bounded.m_ToolCallId = boundedProviderIdentifier( aResult.m_ToolCallId, 128 );
-    bounded.m_ToolName = boundedProviderToolName( aResult.m_ToolName );
-    bounded.m_ArgumentsJson = boundedProviderArguments( aResult.m_ArgumentsJson );
-    bounded.m_ErrorCode = boundedProviderText( aResult.m_ErrorCode, 128 );
-    bounded.m_Message = boundedProviderText( aResult.m_Message, 512 );
-    return bounded;
 }
 
 
@@ -197,77 +106,6 @@ void appendFixedInputTrace( AI_PROVIDER_REQUEST& aRequest,
 }
 
 
-void fitConversationMessages( AI_PROVIDER_REQUEST& aRequest,
-                              size_t aMaxChars )
-{
-    const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> original =
-            aRequest.m_ConversationMessages;
-    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> keptReversed;
-    size_t used = 0;
-
-    for( auto it = original.rbegin(); it != original.rend(); ++it )
-    {
-        if( used >= aMaxChars )
-            break;
-
-        const size_t chars = conversationMessageChars( *it );
-        const size_t remaining = aMaxChars - used;
-
-        if( chars > remaining )
-        {
-            if( remaining <= it->m_Role.length() )
-                break;
-
-            AI_PROVIDER_CONVERSATION_MESSAGE truncated = *it;
-            truncated.m_Content = boundedProviderText(
-                    it->m_Content, remaining - it->m_Role.length() );
-            keptReversed.push_back( std::move( truncated ) );
-            used = aMaxChars;
-            break;
-        }
-
-        keptReversed.push_back( *it );
-        used += chars;
-    }
-
-    std::reverse( keptReversed.begin(), keptReversed.end() );
-    aRequest.m_ConversationMessages = std::move( keptReversed );
-
-    if( aRequest.m_ConversationMessages.size() != original.size() )
-    {
-        AI_PROVIDER_INPUT_BLOCK block;
-        block.m_Id = wxS( "conversation.messages" );
-        block.m_Kind = wxS( "message_list" );
-        block.m_Source = wxS( "agent_session" );
-        block.m_Included = !aRequest.m_ConversationMessages.empty();
-        block.m_OmissionReason = wxS( "older_messages_omitted_budget" );
-        block.m_OriginalChars = conversationMessagesChars( original );
-        block.m_SentChars =
-                conversationMessagesChars( aRequest.m_ConversationMessages );
-        aRequest.m_ProviderInputBlocks.push_back( std::move( block ) );
-        aRequest.m_ProviderInputWasShrunk = true;
-    }
-}
-
-
-AI_CONTEXT_SNAPSHOT boundedSnapshot( const AI_CONTEXT_SNAPSHOT& aSnapshot,
-                                     size_t aMaxActivityRecords )
-{
-    AI_CONTEXT_SNAPSHOT snapshot = aSnapshot;
-
-    if( aMaxActivityRecords > 0
-        && snapshot.m_RecentActivity.size() > aMaxActivityRecords )
-    {
-        const auto first = snapshot.m_RecentActivity.end()
-                           - static_cast<std::ptrdiff_t>( aMaxActivityRecords );
-        snapshot.m_RecentActivity =
-                std::vector<AI_ACTIVITY_RECORD>( first, snapshot.m_RecentActivity.end() );
-    }
-
-    return snapshot;
-}
-
-
 nlohmann::json blockTraceJson( const AI_PROVIDER_INPUT_BLOCK& aBlock )
 {
     nlohmann::json block = {
@@ -311,51 +149,16 @@ void appendContextBlock( AI_PROVIDER_REQUEST& aRequest, wxString& aText,
     block.m_OriginalChars = aBlockText.length();
     block.m_MetadataJson = aMetadataJson;
 
-    const size_t maxChars = aRequest.m_MaxProviderInputChars;
-    const size_t currentChars = aText.length();
-    const size_t remaining = maxChars > currentChars ? maxChars - currentChars : 0;
-
-    if( remaining == 0 )
-    {
-        block.m_Included = false;
-        block.m_OmissionReason = wxS( "budget_exhausted" );
-        aRequest.m_ProviderInputWasShrunk = true;
-        aRequest.m_ProviderInputBlocks.push_back( block );
-        return;
-    }
-
-    wxString sent = aBlockText;
-
-    if( sent.length() > remaining )
-    {
-        if( !aRequired && remaining < 256 )
-        {
-            block.m_Included = false;
-            block.m_OmissionReason = wxS( "omitted_budget" );
-            aRequest.m_ProviderInputWasShrunk = true;
-            aRequest.m_ProviderInputBlocks.push_back( block );
-            return;
-        }
-
-        const size_t prefixChars = remaining > 180 ? remaining - 180 : remaining;
-        sent = sent.Left( prefixChars );
-        sent << wxS( "\n[truncated input block id=" ) << aId
-             << wxS( " original_chars=" ) << block.m_OriginalChars
-             << wxS( " hash=" ) << fromUtf8String( stableHashText( aBlockText ) )
-             << wxS( "]" );
-        block.m_OmissionReason = wxS( "truncated_budget" );
-        aRequest.m_ProviderInputWasShrunk = true;
-    }
-
     if( !aText.IsEmpty() && !aText.EndsWith( wxS( "\n" ) ) )
         aText << wxS( "\n" );
 
     if( !aText.IsEmpty() )
         aText << wxS( "\n" );
 
-    aText << sent;
-    block.m_Text = sent;
-    block.m_SentChars = sent.length();
+    aText << aBlockText;
+    block.m_Text = aBlockText;
+    block.m_SentChars = aBlockText.length();
+    block.m_Required = aRequired;
     aRequest.m_ProviderInputBlocks.push_back( block );
 }
 
@@ -370,76 +173,8 @@ void appendOmittedBlockTrace( AI_PROVIDER_REQUEST& aRequest,
     block.m_OriginalChars = aSource.m_Text.length();
     block.m_SentChars = 0;
     block.m_Text.Clear();
-    aRequest.m_ProviderInputWasShrunk = true;
+    aRequest.m_ProviderInputHasOmissions = true;
     aRequest.m_ProviderInputBlocks.push_back( std::move( block ) );
-}
-
-
-void appendRetrievedMemoryBlocks( AI_PROVIDER_REQUEST& aRequest, wxString& aText )
-{
-    size_t includedRecords = 0;
-    size_t includedChars = 0;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& memory : aRequest.m_RetrievedMemoryBlocks )
-    {
-        AI_PROVIDER_INPUT_BLOCK normalized = memory;
-
-        if( normalized.m_Id.IsEmpty() )
-            normalized.m_Id = wxS( "memory.unknown" );
-
-        if( normalized.m_Kind.IsEmpty() )
-            normalized.m_Kind = wxS( "retrieved_memory" );
-
-        if( normalized.m_Source.IsEmpty() )
-            normalized.m_Source = wxS( "local_text_memory" );
-
-        if( includedRecords >= aRequest.m_MaxRetrievedMemoryRecords )
-        {
-            appendOmittedBlockTrace( aRequest, normalized,
-                                     wxS( "retrieved_memory_record_limit" ) );
-            continue;
-        }
-
-        if( aRequest.m_MaxRetrievedMemoryChars > 0
-            && includedChars >= aRequest.m_MaxRetrievedMemoryChars )
-        {
-            appendOmittedBlockTrace( aRequest, normalized,
-                                     wxS( "retrieved_memory_char_limit" ) );
-            continue;
-        }
-
-        wxString memoryText = normalized.m_Text;
-
-        if( aRequest.m_MaxRetrievedMemoryChars > 0
-            && includedChars + memoryText.length() > aRequest.m_MaxRetrievedMemoryChars )
-        {
-            const size_t remaining = aRequest.m_MaxRetrievedMemoryChars - includedChars;
-
-            if( remaining < 96 )
-            {
-                appendOmittedBlockTrace( aRequest, normalized,
-                                         wxS( "retrieved_memory_char_limit" ) );
-                continue;
-            }
-
-            memoryText = memoryText.Left( remaining - 48 );
-            memoryText << wxS( "\n[truncated retrieved memory]" );
-            aRequest.m_ProviderInputWasShrunk = true;
-        }
-
-        wxString blockText;
-        blockText << wxS( "Retrieved local memory:\n" )
-                  << wxS( "- id: " ) << normalized.m_Id << wxS( "\n" )
-                  << wxS( "- source: " ) << normalized.m_Source << wxS( "\n" )
-                  << wxS( "- text: " ) << memoryText;
-
-        appendContextBlock( aRequest, aText, normalized.m_Id, normalized.m_Kind,
-                            normalized.m_Source, blockText, false,
-                            normalized.m_MetadataJson );
-
-        ++includedRecords;
-        includedChars += memoryText.length();
-    }
 }
 
 
@@ -505,418 +240,6 @@ void appendVisualObservationArtifactBlock( AI_PROVIDER_REQUEST& aRequest,
 }
 
 
-bool isScriptOutputTool( const wxString& aToolName )
-{
-    return aToolName == wxS( "kisurf_run_script" );
-}
-
-
-std::string shortJsonString( const nlohmann::json& aObject,
-                             const char* aField,
-                             size_t aMaxChars = 180 )
-{
-    if( !aObject.contains( aField ) || !aObject[aField].is_string() )
-        return std::string();
-
-    std::string value = aObject[aField].get<std::string>();
-
-    if( value.size() > aMaxChars )
-        value = value.substr( 0, aMaxChars ) + "...";
-
-    return value;
-}
-
-
-nlohmann::json validationObjectFromToolResult( const nlohmann::json& aRoot )
-{
-    if( !aRoot.is_object() )
-        return nlohmann::json();
-
-    if( aRoot.contains( "validation" ) && aRoot["validation"].is_object() )
-        return aRoot["validation"];
-
-    if( aRoot.value( "status", std::string() ) == "validation_completed" )
-        return aRoot;
-
-    if( aRoot.contains( "operation_results" )
-        && aRoot["operation_results"].is_array() )
-    {
-        for( const nlohmann::json& result : aRoot["operation_results"] )
-        {
-            if( result.is_object() && result.contains( "validation" )
-                && result["validation"].is_object() )
-            {
-                return result["validation"];
-            }
-        }
-    }
-
-    return nlohmann::json();
-}
-
-
-nlohmann::json validationSummaryForCompressedToolResult(
-        const AI_TOOL_CALL_RECORD& aToolResult,
-        const wxString& aRaw )
-{
-    if( aToolResult.m_ToolName != wxS( "kisurf_run_validation" ) )
-        return nlohmann::json();
-
-    nlohmann::json root = nlohmann::json::parse(
-            toUtf8String( aRaw ), nullptr, false );
-
-    if( root.is_discarded() )
-        return nlohmann::json();
-
-    nlohmann::json validation = validationObjectFromToolResult( root );
-
-    if( !validation.is_object() )
-        return nlohmann::json();
-
-    nlohmann::json issues =
-            validation.contains( "issues" ) && validation["issues"].is_array()
-                    ? validation["issues"] : nlohmann::json::array();
-
-    const size_t issueCount =
-            validation.contains( "issue_count" )
-                            && validation["issue_count"].is_number_unsigned()
-                    ? validation["issue_count"].get<size_t>() : issues.size();
-
-    nlohmann::json severityCounts = nlohmann::json::object();
-    nlohmann::json sampleIssues = nlohmann::json::array();
-
-    for( const nlohmann::json& issue : issues )
-    {
-        if( !issue.is_object() )
-            continue;
-
-        std::string severity = shortJsonString( issue, "severity", 40 );
-
-        if( severity.empty() )
-            severity = "unknown";
-
-        severityCounts[severity] =
-                severityCounts.value( severity, static_cast<size_t>( 0 ) ) + 1;
-
-        if( sampleIssues.size() >= 5 )
-            continue;
-
-        nlohmann::json sample;
-        sample["severity"] = severity;
-
-        for( const char* field :
-             { "title", "message", "source", "code", "key", "net", "layer" } )
-        {
-            if( !issue.contains( field ) )
-                continue;
-
-            if( issue[field].is_string() )
-                sample[field] = shortJsonString( issue, field );
-            else if( issue[field].is_number_integer()
-                     || issue[field].is_number_unsigned() )
-                sample[field] = issue[field];
-        }
-
-        sampleIssues.push_back( std::move( sample ) );
-    }
-
-    nlohmann::json summary = {
-        { "status", validation.value( "status", std::string() ) },
-        { "level", validation.value( "level", std::string() ) },
-        { "native_backend", validation.value( "native_backend", std::string() ) },
-        { "issue_count", issueCount },
-        { "severity_counts", std::move( severityCounts ) },
-        { "sample_issues", std::move( sampleIssues ) }
-    };
-
-    if( validation.contains( "warnings" ) && validation["warnings"].is_array() )
-        summary["warning_count"] = validation["warnings"].size();
-
-    return summary;
-}
-
-
-nlohmann::json boundedSemanticValue( const nlohmann::json& aValue,
-                                     size_t aDepth = 0,
-                                     size_t aMaxDepth = 3 )
-{
-    if( aDepth >= aMaxDepth )
-        return nlohmann::json();
-
-    if( aValue.is_null() || aValue.is_boolean() || aValue.is_number() )
-        return aValue;
-
-    if( aValue.is_string() )
-    {
-        std::string value = aValue.get<std::string>();
-
-        if( value.size() > 240 )
-            value = value.substr( 0, 240 ) + "...";
-
-        return value;
-    }
-
-    if( aValue.is_array() )
-    {
-        nlohmann::json array = nlohmann::json::array();
-        const size_t    limit = std::min<size_t>( aValue.size(), 8 );
-
-        for( size_t ii = 0; ii < limit; ++ii )
-        {
-            nlohmann::json child = boundedSemanticValue( aValue[ii], aDepth + 1,
-                                                         aMaxDepth );
-
-            if( !child.is_discarded() && !child.is_null() )
-                array.push_back( std::move( child ) );
-        }
-
-        if( aValue.size() > limit )
-            array.push_back( { { "omitted_count", aValue.size() - limit } } );
-
-        return array;
-    }
-
-    if( aValue.is_object() )
-    {
-        nlohmann::json object = nlohmann::json::object();
-        size_t         copied = 0;
-
-        for( const auto& [key, value] : aValue.items() )
-        {
-            if( copied >= 16 )
-            {
-                object["_omitted_fields"] = aValue.size() - copied;
-                break;
-            }
-
-            nlohmann::json child = boundedSemanticValue( value, aDepth + 1,
-                                                         aMaxDepth );
-
-            if( !child.is_discarded() && !child.is_null() )
-            {
-                object[key] = std::move( child );
-                ++copied;
-            }
-        }
-
-        return object;
-    }
-
-    return nlohmann::json();
-}
-
-
-void copySemanticFieldIfPresent( nlohmann::json& aSummary,
-                                 const nlohmann::json& aRoot,
-                                 const char* aField,
-                                 size_t aMaxDepth = 3 )
-{
-    if( !aRoot.is_object() || !aRoot.contains( aField ) )
-        return;
-
-    nlohmann::json value = boundedSemanticValue( aRoot[aField], 0, aMaxDepth );
-
-    if( !value.is_discarded() && !value.is_null() )
-        aSummary[aField] = std::move( value );
-}
-
-
-nlohmann::json itemCountsForSemanticSummary( const nlohmann::json& aItems )
-{
-    if( !aItems.is_array() )
-        return nlohmann::json();
-
-    nlohmann::json counts = nlohmann::json::object();
-
-    for( const nlohmann::json& item : aItems )
-    {
-        if( !item.is_object() || !item.contains( "type" )
-            || !item["type"].is_string() )
-        {
-            continue;
-        }
-
-        const std::string type = item["type"].get<std::string>();
-        counts[type] = counts.value( type, static_cast<size_t>( 0 ) ) + 1;
-    }
-
-    return counts;
-}
-
-
-nlohmann::json itemSamplesForSemanticSummary( const nlohmann::json& aItems )
-{
-    if( !aItems.is_array() )
-        return nlohmann::json();
-
-    nlohmann::json samples = nlohmann::json::array();
-
-    for( const nlohmann::json& item : aItems )
-    {
-        if( samples.size() >= 5 )
-            break;
-
-        if( !item.is_object() )
-            continue;
-
-        nlohmann::json sample = nlohmann::json::object();
-
-        for( const char* field :
-             { "handle", "type", "alias", "reference", "net", "layer" } )
-        {
-            copySemanticFieldIfPresent( sample, item, field );
-        }
-
-        if( !sample.empty() )
-            samples.push_back( std::move( sample ) );
-    }
-
-    return samples;
-}
-
-
-nlohmann::json semanticSummaryForCompressedToolResult(
-        const wxString& aRaw )
-{
-    nlohmann::json root = nlohmann::json::parse(
-            toUtf8String( aRaw ), nullptr, false );
-
-    if( root.is_discarded() || !root.is_object() )
-        return nlohmann::json();
-
-    nlohmann::json summary = nlohmann::json::object();
-
-    for( const char* field :
-         { "status", "ok", "allowed", "executed", "error_code", "message",
-           "execution_id", "attempt_id", "effect", "details", "diagnostics",
-           "blocking_state", "state_changed", "board_changed",
-           "valid_tools", "valid_operations", "total_count", "returned_count", "truncated",
-           "filter", "summary", "board_mutated", "shadow_board_mutated",
-           "current_board_apply", "applied_operation_count", "operation_count",
-           "max_operation_count", "kind" } )
-    {
-        copySemanticFieldIfPresent( summary, root, field );
-    }
-
-    copySemanticFieldIfPresent( summary, root, "expected_arguments", 12 );
-
-    if( root.contains( "items" ) && root["items"].is_array() )
-    {
-        nlohmann::json counts = itemCountsForSemanticSummary( root["items"] );
-
-        if( counts.is_object() && !counts.empty() )
-            summary["item_type_counts"] = std::move( counts );
-
-        nlohmann::json samples = itemSamplesForSemanticSummary( root["items"] );
-
-        if( samples.is_array() && !samples.empty() )
-            summary["sample_items"] = std::move( samples );
-    }
-
-    if( root.contains( "payload" ) && root["payload"].is_object() )
-    {
-        const nlohmann::json& payload = root["payload"];
-
-        for( const char* field :
-             { "kind", "operation_count", "applied_operation_count",
-               "max_operation_count", "requested_tool", "valid_tools",
-               "valid_operations", "total_count", "returned_count",
-               "truncated", "filter", "summary", "board_mutated",
-               "shadow_board_mutated", "current_board_apply",
-               "patch_operation_count", "script_step_count",
-               "invalid_field", "invalid_fields", "missing_field",
-               "missing_fields", "unsupported_argument" } )
-        {
-            copySemanticFieldIfPresent( summary, payload, field );
-        }
-
-        copySemanticFieldIfPresent( summary, payload, "expected_arguments", 12 );
-
-        if( payload.contains( "status" ) && !payload["status"].is_null() )
-            summary["payload_status"] = payload["status"];
-    }
-
-    return summary.empty() ? nlohmann::json() : summary;
-}
-
-
-wxString compressedToolResultJson( const AI_TOOL_CALL_RECORD& aToolResult,
-                                   size_t aMaxChars )
-{
-    wxString raw = aToolResult.m_ResultJson;
-
-    if( raw.IsEmpty() )
-    {
-        nlohmann::json result = {
-            { "allowed", aToolResult.m_Allowed },
-            { "executed", aToolResult.m_Executed },
-            { "error_code", toUtf8String( aToolResult.m_ErrorCode ) },
-            { "message", toUtf8String( aToolResult.m_Message ) }
-        };
-
-        raw = fromUtf8String( result.dump() );
-    }
-
-    nlohmann::json rawJson =
-            nlohmann::json::parse( toUtf8String( raw ), nullptr, false );
-    const bool hasArchivedArtifactRef =
-            rawJson.is_object() && rawJson.contains( "artifact_archive" )
-            && rawJson["artifact_archive"].is_object()
-            && rawJson["artifact_archive"].contains( "artifact_ref" )
-            && rawJson["artifact_archive"]["artifact_ref"].is_object();
-
-    if( !hasArchivedArtifactRef && raw.length() <= aMaxChars )
-        return raw;
-
-    const std::string hash = stableHashText( raw );
-    const bool        scriptOutput = isScriptOutputTool( aToolResult.m_ToolName );
-    const std::string artifactKind = scriptOutput ? "script_output" : "tool_result";
-    const std::string artifactSlug = scriptOutput ? "script-output" : "tool-result";
-    nlohmann::json artifactRef = {
-        { "uri", "kisurf-artifact://" + artifactSlug + "/" + hash },
-        { "kind", artifactKind },
-        { "retention", "trace" },
-        { "tool_call_id", toUtf8String( aToolResult.m_ToolCallId ) }
-    };
-
-    if( hasArchivedArtifactRef )
-    {
-        artifactRef = rawJson["artifact_archive"]["artifact_ref"];
-    }
-
-    const size_t retainedChars =
-            std::max<size_t>( 24, std::min<size_t>( 64, aMaxChars / 3 ) );
-
-    nlohmann::json summary = {
-        { "status", "compressed_tool_result" },
-        { "tool_call_id", toUtf8String( aToolResult.m_ToolCallId ) },
-        { "tool_name", toUtf8String( aToolResult.m_ToolName ) },
-        { "allowed", aToolResult.m_Allowed },
-        { "executed", aToolResult.m_Executed },
-        { "error_code", toUtf8String( aToolResult.m_ErrorCode ) },
-        { "message", toUtf8String( aToolResult.m_Message ) },
-        { "original_chars", raw.length() },
-        { "retained_prefix", toUtf8String( raw.Left( retainedChars ) ) },
-        { "hash", hash },
-        { "artifact_ref", artifactRef }
-    };
-
-    nlohmann::json validationSummary =
-            validationSummaryForCompressedToolResult( aToolResult, raw );
-
-    if( validationSummary.is_object() )
-        summary["validation_summary"] = std::move( validationSummary );
-
-    nlohmann::json semanticSummary =
-            semanticSummaryForCompressedToolResult( raw );
-
-    if( semanticSummary.is_object() )
-        summary["semantic_summary"] = std::move( semanticSummary );
-
-    return fromUtf8String( summary.dump() );
-}
-
-
 void appendToolResultTrace( AI_PROVIDER_REQUEST& aRequest,
                             const AI_TOOL_CALL_RECORD& aOriginal,
                             const AI_TOOL_CALL_RECORD& aCompiled )
@@ -929,32 +252,12 @@ void appendToolResultTrace( AI_PROVIDER_REQUEST& aRequest,
     block.m_OriginalChars = aOriginal.m_ResultJson.length();
     block.m_SentChars = aCompiled.m_ResultJson.length();
 
-    nlohmann::json compiled = nlohmann::json::parse(
-            toUtf8String( aCompiled.m_ResultJson ), nullptr, false );
-    const bool hasArtifactRef =
-            !compiled.is_discarded() && compiled.is_object()
-            && compiled.contains( "artifact_ref" );
-
-    if( block.m_SentChars < block.m_OriginalChars || hasArtifactRef )
-    {
-        block.m_OmissionReason = wxS( "compressed" );
-        aRequest.m_ProviderInputWasShrunk = true;
-    }
-
     nlohmann::json metadata = {
         { "tool_call_id", toUtf8String( aOriginal.m_ToolCallId ) },
         { "tool_name", toUtf8String( aOriginal.m_ToolName ) },
-        { "board_state_version", contextVersionJson( aRequest.m_ContextVersion ) }
+        { "board_state_version", contextVersionJson( aRequest.m_ContextVersion ) },
+        { "counted_toward_context_limit", false }
     };
-
-    if( !block.m_OmissionReason.IsEmpty() )
-    {
-        if( !compiled.is_discarded() && compiled.is_object()
-            && compiled.contains( "artifact_ref" ) )
-        {
-            metadata["artifact_ref"] = compiled["artifact_ref"];
-        }
-    }
 
     block.m_MetadataJson = fromUtf8String( metadata.dump() );
     aRequest.m_ProviderInputBlocks.push_back( block );
@@ -1121,64 +424,6 @@ void appendProviderToolResultMessages(
 }
 
 
-void maybeOmitVisualPixels( AI_PROVIDER_REQUEST& aRequest )
-{
-    if( !aRequest.m_ContextSnapshot.m_Visual.HasPixels() )
-        return;
-
-    AI_VISUAL_FRAME_POLICY policy;
-    policy.m_AllowPixels = aRequest.m_AllowVisualPixels;
-    policy.m_MaxDataUriChars = aRequest.m_MaxVisualDataUriChars;
-
-    AI_VISUAL_FRAME_POLICY_RESULT policyResult =
-            ApplyAiVisualFramePolicy( aRequest.m_ContextSnapshot.m_Visual, policy );
-
-    if( policyResult.m_PixelsIncluded )
-        return;
-
-    AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "visual.frame.pixels" );
-    block.m_Kind = wxS( "visual_frame" );
-    block.m_Source = aRequest.m_ContextSnapshot.m_Visual.m_Source;
-    block.m_Included = false;
-    block.m_OmissionReason = policyResult.m_OmissionReason;
-    block.m_OriginalChars = aRequest.m_ContextSnapshot.m_Visual.m_DataUri.length();
-    block.m_MetadataJson = policyResult.m_SidecarJson;
-    aRequest.m_ProviderInputBlocks.push_back( block );
-    aRequest.m_ProviderInputWasShrunk = true;
-    aRequest.m_ContextSnapshot.m_Visual = policyResult.m_Snapshot;
-}
-
-
-void applyToolResultVisualPolicy( AI_PROVIDER_REQUEST& aRequest, AI_TOOL_CALL_RECORD& aToolResult )
-{
-    if( !aToolResult.m_Visual.HasPixels() )
-        return;
-
-    AI_VISUAL_FRAME_POLICY policy;
-    policy.m_AllowPixels = aRequest.m_AllowVisualPixels;
-    policy.m_MaxDataUriChars = aRequest.m_MaxVisualDataUriChars;
-
-    AI_VISUAL_FRAME_POLICY_RESULT policyResult = ApplyAiVisualFramePolicy( aToolResult.m_Visual, policy );
-
-    if( policyResult.m_PixelsIncluded )
-        return;
-
-    AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "tool.visual." )
-                 + ( aToolResult.m_ToolCallId.IsEmpty() ? aToolResult.m_ToolName : aToolResult.m_ToolCallId );
-    block.m_Kind = wxS( "tool_result_visual" );
-    block.m_Source = aToolResult.m_ToolName;
-    block.m_Included = false;
-    block.m_OmissionReason = policyResult.m_OmissionReason;
-    block.m_OriginalChars = aToolResult.m_Visual.m_DataUri.length();
-    block.m_MetadataJson = policyResult.m_SidecarJson;
-    aRequest.m_ProviderInputBlocks.push_back( std::move( block ) );
-    aRequest.m_ProviderInputWasShrunk = true;
-    aToolResult.m_Visual = std::move( policyResult.m_Snapshot );
-}
-
-
 bool isNextActionRequestKind( AI_PROVIDER_REQUEST_KIND aKind )
 {
     return aKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision
@@ -1274,9 +519,9 @@ void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
         { "conversation_id", aRequest.m_ConversationId },
         { "request_kind", static_cast<int>( aRequest.m_RequestKind ) },
         { "estimated_input_chars", aRequest.m_ContextEstimatedChars },
-        { "max_provider_input_chars", aRequest.m_MaxProviderInputChars },
-        { "fixed_input_overflow", aRequest.m_ProviderInputBudgetExceeded },
-        { "provider_input_was_shrunk", aRequest.m_ProviderInputWasShrunk },
+        { "context_output_tokens", aRequest.m_ContextOutputTokens },
+        { "context_output_token_limit", aRequest.m_ContextOutputTokenLimit },
+        { "provider_input_has_omissions", aRequest.m_ProviderInputHasOmissions },
         { "input_breakdown",
           { { "system_prompt_chars",
               aRequest.m_SystemPromptOverride.length() },
@@ -1285,8 +530,9 @@ void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
               conversationMessagesChars( aRequest.m_ConversationMessages ) },
             { "compiled_user_input_chars",
               aRequest.m_CompiledUserMessageText.length() },
-            { "tool_results_chars",
-              toolResultsChars( aRequest.m_ToolResults ) },
+            { "tool_results",
+              { { "chars", toolResultsChars( aRequest.m_ToolResults ) },
+                { "counted_toward_context_limit", false } } },
             { "immutable_input_chars",
               aRequest.m_ImmutableProviderInputChars },
             { "dynamic_input_chars",
@@ -1308,26 +554,17 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
         return aRequest;
 
     AI_PROVIDER_REQUEST compiled = aRequest;
-    const size_t totalInputBudget = aRequest.m_MaxProviderInputChars;
     const size_t systemPromptChars = aRequest.m_SystemPromptOverride.length();
     const size_t toolCatalogChars = aRequest.m_ToolCatalogJson.length();
     const size_t immutableInputChars = systemPromptChars + toolCatalogChars;
-    const size_t dynamicInputBudget =
-            immutableInputChars < totalInputBudget
-                    ? totalInputBudget - immutableInputChars
-                    : 0;
 
     compiled.m_ContextCompiled = true;
-    compiled.m_ProviderInputWasShrunk = false;
-    compiled.m_ProviderInputBudgetExceeded =
-            immutableInputChars > totalInputBudget;
     compiled.m_ImmutableProviderInputChars = immutableInputChars;
     compiled.m_DynamicProviderInputChars = 0;
     compiled.m_ContextEstimatedChars = 0;
     compiled.m_CompiledUserMessageText.Clear();
     compiled.m_PromptTraceJson.Clear();
     compiled.m_ProviderInputBlocks.clear();
-    compiled.m_MaxProviderInputChars = dynamicInputBudget;
 
     appendFixedInputTrace( compiled, wxS( "provider.system_prompt" ),
                            wxS( "agent_profile" ), systemPromptChars );
@@ -1335,117 +572,15 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
                            wxS( "tool_registry_projection" ),
                            toolCatalogChars );
 
-    if( compiled.m_ProviderInputBudgetExceeded )
-        compiled.m_ProviderInputWasShrunk = true;
+    compiled.m_ContextSnapshot = aRequest.m_ContextSnapshot;
 
-    const size_t originalActivityCount = aRequest.m_ContextSnapshot.m_RecentActivity.size();
-    compiled.m_ContextSnapshot = boundedSnapshot( aRequest.m_ContextSnapshot,
-                                                  aRequest.m_MaxContextActivityRecords );
-
-    if( originalActivityCount > compiled.m_ContextSnapshot.m_RecentActivity.size() )
-    {
-        AI_PROVIDER_INPUT_BLOCK block;
-        block.m_Id = wxS( "editor.recent_activity" );
-        block.m_Kind = wxS( "recent_activity" );
-        block.m_Source = wxS( "activity_log" );
-        block.m_Included = false;
-        block.m_OmissionReason = wxS( "older_activity_omitted" );
-        block.m_OriginalChars = originalActivityCount;
-        block.m_SentChars = compiled.m_ContextSnapshot.m_RecentActivity.size();
-
-        nlohmann::json metadata = {
-            { "original_record_count", originalActivityCount },
-            { "sent_record_count", compiled.m_ContextSnapshot.m_RecentActivity.size() }
-        };
-
-        block.m_MetadataJson = fromUtf8String( metadata.dump() );
-        compiled.m_ProviderInputBlocks.push_back( block );
-        compiled.m_ProviderInputWasShrunk = true;
-    }
-
-    maybeOmitVisualPixels( compiled );
-
-    compiled.m_ToolResults.clear();
-    compiled.m_ToolResults.reserve( aRequest.m_ToolResults.size() );
-
-    for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
-    {
-        AI_TOOL_CALL_RECORD compiledResult =
-                boundedToolResultForProvider( toolResult );
-        compiledResult.m_ResultJson = compressedToolResultJson(
-                compiledResult, aRequest.m_MaxToolResultChars );
-        compiled.m_ToolResults.push_back( std::move( compiledResult ) );
-    }
-
-    wxString requiredUserText;
-    requiredUserText << wxS( "User request:\n" ) << aRequest.m_UserText;
-    const size_t minimumUserChars =
-            std::min( requiredUserText.length(),
-                      dynamicInputBudget / 2 + dynamicInputBudget % 2 );
-    const size_t maxToolResultChars =
-            dynamicInputBudget - minimumUserChars;
-
-    if( !compiled.m_ToolResults.empty()
-        && toolResultsChars( compiled.m_ToolResults )
-                   > maxToolResultChars )
-    {
-        const size_t perResultBudget =
-                maxToolResultChars / compiled.m_ToolResults.size();
-
-        for( size_t ii = 0; ii < compiled.m_ToolResults.size(); ++ii )
-        {
-            AI_TOOL_CALL_RECORD& compiledResult =
-                    compiled.m_ToolResults.at( ii );
-            const size_t metadataChars =
-                    toolResultChars( compiledResult )
-                    - compiledResult.m_ResultJson.length();
-            const size_t payloadBudget =
-                    perResultBudget > metadataChars
-                            ? perResultBudget - metadataChars
-                            : 0;
-            AI_TOOL_CALL_RECORD sourceResult =
-                    boundedToolResultForProvider(
-                            aRequest.m_ToolResults.at( ii ) );
-            compiledResult.m_ResultJson = compressedToolResultJson(
-                    sourceResult,
-                    std::min( aRequest.m_MaxToolResultChars,
-                              payloadBudget ) );
-        }
-    }
-
-    while( !compiled.m_ToolResults.empty()
-           && toolResultsChars( compiled.m_ToolResults )
-                      > maxToolResultChars )
-    {
-        const AI_TOOL_CALL_RECORD omitted = compiled.m_ToolResults.front();
-        compiled.m_ToolResults.erase( compiled.m_ToolResults.begin() );
-
-        AI_PROVIDER_INPUT_BLOCK block;
-        block.m_Id = omitted.m_ToolCallId;
-        block.m_Kind = wxS( "tool_result" );
-        block.m_Source = omitted.m_ToolName;
-        block.m_Included = false;
-        block.m_OmissionReason = wxS( "tool_result_omitted_total_budget" );
-        block.m_OriginalChars = omitted.m_ResultJson.length();
-        compiled.m_ProviderInputBlocks.push_back( std::move( block ) );
-        compiled.m_ProviderInputWasShrunk = true;
-    }
+    compiled.m_ToolResults = aRequest.m_ToolResults;
 
     for( size_t ii = 0; ii < compiled.m_ToolResults.size(); ++ii )
     {
-        const size_t originalIndex =
-                aRequest.m_ToolResults.size() - compiled.m_ToolResults.size() + ii;
-        applyToolResultVisualPolicy( compiled, compiled.m_ToolResults.at( ii ) );
-        appendToolResultTrace( compiled, aRequest.m_ToolResults.at( originalIndex ),
+        appendToolResultTrace( compiled, aRequest.m_ToolResults.at( ii ),
                                compiled.m_ToolResults.at( ii ) );
     }
-
-    const size_t includedToolResultChars =
-            toolResultsChars( compiled.m_ToolResults );
-    compiled.m_MaxProviderInputChars =
-            dynamicInputBudget > includedToolResultChars
-                    ? dynamicInputBudget - includedToolResultChars
-                    : 0;
 
     wxString userContent;
     appendRequestInputBlocks( compiled, userContent,
@@ -1535,62 +670,21 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
 
     appendRequestInputBlocks( compiled, userContent,
                               aRequest.m_ProviderInputBlocks, false );
-    appendRetrievedMemoryBlocks( compiled, userContent );
 
-    const size_t remainingConversationChars =
-            dynamicInputBudget
-                            > userContent.length() + includedToolResultChars
-                    ? dynamicInputBudget - userContent.length()
-                              - includedToolResultChars
-                    : 0;
-    fitConversationMessages( compiled, remainingConversationChars );
-
-    const size_t sentConversationChars =
-            conversationMessagesChars( compiled.m_ConversationMessages );
-    const size_t maxUserContentChars =
-            dynamicInputBudget
-                            > includedToolResultChars + sentConversationChars
-                    ? dynamicInputBudget - includedToolResultChars
-                              - sentConversationChars
-                    : 0;
-    compiled.m_MaxProviderInputChars = maxUserContentChars;
+    for( const AI_PROVIDER_INPUT_BLOCK& memory : aRequest.m_RetrievedMemoryBlocks )
+        appendOmittedBlockTrace( compiled, memory, wxS( "memory_requires_tool_call" ) );
 
     appendOmittedInputSummaryBlock( compiled, userContent );
-
-    if( userContent.length() > maxUserContentChars )
-    {
-        userContent = userContent.Left( maxUserContentChars );
-        compiled.m_ProviderInputWasShrunk = true;
-    }
 
     compiled.m_CompiledUserMessageText = userContent;
     const size_t dynamicInputChars =
             userContent.length()
-            + conversationMessagesChars( compiled.m_ConversationMessages )
-            + toolResultsChars( compiled.m_ToolResults );
+            + conversationMessagesChars( compiled.m_ConversationMessages );
     compiled.m_DynamicProviderInputChars = dynamicInputChars;
     compiled.m_ContextEstimatedChars = immutableInputChars + dynamicInputChars;
-    compiled.m_MaxProviderInputChars = totalInputBudget;
 
     finalizePromptTrace( compiled );
     return compiled;
-}
-
-
-AI_PROVIDER_REQUEST AiCompileProviderInputWithBudget(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    if( aRequest.m_ContextCompiled )
-        return aRequest;
-
-    const AI_TOKEN_BUDGET_PLAN plan =
-            AiPlanProviderInputBudgetForRequest( aRequest );
-
-    if( !plan.m_ShouldShrink )
-        return AiCompileProviderInput( aRequest );
-
-    return AiCompileProviderInput(
-            AiApplyProviderInputBudgetPlan( aRequest, plan ) );
 }
 
 

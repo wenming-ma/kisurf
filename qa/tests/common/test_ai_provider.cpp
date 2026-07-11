@@ -1165,7 +1165,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderStreamsToolCallDeltas )
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesContextLimitWithShrunkContext )
+BOOST_AUTO_TEST_CASE( OpenAiProviderReportsContextLimitWithoutDroppingToolOrImageResults )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -1200,18 +1200,13 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesContextLimitWithShrunkContext )
                     return true;
                 }
 
-                BOOST_CHECK( !aRequest.m_Body.Contains( wxS( "RAW_PAYLOAD_NEEDLE" ) ) );
-                aResponse.m_StatusCode = 200;
-                aResponse.m_Body =
-                        wxS( "{\"choices\":[{\"message\":{\"content\":\"shrunk ok\"}}]}" );
-                return true;
+                BOOST_FAIL( "context-limit responses must not trigger a payload-shrinking retry" );
+                return false;
             } );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 71;
     request.m_UserText = wxS( "summarize after long tool result" );
-    request.m_MaxProviderInputChars = 24000;
-    request.m_MaxToolResultChars = 4096;
     request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
@@ -1236,25 +1231,21 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesContextLimitWithShrunkContext )
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
     BOOST_CHECK_EQUAL( response.m_RequestId, 71 );
-    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "shrunk ok" ) ) );
-    BOOST_REQUIRE_EQUAL( callCount, 2 );
-    BOOST_REQUIRE_EQUAL( requestSizes.size(), 2 );
-    BOOST_REQUIRE_EQUAL( requestBodies.size(), 2 );
-    BOOST_CHECK_LT( requestSizes.at( 1 ), requestSizes.at( 0 ) );
-    BOOST_CHECK_EQUAL( countSubstring( requestBodies.at( 1 ), "User request:" ), 1 );
-    BOOST_CHECK_EQUAL( countSubstring( requestBodies.at( 1 ),
+    BOOST_CHECK( response.m_Body.Contains( wxS( "HTTP 400" ) ) );
+    BOOST_REQUIRE_EQUAL( callCount, 1 );
+    BOOST_REQUIRE_EQUAL( requestSizes.size(), 1 );
+    BOOST_REQUIRE_EQUAL( requestBodies.size(), 1 );
+    BOOST_CHECK_EQUAL( countSubstring( requestBodies.at( 0 ), "User request:" ), 1 );
+    BOOST_CHECK_EQUAL( countSubstring( requestBodies.at( 0 ),
                                        "summarize after long tool result" ),
                        1 );
-    BOOST_REQUIRE_EQUAL( requestHasImage.size(), 2 );
+    BOOST_REQUIRE_EQUAL( requestHasImage.size(), 1 );
     BOOST_CHECK( requestHasImage.at( 0 ) );
-    BOOST_CHECK( !requestHasImage.at( 1 ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "retry_history" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "context_limit" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "shrunk_retry" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.IsEmpty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesLarge502WithShrunkContext )
+BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransient502WithoutChangingContext )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -1288,7 +1279,6 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesLarge502WithShrunkContext )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 72;
     request.m_UserText = wxS( "large request that may overflow upstream proxy" );
-    request.m_MaxProviderInputChars = 50000;
 
     AI_PROVIDER_INPUT_BLOCK largeBlock;
     largeBlock.m_Id = wxS( "test.large_input" );
@@ -1318,14 +1308,15 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesLarge502WithShrunkContext )
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "retried small" ) ) );
     BOOST_REQUIRE_EQUAL( callCount, 2 );
     BOOST_REQUIRE_EQUAL( requestSizes.size(), 2 );
-    BOOST_CHECK_LT( requestSizes.at( 1 ), requestSizes.at( 0 ) );
+    BOOST_CHECK_EQUAL( requestSizes.at( 1 ), requestSizes.at( 0 ) );
     BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "retry_history" ) ) );
     BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "transient_gateway" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "shrunk_retry" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "same_request_transient_retry" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderPreflightsLargeRequestWithDefaultBudget )
+BOOST_AUTO_TEST_CASE( OpenAiProviderSendsLargeToolResultWithoutSeparatePreflightBudget )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -1341,8 +1332,8 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderPreflightsLargeRequestWithDefaultBudget )
                 wxUnusedVar( aError );
                 ++callCount;
 
-                BOOST_CHECK( !aRequest.m_Body.Contains( wxS( "RAW_PREFLIGHT_NEEDLE" ) ) );
-                BOOST_CHECK( aRequest.m_Body.Contains( wxS( "compressed_tool_result" ) ) );
+                BOOST_CHECK( aRequest.m_Body.Contains( wxS( "RAW_PREFLIGHT_NEEDLE" ) ) );
+                BOOST_CHECK( !aRequest.m_Body.Contains( wxS( "compressed_tool_result" ) ) );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body =
@@ -1353,8 +1344,6 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderPreflightsLargeRequestWithDefaultBudget )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 73;
     request.m_UserText = wxS( "summarize very large tool output" );
-    request.m_MaxProviderInputChars = 50000;
-    request.m_MaxToolResultChars = 20000;
 
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 73;
@@ -1374,12 +1363,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderPreflightsLargeRequestWithDefaultBudget )
     BOOST_CHECK_EQUAL( response.m_RequestId, 73 );
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "preflight ok" ) ) );
     BOOST_CHECK_EQUAL( callCount, 1 );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "preflight_budget" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "tool_result_budget" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.IsEmpty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
+BOOST_AUTO_TEST_CASE( OpenAiProviderUsesSameContextRuleForNextAction )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -1408,9 +1396,9 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
                 BOOST_CHECK( content.find( "activity-39" ) == std::string::npos );
                 BOOST_CHECK( content.find( "activity-00" ) == std::string::npos );
                 BOOST_CHECK( bodyText.find( "NEXT_ACTION_RAW_TOOL_RESULT_NEEDLE" )
-                             == std::string::npos );
-                BOOST_CHECK( bodyText.find( "compressed_tool_result" )
                              != std::string::npos );
+                BOOST_CHECK( bodyText.find( "compressed_tool_result" )
+                             == std::string::npos );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body =
@@ -1422,10 +1410,6 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
     request.m_RequestId = 74;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::NextActionDecision;
     request.m_UserText = wxS( "next action decision with bounded episode input" );
-    request.m_MaxProviderInputChars = 50000;
-    request.m_MaxContextActivityRecords = 50;
-    request.m_MaxToolResultChars = 20000;
-    request.m_MaxRetrievedMemoryChars = 20000;
     request.m_ToolCatalogJson =
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"observation_read\","
                  "\"description\":\"Read observation facts.\","
@@ -1459,9 +1443,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
     BOOST_CHECK_EQUAL( response.m_RequestId, 74 );
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "next action ok" ) ) );
     BOOST_CHECK_EQUAL( callCount, 1 );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "preflight_budget" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "tool_result_budget" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "activity_record_budget" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.IsEmpty() );
 }
 
 
@@ -1604,13 +1586,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderKeepsStringContentWithoutVisualPixels )
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsRecentActivityAndTracesOmissions )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotInjectOrBudgetRecentActivity )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 81;
     request.m_UserText = wxS( "inspect latest state" );
-    request.m_MaxProviderInputChars = 1800;
-    request.m_MaxContextActivityRecords = 6;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Version.m_DocumentRevision = 33;
 
@@ -1627,14 +1607,13 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsRecentActivityAndTracesOmissions
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_ContextCompiled );
-    BOOST_CHECK( compiled.m_ProviderInputWasShrunk );
+    BOOST_CHECK( !compiled.m_ProviderInputHasOmissions );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-39" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-00" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "recent_activity" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "omitted" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "recent_activity" ) ) );
 }
 
 
@@ -1678,8 +1657,11 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCountsCompleteModelInput )
                                + wxString( wxS( "constraint acknowledged" ) ).length() );
     BOOST_CHECK_EQUAL( breakdown["compiled_user_input_chars"].get<size_t>(),
                        compiled.m_CompiledUserMessageText.length() );
-    BOOST_CHECK_GT( breakdown["tool_results_chars"].get<size_t>(),
+    BOOST_REQUIRE( breakdown["tool_results"].is_object() );
+    BOOST_CHECK_GT( breakdown["tool_results"]["chars"].get<size_t>(),
                     compiled.m_ToolResults.front().m_ResultJson.length() );
+    BOOST_CHECK( !breakdown["tool_results"]["counted_toward_context_limit"]
+                          .get<bool>() );
     BOOST_CHECK_EQUAL( breakdown["total_input_chars"].get<size_t>(),
                        compiled.m_ContextEstimatedChars );
     BOOST_CHECK_EQUAL(
@@ -1689,16 +1671,14 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCountsCompleteModelInput )
     BOOST_CHECK_EQUAL(
             breakdown["dynamic_input_chars"].get<size_t>(),
             breakdown["conversation_messages_chars"].get<size_t>()
-                    + breakdown["compiled_user_input_chars"].get<size_t>()
-                    + breakdown["tool_results_chars"].get<size_t>() );
+                    + breakdown["compiled_user_input_chars"].get<size_t>() );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerReducesDynamicInputToTotalBudget )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotShrinkTextUsingToolOrVisualBudgets )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 811;
-    request.m_MaxProviderInputChars = 900;
     request.m_SystemPromptOverride.Append( wxS( 's' ), 240 );
     request.m_UserText = wxS( "keep the current request" );
     request.m_ToolCatalogJson =
@@ -1719,25 +1699,22 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerReducesDynamicInputToTotalBudget )
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_CHECK( compiled.m_ProviderInputWasShrunk );
-    BOOST_CHECK_LE( compiled.m_ContextEstimatedChars,
-                    compiled.m_MaxProviderInputChars );
+    BOOST_CHECK( !compiled.m_ProviderInputHasOmissions );
     BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
             wxS( "DYNAMIC_TAIL_MUST_BE_REMOVED" ) ) );
     BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 1 );
     BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Role,
                        request.m_ConversationMessages.front().m_Role );
-    BOOST_CHECK_LT( compiled.m_ConversationMessages.front().m_Content.length(),
-                    request.m_ConversationMessages.front().m_Content.length() );
+    BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Content,
+                       request.m_ConversationMessages.front().m_Content );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsContiguousNewestMessageSuffix )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerLeavesSessionProjectedMessagesUntouched )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 813;
-    request.m_MaxProviderInputChars = 800;
     request.m_SystemPromptOverride = wxString( 100, wxS( 's' ) );
     request.m_ToolCatalogJson = wxString( 100, wxS( 't' ) );
     request.m_UserText = wxS( "x" );
@@ -1750,19 +1727,15 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsContiguousNewestMessageSuffix )
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 1 );
-    BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Role,
-                       wxString( wxS( "user" ) ) );
-    BOOST_CHECK( compiled.m_ConversationMessages.front().m_Content.StartsWith(
+    BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 2 );
+    BOOST_CHECK( compiled.m_ConversationMessages.back().m_Content.StartsWith(
             wxS( "NEWEST_MESSAGE_MUST_SURVIVE:" ) ) );
-    BOOST_CHECK( !compiled.m_ConversationMessages.front().m_Content.Contains(
+    BOOST_CHECK( compiled.m_ConversationMessages.front().m_Content.Contains(
             wxS( "OLD_MESSAGE_MUST_NOT_SURVIVE" ) ) );
-    BOOST_CHECK_LE( compiled.m_ContextEstimatedChars,
-                    compiled.m_MaxProviderInputChars );
 }
 
 
-BOOST_AUTO_TEST_CASE( OpenAiProviderRejectsImmutableInputOverflowWithoutHttpCall )
+BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotApplyASeparateFixedInputBudget )
 {
     AI_PROVIDER_SETTINGS settings;
     settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -1777,31 +1750,24 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRejectsImmutableInputOverflowWithoutHttpCall
                 ++callCount;
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body =
-                        wxS( "{\"choices\":[{\"message\":{\"content\":\"unexpected\"}}]}" );
+                        wxS( "{\"choices\":[{\"message\":{\"content\":\"sent\"}}]}" );
                 return true;
             } );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 812;
-    request.m_MaxProviderInputChars = 700;
     request.m_SystemPromptOverride = wxString( 500, wxS( 's' ) );
     request.m_ToolCatalogJson =
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"fixed_tool\","
                  "\"description\":\"" )
             + wxString( 500, wxS( 't' ) )
             + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" );
-    request.m_UserText = wxS( "will not be sent" );
+    request.m_UserText = wxS( "send the current request" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
-    wxString lowerBody = response.m_Body.Lower();
 
-    BOOST_CHECK_EQUAL( callCount, 0 );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "Immutable provider input requires" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "configured total budget" ) ) );
-    BOOST_CHECK( !lowerBody.Contains( wxS( "retry" ) ) );
-    BOOST_CHECK( !lowerBody.Contains( wxS( "fallback" ) ) );
-    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
-            wxS( "fixed_input_overflow" ) ) );
+    BOOST_CHECK_EQUAL( callCount, 1 );
+    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "sent" ) ) );
 }
 
 
@@ -1810,8 +1776,6 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsDefaultContextOmissionsOutOfUs
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 88;
     request.m_UserText = wxS( "inspect bounded context" );
-    request.m_MaxContextActivityRecords = 2;
-    request.m_AllowVisualPixels = false;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.viewport" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
@@ -1856,8 +1820,8 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsDefaultContextOmissionsOutOfUs
                  == std::string::npos );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "editor.recent_activity" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "visual.frame.pixels" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "editor.recent_activity" ) ) );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "visual.frame.pixels" ) ) );
 }
 
 
@@ -1872,7 +1836,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesCallerOmittedInputBlocks 
     omitted.m_Kind = wxS( "tool_result" );
     omitted.m_Source = wxS( "chat_session" );
     omitted.m_Included = false;
-    omitted.m_OmissionReason = wxS( "tool_result_budget" );
+    omitted.m_OmissionReason = wxS( "caller_omitted" );
     omitted.m_OriginalChars = 4096;
     request.m_ProviderInputBlocks.push_back( omitted );
 
@@ -1891,7 +1855,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesCallerOmittedInputBlocks 
                  != std::string::npos );
     BOOST_CHECK( userContent.find( "chat.large_tool_result" )
                  != std::string::npos );
-    BOOST_CHECK( userContent.find( "tool_result_budget" )
+    BOOST_CHECK( userContent.find( "caller_omitted" )
                  != std::string::npos );
 }
 
@@ -1901,7 +1865,6 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsProviderContractsOutOfUserMess
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 89;
     request.m_UserText = wxS( "review next action contract" );
-    request.m_MaxProviderInputChars = 8000;
     request.m_ResponseFormatJson =
             wxS( "{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"next_action\","
                  "\"schema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},"
@@ -1948,7 +1911,6 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotAdvertiseUnavailableObservatio
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 890;
     request.m_UserText = wxS( "finalize without tools" );
-    request.m_MaxProviderInputChars = 8000;
     request.m_DisableDefaultTools = true;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Summary = wxS( "UNAVAILABLE_CONTEXT_NEEDLE" );
@@ -1969,7 +1931,6 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotNameMissingObservationTool )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 8901;
     request.m_UserText = wxS( "continue with unrelated tool catalog" );
-    request.m_MaxProviderInputChars = 8000;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Summary = wxS( "UNRELATED_CONTEXT_NEEDLE" );
     request.m_ToolCatalogJson =
@@ -1987,12 +1948,11 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotNameMissingObservationTool )
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsFixedContextBeforeLongChatHistory )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotRecompactSessionProvidedHistory )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 891;
     request.m_UserText = wxS( "continue the PCB task" );
-    request.m_MaxProviderInputChars = 1500;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Summary =
             wxS( "FIXED_CONTEXT_NEEDLE active PCB board summary" );
@@ -2023,11 +1983,9 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsFixedContextBeforeLongChatHistor
     BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
             wxS( "chat.recent_turns" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "truncated_budget" ) )
-                 || compiled.m_PromptTraceJson.Contains(
-                            wxS( "omitted_budget" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
+            wxS( "truncated_budget" ) ) );
+    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
             wxS( "OLD_CHAT_TAIL_SHOULD_BE_TRUNCATED" ) ) );
 }
 
@@ -2101,7 +2059,6 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeToolCatalogOutOfUserMessa
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 90;
     request.m_UserText = wxS( "review compact tool catalog" );
-    request.m_MaxProviderInputChars = 24000;
     request.m_ToolCatalogJson = wxString::FromUTF8( tools.dump().c_str() );
 
     wxString messagesJson = AiCompileProviderMessagesJson(
@@ -2171,7 +2128,6 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeResponseSchemaOutOfUserMe
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 91;
     request.m_UserText = wxS( "review compact response schema" );
-    request.m_MaxProviderInputChars = 24000;
     request.m_ResponseFormatJson =
             wxString::FromUTF8( responseFormat.dump().c_str() );
 
@@ -2207,18 +2163,19 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeResponseSchemaOutOfUserMe
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerCompressesLargeToolResults )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesLargeToolResultsOutsideContextLimit )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 82;
     request.m_UserText = wxS( "continue after tool" );
-    request.m_MaxToolResultChars = 180;
 
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 82;
     result.m_ToolCallId = wxS( "call_large" );
     result.m_ToolName = wxS( "generic_verbose_tool" );
-    result.m_ArgumentsJson = wxS( "{\"mode\":\"large\"}" );
+    result.m_ArgumentsJson = wxS( "{\"script\":\"" )
+                             + wxString( 'a', 6000 )
+                             + wxS( "LONG_ARGUMENT_NEEDLE\"}" );
     wxString rawPayload;
 
     for( int i = 0; i < 4000; ++i )
@@ -2232,23 +2189,24 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCompressesLargeToolResults )
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
-    BOOST_CHECK( compiled.m_ProviderInputWasShrunk );
-    BOOST_CHECK_LE( compiled.m_ToolResults.front().m_ResultJson.length(),
-                    request.m_MaxToolResultChars + 256 );
+    BOOST_CHECK( !compiled.m_ProviderInputHasOmissions );
+    BOOST_CHECK_EQUAL( compiled.m_ToolResults.front().m_ResultJson,
+                       result.m_ResultJson );
+    BOOST_CHECK_EQUAL( compiled.m_ToolResults.front().m_ArgumentsJson,
+                       result.m_ArgumentsJson );
+    BOOST_CHECK( compiled.m_ToolResults.front().m_ArgumentsJson.Contains(
+            wxS( "LONG_ARGUMENT_NEEDLE" ) ) );
     BOOST_CHECK( compiled.m_ToolResults.front().m_ResultJson.Contains(
-            wxS( "compressed_tool_result" ) ) );
-    BOOST_CHECK( !compiled.m_ToolResults.front().m_ResultJson.Contains(
             wxS( "RAW_PAYLOAD_NEEDLE" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "tool_result" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesEnvelopeSummaryInLargeToolResults )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesCompleteEnvelopeInLargeToolResults )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 85;
     request.m_UserText = wxS( "continue after large edit result" );
-    request.m_MaxToolResultChars = 220;
 
     nlohmann::json payload = {
         { "payload", { { "large_blob", std::string( 4000, 'x' ) } } },
@@ -2275,30 +2233,27 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesEnvelopeSummaryInLargeToolRe
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json compiledResult = nlohmann::json::parse(
             compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
 
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compressed.contains( "semantic_summary" ) );
     BOOST_CHECK_EQUAL(
-            compressed["semantic_summary"]["status"].get<std::string>(),
+            compiledResult["status"].get<std::string>(),
             "success" );
     BOOST_CHECK_EQUAL(
-            compressed["semantic_summary"]["execution_id"].get<std::string>(),
+            compiledResult["execution_id"].get<std::string>(),
             "exec-provider-large-1" );
     BOOST_CHECK_EQUAL(
-            compressed["semantic_summary"]["attempt_id"].get<int>(), 17 );
+            compiledResult["attempt_id"].get<int>(), 17 );
     BOOST_CHECK_EQUAL(
-            compressed["semantic_summary"]["effect"].get<std::string>(),
+            compiledResult["effect"].get<std::string>(),
             "live_mutation" );
     BOOST_CHECK_EQUAL(
-            compressed["semantic_summary"]["details"]["modified_handles"]
+            compiledResult["details"]["modified_handles"]
                     .at( 0 )
                     .get<std::string>(),
             "H1" );
     BOOST_CHECK_EQUAL(
-            compressed["semantic_summary"]["diagnostics"].at( 0 )["code"]
+            compiledResult["diagnostics"].at( 0 )["code"]
                     .get<std::string>(),
             "VALUE_CLAMPED" );
 }
@@ -2309,7 +2264,6 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesPayloadExpectedArgumentsInLa
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 87;
     request.m_UserText = wxS( "continue after invalid tool call" );
-    request.m_MaxToolResultChars = 220;
 
     nlohmann::json typeEnum = nlohmann::json::array(
             { "routing", "track_segment", "via", "zone", "footprint" } );
@@ -2355,21 +2309,18 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesPayloadExpectedArgumentsInLa
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json compiledResult = nlohmann::json::parse(
             compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
 
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compressed.contains( "semantic_summary" ) );
-    const nlohmann::json& summary = compressed["semantic_summary"];
+    const nlohmann::json& summary = compiledResult;
     BOOST_CHECK_EQUAL( summary["status"].get<std::string>(), "invalid" );
     BOOST_CHECK_EQUAL( summary["error_code"].get<std::string>(),
                        "invalid_arguments" );
-    BOOST_CHECK_EQUAL( summary["invalid_field"].get<std::string>(),
+    BOOST_CHECK_EQUAL( summary["payload"]["invalid_field"].get<std::string>(),
                        "filter.type" );
 
     const nlohmann::json& scalarEnum =
-            summary["expected_arguments"]["properties"]["filter"]
+            summary["payload"]["expected_arguments"]["properties"]["filter"]
                    ["properties"]["type"]["oneOf"][0]["enum"];
     BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "routing" )
                  != scalarEnum.end() );
@@ -2382,12 +2333,11 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesPayloadExpectedArgumentsInLa
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesValidationSummaryInLargeToolResults )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesCompleteValidationResult )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 83;
     request.m_UserText = wxS( "summarize validation" );
-    request.m_MaxToolResultChars = 320;
 
     nlohmann::json issues = nlohmann::json::array();
 
@@ -2429,33 +2379,23 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesValidationSummaryInLargeTool
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
 
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json compiledResult = nlohmann::json::parse(
             compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
 
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compressed.contains( "validation_summary" ) );
-    BOOST_CHECK_EQUAL( compressed["validation_summary"]["issue_count"].get<int>(),
+    BOOST_CHECK_EQUAL( compiledResult["validation"]["issue_count"].get<int>(),
                        16 );
     BOOST_CHECK_EQUAL(
-            compressed["validation_summary"]["severity_counts"]["error"].get<int>(),
-            1 );
-    BOOST_CHECK_EQUAL(
-            compressed["validation_summary"]["severity_counts"]["warning"].get<int>(),
-            15 );
-    BOOST_CHECK_EQUAL(
-            compressed["validation_summary"]["sample_issues"].at( 0 )["title"]
+            compiledResult["validation"]["issues"].at( 0 )["title"]
                     .get<std::string>(),
             "Clearance violation" );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesQueryItemCountsInLargeToolResults )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesCompleteQueryItemsResult )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 84;
     request.m_UserText = wxS( "count current board items" );
-    request.m_MaxToolResultChars = 260;
 
     nlohmann::json items = nlohmann::json::array();
 
@@ -2490,28 +2430,24 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesQueryItemCountsInLargeToolRe
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json compiledResult = nlohmann::json::parse(
             compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
 
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compressed.contains( "semantic_summary" ) );
-    BOOST_CHECK_EQUAL( compressed["semantic_summary"]["status"].get<std::string>(),
+    BOOST_CHECK_EQUAL( compiledResult["status"].get<std::string>(),
                        "items" );
-    BOOST_CHECK_EQUAL( compressed["semantic_summary"]["total_count"].get<int>(), 64 );
-    BOOST_CHECK_EQUAL( compressed["semantic_summary"]["returned_count"].get<int>(), 64 );
-    BOOST_CHECK( !compressed["semantic_summary"]["truncated"].get<bool>() );
-    BOOST_CHECK_EQUAL( compressed["semantic_summary"]["filter"]["type"].get<std::string>(),
+    BOOST_CHECK_EQUAL( compiledResult["total_count"].get<int>(), 64 );
+    BOOST_CHECK_EQUAL( compiledResult["returned_count"].get<int>(), 64 );
+    BOOST_CHECK( !compiledResult["truncated"].get<bool>() );
+    BOOST_CHECK_EQUAL( compiledResult["filter"]["type"].get<std::string>(),
                        "track_segment" );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerAddsArtifactReferenceForLargeToolResults )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotReplaceLargeToolResultWithArtifactReference )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 86;
     request.m_UserText = wxS( "review long tool output" );
-    request.m_MaxToolResultChars = 220;
 
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 86;
@@ -2531,21 +2467,11 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerAddsArtifactReferenceForLargeToolResu
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
 
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json compiledResult = nlohmann::json::parse(
             compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
 
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compressed.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["kind"].get<std::string>(),
-                       "tool_result" );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["retention"].get<std::string>(),
-                       "trace" );
-    BOOST_CHECK( compressed["artifact_ref"]["uri"].get<std::string>().find(
-                         "kisurf-artifact://tool-result/" )
-                 == 0 );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["tool_call_id"].get<std::string>(),
-                       "call_artifact" );
+    BOOST_CHECK( compiledResult.contains( "stdout" ) );
+    BOOST_CHECK( !compiledResult.contains( "artifact_ref" ) );
 
     nlohmann::json promptTrace = nlohmann::json::parse(
             compiled.m_PromptTraceJson.ToStdString() );
@@ -2564,16 +2490,15 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerAddsArtifactReferenceForLargeToolResu
                             == "trace";
     }
 
-    BOOST_CHECK( sawArtifactRef );
+    BOOST_CHECK( !sawArtifactRef );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerUsesScriptOutputReferenceForLargeScriptResults )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesLargeScriptResultInline )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 87;
     request.m_UserText = wxS( "review long script output" );
-    request.m_MaxToolResultChars = 220;
 
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 87;
@@ -2594,30 +2519,19 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerUsesScriptOutputReferenceForLargeScri
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
 
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json compiledResult = nlohmann::json::parse(
             compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
 
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compressed.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["kind"].get<std::string>(),
-                       "script_output" );
-    BOOST_CHECK( compressed["artifact_ref"]["uri"].get<std::string>().find(
-                         "kisurf-artifact://script-output/" )
-                 == 0 );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["tool_call_id"].get<std::string>(),
-                       "call_script_artifact" );
+    BOOST_CHECK( compiledResult.contains( "stdout" ) );
+    BOOST_CHECK( !compiledResult.contains( "artifact_ref" ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesRetrievedLocalMemoryWithTrace )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerRequiresMemoryToolInsteadOfAutomaticInjection )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 83;
     request.m_UserText = wxS( "route USB pair near connector" );
-    request.m_MaxProviderInputChars = 3000;
-    request.m_MaxRetrievedMemoryRecords = 4;
-    request.m_MaxRetrievedMemoryChars = 1200;
 
     AI_PROVIDER_INPUT_BLOCK memory;
     memory.m_Id = wxS( "memory.rule.usb-clearance" );
@@ -2632,13 +2546,15 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesRetrievedLocalMemoryWithTrace
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_ContextCompiled );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "Retrieved local memory" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "USB differential pair clearance" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
             wxS( "memory.rule.usb-clearance" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "retrieved_memory" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
+            wxS( "memory_requires_tool_call" ) ) );
 }
 
 
@@ -2647,7 +2563,6 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerOmitsVisualObservationSidecarByDefaul
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 84;
     request.m_UserText = wxS( "inspect placement preview" );
-    request.m_MaxProviderInputChars = 4000;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.annotated_roi" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
     request.m_ContextSnapshot.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
@@ -2679,7 +2594,6 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesVisualObservationSidecarWhenC
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 84;
     request.m_UserText = wxS( "inspect placement preview" );
-    request.m_MaxProviderInputChars = 4000;
     request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.annotated_roi" );
     request.m_ContextSnapshot.m_Visual.m_MimeType = wxS( "image/png" );
@@ -2846,12 +2760,11 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerAttachesBoardViewToolImage )
 }
 
 
-BOOST_AUTO_TEST_CASE( ProviderInputCompilerAppliesPolicyToBoardViewToolImage )
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerAlwaysPreservesExplicitBoardViewPixels )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 103;
-    request.m_UserText = wxS( "inspect without pixels" );
-    request.m_AllowVisualPixels = false;
+    request.m_UserText = wxS( "inspect the explicit board image" );
 
     AI_TOOL_CALL_RECORD toolResult;
     toolResult.m_ToolCallId = wxS( "call-board-view-policy" );
@@ -2861,19 +2774,28 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerAppliesPolicyToBoardViewToolImage )
     toolResult.m_Executed = true;
     toolResult.m_Visual.m_Source = wxS( "pcbnew.board_view_tool" );
     toolResult.m_Visual.m_MimeType = wxS( "image/png" );
-    toolResult.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
-    toolResult.m_Visual.m_WidthPx = 12;
-    toolResult.m_Visual.m_HeightPx = 8;
-    toolResult.m_Visual.m_ByteSize = 48;
+    toolResult.m_Visual.m_DataUri = wxS( "data:image/png;base64," )
+                                         + wxString( 'A', 2200000 );
+    toolResult.m_Visual.m_WidthPx = 1200;
+    toolResult.m_Visual.m_HeightPx = 1033;
+    toolResult.m_Visual.m_ByteSize = 1667749;
     request.m_ToolResults.push_back( toolResult );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
-    BOOST_CHECK( !compiled.m_ToolResults.front().m_Visual.HasPixels() );
-    BOOST_CHECK_EQUAL( compiled.m_ToolResults.front().m_Visual.m_UnavailableReason,
-                       wxString( wxS( "visual_pixels_disabled" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "tool.visual.call-board-view-policy" ) ) );
+    BOOST_CHECK( compiled.m_ToolResults.front().m_Visual.HasPixels() );
+    BOOST_CHECK_EQUAL( compiled.m_ToolResults.front().m_Visual.m_DataUri,
+                       toolResult.m_Visual.m_DataUri );
+    BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
+            wxS( "visual_payload_budget" ) ) );
+
+    nlohmann::json messages = nlohmann::json::parse(
+            AiCompileProviderMessagesJson( compiled, wxS( "system" ) ).ToStdString() );
+    BOOST_REQUIRE_EQUAL( messages.size(), 5 );
+    BOOST_CHECK_EQUAL(
+            messages.back()["content"].at( 1 )["image_url"]["url"].get<std::string>().size(),
+            toolResult.m_Visual.m_DataUri.length() );
 }
 
 
@@ -3111,7 +3033,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
     BOOST_CHECK_LE(
             request.m_ToolCatalogJson.length()
                     + AiChatAgentSystemPrompt().length(),
-            settings.EffectiveInputBudgetChars() );
+            settings.ContextOutputTokenLimit() );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 

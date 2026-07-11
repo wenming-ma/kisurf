@@ -30,7 +30,6 @@ std::string toUtf8String( const wxString& aText )
     return buffer.data() ? std::string( buffer.data(), buffer.length() ) : std::string();
 }
 
-
 wxString fromUtf8String( const std::string& aText )
 {
     return wxString::FromUTF8( aText.c_str() );
@@ -783,56 +782,4 @@ AI_VISUAL_ANCHOR_RESOLUTION ResolveAiVisualReferenceJson(
     return anchorResolutionError(
             wxS( "missing_grounding" ),
             wxS( "Visual reference must include anchor_id or world_position." ) );
-}
-
-
-AI_VISUAL_FRAME_POLICY_RESULT ApplyAiVisualFramePolicy(
-        const AI_VISUAL_SNAPSHOT& aSnapshot, const AI_VISUAL_FRAME_POLICY& aPolicy )
-{
-    AI_VISUAL_FRAME_POLICY_RESULT result;
-    result.m_Snapshot = aSnapshot;
-
-    if( !aSnapshot.HasPixels() )
-    {
-        result.m_PixelsIncluded = false;
-        result.m_OmissionReason = aSnapshot.m_UnavailableReason;
-    }
-    else if( !aPolicy.m_AllowPixels )
-    {
-        result.m_Snapshot.m_DataUri.Clear();
-        result.m_Snapshot.m_UnavailableReason = wxS( "visual_pixels_disabled" );
-        result.m_OmissionReason = wxS( "visual_pixels_disabled" );
-    }
-    else if( aSnapshot.m_DataUri.length() > aPolicy.m_MaxDataUriChars )
-    {
-        result.m_Snapshot.m_DataUri.Clear();
-        result.m_Snapshot.m_UnavailableReason = wxS( "visual_payload_budget" );
-        result.m_OmissionReason = wxS( "visual_payload_budget" );
-    }
-    else
-    {
-        result.m_PixelsIncluded = true;
-    }
-
-    nlohmann::json sidecar = {
-        { "source", toUtf8String( result.m_Snapshot.m_Source ) },
-        { "mime_type", toUtf8String( result.m_Snapshot.m_MimeType ) },
-        { "frame_id", toUtf8String( result.m_Snapshot.m_FrameId ) },
-        { "frame_kind", toUtf8String( result.m_Snapshot.m_FrameKind ) },
-        { "width_px", result.m_Snapshot.m_WidthPx },
-        { "height_px", result.m_Snapshot.m_HeightPx },
-        { "byte_size", result.m_Snapshot.m_ByteSize },
-        { "pixels_included", result.m_PixelsIncluded }
-    };
-
-    nlohmann::json artifactSidecar = parseJsonObjectOrEmpty( result.m_Snapshot.m_SidecarJson );
-
-    if( !artifactSidecar.empty() )
-        sidecar["visual_observation_artifact"] = std::move( artifactSidecar );
-
-    if( !result.m_OmissionReason.IsEmpty() )
-        sidecar["omission_reason"] = toUtf8String( result.m_OmissionReason );
-
-    result.m_SidecarJson = fromUtf8String( sidecar.dump() );
-    return result;
 }

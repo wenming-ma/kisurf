@@ -245,7 +245,7 @@ BOOST_AUTO_TEST_CASE( DefaultPathUsesAiArtifactsManifest )
 }
 
 
-BOOST_AUTO_TEST_CASE( ToolResultArtifactUsesProviderCompilerReferenceUri )
+BOOST_AUTO_TEST_CASE( ToolResultArtifactStoreOwnsReferenceUri )
 {
     wxString manifestPath = uniqueArtifactManifestPath( wxS( "tool_result" ) );
 
@@ -262,18 +262,6 @@ BOOST_AUTO_TEST_CASE( ToolResultArtifactUsesProviderCompilerReferenceUri )
 
     result.m_ResultJson = wxS( "{\"stdout\":\"" ) + rawPayload + wxS( "\"}" );
 
-    AI_PROVIDER_REQUEST request;
-    request.m_RequestId = 901;
-    request.m_UserText = wxS( "continue after script" );
-    request.m_MaxToolResultChars = 200;
-    request.m_ToolResults.push_back( result );
-
-    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    nlohmann::json compressed = nlohmann::json::parse(
-            compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
-    const std::string referenceUri =
-            compressed["artifact_ref"]["uri"].get<std::string>();
-
     AI_ARTIFACT_STORE  store( manifestPath );
     AI_ARTIFACT_RECORD artifact;
     wxString           error;
@@ -283,7 +271,8 @@ BOOST_AUTO_TEST_CASE( ToolResultArtifactUsesProviderCompilerReferenceUri )
             result.m_ToolCallId, result.m_ToolName, result.m_ResultJson,
             store, artifact, error ) );
 
-    BOOST_CHECK_EQUAL( artifact.m_Uri, wxString::FromUTF8( referenceUri.c_str() ) );
+    BOOST_CHECK( artifact.m_Uri.StartsWith(
+            wxS( "kisurf-artifact://tool-result/" ) ) );
     BOOST_CHECK_EQUAL( artifact.m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifact.m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "call-tool-artifact" ) ) );
@@ -297,7 +286,7 @@ BOOST_AUTO_TEST_CASE( ToolResultArtifactUsesProviderCompilerReferenceUri )
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptOutputArtifactUsesProviderCompilerReferenceUri )
+BOOST_AUTO_TEST_CASE( ScriptOutputArtifactStoreOwnsReferenceUri )
 {
     wxString manifestPath = uniqueArtifactManifestPath( wxS( "script_output" ) );
 
@@ -316,22 +305,6 @@ BOOST_AUTO_TEST_CASE( ScriptOutputArtifactUsesProviderCompilerReferenceUri )
     result.m_ResultJson = wxS( "{\"stdout\":\"" ) + rawPayload
                           + wxS( "\",\"stderr\":\"warning\"}" );
 
-    AI_PROVIDER_REQUEST request;
-    request.m_RequestId = 902;
-    request.m_UserText = wxS( "continue after script" );
-    request.m_MaxToolResultChars = 200;
-    request.m_ToolResults.push_back( result );
-
-    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    nlohmann::json compressed = nlohmann::json::parse(
-            compiled.m_ToolResults.front().m_ResultJson.ToStdString() );
-    const std::string referenceUri =
-            compressed["artifact_ref"]["uri"].get<std::string>();
-
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["kind"].get<std::string>(),
-                       "script_output" );
-    BOOST_CHECK( referenceUri.find( "kisurf-artifact://script-output/" ) == 0 );
-
     AI_ARTIFACT_STORE  store( manifestPath );
     AI_ARTIFACT_RECORD artifact;
     wxString           error;
@@ -341,7 +314,8 @@ BOOST_AUTO_TEST_CASE( ScriptOutputArtifactUsesProviderCompilerReferenceUri )
             result.m_ToolCallId, result.m_ToolName, result.m_ArgumentsJson,
             result.m_ResultJson, store, artifact, error ) );
 
-    BOOST_CHECK_EQUAL( artifact.m_Uri, wxString::FromUTF8( referenceUri.c_str() ) );
+    BOOST_CHECK( artifact.m_Uri.StartsWith(
+            wxS( "kisurf-artifact://script-output/" ) ) );
     BOOST_CHECK_EQUAL( artifact.m_Kind, wxString( wxS( "script_output" ) ) );
     BOOST_CHECK_EQUAL( artifact.m_Source, wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "call-script-artifact" ) ) );

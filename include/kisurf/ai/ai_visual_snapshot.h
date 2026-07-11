@@ -24,20 +24,6 @@ struct KICOMMON_API AI_VISUAL_CAPTURE_OPTIONS
     int m_MaxEdgePixels = 1024;
 };
 
-struct KICOMMON_API AI_VISUAL_FRAME_POLICY
-{
-    bool   m_AllowPixels = true;
-    size_t m_MaxDataUriChars = 1500000;
-};
-
-struct KICOMMON_API AI_VISUAL_FRAME_POLICY_RESULT
-{
-    AI_VISUAL_SNAPSHOT m_Snapshot;
-    bool               m_PixelsIncluded = false;
-    wxString           m_OmissionReason;
-    wxString           m_SidecarJson;
-};
-
 struct KICOMMON_API AI_VISUAL_BOUNDS
 {
     double m_Left = 0.0;
@@ -193,9 +179,6 @@ bool BuildAiVisualContextFrameFromCanvas(
         AI_VISUAL_OBSERVATION_ARTIFACT& aArtifact,
         const AI_VISUAL_CONTEXT_FRAME_REQUEST& aRequest,
         const AI_VISUAL_CAPTURE_OPTIONS& aOptions = AI_VISUAL_CAPTURE_OPTIONS() );
-
-KICOMMON_API AI_VISUAL_FRAME_POLICY_RESULT ApplyAiVisualFramePolicy(
-        const AI_VISUAL_SNAPSHOT& aSnapshot, const AI_VISUAL_FRAME_POLICY& aPolicy );
 
 bool CaptureAiVisualSnapshotFromCanvas(
         EDA_DRAW_PANEL_GAL& aCanvas,

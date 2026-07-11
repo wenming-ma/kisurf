@@ -89,33 +89,19 @@ BOOST_AUTO_TEST_CASE( ViewportVisualSnapshotBindsDefaultFrameMetadata )
 }
 
 
-BOOST_AUTO_TEST_CASE( VisualPolicyOmittedPixelsKeepMetadataAndSidecar )
+BOOST_AUTO_TEST_CASE( VisualSnapshotHasNoIndependentPayloadBudget )
 {
     AI_VISUAL_SNAPSHOT snapshot;
     snapshot.m_Source = wxS( "canvas.roi" );
     snapshot.m_MimeType = wxS( "image/png" );
-    snapshot.m_DataUri = wxS( "data:image/png;base64,abcdefghijklmnopqrstuvwxyz" );
+    snapshot.m_DataUri = wxS( "data:image/png;base64," ) + wxString( 'A', 2200000 );
     snapshot.m_WidthPx = 640;
     snapshot.m_HeightPx = 480;
     snapshot.m_ByteSize = 4096;
 
-    AI_VISUAL_FRAME_POLICY policy;
-    policy.m_AllowPixels = true;
-    policy.m_MaxDataUriChars = 16;
-
-    AI_VISUAL_FRAME_POLICY_RESULT result = ApplyAiVisualFramePolicy( snapshot, policy );
-
-    BOOST_CHECK( !result.m_Snapshot.HasPixels() );
-    BOOST_CHECK_EQUAL( result.m_Snapshot.m_Source, wxString( wxS( "canvas.roi" ) ) );
-    BOOST_CHECK_EQUAL( result.m_Snapshot.m_MimeType, wxString( wxS( "image/png" ) ) );
-    BOOST_CHECK_EQUAL( result.m_Snapshot.m_WidthPx, 640 );
-    BOOST_CHECK_EQUAL( result.m_Snapshot.m_HeightPx, 480 );
-    BOOST_CHECK_EQUAL( result.m_Snapshot.m_ByteSize, 4096 );
-    BOOST_CHECK_EQUAL( result.m_Snapshot.m_UnavailableReason,
-                       wxString( wxS( "visual_payload_budget" ) ) );
-    BOOST_CHECK( !result.m_PixelsIncluded );
-    BOOST_CHECK( result.m_SidecarJson.Contains( wxS( "canvas.roi" ) ) );
-    BOOST_CHECK( result.m_SidecarJson.Contains( wxS( "visual_payload_budget" ) ) );
+    BOOST_CHECK( snapshot.HasPixels() );
+    BOOST_CHECK_EQUAL( snapshot.m_DataUri.length(), static_cast<size_t>( 2200022 ) );
+    BOOST_CHECK( snapshot.m_UnavailableReason.IsEmpty() );
 }
 
 
@@ -162,16 +148,7 @@ BOOST_AUTO_TEST_CASE( VisualObservationArtifactBuildsGroundedSidecar )
     BOOST_CHECK( artifact.m_Snapshot.m_SidecarJson.Contains( wxS( "A1" ) ) );
     BOOST_CHECK( artifact.m_Snapshot.m_SidecarJson.Contains( wxS( "handle-U3" ) ) );
 
-    AI_VISUAL_FRAME_POLICY policy;
-    policy.m_AllowPixels = false;
-
-    AI_VISUAL_FRAME_POLICY_RESULT policyResult =
-            ApplyAiVisualFramePolicy( artifact.m_Snapshot, policy );
-
-    BOOST_CHECK( !policyResult.m_Snapshot.HasPixels() );
-    BOOST_CHECK( policyResult.m_SidecarJson.Contains( wxS( "frame-1" ) ) );
-    BOOST_CHECK( policyResult.m_SidecarJson.Contains( wxS( "A1" ) ) );
-    BOOST_CHECK( policyResult.m_SidecarJson.Contains( wxS( "visual_pixels_disabled" ) ) );
+    BOOST_CHECK( artifact.m_Snapshot.HasPixels() );
 }
 
 

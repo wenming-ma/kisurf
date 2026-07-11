@@ -284,7 +284,7 @@ AI_PROVIDER_CONTEXT =
   + current tools projection
 ```
 
-上下文主干是 `AI_AGENT_MESSAGE_LIST`。每次执行把 user、assistant、tool call、tool result append 到 messages。上下文接近预算时，`AI_CONTEXT_TRANSFORM` 负责过滤、压缩、保留已经选定的 session summary、截断大型 tool result 和图像引用。durable memory / local text memory 不默认作为 provider input block 注入；模型需要时通过工具查询。
+上下文主干是 `AI_AGENT_MESSAGE_LIST`。每次执行把 user、assistant、tool call、tool result append 到 messages。`AI_CONTEXT_TRANSFORM` 只在累计模型输出 token 达到阈值时过滤和压缩 message list，并保留已经选定的 session summary。Tool result 和类型化图像不计入这个阈值，也不因为独立预算而截断。durable memory / local text memory 不默认作为 provider input block 注入；模型需要时通过工具查询。
 
 其他信息通过工具按需获取：
 
@@ -305,10 +305,12 @@ AI_PROVIDER_CONTEXT =
 
 上下文压缩只在接近模型预算时触发。默认 policy：
 
-- 能读取模型 context length 时，80% 作为压缩阈值；
-- 不能读取时，默认按 200K context length 处理；
+- 能读取模型 context length 时，80% 作为累计模型输出 token 的压缩阈值；
+- 不能读取时，默认按 200K context length、160K 模型输出 token 阈值处理；
 - 不应每次请求都压缩；
-- 后续可以增加 reserve budget、keep-recent budget、tool-result budget、image budget。
+- provider completion/output usage 优先，缺失时估算模型生成内容；
+- user/system text、tool catalog、tool execution result 和类型化图像当前不计入该阈值；
+- Chat 与 Next Action 不设置独立的 tool-result、visual、activity、memory 或 request-kind context budget。
 
 压缩对象是 message list 和 session-visible summaries，不是 live board truth。当前 board truth 永远来自 KiCad runtime 和工具查询。
 
@@ -466,5 +468,5 @@ Chat 脚本工具也遵守同一 observation 原则。`kisurf_run_script` 不给
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
 - Tool result 必须由 executor 包装成统一 `AI_TOOL_RESULT_ENVELOPE`。成功、失败、blocked、invalid、conflict、partial、no_change、changed handles、validation facts、diagnostics、execution id / attempt id 都是事实；工具内部不得绕过 envelope 形成第二套模型可见结果协议。
-- 上下文主干是 `system prompt + message list + tools projection`。Board state、visual frame、activity timeline、DRC、memory search 等能力通过工具按需获取，作为 tool result 进入 message list；context 接近预算时优化 message list，而不是持续注入巨大 board packet。
+- 上下文主干是 `system prompt + message list + tools projection`。Board state、visual frame、activity timeline、DRC、memory search 等能力通过工具按需获取，作为 tool result 进入 message list；唯一压缩阈值只累计模型输出 token，达到配置 context length 的 80%（未知则 200K/160K）时才优化 message list。工具结果和类型化图像不计入该阈值，也没有独立预算。
 - 不做旧 schema、旧工具名、旧参数快捷写法的兼容层。规范变化时按最新 registry projection 直接替换。

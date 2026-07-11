@@ -143,7 +143,6 @@ set( KICOMMON_SRCS
     kisurf/ai/ai_local_text_memory.cpp
     kisurf/ai/ai_marshaled_tool_call_handler.cpp
     kisurf/ai/ai_memory_store.cpp
-    kisurf/ai/ai_token_budget_manager.cpp
     kisurf/ai/ai_prompt_trace_store.cpp
     kisurf/ai/ai_context_anchor_provider.cpp
     kisurf/ai/ai_edit_session.cpp

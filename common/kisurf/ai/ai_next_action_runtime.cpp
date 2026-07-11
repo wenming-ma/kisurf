@@ -28,7 +28,6 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
-#include <kisurf/ai/ai_token_budget_manager.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
 #include <algorithm>
@@ -1311,19 +1310,6 @@ bool shouldNormalizeNextActionToolTextField( const std::string& aKey )
     return aKey == "tool" || aKey == "candidate_tool"
            || aKey == "merged_from_tool" || aKey == "source_tool"
            || aKey == "tool_name" || aKey == "message";
-}
-
-
-void applyNextActionProviderBudgetDefaults( AI_PROVIDER_REQUEST& aRequest )
-{
-    const AI_TOKEN_BUDGET_POLICY policy =
-            AiProviderInputBudgetPolicyForRequestKind( aRequest.m_RequestKind );
-
-    aRequest.m_MaxToolResultChars = policy.m_MaxToolResultChars;
-    aRequest.m_MaxContextActivityRecords = policy.m_MaxContextActivityRecords;
-    aRequest.m_MaxRetrievedMemoryChars = policy.m_MaxRetrievedMemoryChars;
-    aRequest.m_MaxVisualDataUriChars = policy.m_MaxVisualDataUriChars;
-    aRequest.m_AllowVisualPixels = policy.m_AllowVisualPixels;
 }
 
 
@@ -14095,15 +14081,15 @@ void AI_NEXT_ACTION_RUNTIME::SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aSto
 }
 
 
-void AI_NEXT_ACTION_RUNTIME::SetModelContextLengthChars(
-        size_t aContextLengthChars )
+void AI_NEXT_ACTION_RUNTIME::SetModelContextLengthTokens(
+        size_t aContextLengthTokens )
 {
-    m_ModelContextLengthChars = aContextLengthChars;
+    m_ModelContextLengthTokens = aContextLengthTokens;
 
     for( auto& [conversationId, session] : m_ConversationSessions )
     {
         wxUnusedVar( conversationId );
-        session.SetModelContextLengthChars( aContextLengthChars );
+        session.SetModelContextLengthTokens( aContextLengthTokens );
     }
 }
 
@@ -14143,8 +14129,10 @@ void archiveLargeNextActionToolResult( AI_ARTIFACT_STORE* aStore,
                                        const AI_PROVIDER_REQUEST& aRequest,
                                        AI_TOOL_CALL_RECORD& aToolCall )
 {
+    constexpr size_t ARTIFACT_ARCHIVE_THRESHOLD_CHARS = 65536;
+
     if( !aStore || aToolCall.m_ResultJson.IsEmpty()
-        || aToolCall.m_ResultJson.length() <= aRequest.m_MaxToolResultChars )
+        || aToolCall.m_ResultJson.length() <= ARTIFACT_ARCHIVE_THRESHOLD_CHARS )
     {
         return;
     }
@@ -14692,7 +14680,7 @@ AI_AGENT_SESSION_RUNTIME& AI_NEXT_ACTION_RUNTIME::sessionRuntimeForConversation(
     if( inserted )
         it->second.StartNewConversation( aConversationId );
 
-    it->second.SetModelContextLengthChars( m_ModelContextLengthChars );
+    it->second.SetModelContextLengthTokens( m_ModelContextLengthTokens );
     return it->second;
 }
 
@@ -14704,17 +14692,18 @@ void AI_NEXT_ACTION_RUNTIME::prepareProviderMessageContext(
             sessionRuntimeForConversation( aRequest.m_ConversationId );
     const std::vector<AI_AGENT_MESSAGE> priorMessages = session.Messages();
 
-    aRequest.m_MaxProviderInputChars = session.ProviderInputBudgetChars();
+    aRequest.m_ContextOutputTokenLimit = session.ContextOutputTokenLimit();
+    aRequest.m_ContextOutputTokens = session.ModelOutputTokens();
     aRequest.m_ConversationMessages =
             AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
-                    priorMessages, aRequest.m_MaxProviderInputChars );
+                    priorMessages, aRequest.m_ContextOutputTokenLimit );
 
     if( session.ShouldCompactMessages() )
     {
         AI_PROVIDER_INPUT_BLOCK compactionNotice =
                 AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
                         priorMessages, aRequest.m_ConversationMessages,
-                        aRequest.m_MaxProviderInputChars,
+                        aRequest.m_ContextOutputTokenLimit,
                         wxS( "Next Action episode" ), wxS( "next_action" ) );
 
         if( !compactionNotice.m_Text.IsEmpty() )
@@ -14733,7 +14722,7 @@ void AI_NEXT_ACTION_RUNTIME::recordProviderExchange(
     AI_AGENT_SESSION_RUNTIME& session =
             sessionRuntimeForConversation( aRequest.m_ConversationId );
     session.RecordToolResultMessages( aResponse.m_ToolCalls );
-    session.RecordAssistantMessage( aResponse.m_Body );
+    session.RecordAssistantMessage( aResponse.m_Body, aResponse.m_OutputTokens );
 }
 
 
@@ -15703,7 +15692,6 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
-    applyNextActionProviderBudgetDefaults( request );
 
     const wxString callableCatalogJson = callableToolCatalogJson();
     nlohmann::json callableCatalog =
@@ -15910,7 +15898,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     request.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
-    applyNextActionProviderBudgetDefaults( request );
     request.m_UserText = fromUtf8String( reviewInput.dump() );
     request.m_ToolResults = aInitialToolResults;
     request.m_SystemPromptOverride = wxS( "You are reviewing a hidden KiSurf Next Action attempt. Decide "

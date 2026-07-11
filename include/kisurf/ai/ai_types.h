@@ -371,17 +371,11 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     size_t                           m_MaxToolRounds = 1;
     bool                             m_DisableDefaultTools = false;
     bool                             m_RequireToolCall = false;
-    size_t                           m_MaxProviderInputChars = 160000;
-    size_t                           m_MaxContextActivityRecords = 24;
-    size_t                           m_MaxToolResultChars = 4096;
-    size_t                           m_MaxRetrievedMemoryRecords = 8;
-    size_t                           m_MaxRetrievedMemoryChars = 4096;
-    size_t                           m_MaxVisualDataUriChars = 1500000;
-    bool                             m_AllowVisualPixels = true;
+    size_t                           m_ContextOutputTokenLimit = 160000;
+    size_t                           m_ContextOutputTokens = 0;
     bool                             m_IncludeContextSnapshotInPrompt = false;
     bool                             m_ContextCompiled = false;
-    bool                             m_ProviderInputWasShrunk = false;
-    bool                             m_ProviderInputBudgetExceeded = false;
+    bool                             m_ProviderInputHasOmissions = false;
     size_t                           m_ImmutableProviderInputChars = 0;
     size_t                           m_DynamicProviderInputChars = 0;
     size_t                           m_ContextEstimatedChars = 0;
@@ -399,6 +393,7 @@ struct KICOMMON_API AI_PROVIDER_RESPONSE
     wxString                         m_Body;
     wxString                         m_ProviderTraceJson;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolCalls;
+    size_t                           m_OutputTokens = 0;
 };
 
 struct KICOMMON_API AI_TRACE_RECORD
@@ -435,3 +430,5 @@ struct KICOMMON_API AI_TOOL_INVOCATION_RESULT
 
     wxString AsTraceText() const;
 };
+
+KICOMMON_API size_t AiEstimateTextTokens( const wxString& aText );

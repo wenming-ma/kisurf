@@ -29,7 +29,8 @@ nlohmann::json messageToJson( const AI_CHAT_SESSION_MESSAGE_RECORD& aMessage )
 {
     return {
         { "role", toUtf8String( aMessage.m_Role ) },
-        { "text", toUtf8String( aMessage.m_Text ) }
+        { "text", toUtf8String( aMessage.m_Text ) },
+        { "model_output_tokens", aMessage.m_ModelOutputTokens }
     };
 }
 
@@ -85,6 +86,7 @@ AI_CHAT_SESSION_MESSAGE_RECORD messageFromJson( const nlohmann::json& aMessage )
     {
         record.m_Role = fromUtf8String( aMessage.value( "role", std::string() ) );
         record.m_Text = fromUtf8String( aMessage.value( "text", std::string() ) );
+        record.m_ModelOutputTokens = aMessage.value( "model_output_tokens", 0ull );
     }
 
     return record;
@@ -179,7 +181,7 @@ bool AI_CHAT_SESSION_STORE::WriteSession( const AI_CHAT_SESSION_RECORD& aRecord,
         toolCalls.push_back( toolCallToJson( toolCall ) );
 
     nlohmann::json payload = {
-        { "schema", { { "name", "kisurf.ai.chat_session" }, { "version", 1 } } },
+        { "schema", { { "name", "kisurf.ai.chat_session" }, { "version", 2 } } },
         { "conversation_id", aRecord.m_ConversationId },
         { "project_id", toUtf8String( aRecord.m_ProjectId ) },
         { "document_id", toUtf8String( aRecord.m_DocumentId ) },
@@ -244,6 +246,15 @@ AI_CHAT_SESSION_RECORD AI_CHAT_SESSION_STORE::LoadSession(
     if( payload.is_discarded() || !payload.is_object() )
     {
         aError = wxString::Format( wxS( "Invalid chat session JSON: %s" ), path );
+        return record;
+    }
+
+    if( !payload.contains( "schema" ) || !payload["schema"].is_object()
+        || payload["schema"].value( "name", std::string() )
+                   != "kisurf.ai.chat_session"
+        || payload["schema"].value( "version", 0 ) != 2 )
+    {
+        aError = wxString::Format( wxS( "Unsupported chat session schema: %s" ), path );
         return record;
     }
 

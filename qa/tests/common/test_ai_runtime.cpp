@@ -985,7 +985,7 @@ public:
 
         wxString payload;
 
-        for( int i = 0; i < 6000; ++i )
+        for( int i = 0; i < 70000; ++i )
             payload << wxS( "r" );
 
         result.m_ResultJson = wxS( "{\"stdout\":\"" ) + payload + wxS( "\"}" );
@@ -1938,7 +1938,7 @@ BOOST_AUTO_TEST_CASE( RuntimeInjectsChatSystemPromptBeforeProviderCompilation )
 }
 
 
-BOOST_AUTO_TEST_CASE( SharedAgentCoreRejectsImmutableOverflowBeforeProviderCall )
+BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotApplySeparateImmutableInputBudget )
 {
     RECORDING_CHAT_PROVIDER provider;
     AI_ACTIVITY_LOG         log( 8 );
@@ -1946,24 +1946,21 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreRejectsImmutableOverflowBeforeProviderCall 
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 777;
-    request.m_MaxProviderInputChars = 500;
     request.m_SystemPromptOverride = wxString( 350, wxS( 's' ) );
     request.m_ToolCatalogJson =
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"fixed_tool\","
                  "\"description\":\"" )
             + wxString( 350, wxS( 't' ) )
             + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" );
-    request.m_UserText = wxS( "not sent" );
+    request.m_UserText = wxS( "sent" );
 
     AI_AGENT_CORE_CONTEXT context;
     context.m_ActivityLog = &log;
 
     AI_AGENT_CORE_RESULT result = core.Run( provider, request, context );
 
-    BOOST_CHECK_EQUAL( provider.m_CallCount, 0 );
-    BOOST_CHECK( result.m_Response.m_Body.Contains(
-            wxS( "Immutable provider input requires" ) ) );
-    BOOST_CHECK( result.m_TraceRecord.m_Request.m_PromptTraceJson.Contains(
+    BOOST_CHECK_EQUAL( provider.m_CallCount, 1 );
+    BOOST_CHECK( !result.m_TraceRecord.m_Request.m_PromptTraceJson.Contains(
             wxS( "fixed_input_overflow" ) ) );
 }
 
@@ -3357,7 +3354,7 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesPromptTraceForSubmittedRequest )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrace )
+BOOST_AUTO_TEST_CASE( RuntimeUsesOneOutputTokenLimitAcrossRequestKinds )
 {
     wxString path = uniqueRuntimePromptTracePath( wxS( "budgeted_submit" ) );
 
@@ -3369,10 +3366,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::NextActionDecision;
     request.m_UserText = wxS( "bounded runtime provider input" );
-    request.m_MaxProviderInputChars = 50000;
-    request.m_MaxContextActivityRecords = 50;
-    request.m_MaxToolResultChars = 50000;
-    request.m_MaxRetrievedMemoryChars = 20000;
+    request.m_ContextOutputTokenLimit = 50000;
     request.m_ToolCatalogJson =
             singleFunctionToolCatalogJson( "observation_read" );
 
@@ -3402,8 +3396,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
 
     BOOST_REQUIRE_EQUAL( provider->m_CallCount, 1 );
     BOOST_CHECK( provider->m_LastRequest.m_ContextCompiled );
-    BOOST_CHECK_EQUAL( provider->m_LastRequest.m_MaxContextActivityRecords, 8 );
-    BOOST_CHECK_EQUAL( provider->m_LastRequest.m_MaxToolResultChars, 16384 );
+    BOOST_CHECK_EQUAL( provider->m_LastRequest.m_ContextOutputTokenLimit, 50000 );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "activity-00" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
@@ -3412,9 +3405,9 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
             wxS( "observation_read" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
-    BOOST_CHECK( provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(
-            wxS( "compressed_tool_result" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(
+            wxS( "compressed_tool_result" ) ) );
+    BOOST_CHECK( provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(
             wxS( "RUNTIME_RAW_TOOL_RESULT_NEEDLE" ) ) );
 
     wxString error;
@@ -3422,7 +3415,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
 
     BOOST_REQUIRE_EQUAL( entries.size(), 1 );
     BOOST_CHECK( entries.front().m_PromptTraceJson.Contains(
-            wxS( "compressed" ) ) );
+            wxS( "\"counted_toward_context_limit\":false" ) ) );
 
     if( wxFileExists( path ) )
         wxRemoveFile( path );
@@ -3733,7 +3726,7 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesPromptTraceForToolContinuationRequest )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeKeepsLargeToolResultContinuationWithinTotalBudget )
+BOOST_AUTO_TEST_CASE( RuntimeKeepsLargeToolResultContinuationOutsideOutputTokenLimit )
 {
     auto* provider = new CONTINUATION_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3743,18 +3736,15 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsLargeToolResultContinuationWithinTotalBudget )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use a verbose tool and continue" );
-    request.m_MaxProviderInputChars = 12000;
-    request.m_MaxToolResultChars = 6000;
+    request.m_ContextOutputTokenLimit = 12000;
     request.m_ToolCatalogJson = singleFunctionToolCatalogJson(
             "test.runtime_tool" );
 
     runtime.Submit( request );
 
     BOOST_REQUIRE_EQUAL( provider->m_CallCount, 2 );
-    BOOST_CHECK_LE( provider->m_LastRequest.m_ContextEstimatedChars,
-                    provider->m_LastRequest.m_MaxProviderInputChars );
     BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
-            wxS( "tool_results_chars" ) ) );
+            wxS( "counted_toward_context_limit" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK( nlohmann::json::parse(
                          provider->m_LastRequest.m_ToolResults.front()
@@ -3912,7 +3902,6 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeToolResultsBeforeContinuation )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use a verbose tool" );
-    request.m_MaxToolResultChars = 200;
     request.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
     request.m_ContextSnapshot.m_DocumentId = wxS( "board-1" );
 
@@ -3929,14 +3918,10 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeToolResultsBeforeContinuation )
     BOOST_CHECK_EQUAL( artifacts.front().m_RetentionClass, wxString( wxS( "trace" ) ) );
 
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json providerResult = nlohmann::json::parse(
             provider->m_LastRequest.m_ToolResults.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["kind"].get<std::string>(),
-                       "tool_result" );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["uri"].get<std::string>(),
-                       artifacts.front().m_Uri.ToStdString() );
+    BOOST_CHECK( providerResult.contains( "payload" ) );
+    BOOST_CHECK( !providerResult.contains( "artifact_ref" ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -3967,7 +3952,6 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "run a verbose script cell" );
-    request.m_MaxToolResultChars = 200;
     request.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
     request.m_ContextSnapshot.m_DocumentId = wxS( "board-1" );
 
@@ -3985,14 +3969,10 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains( wxS( "cell-large" ) ) );
 
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json providerResult = nlohmann::json::parse(
             provider->m_LastRequest.m_ToolResults.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( compressed["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["kind"].get<std::string>(),
-                       "script_output" );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["uri"].get<std::string>(),
-                       artifacts.front().m_Uri.ToStdString() );
+    BOOST_CHECK( providerResult.contains( "payload" ) );
+    BOOST_CHECK( !providerResult.contains( "artifact_ref" ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -4011,7 +3991,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeArchivesOversizedVisualObservationBeforeProviderInput )
+BOOST_AUTO_TEST_CASE( RuntimeArchivesVisualObservationWithoutDefaultPromptInjection )
 {
     wxString manifestPath = uniqueRuntimeArtifactManifestPath( wxS( "visual" ) );
 
@@ -4022,7 +4002,6 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesOversizedVisualObservationBeforeProviderInp
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "inspect the visual frame" );
-    request.m_MaxVisualDataUriChars = 32;
     request.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
     request.m_ContextSnapshot.m_DocumentId = wxS( "board-1" );
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "pcbnew.canvas.roi" );
@@ -4048,8 +4027,8 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesOversizedVisualObservationBeforeProviderInp
                        wxString( wxS( "visual_observation" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "chat" ) ) );
 
-    BOOST_CHECK( !provider->m_LastRequest.m_ContextSnapshot.m_Visual.HasPixels() );
-    BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
+    BOOST_CHECK( provider->m_LastRequest.m_ContextSnapshot.m_Visual.HasPixels() );
+    BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
             artifacts.front().m_Uri ) );
     BOOST_CHECK( provider->m_LastRequest.m_ContextSnapshot.m_Visual.m_SidecarJson
                          .Contains( artifacts.front().m_Uri ) );

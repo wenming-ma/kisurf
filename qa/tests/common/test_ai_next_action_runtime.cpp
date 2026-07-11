@@ -1227,7 +1227,7 @@ public:
 
             wxString toolName = wxS( "unknown_tool_" );
 
-            for( int i = 0; i < 24000; ++i )
+            for( int i = 0; i < 70000; ++i )
                 toolName << wxS( "x" );
 
             call.m_ToolName = toolName;
@@ -1255,7 +1255,7 @@ AI_PYTHON_SCRIPT_RESULT largeScriptWorkerResult()
     for( int i = 0; i < 7; ++i )
     {
         std::string alias = "script_output_via_" + std::to_string( i ) + "_";
-        alias.append( 700, 's' );
+        alias.append( 10000, 's' );
 
         operations.push_back(
                 pythonOperation(
@@ -5572,7 +5572,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionProviderReceivesCompiledInput )
 
     const AI_PROVIDER_REQUEST& request = provider->m_Requests.front();
     BOOST_CHECK( request.m_ContextCompiled );
-    BOOST_CHECK_GE( request.m_MaxToolResultChars, 16384 );
+    BOOST_CHECK_EQUAL( request.m_ContextOutputTokenLimit, 160000 );
     BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
             wxS( "\"callable_tool_names\"" ) ) );
     BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
@@ -7606,30 +7606,17 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 1 ).m_ToolResults.size(), 1 );
 
-    nlohmann::json compiledSummary = nlohmann::json::parse(
+    nlohmann::json fullResult = nlohmann::json::parse(
             provider->m_Requests.at( 1 ).m_ToolResults.front().m_ResultJson.ToStdString() );
-    nlohmann::json compiledToolResult = toolResultPayloadJson(
+    nlohmann::json resultPayload = toolResultPayloadJson(
             provider->m_Requests.at( 1 ).m_ToolResults.front() );
-    BOOST_CHECK_EQUAL( compiledSummary["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compiledSummary.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( compiledSummary["artifact_ref"]["kind"].get<std::string>(),
-                       "tool_result" );
-    BOOST_REQUIRE( compiledToolResult.contains( "semantic_summary" ) );
-    BOOST_CHECK( compiledToolResult["semantic_summary"].contains( "execution_id" ) );
-    BOOST_CHECK_EQUAL( compiledToolResult["semantic_summary"]["status"].get<std::string>(),
-                       "invalid" );
-    BOOST_CHECK_EQUAL( compiledToolResult["semantic_summary"]["error_code"].get<std::string>(),
+    BOOST_CHECK_EQUAL( fullResult["status"].get<std::string>(), "invalid" );
+    BOOST_CHECK_EQUAL( fullResult["error_code"].get<std::string>(), "unknown_tool" );
+    BOOST_CHECK_EQUAL( fullResult["blocking_state"].get<std::string>(), "unknown_tool" );
+    BOOST_REQUIRE( fullResult["diagnostics"].is_array() );
+    BOOST_CHECK_EQUAL( fullResult["diagnostics"].front()["code"].get<std::string>(),
                        "unknown_tool" );
-    BOOST_CHECK_EQUAL(
-            compiledToolResult["semantic_summary"]["blocking_state"].get<std::string>(),
-            "unknown_tool" );
-    BOOST_REQUIRE( compiledToolResult["semantic_summary"]["diagnostics"].is_array() );
-    BOOST_CHECK_EQUAL(
-            compiledToolResult["semantic_summary"]["diagnostics"].front()["code"]
-                    .get<std::string>(),
-            "unknown_tool" );
-    BOOST_REQUIRE( compiledToolResult["semantic_summary"]["valid_tools"].is_array() );
+    BOOST_REQUIRE( resultPayload["valid_tools"].is_array() );
 
     wxString error;
     std::vector<AI_ARTIFACT_RECORD> artifacts = artifactStore.LoadAll( error );
@@ -7641,19 +7628,13 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "next_action" ) ) );
 
     std::vector<AI_PROMPT_TRACE_ENTRY> traces = traceStore.LoadAll( error );
-    bool sawCompiledArtifactRef = false;
-
-    for( const AI_PROMPT_TRACE_ENTRY& trace : traces )
-    {
-        if( trace.m_PromptTraceJson.Contains( artifacts.front().m_Uri )
-            && trace.m_PromptTraceJson.Contains( wxS( "\"artifact_ref\"" ) )
-            && trace.m_PromptTraceJson.Contains( wxS( "\"tool_result\"" ) ) )
-        {
-            sawCompiledArtifactRef = true;
-        }
-    }
-
-    BOOST_CHECK( sawCompiledArtifactRef );
+    BOOST_REQUIRE( !traces.empty() );
+    BOOST_CHECK( std::none_of(
+            traces.begin(), traces.end(),
+            [&]( const AI_PROMPT_TRACE_ENTRY& aTrace )
+            {
+                return aTrace.m_PromptTraceJson.Contains( artifacts.front().m_Uri );
+            } ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -7690,16 +7671,12 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 1 );
 
-    nlohmann::json compiledToolResult =
+    nlohmann::json fullToolResult =
+            toolResultEnvelopeJson( provider->m_Requests.back().m_ToolResults.front() );
+    nlohmann::json scriptPayload =
             toolResultPayloadJson( provider->m_Requests.back().m_ToolResults.front() );
-    BOOST_CHECK_EQUAL( compiledToolResult["status"].get<std::string>(),
-                       "compressed_tool_result" );
-    BOOST_REQUIRE( compiledToolResult.contains( "artifact_ref" ) );
-    BOOST_CHECK_EQUAL( compiledToolResult["artifact_ref"]["kind"].get<std::string>(),
-                       "script_output" );
-    BOOST_REQUIRE( compiledToolResult.contains( "semantic_summary" ) );
-    BOOST_CHECK_EQUAL( compiledToolResult["semantic_summary"]["payload_status"].get<std::string>(),
-                       "script_executed" );
+    BOOST_CHECK_EQUAL( fullToolResult["status"].get<std::string>(), "success" );
+    BOOST_CHECK_EQUAL( scriptPayload["status"].get<std::string>(), "script_executed" );
 
     wxString error;
     AI_ARTIFACT_QUERY query;
@@ -7719,19 +7696,13 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
             wxS( "large-script-output-plan" ) ) );
 
     std::vector<AI_PROMPT_TRACE_ENTRY> traces = traceStore.LoadAll( error );
-    bool sawCompiledArtifactRef = false;
-
-    for( const AI_PROMPT_TRACE_ENTRY& trace : traces )
-    {
-        if( trace.m_PromptTraceJson.Contains( artifacts.front().m_Uri )
-            && trace.m_PromptTraceJson.Contains( wxS( "\"artifact_ref\"" ) )
-            && trace.m_PromptTraceJson.Contains( wxS( "\"script_output\"" ) ) )
-        {
-            sawCompiledArtifactRef = true;
-        }
-    }
-
-    BOOST_CHECK( sawCompiledArtifactRef );
+    BOOST_REQUIRE( !traces.empty() );
+    BOOST_CHECK( std::none_of(
+            traces.begin(), traces.end(),
+            [&]( const AI_PROMPT_TRACE_ENTRY& aTrace )
+            {
+                return aTrace.m_PromptTraceJson.Contains( artifacts.front().m_Uri );
+            } ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -10709,14 +10680,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintRerouteWhenHintedValidationPrecedes
             wxString( wxS( "call_execute_candidate_plan" ) ) );
     const nlohmann::json scriptResult =
             toolResultPayloadJson( toolResults.at( 2 ) );
-    const std::string scriptStatus =
-            scriptResult.value( "status", std::string() )
-                            == "compressed_tool_result"
-                    && scriptResult.contains( "semantic_summary" )
-                    && scriptResult["semantic_summary"].is_object()
-                    ? scriptResult["semantic_summary"].value(
-                              "payload_status", std::string() )
-                    : scriptResult.value( "status", std::string() );
+    const std::string scriptStatus = scriptResult.value( "status", std::string() );
     BOOST_CHECK_EQUAL( scriptStatus, "script_executed" );
 
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
@@ -11194,17 +11158,17 @@ BOOST_AUTO_TEST_CASE( RuntimeCarriesMessageListAcrossActiveNextActionEvents )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredContextBudgetForNextActionEpisodes )
+BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredOutputTokenLimitForNextActionEpisodes )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"abandon\","
                    "\"reason_code\":\"budget_probe\"}" ) } );
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
-    runtime.SetModelContextLengthChars( 300000 );
+    runtime.SetModelContextLengthTokens( 300000 );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
-    BOOST_CHECK_EQUAL( provider->m_Requests.front().m_MaxProviderInputChars,
+    BOOST_CHECK_EQUAL( provider->m_Requests.front().m_ContextOutputTokenLimit,
                        240000 );
 }
 

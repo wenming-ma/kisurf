@@ -18,7 +18,7 @@ struct KICOMMON_API AI_MODEL_CONFIG
     wxString               m_BaseUrl;
     wxString               m_Model;
     wxString               m_ApiKey;
-    size_t                 m_ContextLengthChars = 0;
+    size_t                 m_ContextLengthTokens = 0;
 
     void Normalize();
 };

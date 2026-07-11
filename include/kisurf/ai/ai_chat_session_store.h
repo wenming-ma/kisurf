@@ -13,6 +13,7 @@ struct KICOMMON_API AI_CHAT_SESSION_MESSAGE_RECORD
 {
     wxString m_Role;
     wxString m_Text;
+    size_t   m_ModelOutputTokens = 0;
 };
 
 

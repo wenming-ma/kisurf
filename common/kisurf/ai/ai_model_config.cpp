@@ -109,8 +109,8 @@ void AI_MODEL_CONFIG::Normalize()
     if( m_Model.IsEmpty() )
         m_Model = AI_PROVIDER_SETTINGS::DefaultModel();
 
-    if( m_ContextLengthChars == 0 )
-        m_ContextLengthChars = AI_PROVIDER_SETTINGS::DefaultContextLengthChars();
+    if( m_ContextLengthTokens == 0 )
+        m_ContextLengthTokens = AI_PROVIDER_SETTINGS::DefaultContextLengthTokens();
 
     m_ApiKey.Trim( true ).Trim( false );
 }
@@ -212,7 +212,7 @@ bool AI_MODEL_CONFIG_STORE::Load( AI_MODEL_CONFIG& aConfig, wxString* aError ) c
 
             jsonString( parsed, "base_url", aConfig.m_BaseUrl );
             jsonString( parsed, "model", aConfig.m_Model );
-            jsonSize( parsed, "context_length_chars", aConfig.m_ContextLengthChars );
+            jsonSize( parsed, "context_length_tokens", aConfig.m_ContextLengthTokens );
             loadedFile = true;
         }
         catch( const std::exception& e )
@@ -262,7 +262,7 @@ bool AI_MODEL_CONFIG_STORE::Save( const AI_MODEL_CONFIG& aConfig, wxString* aErr
         { "provider", toUtf8String( AiModelProviderKindToken( config.m_ProviderKind ) ) },
         { "base_url", toUtf8String( config.m_BaseUrl ) },
         { "model", toUtf8String( config.m_Model ) },
-        { "context_length_chars", config.m_ContextLengthChars },
+        { "context_length_tokens", config.m_ContextLengthTokens },
         { "api_key_ref", toUtf8String( SecretKeyForProvider( config.m_ProviderKind ) ) }
     };
 

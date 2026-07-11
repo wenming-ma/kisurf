@@ -586,7 +586,7 @@ public:
     void SetLocalTextMemoryIndex( AI_LOCAL_TEXT_MEMORY_INDEX* aIndex );
     void SetArtifactStore( AI_ARTIFACT_STORE* aStore );
     void SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aStore );
-    void SetModelContextLengthChars( size_t aContextLengthChars );
+    void SetModelContextLengthTokens( size_t aContextLengthTokens );
 
     std::optional<AI_SUGGESTION_RECORD> Update( const AI_SUGGESTION_TRIGGER& aTrigger );
     std::optional<AI_SUGGESTION_RECORD> AddPublishedSuggestion(
@@ -677,7 +677,7 @@ private:
     uint64_t                                  m_NextConversationId = 1;
     uint64_t                                  m_ActiveConversationId = 0;
     wxString                                  m_ActiveConversationKey;
-    size_t                                    m_ModelContextLengthChars = 0;
+    size_t                                    m_ModelContextLengthTokens = 0;
     std::map<uint64_t, AI_AGENT_SESSION_RUNTIME> m_ConversationSessions;
     std::map<uint64_t, wxString>              m_ConversationKeys;
     std::vector<AI_NEXT_ACTION_RUNTIME_STEP>  m_Steps;

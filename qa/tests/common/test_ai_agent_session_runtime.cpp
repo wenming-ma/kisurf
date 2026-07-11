@@ -38,12 +38,13 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeSuppressesDuplicateCurrentUserMessage )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatSessionRuntimeOwnsDefaultContextBudgetPolicy )
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeOwnsDefaultContextOutputTokenPolicy )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
 
-    BOOST_CHECK_EQUAL( runtime.EffectiveContextLengthChars(), 200000 );
-    BOOST_CHECK_EQUAL( runtime.ProviderInputBudgetChars(), 160000 );
+    BOOST_CHECK_EQUAL( runtime.EffectiveContextLengthTokens(), 200000 );
+    BOOST_CHECK_EQUAL( runtime.ContextOutputTokenLimit(), 160000 );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 0 );
     BOOST_CHECK( !runtime.ShouldCompactMessages() );
 }
 
@@ -51,21 +52,32 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeOwnsDefaultContextBudgetPolicy )
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeStartsCompactionOnlyNearBudget )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
-    runtime.SetModelContextLengthChars( 100 );
+    runtime.SetModelContextLengthTokens( 100 );
 
-    BOOST_CHECK_EQUAL( runtime.EffectiveContextLengthChars(), 100 );
-    BOOST_CHECK_EQUAL( runtime.ProviderInputBudgetChars(), 80 );
+    BOOST_CHECK_EQUAL( runtime.EffectiveContextLengthTokens(), 100 );
+    BOOST_CHECK_EQUAL( runtime.ContextOutputTokenLimit(), 80 );
 
-    runtime.RecordUserMessage( wxString( 'a', 79 ) );
-    BOOST_CHECK_EQUAL( runtime.MessageTextChars(), 79 );
+    runtime.RecordUserMessage( wxString( 'a', 10000 ) );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 0 );
     BOOST_CHECK( !runtime.ShouldCompactMessages() );
 
-    runtime.RecordAssistantMessage( wxS( "b" ) );
-    BOOST_CHECK_EQUAL( runtime.MessageTextChars(), 80 );
+    AI_TOOL_CALL_RECORD toolCall;
+    toolCall.m_ToolName = wxS( "kisurf_query_items" );
+    toolCall.m_ResultJson = wxString( 'x', 20000 );
+    runtime.RecordToolResultMessage( toolCall );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 0 );
+    BOOST_CHECK( !runtime.ShouldCompactMessages() );
+
+    runtime.RecordAssistantMessage( wxS( "first answer" ), 79 );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 79 );
+    BOOST_CHECK( !runtime.ShouldCompactMessages() );
+
+    runtime.RecordAssistantMessage( wxS( "second answer" ), 1 );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 80 );
     BOOST_CHECK( runtime.ShouldCompactMessages() );
 
     runtime.StartNewConversation( 2 );
-    BOOST_CHECK_EQUAL( runtime.MessageTextChars(), 0 );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 0 );
     BOOST_CHECK( !runtime.ShouldCompactMessages() );
 }
 
@@ -78,7 +90,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeBuildsRecentTurnsProviderBlock )
     runtime.RecordAssistantMessage( wxS( "Noted." ) );
 
     AI_PROVIDER_INPUT_BLOCK block =
-            runtime.BuildRecentTurnsBlock( runtime.ProviderInputBudgetChars() );
+            runtime.BuildRecentTurnsBlock( runtime.ContextOutputTokenLimit() );
 
     BOOST_CHECK_EQUAL( block.m_Id, wxString( wxS( "chat.recent_turns" ) ) );
     BOOST_CHECK_EQUAL( block.m_Kind, wxString( wxS( "chat_recent_turns" ) ) );
@@ -93,7 +105,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeBuildsRecentTurnsProviderBlock )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolResultMessageKeepsEnvelopeSummary )
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolResultMessageKeepsCompleteResult )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
     AI_TOOL_CALL_RECORD      toolCall;
@@ -129,50 +141,55 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolResultMessageKeepsEnvelopeSummary )
             wxS( "\"details\"" ) ) );
     BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
             wxS( "\"modified_handles\"" ) ) );
+    BOOST_CHECK( runtime.Messages().front().m_Text.Contains( wxString( 'x', 1600 ) ) );
+    BOOST_CHECK( !runtime.Messages().front().m_Text.Contains(
+            wxS( "[truncated]" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatSessionRuntimeRecentTurnsBlockKeepsRecentCompleteMessages )
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeRecentTurnsBlockUsesOnlyModelOutputTokens )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
 
+    runtime.RecordUserMessage( wxS( "old request" ) );
+    runtime.RecordAssistantMessage( wxS( "old answer" ), 90 );
     runtime.RecordUserMessage( wxString( 'x', 17000 ) );
-    runtime.RecordAssistantMessage( wxS( "recent answer" ) );
+    runtime.RecordAssistantMessage( wxS( "recent answer" ), 10 );
 
-    AI_PROVIDER_INPUT_BLOCK block = runtime.BuildRecentTurnsBlock( 24000 );
+    AI_PROVIDER_INPUT_BLOCK block = runtime.BuildRecentTurnsBlock( 20 );
 
     BOOST_CHECK( block.m_Text.Contains(
-            wxS( "[omitted chat messages due to context budget: 1]" ) ) );
+            wxS( "[omitted chat messages due to context budget: 2]" ) ) );
+    BOOST_CHECK( block.m_Text.Contains( wxString( 'x', 256 ) ) );
     BOOST_CHECK( block.m_Text.Contains( wxS( "assistant: recent answer" ) ) );
+    BOOST_CHECK( !block.m_Text.Contains( wxS( "old answer" ) ) );
 
-    BOOST_CHECK( block.m_MetadataJson.Contains( wxS( "\"message_count\":2" ) ) );
+    BOOST_CHECK( block.m_MetadataJson.Contains( wxS( "\"message_count\":4" ) ) );
     BOOST_CHECK( block.m_MetadataJson.Contains(
-            wxS( "\"sent_message_count\":1" ) ) );
+            wxS( "\"sent_message_count\":2" ) ) );
     BOOST_CHECK( block.m_MetadataJson.Contains(
-            wxS( "\"omitted_message_count\":1" ) ) );
+            wxS( "\"omitted_message_count\":2" ) ) );
     BOOST_CHECK( block.m_MetadataJson.Contains(
-            wxS( "\"max_provider_input_chars\":24000" ) ) );
+            wxS( "\"context_output_token_limit\":20" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionHonorsSmallBudget )
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionExcludesToolResultsFromLimit )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
 
     runtime.RecordUserMessage( wxString( 'x', 1000 ) );
-    runtime.RecordAssistantMessage( wxS( "small recent answer" ) );
+    AI_TOOL_CALL_RECORD toolCall;
+    toolCall.m_ToolName = wxS( "kisurf_get_board_view" );
+    toolCall.m_ResultJson = wxString( 'v', 20000 );
+    runtime.RecordToolResultMessage( toolCall );
+    runtime.RecordAssistantMessage( wxS( "small recent answer" ), 20 );
 
     std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages =
             runtime.BuildProviderConversationMessages( 80 );
 
-    size_t projectedChars = 0;
-
-    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message : messages )
-        projectedChars += message.m_Role.length() + message.m_Content.length();
-
-    BOOST_CHECK_LE( projectedChars, static_cast<size_t>( 80 ) );
-    BOOST_CHECK_EQUAL( messages.size(), 1 );
-    BOOST_CHECK_EQUAL( messages.front().m_Content,
+    BOOST_REQUIRE_EQUAL( messages.size(), 3 );
+    BOOST_CHECK_EQUAL( messages.back().m_Content,
                        wxString( wxS( "small recent answer" ) ) );
 }
 
@@ -182,15 +199,15 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionKeepsContiguousRec
     AI_AGENT_SESSION_RUNTIME runtime;
 
     runtime.RecordUserMessage( wxS( "old context that should not reappear" ) );
-    runtime.RecordAssistantMessage( wxS( "old answer that should not reappear" ) );
+    runtime.RecordAssistantMessage( wxS( "old answer that should not reappear" ), 90 );
     runtime.RecordUserMessage( wxString( 'x', 1000 ) );
-    runtime.RecordAssistantMessage( wxS( "recent answer" ) );
+    runtime.RecordAssistantMessage( wxS( "recent answer" ), 10 );
 
     std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages =
-            runtime.BuildProviderConversationMessages( 80 );
+            runtime.BuildProviderConversationMessages( 20 );
 
-    BOOST_REQUIRE_EQUAL( messages.size(), 1 );
-    BOOST_CHECK_EQUAL( messages.front().m_Content,
+    BOOST_REQUIRE_EQUAL( messages.size(), 2 );
+    BOOST_CHECK_EQUAL( messages.back().m_Content,
                        wxString( wxS( "recent answer" ) ) );
 }
 
@@ -200,17 +217,17 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeRecentTurnsBlockKeepsContiguousRecentSuf
     AI_AGENT_SESSION_RUNTIME runtime;
 
     runtime.RecordUserMessage( wxS( "old context that should not reappear" ) );
-    runtime.RecordAssistantMessage( wxS( "old answer that should not reappear" ) );
+    runtime.RecordAssistantMessage( wxS( "old answer that should not reappear" ), 90 );
     runtime.RecordUserMessage( wxString( 'x', 17000 ) );
-    runtime.RecordAssistantMessage( wxS( "recent answer" ) );
+    runtime.RecordAssistantMessage( wxS( "recent answer" ), 10 );
 
-    AI_PROVIDER_INPUT_BLOCK block = runtime.BuildRecentTurnsBlock( 24000 );
+    AI_PROVIDER_INPUT_BLOCK block = runtime.BuildRecentTurnsBlock( 20 );
 
     BOOST_CHECK( block.m_Text.Contains( wxS( "assistant: recent answer" ) ) );
     BOOST_CHECK( !block.m_Text.Contains( wxS( "old context that should not reappear" ) ) );
     BOOST_CHECK( !block.m_Text.Contains( wxS( "old answer that should not reappear" ) ) );
     BOOST_CHECK( block.m_MetadataJson.Contains(
-            wxS( "\"omitted_message_count\":3" ) ) );
+            wxS( "\"omitted_message_count\":2" ) ) );
 }
 
 

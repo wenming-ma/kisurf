@@ -118,7 +118,8 @@ AI_NEXT_ACTION_SESSION_STEP_RECORD stepFromJson( const nlohmann::json& aStep )
 nlohmann::json messageToJson( const AI_AGENT_MESSAGE& aMessage )
 {
     return { { "role", toUtf8String( aMessage.m_Role ) },
-             { "text", toUtf8String( aMessage.m_Text ) } };
+             { "text", toUtf8String( aMessage.m_Text ) },
+             { "model_output_tokens", aMessage.m_ModelOutputTokens } };
 }
 
 
@@ -134,6 +135,7 @@ std::optional<AI_AGENT_MESSAGE> messageFromJson( const nlohmann::json& aMessage 
     AI_AGENT_MESSAGE message;
     message.m_Role = fromUtf8String( aMessage["role"].get<std::string>() );
     message.m_Text = fromUtf8String( aMessage["text"].get<std::string>() );
+    message.m_ModelOutputTokens = aMessage.value( "model_output_tokens", 0ull );
     return message;
 }
 }
@@ -215,7 +217,7 @@ bool AI_NEXT_ACTION_SESSION_STORE::WriteSession(
     nlohmann::json payload = {
         { "schema",
           { { "name", "kisurf.ai.next_action_session" },
-            { "version", 2 } } },
+            { "version", 3 } } },
         { "conversation_id", aRecord.m_ConversationId },
         { "session_type", toUtf8String( aRecord.m_SessionType ) },
         { "project_id", toUtf8String( aRecord.m_ProjectId ) },
@@ -289,7 +291,7 @@ AI_NEXT_ACTION_SESSION_RECORD AI_NEXT_ACTION_SESSION_STORE::LoadSession(
     if( !payload.contains( "schema" ) || !payload["schema"].is_object()
         || payload["schema"].value( "name", std::string() )
                    != "kisurf.ai.next_action_session"
-        || payload["schema"].value( "version", 0 ) != 2
+        || payload["schema"].value( "version", 0 ) != 3
         || !payload.contains( "messages" )
         || !payload["messages"].is_array() )
     {

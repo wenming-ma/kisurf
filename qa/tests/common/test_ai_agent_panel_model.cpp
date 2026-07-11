@@ -410,11 +410,13 @@ public:
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Title = wxS( "captured" );
         response.m_Body = aRequest.m_ContextSnapshot.AsPromptText();
+        response.m_OutputTokens = m_OutputTokens;
         return response;
     }
 
     AI_PROVIDER_REQUEST m_LastRequest;
     int                 m_CallCount = 0;
+    size_t              m_OutputTokens = 0;
 };
 
 
@@ -878,7 +880,7 @@ public:
 
         wxString payload;
 
-        for( int i = 0; i < 5000; ++i )
+        for( int i = 0; i < 70000; ++i )
             payload << wxS( "p" );
 
         result.m_ResultJson = wxS( "{\"stdout\":\"" ) + payload + wxS( "\"}" );
@@ -2129,10 +2131,10 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReusesImmediatelyRecordedUserMessage )
 }
 
 
-BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelContextBudgetBeforeProviderRuns )
+BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelOutputTokenLimit )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    model.SetModelContextLengthChars( 100000 );
+    model.SetModelContextLengthTokens( 100000 );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2143,7 +2145,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelContextBudgetBeforeP
     AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
             wxS( "continue the same task" ), AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK_EQUAL( state.m_Request.m_MaxProviderInputChars, 80000 );
+    BOOST_CHECK_EQUAL( state.m_Request.m_ContextOutputTokenLimit, 80000 );
 
     BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 2 );
     BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Content,
@@ -2154,7 +2156,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelContextBudgetBeforeP
 BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
-    model.SetModelContextLengthChars( 100000 );
+    model.SetModelContextLengthTokens( 100000 );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2168,7 +2170,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget 
             wxS( "THIRD_CONTEXT_NEEDLE continue with both constraints" ),
             AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK_EQUAL( state.m_Request.m_MaxProviderInputChars, 80000 );
+    BOOST_CHECK_EQUAL( state.m_Request.m_ContextOutputTokenLimit, 80000 );
     BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 4 );
     BOOST_CHECK( std::any_of(
             state.m_Request.m_ConversationMessages.begin(),
@@ -2203,8 +2205,10 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget 
 
 BOOST_AUTO_TEST_CASE( PreparedChatRequestReportsOmittedHistoryWhenContextBudgetReached )
 {
-    AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
-    model.SetModelContextLengthChars( 1000 );
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    provider->m_OutputTokens = 900;
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+    model.SetModelContextLengthTokens( 1000 );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -2212,9 +2216,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReportsOmittedHistoryWhenContextBudgetR
     model.SendUserText( wxS( "EARLIEST_CONTEXT_NEEDLE preserve in summary" ),
                         AI_EDITOR_KIND::Pcb, snapshot );
 
-    wxString longTurn;
-    longTurn.Append( wxS( 'x' ), 900 );
-    model.SendUserText( longTurn, AI_EDITOR_KIND::Pcb, snapshot );
+    model.SendUserText( wxString( 'x', 9000 ), AI_EDITOR_KIND::Pcb, snapshot );
 
     AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
             wxS( "continue from compacted context" ), AI_EDITOR_KIND::Pcb,
@@ -2800,9 +2802,10 @@ BOOST_AUTO_TEST_CASE( SendUserTextPersistsToolResultsAsConversationMessages )
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextKeepsRecentChatTurnsWhenHistoryExceedsProjectionBudget )
+BOOST_AUTO_TEST_CASE( SendUserTextKeepsRecentChatTurnsWhenModelOutputExceedsLimit )
 {
     auto* provider = new CAPTURING_AI_PROVIDER();
+    provider->m_OutputTokens = 20000;
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
 
     wxString earliest = wxS( "EARLIEST_CONTEXT_NEEDLE keep JTAG away from antenna " );
@@ -2812,7 +2815,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsRecentChatTurnsWhenHistoryExceedsProjecti
 
     model.SendUserText( earliest, AI_EDITOR_KIND::Pcb );
 
-    for( int i = 0; i < 60; ++i )
+    for( int i = 0; i < 12; ++i )
     {
         wxString intermediate =
                 wxString::Format( wxS( "intermediate chat turn %d " ), i );
@@ -2848,7 +2851,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsRecentChatTurnsWhenHistoryExceedsProjecti
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextOmitsOversizedOlderTurnsInsteadOfTruncatingRecentTurns )
+BOOST_AUTO_TEST_CASE( SendUserTextKeepsOversizedUserTurnsBelowModelOutputLimit )
 {
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2877,10 +2880,15 @@ BOOST_AUTO_TEST_CASE( SendUserTextOmitsOversizedOlderTurnsInsteadOfTruncatingRec
     model.SendUserText( wxS( "continue after long context" ),
                         AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "LONG_CONTEXT_HEAD" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "LONG_CONTEXT_TAIL_SHOULD_NOT_BE_SENT" ) ) );
+    BOOST_CHECK( std::any_of(
+            provider->m_LastRequest.m_ConversationMessages.begin(),
+            provider->m_LastRequest.m_ConversationMessages.end(),
+            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            {
+                return aMessage.m_Content.Contains( wxS( "LONG_CONTEXT_HEAD" ) )
+                       && aMessage.m_Content.Contains(
+                               wxS( "LONG_CONTEXT_TAIL_SHOULD_NOT_BE_SENT" ) );
+            } ) );
     BOOST_CHECK( std::any_of(
             provider->m_LastRequest.m_ConversationMessages.begin(),
             provider->m_LastRequest.m_ConversationMessages.end(),
@@ -2902,7 +2910,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextOmitsOversizedOlderTurnsInsteadOfTruncatingRec
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextKeepsPriorTurnsUntilChatProjectionBudgetIsReached )
+BOOST_AUTO_TEST_CASE( SendUserTextKeepsPriorTurnsBelowModelOutputLimit )
 {
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3194,12 +3202,14 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
 
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 1 );
-    nlohmann::json compressed = nlohmann::json::parse(
+    nlohmann::json fullResult = nlohmann::json::parse(
             provider->m_Requests.back().m_ToolResults.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["kind"].get<std::string>(),
-                       "script_output" );
-    BOOST_CHECK_EQUAL( compressed["artifact_ref"]["uri"].get<std::string>(),
-                       artifacts.front().m_Uri.ToStdString() );
+    BOOST_CHECK( fullResult["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( fullResult["tool"].get<std::string>(),
+                       "kisurf_run_script" );
+    BOOST_CHECK_EQUAL( fullResult["payload"]["stdout"].get<std::string>(),
+                       nlohmann::json::parse(
+                               handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,

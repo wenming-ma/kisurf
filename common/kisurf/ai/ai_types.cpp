@@ -1009,3 +1009,20 @@ wxString AI_TOOL_INVOCATION_RESULT::AsTraceText() const
             m_ErrorCode,
             m_Message );
 }
+
+
+size_t AiEstimateTextTokens( const wxString& aText )
+{
+    size_t asciiChars = 0;
+    size_t nonAsciiTokens = 0;
+
+    for( wxUniChar ch : aText )
+    {
+        if( ch.GetValue() <= 0x7f )
+            ++asciiChars;
+        else
+            ++nonAsciiTokens;
+    }
+
+    return ( asciiChars + 3 ) / 4 + nonAsciiTokens;
+}
