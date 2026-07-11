@@ -1303,26 +1303,8 @@ std::string providerVisibleNextActionToolName( const std::string& aToolName )
     if( aToolName == "rollback.attempt" )
         return "rollback_attempt";
 
-    if( aToolName == "placement.create_via" )
-        return "placement_create_via";
-
-    if( aToolName == "placement.move_items" )
-        return "placement_move_items";
-
-    if( aToolName == "placement.set_footprint_orientation" )
-        return "placement_set_footprint_orientation";
-
-    if( aToolName == "routing.create_segment" )
-        return "routing_create_segment";
-
-    if( aToolName == "routing.create_polyline" )
-        return "routing_create_polyline";
-
     if( aToolName == "routing.create_bus_segments" )
         return "routing_create_bus_segments";
-
-    if( aToolName == "surface.apply_patch" )
-        return "surface_apply_patch";
 
     return aToolName;
 }
@@ -1350,11 +1332,7 @@ std::string providerVisibleNextActionToolText( std::string aText )
          { "observation.read", "observation.resolve_visual_reference",
            "shadow.apply_candidate", "atomic.run_operation",
            "render.hidden_attempt", "validate.hidden_attempt",
-           "rollback.attempt",
-           "placement.create_via",
-           "placement.move_items", "placement.set_footprint_orientation",
-           "routing.create_segment", "routing.create_polyline",
-           "routing.create_bus_segments", "surface.apply_patch" } )
+           "rollback.attempt", "routing.create_bus_segments" } )
     {
         replaceAllAscii( aText, name,
                          providerVisibleNextActionToolName( name ) );
@@ -1419,63 +1397,15 @@ void normalizeNextActionToolNamesForProvider( nlohmann::json& aValue,
 }
 
 
-bool isSurfaceApplyPatchTool( const std::string& aToolName )
-{
-    return aToolName == "surface.apply_patch";
-}
-
-
-bool isPlacementCreateViaTool( const std::string& aToolName )
-{
-    return aToolName == "placement.create_via";
-}
-
-
-bool isPlacementMoveItemsTool( const std::string& aToolName )
-{
-    return aToolName == "placement.move_items";
-}
-
-
-bool isPlacementSetFootprintOrientationTool( const std::string& aToolName )
-{
-    return aToolName == "placement.set_footprint_orientation";
-}
-
-
-bool isRoutingCreateSegmentTool( const std::string& aToolName )
-{
-    return aToolName == "routing.create_segment";
-}
-
-
-bool isRoutingCreatePolylineTool( const std::string& aToolName )
-{
-    return aToolName == "routing.create_polyline";
-}
-
-
 bool isRoutingCreateBusSegmentsTool( const std::string& aToolName )
 {
     return aToolName == "routing.create_bus_segments";
 }
 
 
-bool isEditWrapperTool( const std::string& aToolName )
-{
-    return isSurfaceApplyPatchTool( aToolName )
-           || isPlacementCreateViaTool( aToolName )
-           || isPlacementMoveItemsTool( aToolName )
-           || isPlacementSetFootprintOrientationTool( aToolName )
-           || isRoutingCreateSegmentTool( aToolName )
-           || isRoutingCreatePolylineTool( aToolName );
-}
-
-
 bool isHiddenMutationBatchTool( const std::string& aToolName )
 {
     return isAtomicRunOperationTool( aToolName )
-           || isEditWrapperTool( aToolName )
            || isRoutingCreateBusSegmentsTool( aToolName );
 }
 
@@ -5734,8 +5664,8 @@ nlohmann::json routingReachabilityFactsJson(
                     && fact["suggested_landing_endpoint"]["position"].is_object() )
                 {
                     nlohmann::json toolArgs =
-                            { { "current_position", modeContext["start"] },
-                              { "target_position",
+                            { { "start", modeContext["start"] },
+                              { "end",
                                 fact["suggested_landing_endpoint"]["position"] } };
 
                     if( !activeNet.empty() )
@@ -5757,9 +5687,11 @@ nlohmann::json routingReachabilityFactsJson(
                     }
 
                     fact["suggested_tool_call"] =
-                            { { "name", "routing.create_segment" },
+                            { { "name", "kisurf_run_atomic_operation" },
                               { "purpose", "hidden_attempt_edit_hint" },
-                              { "arguments", toolArgs } };
+                              { "arguments",
+                                { { "kind", "pcb.create_track_segment" },
+                                  { "arguments", toolArgs } } } };
                 }
 
                 if( modeContext.contains( "layer" )
@@ -7368,14 +7300,16 @@ nlohmann::json placementCandidateFactJson(
         && modeContext["layer_pair"].is_object() )
     {
         fact["suggested_tool_call"] =
-                { { "name", "placement.create_via" },
+                { { "name", "kisurf_run_atomic_operation" },
                   { "purpose", "hidden_attempt_edit_hint" },
                   { "arguments",
-                    { { "position", fact["candidate_position"] },
-                      { "net", modeContext["net"] },
-                      { "diameter", modeContext["diameter"] },
-                      { "drill", modeContext["drill"] },
-                      { "layer_pair", modeContext["layer_pair"] } } } };
+                    { { "kind", "pcb.create_via" },
+                      { "arguments",
+                        { { "position", fact["candidate_position"] },
+                          { "net", modeContext["net"] },
+                          { "diameter", modeContext["diameter"] },
+                          { "drill", modeContext["drill"] },
+                          { "layer_pair", modeContext["layer_pair"] } } } } } };
     }
 
     nlohmann::json details = objectFromJsonText( aAnchor.m_DetailsJson );
@@ -7606,8 +7540,8 @@ nlohmann::json routingCorridorFactJson(
         fact["width"] = aModeContext["width"];
 
     nlohmann::json toolArgs =
-            { { "current_position", fact["start"] },
-              { "target_position", fact["end"] } };
+            { { "start", fact["start"] },
+              { "end", fact["end"] } };
 
     if( fact.contains( "net" ) )
         toolArgs["net"] = fact["net"];
@@ -7619,9 +7553,11 @@ nlohmann::json routingCorridorFactJson(
         toolArgs["width"] = fact["width"];
 
     fact["suggested_tool_call"] =
-            { { "name", "routing.create_segment" },
+            { { "name", "kisurf_run_atomic_operation" },
               { "purpose", "hidden_attempt_edit_hint" },
-              { "arguments", toolArgs } };
+              { "arguments",
+                { { "kind", "pcb.create_track_segment" },
+                  { "arguments", toolArgs } } } };
 
     int cursorX = 0;
     int cursorY = 0;
@@ -12265,15 +12201,8 @@ void RegisterNextActionRuntimeTools(
         { "render.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "rollback.attempt", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "placement.create_via", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
-        { "placement.move_items", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
-        { "placement.set_footprint_orientation",
-          AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
-        { "routing.create_segment", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
-        { "routing.create_polyline", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
         { "routing.create_bus_segments",
           AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "surface.apply_patch", AI_TOOL_EFFECT_CLASS::HiddenMutation, false },
         { "kisurf_run_script", AI_TOOL_EFFECT_CLASS::HiddenMutation, true }
     };
 
@@ -12572,17 +12501,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                             };
                         };
 
-                auto handleArraySchema =
-                        [&]( const char* aDescription )
-                        {
-                            return nlohmann::json{
-                                { "type", "array" },
-                                { "description", aDescription },
-                                { "items", handleSchema() },
-                                { "minItems", 1 }
-                            };
-                        };
-
                 auto flexibleHandleSchema =
                         [&]()
                         {
@@ -12619,88 +12537,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                                 { "description", aDescription },
                                 { "items", { { "type", "string" } } },
                                 { "minItems", 1 }
-                            };
-                        };
-
-                auto surfacePatchSchema =
-                        []()
-                        {
-                            nlohmann::json valueSchema =
-                                    { { "description",
-                                        "Scalar or structured value to write into the target surface." } };
-
-                            nlohmann::json rangeCellSchema =
-                                    { { "type", "object" },
-                                      { "additionalProperties", false },
-                                      { "properties",
-                                        { { "table_id", { { "type", "string" } } },
-                                          { "row_id", { { "type", "string" } } },
-                                          { "column_id", { { "type", "string" } } },
-                                          { "value", valueSchema } } },
-                                      { "required",
-                                        nlohmann::json::array(
-                                                { "row_id", "column_id",
-                                                  "value" } ) } };
-
-                            nlohmann::json operationSchema =
-                                    { { "type", "object" },
-                                      { "additionalProperties", false },
-                                      { "properties",
-                                        { { "op",
-                                            { { "type", "string" },
-                                              { "enum",
-                                                nlohmann::json::array(
-                                                        { "set_cell",
-                                                          "fill_row",
-                                                          "fill_column",
-                                                          "fill_range",
-                                                          "set_field",
-                                                          "set_property" } ) },
-                                              { "description",
-                                                "Typed SurfacePatch operation. "
-                                                "fill_row/fill_column/fill_range "
-                                                "lower to cell writes; set_property "
-                                                "lowers to a field write." } } },
-                                          { "table_id", { { "type", "string" } } },
-                                          { "row_id", { { "type", "string" } } },
-                                          { "column_id", { { "type", "string" } } },
-                                          { "field_id", { { "type", "string" } } },
-                                          { "property_id", { { "type", "string" } } },
-                                          { "value", valueSchema },
-                                          { "values",
-                                            { { "type", "object" },
-                                              { "description",
-                                                "fill_row maps column_id to value; "
-                                                "fill_column maps row_id to value." },
-                                              { "additionalProperties", true } } },
-                                          { "cells",
-                                            { { "type", "array" },
-                                              { "description",
-                                                "fill_range cell writes with row_id, "
-                                                "column_id, and value." },
-                                              { "items", rangeCellSchema },
-                                              { "minItems", 1 } } } } },
-                                      { "required",
-                                        nlohmann::json::array( { "op" } ) } };
-
-                            return nlohmann::json{
-                                { "type", "object" },
-                                { "additionalProperties", true },
-                                { "properties",
-                                  { { "kind",
-                                      { { "type", "string" },
-                                        { "enum",
-                                          nlohmann::json::array(
-                                                  { "SurfacePatch" } ) } } },
-                                    { "operations",
-                                      { { "type", "array" },
-                                        { "description",
-                                          "Ordered typed SurfacePatch operations "
-                                          "to apply." },
-                                        { "items", operationSchema },
-                                        { "minItems", 1 } } } } },
-                                { "required",
-                                  nlohmann::json::array( { "operations" } ) }
                             };
                         };
 
@@ -12881,130 +12717,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                     parameters["required"] = nlohmann::json::array(
                             { "checkpoint_id" } );
                 }
-                else if( isPlacementCreateViaTool( aName ) )
-                {
-                    parameters["properties"]["position"] =
-                            pointSchema( "Board position for the created via, using integer internal coordinates." );
-                    parameters["properties"]["net"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Net assigned to the created via; use empty string for NoNet." } };
-                    parameters["properties"]["diameter"] =
-                            { { "type", "integer" },
-                              { "minimum", 1 },
-                              { "description", "Via diameter in internal units." } };
-                    parameters["properties"]["drill"] =
-                            { { "type", "integer" },
-                              { "minimum", 1 },
-                              { "description", "Via drill diameter in internal units." } };
-                    parameters["properties"]["layer_pair"] =
-                            { { "type", "object" },
-                              { "description",
-                                "Layer pair for the via, for example start F.Cu and end B.Cu." } };
-                    parameters["properties"]["alias"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional model-readable alias for this created via." } };
-                    parameters["properties"]["metadata"] =
-                            { { "type", "object" },
-                              { "description", "Optional provenance metadata." } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "position", "net", "diameter", "drill", "layer_pair" } );
-                }
-                else if( isPlacementMoveItemsTool( aName ) )
-                {
-                    parameters["properties"]["handles"] =
-                            handleArraySchema(
-                                    "Session handles for hidden placement items to move. Use handles returned by earlier hidden attempt tools." );
-                    parameters["properties"]["delta"] =
-                            pointSchema( "Integer internal-coordinate movement delta with x and y." );
-                    parameters["properties"]["alias"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional model-readable alias for this move batch." } };
-                    parameters["properties"]["metadata"] =
-                            { { "type", "object" },
-                              { "description", "Optional provenance metadata." } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "handles", "delta" } );
-                }
-                else if( isPlacementSetFootprintOrientationTool( aName ) )
-                {
-                    parameters["properties"]["handles"] =
-                            handleArraySchema(
-                                    "Session handles for the footprint or selected placement items to orient in the hidden attempt." );
-                    parameters["properties"]["target_orientation_degrees"] =
-                            { { "type", "number" },
-                              { "description",
-                                "Target footprint orientation in degrees." } };
-                    parameters["properties"]["current_orientation_degrees"] =
-                            { { "type", "number" },
-                              { "description",
-                                "Optional current orientation fact used for audit." } };
-                    parameters["properties"]["target_side"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional target board side or layer family." } };
-                    parameters["properties"]["alias"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional model-readable alias for this orientation update." } };
-                    parameters["properties"]["metadata"] =
-                            { { "type", "object" },
-                              { "description", "Optional provenance metadata." } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "handles", "target_orientation_degrees" } );
-                }
-                else if( isRoutingCreateSegmentTool( aName ) )
-                {
-                    parameters["properties"]["start"] =
-                            pointSchema( "Start point for the created route segment, using integer internal coordinates." );
-                    parameters["properties"]["end"] =
-                            pointSchema( "End point for the created route segment, using integer internal coordinates." );
-                    parameters["properties"]["layer"] =
-                            { { "type", "string" },
-                              { "description", "Routing layer for the segment." } };
-                    parameters["properties"]["net"] =
-                            { { "type", "string" },
-                              { "description", "Net assigned to the segment." } };
-                    parameters["properties"]["width"] =
-                            { { "type", "integer" },
-                              { "minimum", 1 },
-                              { "description", "Track width in internal units." } };
-                    parameters["properties"]["alias"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional model-readable alias for this created segment." } };
-                    parameters["properties"]["metadata"] =
-                            { { "type", "object" },
-                              { "description", "Optional provenance metadata." } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "start", "end", "layer", "net", "width" } );
-                }
-                else if( isRoutingCreatePolylineTool( aName ) )
-                {
-                    parameters["properties"]["points"] =
-                            pointArraySchema( "Ordered route polyline points using integer internal coordinates.", 2 );
-                    parameters["properties"]["layer"] =
-                            { { "type", "string" },
-                              { "description", "Routing layer for all polyline segments." } };
-                    parameters["properties"]["net"] =
-                            { { "type", "string" },
-                              { "description", "Net assigned to the polyline segments." } };
-                    parameters["properties"]["width"] =
-                            { { "type", "integer" },
-                              { "minimum", 1 },
-                              { "description", "Track width in internal units." } };
-                    parameters["properties"]["alias"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional model-readable alias prefix for the created polyline." } };
-                    parameters["properties"]["metadata"] =
-                            { { "type", "object" },
-                              { "description", "Optional provenance metadata." } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "points", "layer", "net", "width" } );
-                }
                 else if( isRoutingCreateBusSegmentsTool( aName ) )
                 {
                     parameters["properties"]["segments"] =
@@ -13034,73 +12746,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                               { "description", "Optional provenance metadata." } };
                     parameters["required"] = nlohmann::json::array(
                             { "segments" } );
-                }
-                else if( isSurfaceApplyPatchTool( aName ) )
-                {
-                    parameters["properties"]["surface_id"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Structured surface id to patch, such as a table, "
-                                "property panel, dialog, or rule form surface." } };
-                    parameters["properties"]["table_id"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional table id inside the structured surface." } };
-                    parameters["properties"]["target_scope"] =
-                            { { "type", "object" },
-                              { "description",
-                                "Optional normalized scope chosen by the model, "
-                                "for example a row, column, cell range, or panel field." } };
-                    parameters["properties"]["patch"] =
-                            surfacePatchSchema();
-                    parameters["properties"]["patch"]["description"] =
-                            "SurfacePatch object. It must contain operations "
-                            "describing typed surface edits.";
-                    parameters["properties"]["write_policy"] =
-                            { { "type", "string" },
-                              { "enum",
-                                nlohmann::json::array(
-                                        { "fill_empty_only", "allow_overwrite" } ) },
-                              { "description",
-                                "Structured surface write policy. Use fill_empty_only "
-                                "for ambient Auto-fill or Refill so accept replay "
-                                "cannot overwrite user-authored non-empty values." } };
-                    parameters["properties"]["alias"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional model-readable alias for this patch attempt." } };
-                    parameters["properties"]["expected_surface_revision"] =
-                            { { "description",
-                                "Optional surface revision captured during observation; "
-                                "accept replay rejects the patch if the live surface revision "
-                                "has changed." },
-                              { "anyOf",
-                                nlohmann::json::array(
-                                        { { { "type", "integer" } },
-                                          { { "type", "number" } },
-                                          { { "type", "string" } } } ) } };
-                    parameters["properties"]["expected_schema_version"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional schema version captured during observation; accept "
-                                "replay rejects the patch if the current schema differs." } };
-                    parameters["properties"]["expected_selection_fingerprint"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional focused selection fingerprint captured during "
-                                "observation; accept replay rejects the patch if focus moved." } };
-                    parameters["properties"]["expected_overlap_set"] =
-                            { { "description",
-                                "Optional overlap set captured during observation; accept replay "
-                                "rejects the patch if overlapping rows, fields, or controls "
-                                "changed." },
-                              { "oneOf",
-                                nlohmann::json::array(
-                                        { { { "type", "array" } },
-                                          { { "type", "object" } },
-                                          { { "type", "string" } } } ) } };
-                    parameters["required"] = nlohmann::json::array(
-                            { "surface_id", "patch" } );
                 }
                 else if( aName == "kisurf_run_script" )
                 {
@@ -13489,40 +13134,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 if( name == "kisurf_run_script" )
                     return std::string( "kisurf_run_script" );
 
-                if( name == "placement_create_via" )
-                {
-                    return std::string( "placement.create_via" );
-                }
-
-                if( name == "placement_move_items" )
-                {
-                    return std::string( "placement.move_items" );
-                }
-
-                if( name == "placement_set_footprint_orientation" )
-                {
-                    return std::string(
-                            "placement.set_footprint_orientation" );
-                }
-
-                if( name == "routing_create_segment" )
-                {
-                    return std::string( "routing.create_segment" );
-                }
-
-                if( name == "routing_create_polyline" )
-                {
-                    return std::string( "routing.create_polyline" );
-                }
-
                 if( name == "routing_create_bus_segments" )
                 {
                     return std::string( "routing.create_bus_segments" );
-                }
-
-                if( name == "surface_apply_patch" )
-                {
-                    return std::string( "surface.apply_patch" );
                 }
 
                 return std::string();
@@ -13672,8 +13286,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         nlohmann::json args;
         wxString       argumentError;
-        std::optional<std::string> wrapperAlias;
-
         if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
                                               argumentError ) )
         {
@@ -14310,8 +13922,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         nlohmann::json args;
         wxString       argumentError;
-        std::optional<std::string> wrapperAlias;
-
         if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
                                               argumentError ) )
         {
@@ -14438,154 +14048,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     { { "plan", { { "operations", std::move( operations ) } } },
                       { "max_steps", laneIndex } };
         }
-        else if( isEditWrapperTool( toolName ) )
-        {
-            std::string operationKind;
-            wxString    malformedMessage;
-            bool        malformed = false;
-
-            if( isPlacementCreateViaTool( toolName ) )
-            {
-                operationKind = "pcb.create_via";
-                malformed = !args.contains( "position" )
-                             || !args["position"].is_object()
-                             || !args.contains( "net" )
-                             || !args["net"].is_string()
-                             || !args.contains( "diameter" )
-                             || !args["diameter"].is_number_integer()
-                             || !args.contains( "drill" )
-                             || !args["drill"].is_number_integer()
-                             || !args.contains( "layer_pair" )
-                             || !args["layer_pair"].is_object();
-                malformedMessage =
-                        wxS( "placement.create_via requires position, net, "
-                             "diameter, drill, and layer_pair." );
-            }
-            else if( isPlacementMoveItemsTool( toolName ) )
-            {
-                operationKind = "pcb.move_items";
-                wrapperAlias = stringField( args, "alias" );
-                malformed = !args.contains( "handles" )
-                             || !args["handles"].is_array()
-                             || args["handles"].empty()
-                             || !args.contains( "delta" )
-                             || !args["delta"].is_object();
-                malformedMessage =
-                        wxS( "placement.move_items requires handles and delta." );
-
-                if( !malformed )
-                    args.erase( "alias" );
-            }
-            else if( isPlacementSetFootprintOrientationTool( toolName ) )
-            {
-                operationKind = "pcb.set_item_properties";
-                malformed = !args.contains( "handles" )
-                             || !args["handles"].is_array()
-                             || args["handles"].empty()
-                             || !args.contains( "target_orientation_degrees" )
-                             || !args["target_orientation_degrees"].is_number();
-                malformedMessage =
-                        wxS( "placement.set_footprint_orientation requires "
-                             "handles and target_orientation_degrees." );
-
-                if( !malformed )
-                {
-                    nlohmann::json typedProps =
-                            { { "orientation_degrees",
-                                args["target_orientation_degrees"] } };
-
-                    if( args.contains( "current_orientation_degrees" )
-                        && args["current_orientation_degrees"].is_number() )
-                    {
-                        typedProps["current_orientation_degrees"] =
-                                args["current_orientation_degrees"];
-                    }
-
-                    if( args.contains( "target_side" )
-                        && args["target_side"].is_string() )
-                    {
-                        typedProps["side"] = args["target_side"];
-                    }
-
-                    args["typed_props"] = std::move( typedProps );
-                }
-            }
-            else if( isRoutingCreateSegmentTool( toolName ) )
-            {
-                operationKind = "pcb.create_track_segment";
-                malformed = !args.contains( "start" )
-                             || !args["start"].is_object()
-                             || !args.contains( "end" )
-                             || !args["end"].is_object()
-                             || !args.contains( "layer" )
-                             || !args["layer"].is_string()
-                             || !args.contains( "net" )
-                             || !args["net"].is_string()
-                             || !args.contains( "width" )
-                             || !args["width"].is_number_integer();
-                malformedMessage =
-                        wxS( "routing.create_segment requires start, end, "
-                             "layer, net, and width." );
-            }
-            else if( isRoutingCreatePolylineTool( toolName ) )
-            {
-                operationKind = "pcb.create_track_polyline";
-                malformed = !args.contains( "points" )
-                             || !args["points"].is_array()
-                             || args["points"].size() < 2
-                             || !args.contains( "layer" )
-                             || !args["layer"].is_string()
-                             || !args.contains( "net" )
-                             || !args["net"].is_string()
-                             || !args.contains( "width" )
-                             || !args["width"].is_number_integer();
-                malformedMessage =
-                        wxS( "routing.create_polyline requires points, layer, "
-                             "net, and width." );
-            }
-            else
-            {
-                operationKind = "surface.apply_patch";
-                malformed = !args.contains( "surface_id" )
-                             || !args["surface_id"].is_string()
-                             || !args.contains( "patch" )
-                             || !args["patch"].is_object()
-                             || args["patch"].contains( "ops" )
-                             || args["patch"].contains( "changes" )
-                             || !args["patch"].contains( "operations" )
-                             || !args["patch"]["operations"].is_array();
-                malformedMessage =
-                        wxS( "surface.apply_patch requires surface_id and "
-                             "patch.operations." );
-            }
-
-            if( malformed )
-            {
-                return makeResult(
-                        false, false, wxS( "malformed_arguments" ),
-                        malformedMessage,
-                        { { "tool", operationBatchToolName },
-                          { "status", "malformed_arguments" } } );
-            }
-
-            if( operationKind == "surface.apply_patch"
-                && !args.contains( "write_policy" )
-                && !( args.contains( "patch" ) && args["patch"].is_object()
-                      && args["patch"].contains( "write_policy" ) ) )
-            {
-                args["write_policy"] = "fill_empty_only";
-            }
-
-            nlohmann::json operation =
-                    { { "kind", operationKind },
-                      { "arguments", args } };
-            args =
-                    { { "plan",
-                        { { "operations",
-                            nlohmann::json::array( { std::move( operation ) } ) } } },
-                      { "max_steps", 1 } };
-        }
-
         std::string forbiddenPath;
         if( findForbiddenRuntimeMutationCapability( args, std::string(),
                                                     forbiddenPath ) )
@@ -14702,29 +14164,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 planResult.m_MergedOperationCount;
         const std::string toolCallId = toUtf8String( aToolCall.m_ToolCallId );
 
-        auto annotateWrapperAlias =
-                [&]( nlohmann::json& aOperation )
-                {
-                    if( !wrapperAlias || operationBatchToolName != "placement.move_items"
-                        || !aOperation.is_object()
-                        || aOperation.value( "kind", std::string() )
-                                   != "pcb.move_items" )
-                    {
-                        return;
-                    }
-
-                    aOperation["alias"] = *wrapperAlias;
-
-                    if( aOperation.contains( "arguments" )
-                        && aOperation["arguments"].is_object() )
-                    {
-                        aOperation["arguments"]["alias"] = *wrapperAlias;
-                    }
-                };
-
-        for( nlohmann::json& operation : lowered )
-            annotateWrapperAlias( operation );
-
         if( usingActiveAttemptFrame )
         {
             if( journal.contains( "operations" )
@@ -14741,7 +14180,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     if( operationId <= operationCountBefore )
                         continue;
 
-                    annotateWrapperAlias( operation );
                     operation["merged_from_tool"] = operationBatchToolName;
                     operation["merged_from_tool_call_id"] = toolCallId;
                 }
@@ -14793,9 +14231,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                           { "script_step_id", stepId },
                           { "checkpoint_id", checkpointId },
                           { "active_attempt_frame", true } };
-
-                if( wrapperAlias )
-                    batch["alias"] = *wrapperAlias;
 
                 keptBatches.push_back( std::move( batch ) );
             }

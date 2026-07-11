@@ -1626,6 +1626,26 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         return result;
     }
 
+    if( !tool->VisibleToModel( m_Profile ) )
+    {
+        result.m_Allowed = false;
+        result.m_Executed = false;
+        result.m_ErrorCode = wxS( "tool_not_projected_for_profile" );
+        result.m_Message =
+                wxS( "Tool is not part of the current agent tool projection." );
+        nlohmann::json payload = {
+            { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
+            { "valid_tools", validToolNamesJson( *m_Registry, m_Profile ) },
+            { "requested_tool_effect", effectClassName( tool->EffectClass() ) }
+        };
+        result.m_ResultJson = noStateChangeFailureEnvelopeJson(
+                aToolCall.m_ToolName, wxS( "denied" ), result.m_ErrorCode,
+                result.m_Message, executionId,
+                wxString::FromUTF8( payload.dump().c_str() ) );
+        recordResult( AI_ACTIVITY_KIND::ToolResult, result );
+        return result;
+    }
+
     nlohmann::json arguments = nlohmann::json::object();
 
     if( !aToolCall.m_ArgumentsJson.IsEmpty() )

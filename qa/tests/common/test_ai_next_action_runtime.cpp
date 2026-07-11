@@ -129,6 +129,18 @@ nlohmann::json toolResultEnvelopeJson( const AI_TOOL_CALL_RECORD& aRecord )
 }
 
 
+wxString atomicOperationArguments( const char* aKind,
+                                   const wxString& aArgumentsJson )
+{
+    nlohmann::json arguments =
+            nlohmann::json::parse( aArgumentsJson.ToStdString() );
+    return wxString::FromUTF8(
+            nlohmann::json{ { "kind", aKind },
+                            { "arguments", std::move( arguments ) } }
+                    .dump() );
+}
+
+
 std::vector<nlohmann::json> nextActionRuntimeFeedbackFacts(
         const AI_PROVIDER_REQUEST& aRequest )
 {
@@ -2512,7 +2524,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_surface_edit" );
-                call.m_ToolName = wxS( "surface_apply_patch" );
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
                 wxString writePolicyJson;
 
                 if( !m_WritePolicy.IsEmpty() )
@@ -2521,7 +2533,7 @@ public:
                                       + m_WritePolicy + wxS( "\"," );
                 }
 
-                call.m_ArgumentsJson =
+                const wxString operationArguments =
                         wxS( "{\"surface_id\":\"board_setup.clearance\","
                              "\"table_id\":\"clearance.rules\","
                              "\"expected_surface_revision\":17,"
@@ -2542,6 +2554,8 @@ public:
                              "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
                              "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
                              "\"alias\":\"surface_edit_fill_class\"}" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "surface.apply_patch", operationArguments );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2608,14 +2622,15 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_edit" );
-                call.m_ToolName = wxS( "placement_create_via" );
-                call.m_ArgumentsJson =
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.create_via",
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_create_via_1\"}" );
+                             "\"alias\":\"placement_create_via_1\"}" ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2681,14 +2696,15 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_edit_subject" );
-                call.m_ToolName = wxS( "placement_create_via" );
-                call.m_ArgumentsJson =
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.create_via",
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_edit_move_subject\"}" );
+                             "\"alias\":\"placement_edit_move_subject\"}" ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2707,12 +2723,13 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_move_edit" );
-                call.m_ToolName = wxS( "placement_move_items" );
-                call.m_ArgumentsJson = wxString::Format(
-                        wxS( "{\"handles\":[%s],"
-                             "\"delta\":{\"x\":250000,\"y\":-100000},"
-                             "\"alias\":\"placement_move_delta\"}" ),
-                        wxString::FromUTF8( handle.dump().c_str() ) );
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.move_items",
+                        wxString::Format(
+                                wxS( "{\"handles\":[%s],"
+                                     "\"delta\":{\"x\":250000,\"y\":-100000}}" ),
+                                wxString::FromUTF8( handle.dump().c_str() ) ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2793,14 +2810,15 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_edit_subject" );
-                call.m_ToolName = wxS( "placement_create_via" );
-                call.m_ArgumentsJson =
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.create_via",
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_edit_move_subject\"}" );
+                             "\"alias\":\"placement_edit_move_subject\"}" ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2819,18 +2837,19 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_move_edit" );
-                call.m_ToolName = wxS( "placement_move_items" );
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
                 const std::pair<int, int> delta =
                         m_Deltas.empty()
                                 ? std::make_pair( 250000, -100000 )
                                 : m_Deltas.at( std::min( m_CurrentEpisodeIndex,
                                                          m_Deltas.size() - 1 ) );
-                call.m_ArgumentsJson = wxString::Format(
-                        wxS( "{\"handles\":[%s],"
-                             "\"delta\":{\"x\":%d,\"y\":%d},"
-                             "\"alias\":\"placement_move_delta\"}" ),
-                        wxString::FromUTF8( handle.dump().c_str() ),
-                        delta.first, delta.second );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.move_items",
+                        wxString::Format(
+                                wxS( "{\"handles\":[%s],"
+                                     "\"delta\":{\"x\":%d,\"y\":%d}}" ),
+                                wxString::FromUTF8( handle.dump().c_str() ),
+                                delta.first, delta.second ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2913,14 +2932,15 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_orientation_subject" );
-                call.m_ToolName = wxS( "placement_create_via" );
-                call.m_ArgumentsJson =
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.create_via",
                         wxS( "{\"position\":{\"x\":1800000,\"y\":2600000},"
                              "\"net\":\"GND\","
                              "\"diameter\":600000,"
                              "\"drill\":300000,"
                              "\"layer_pair\":{\"start\":\"F.Cu\",\"end\":\"B.Cu\"},"
-                             "\"alias\":\"placement_edit_orientation_subject\"}" );
+                             "\"alias\":\"placement_edit_orientation_subject\"}" ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -2939,13 +2959,15 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_placement_orientation_edit" );
-                call.m_ToolName = wxS( "placement_set_footprint_orientation" );
-                call.m_ArgumentsJson = wxString::Format(
-                        wxS( "{\"handles\":[%s],"
-                             "\"target_orientation_degrees\":90,"
-                             "\"target_side\":\"B.Cu\","
-                             "\"alias\":\"placement_orientation_90\"}" ),
-                        wxString::FromUTF8( handle.dump().c_str() ) );
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.set_item_properties",
+                        wxString::Format(
+                                wxS( "{\"handle\":%s,"
+                                     "\"typed_props\":{"
+                                     "\"orientation_degrees\":90,"
+                                     "\"side\":\"B.Cu\"}}" ),
+                                wxString::FromUTF8( handle.dump().c_str() ) ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3013,14 +3035,15 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_routing_edit" );
-                call.m_ToolName = wxS( "routing_create_segment" );
-                call.m_ArgumentsJson =
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.create_track_segment",
                         wxS( "{\"start\":{\"x\":1000000,\"y\":1000000},"
                              "\"end\":{\"x\":2200000,\"y\":1000000},"
                              "\"layer\":\"F.Cu\","
                              "\"net\":\"GND\","
                              "\"width\":250000,"
-                             "\"alias\":\"routing_create_segment_1\"}" );
+                             "\"alias\":\"routing_create_segment_1\"}" ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -3088,15 +3111,16 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_routing_polyline_edit" );
-                call.m_ToolName = wxS( "routing_create_polyline" );
-                call.m_ArgumentsJson =
+                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ArgumentsJson = atomicOperationArguments(
+                        "pcb.create_track_polyline",
                         wxS( "{\"points\":[{\"x\":1000000,\"y\":1000000},"
                              "{\"x\":1500000,\"y\":1000000},"
                              "{\"x\":1500000,\"y\":1600000}],"
                              "\"layer\":\"F.Cu\","
                              "\"net\":\"GND\","
                              "\"width\":150000,"
-                             "\"alias\":\"routing_create_polyline_1\"}" );
+                             "\"alias\":\"routing_create_polyline_1\"}" ) );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
                 return response;
@@ -7025,23 +7049,24 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsSurfacePatchOperationAliasesAtCallBoundary )
     AI_TOOL_CALL_RECORD call;
     call.m_RequestId = request.m_RequestId;
     call.m_ToolCallId = wxS( "call_surface_patch_alias_ops" );
-    call.m_ToolName = wxS( "surface_apply_patch" );
-    call.m_ArgumentsJson =
+    call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+    call.m_ArgumentsJson = atomicOperationArguments(
+            "surface.apply_patch",
             wxS( "{\"surface_id\":\"net_classes\","
                  "\"patch\":{\"kind\":\"SurfacePatch\","
                  "\"ops\":[{\"op\":\"set_cell\",\"row_id\":\"power\","
-                 "\"column_id\":\"class\",\"value\":\"Power\"}]}}" );
+                 "\"column_id\":\"class\",\"value\":\"Power\"}]}}" ) );
 
     AI_TOOL_INVOCATION_RESULT result =
             registry.HandleToolCall( request, call, observation, &attempt,
                                      &session );
 
-    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
+                       wxString( wxS( "invalid_arguments" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"malformed_arguments\"" ) ) );
+            wxS( "\"error_code\":\"invalid_arguments\"" ) ) );
     BOOST_CHECK( !attempt.m_JournalJson.Contains( wxS( "set_cell" ) ) );
     BOOST_CHECK( !attempt.m_JournalJson.Contains( wxS( "merged_tool_batches" ) ) );
 }
@@ -7500,7 +7525,7 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsValidateSchemaThroughUnifiedExecutor
     BOOST_CHECK( !placementResult.m_Allowed );
     BOOST_CHECK( !placementResult.m_Executed );
     BOOST_CHECK_EQUAL( placementResult.m_ErrorCode,
-                       wxString( wxS( "invalid_arguments" ) ) );
+                       wxString( wxS( "unknown_tool" ) ) );
     BOOST_CHECK( !placementResult.m_Message.Contains(
             wxS( "bound observation context" ) ) );
 }
@@ -8019,27 +8044,36 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
                     ["suggested_tool_call"]["name"].get<std::string>(),
-            "placement.create_via" );
+            "kisurf_run_atomic_operation" );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["position"]["x"]
+                    ["suggested_tool_call"]["arguments"]["kind"].get<std::string>(),
+            "pcb.create_via" );
+    BOOST_CHECK_EQUAL(
+            placementPacket["placement_candidate_facts"].at( 0 )
+                    ["suggested_tool_call"]["arguments"]["arguments"]
+                    ["position"]["x"]
                     .get<int>(),
             220 );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["net"].get<std::string>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]
+                    ["net"].get<std::string>(),
             "GND" );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["diameter"].get<int>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]
+                    ["diameter"].get<int>(),
             600000 );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["drill"].get<int>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]
+                    ["drill"].get<int>(),
             300000 );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["layer_pair"]["start"]
+                    ["suggested_tool_call"]["arguments"]["arguments"]
+                    ["layer_pair"]["start"]
                     .get<std::string>(),
             "F.Cu" );
     BOOST_CHECK_EQUAL(
@@ -8088,7 +8122,11 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_summary"]["top_suggested_tool_call"]
                     ["name"].get<std::string>(),
-            "placement.create_via" );
+            "kisurf_run_atomic_operation" );
+    BOOST_CHECK_EQUAL(
+            placementPacket["placement_candidate_summary"]["top_suggested_tool_call"]
+                    ["arguments"]["kind"].get<std::string>(),
+            "pcb.create_via" );
     BOOST_CHECK_EQUAL(
             placementPacket["placement_candidate_summary"]["top_candidate_obstacle_count"]
                     .get<int>(),
@@ -8601,28 +8639,35 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
                     ["suggested_tool_call"]["name"].get<std::string>(),
-            "routing.create_segment" );
+            "kisurf_run_atomic_operation" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["current_position"]["x"]
+                    ["suggested_tool_call"]["arguments"]["kind"].get<std::string>(),
+            "pcb.create_track_segment" );
+    BOOST_CHECK_EQUAL(
+            routingPacket["routing_reachability_facts"].at( 0 )
+                    ["suggested_tool_call"]["arguments"]["arguments"]["start"]["x"]
                     .get<int>(),
             100 );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["target_position"]["x"]
+                    ["suggested_tool_call"]["arguments"]["arguments"]["end"]["x"]
                     .get<int>(),
             320 );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["net"].get<std::string>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]["net"]
+                    .get<std::string>(),
             "GND" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["layer"].get<std::string>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]["layer"]
+                    .get<std::string>(),
             "F.Cu" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_reachability_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["width"].get<int>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]["width"]
+                    .get<int>(),
             30 );
     BOOST_REQUIRE(
             routingPacket["routing_reachability_facts"].at( 0 )
@@ -8845,28 +8890,35 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
                     ["suggested_tool_call"]["name"].get<std::string>(),
-            "routing.create_segment" );
+            "kisurf_run_atomic_operation" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["current_position"]["x"]
+                    ["suggested_tool_call"]["arguments"]["kind"].get<std::string>(),
+            "pcb.create_track_segment" );
+    BOOST_CHECK_EQUAL(
+            routingPacket["routing_corridor_facts"].at( 0 )
+                    ["suggested_tool_call"]["arguments"]["arguments"]["start"]["x"]
                     .get<int>(),
             100 );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["target_position"]["x"]
+                    ["suggested_tool_call"]["arguments"]["arguments"]["end"]["x"]
                     .get<int>(),
             320 );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["net"].get<std::string>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]["net"]
+                    .get<std::string>(),
             "GND" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["layer"].get<std::string>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]["layer"]
+                    .get<std::string>(),
             "F.Cu" );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )
-                    ["suggested_tool_call"]["arguments"]["width"].get<int>(),
+                    ["suggested_tool_call"]["arguments"]["arguments"]["width"]
+                    .get<int>(),
             30 );
     BOOST_CHECK_EQUAL(
             routingPacket["routing_corridor_facts"].at( 0 )["swept_bbox"]["x"].get<int>(),
@@ -12566,11 +12618,11 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchToolLowersAndFeedsRender )
     BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
                        wxString( wxS( "call_surface_edit" ) ) );
     BOOST_CHECK_EQUAL( editResult.m_ToolName,
-                       wxString( wxS( "surface_apply_patch" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( editResult.m_Allowed );
     BOOST_CHECK( editResult.m_Executed );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"surface.apply_patch\"" ) ) );
+            wxS( "\"tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"surface.apply_patch\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
@@ -12586,7 +12638,7 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchToolLowersAndFeedsRender )
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"write_policy\":\"fill_empty_only\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"surface.apply_patch\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
@@ -12607,7 +12659,7 @@ BOOST_AUTO_TEST_CASE( RuntimeSurfaceApplyPatchToolLowersAndFeedsRender )
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"write_policy\":\"fill_empty_only\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"surface.apply_patch\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
 }
 
 
@@ -12673,17 +12725,17 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementCreateViaToolLowersAndFeedsRender )
     BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
                        wxString( wxS( "call_placement_edit" ) ) );
     BOOST_CHECK_EQUAL( editResult.m_ToolName,
-                       wxString( wxS( "placement_create_via" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( editResult.m_Allowed );
     BOOST_CHECK( editResult.m_Executed );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"placement.create_via\"" ) ) );
+            wxS( "\"tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_via\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"placement_create_via_1\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.create_via\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
@@ -12698,7 +12750,7 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementCreateViaToolLowersAndFeedsRender )
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"placement_create_via_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.create_via\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
 }
 
 
@@ -12730,17 +12782,15 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementMoveItemsToolLowersAndFeedsRender )
     BOOST_CHECK_EQUAL( moveResult.m_ToolCallId,
                        wxString( wxS( "call_placement_move_edit" ) ) );
     BOOST_CHECK_EQUAL( moveResult.m_ToolName,
-                       wxString( wxS( "placement_move_items" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( moveResult.m_Allowed );
     BOOST_CHECK( moveResult.m_Executed );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"placement.move_items\"" ) ) );
+            wxS( "\"tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.move_items\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
-            wxS( "\"placement_move_delta\"" ) ) );
-    BOOST_CHECK( moveResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.move_items\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( moveResult.m_ResultJson.Contains(
@@ -12790,9 +12840,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementEditAttemptJournal )
     {
         if( editObject.m_DetailsJson.Contains( wxS( "\"kind\":\"pcb.move_items\"" ) )
             && editObject.m_DetailsJson.Contains(
-                    wxS( "\"merged_from_tool\":\"placement.move_items\"" ) )
-            && editObject.m_DetailsJson.Contains(
-                    wxS( "\"alias\":\"placement_move_delta\"" ) ) )
+                    wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) )
         {
             sawMoveEdit = true;
         }
@@ -12813,7 +12861,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAcceptUsesFinalPlacementEditAttemptJournal )
         if( appliedObject.m_DetailsJson.Contains(
                     wxS( "\"kind\":\"pcb.move_items\"" ) )
             && appliedObject.m_DetailsJson.Contains(
-                    wxS( "\"merged_from_tool\":\"placement.move_items\"" ) ) )
+                    wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) )
         {
             appliedMoveEdit = true;
         }
@@ -12850,7 +12898,7 @@ BOOST_AUTO_TEST_CASE( RuntimePreviewUsesFinalPlacementEditAttemptJournal )
     {
         if( object.m_DetailsJson.Contains( wxS( "\"kind\":\"pcb.move_items\"" ) )
             && object.m_DetailsJson.Contains(
-                    wxS( "\"merged_from_tool\":\"placement.move_items\"" ) ) )
+                    wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) )
         {
             previewedMoveEdit = true;
         }
@@ -12953,11 +13001,11 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementSetFootprintOrientationToolLowersAndFeedsR
                        wxString( wxS( "call_placement_orientation_edit" ) ) );
     BOOST_CHECK_EQUAL(
             orientationResult.m_ToolName,
-            wxString( wxS( "placement_set_footprint_orientation" ) ) );
+            wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( orientationResult.m_Allowed );
     BOOST_CHECK( orientationResult.m_Executed );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"placement.set_footprint_orientation\"" ) ) );
+            wxS( "\"tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.set_item_properties\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
@@ -12965,9 +13013,7 @@ BOOST_AUTO_TEST_CASE( RuntimePlacementSetFootprintOrientationToolLowersAndFeedsR
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
             wxS( "\"side\":\"B.Cu\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
-            wxS( "\"placement_orientation_90\"" ) ) );
-    BOOST_CHECK( orientationResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"placement.set_footprint_orientation\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( orientationResult.m_ResultJson.Contains(
@@ -13017,17 +13063,17 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateSegmentToolLowersAndFeedsRender )
     BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
                        wxString( wxS( "call_routing_edit" ) ) );
     BOOST_CHECK_EQUAL( editResult.m_ToolName,
-                       wxString( wxS( "routing_create_segment" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( editResult.m_Allowed );
     BOOST_CHECK( editResult.m_Executed );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"routing.create_segment\"" ) ) );
+            wxS( "\"tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_segment\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"routing_create_segment_1\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.create_segment\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
@@ -13042,7 +13088,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateSegmentToolLowersAndFeedsRender )
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"routing_create_segment_1\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.create_segment\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
 }
 
 
@@ -13074,11 +13120,11 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreatePolylineToolLowersAndFeedsRender )
     BOOST_CHECK_EQUAL( editResult.m_ToolCallId,
                        wxString( wxS( "call_routing_polyline_edit" ) ) );
     BOOST_CHECK_EQUAL( editResult.m_ToolName,
-                       wxString( wxS( "routing_create_polyline" ) ) );
+                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
     BOOST_CHECK( editResult.m_Allowed );
     BOOST_CHECK( editResult.m_Executed );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"routing.create_polyline\"" ) ) );
+            wxS( "\"tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"kind\":\"pcb.create_track_polyline\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
@@ -13086,7 +13132,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreatePolylineToolLowersAndFeedsRender )
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"routing_create_polyline_1:segment:1\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"routing.create_polyline\"" ) ) );
+            wxS( "\"merged_from_tool\":\"atomic.run_operation\"" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( editResult.m_ResultJson.Contains(

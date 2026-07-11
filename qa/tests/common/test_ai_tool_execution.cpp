@@ -197,6 +197,19 @@ public:
 };
 
 
+class HIDDEN_REGISTERED_TOOL : public FAKE_REGISTERED_TOOL
+{
+public:
+    using FAKE_REGISTERED_TOOL::FAKE_REGISTERED_TOOL;
+
+    bool VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const override
+    {
+        (void) aProfile;
+        return false;
+    }
+};
+
+
 class FAKE_HANDLER_TOOL_TARGET : public AI_TOOL_CALL_HANDLER
 {
 public:
@@ -1554,6 +1567,43 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorPassesProfileContextToRegisteredTool )
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK_EQUAL( toolPtr->m_LastProfileContext,
                        static_cast<const void*>( &profileContext ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorRejectsToolOutsideModelProjection )
+{
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<HIDDEN_REGISTERED_TOOL>(
+            wxS( "internal.hidden_tool" ), wxS( "Internal runtime helper." ),
+            AI_TOOL_EFFECT_CLASS::ReadOnly, wxS( "{\"handled\":true}" ) );
+    HIDDEN_REGISTERED_TOOL* toolPtr = tool.get();
+    BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
+
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 996;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_hidden_tool" );
+    call.m_ToolName = wxS( "internal.hidden_tool" );
+    call.m_ArgumentsJson = wxS( "{\"value\":\"unit\"}" );
+
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    nlohmann::json envelope =
+            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK( !toolPtr->m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "tool_not_projected_for_profile" ) ) );
+    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
+                       "no_state_change" );
+    BOOST_CHECK( envelope["payload"]["valid_tools"].dump().find(
+                         "internal.hidden_tool" ) == std::string::npos );
 }
 
 

@@ -199,6 +199,8 @@ Tool 模块必须始终区分三种视图，不能混写：
 
 `AI_TOOL_EXECUTOR` 的执行边界就是 KiSurf AI 的状态边界。Chat profile 下，一次产生状态变化的 executor execution 默认对应一个 live-board undoable commit；只读 execution 不创建 `BOARD_COMMIT`，但仍生成 execution id、日志和事实性 result envelope。Next Action profile 下，mutation execution 默认进入 hidden attempt / speculative context，只有 runtime gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
 
+当前实现状态补充：executor 不只检查工具是否注册以及是否支持当前 profile，还会检查该工具是否实际出现在当前 profile 的 model projection 中。注册但未投影的 runtime helper 会返回事实性的 `tool_not_projected_for_profile` / `no_state_change`，不会进入工具实现；返回的 valid tool facts 也只列当前模型真正可调用的投影。Next Action 已直接删除 `placement_create_via`、`placement_move_items`、`placement_set_footprint_orientation`、`routing_create_segment`、`routing_create_polyline`、`surface_apply_patch` 六个重复 model-facing wrapper 及其 schema、name mapping 和 lowering 分支；对应能力统一走 canonical `kisurf_run_atomic_operation(kind, arguments)`。`routing_create_bus_segments` 因为封装了稳定的多 lane lowering 语义，继续作为克制保留的 reusable wrapper。候选事实中的 suggested tool call 也必须引用当前 projection，不能继续产生已经删除的旧工具名。
+
 当前实现状态：PCB live-board adapter 已把 Chat profile 的 `LiveMutation` 工具接入 executor boundary。每次打开 live-board transaction 前会经过 editor command-acceptance gate；PCB frame 路径默认绑定 `PCB_EDIT_FRAME::CanAcceptApiCommands()`，测试路径可注入 gate。gate 拒绝时 executor 返回结构化 blocked / no-state-change tool result，不创建 `BOARD_COMMIT`，也不修改当前 board。
 
 ### 2.3.1 In-Process Runtime Admission Checklist
