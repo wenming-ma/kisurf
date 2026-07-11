@@ -13695,8 +13695,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "active_candidate_index", aAttempt->m_CandidateIndex } } );
         }
 
-        std::optional<AI_ATOMIC_EXECUTION_RESULT> failedExecution;
-
         auto appendFailedOperation =
                 [&]( AI_SESSION_OPERATION_KIND aKind,
                      const wxString& aArgumentsJson,
@@ -13712,10 +13710,12 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     aAttemptSession->AppendOperation( std::move( operation ) );
                 };
 
-        const bool mutationExecuted = aAttempt->m_JournalJson.IsEmpty();
+        const bool mutationExecuted =
+                !aAttempt->m_CandidateMutationAttempted;
 
         if( mutationExecuted )
         {
+            aAttempt->m_CandidateMutationAttempted = true;
             const wxString argumentsJson =
                     aAttempt->m_Candidate.m_ArgumentsJson.IsEmpty()
                             ? wxString( wxS( "{}" ) )
@@ -13748,9 +13748,15 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                         appendFailedOperation( operationKind,
                                                operationArgumentsJson,
                                                execution );
-                        failedExecution = std::move( execution );
+                        ++aAttempt->m_CandidateFailedOperationCount;
+                        aAttempt->m_CandidateMutationErrorCode =
+                                execution.m_ErrorCode;
+                        aAttempt->m_CandidateMutationMessage =
+                                execution.m_Message;
                         break;
                     }
+
+                    ++aAttempt->m_CandidateSuccessfulMutationCount;
                 }
             }
             else
@@ -13779,18 +13785,34 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 {
                     appendFailedOperation( operationKind,
                                            atomicArgumentsJson, execution );
-                    failedExecution = std::move( execution );
+                    ++aAttempt->m_CandidateFailedOperationCount;
+                    aAttempt->m_CandidateMutationErrorCode =
+                            execution.m_ErrorCode;
+                    aAttempt->m_CandidateMutationMessage =
+                            execution.m_Message;
+                }
+                else
+                {
+                    ++aAttempt->m_CandidateSuccessfulMutationCount;
                 }
             }
         }
+
+        const bool priorMutationApplied =
+                aAttempt->m_CandidateSuccessfulMutationCount > 0;
+        const bool mutationApplied =
+                mutationExecuted && priorMutationApplied;
+        const bool hasFailure =
+                aAttempt->m_CandidateFailedOperationCount > 0;
+        const bool partialMutation = priorMutationApplied && hasFailure;
 
         AI_SESSION_OBSERVATION journalObservation;
         journalObservation.m_Epoch = aAttemptSession->Epoch();
         journalObservation.m_OperationCount =
                 aAttemptSession->Journal().Operations().size();
-        journalObservation.m_Summary = failedExecution
-                                               ? wxString( wxS( "candidate_failed" ) )
-                                               : wxString( wxS( "candidate_applied" ) );
+        journalObservation.m_Summary =
+                hasFailure ? wxString( wxS( "candidate_failed" ) )
+                           : wxString( wxS( "candidate_applied" ) );
         aAttempt->m_JournalJson =
                 sessionJournalJson( *aAttemptSession, journalObservation );
 
@@ -13799,31 +13821,46 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         nlohmann::json journal = objectFromJsonText( aAttempt->m_JournalJson );
 
         mutation["tool"] = "shadow.apply_candidate";
-        mutation["status"] = failedExecution ? "candidate_failed"
-                                               : "candidate_applied";
+        mutation["status"] =
+                partialMutation
+                        ? "candidate_partially_applied"
+                        : hasFailure
+                                  ? "candidate_failed"
+                                  : mutationExecuted
+                                            ? "candidate_applied"
+                                            : "candidate_already_applied";
         mutation["candidate_index"] = aAttempt->m_CandidateIndex;
         mutation["attempt_id"] = aAttempt->m_Id;
         mutation["hidden_session_id"] = aAttempt->m_HiddenSessionId;
         mutation["checkpoint_id"] = aAttempt->m_BaseCheckpointId;
         mutation["hidden_step_id"] = aAttempt->m_HiddenStepId;
-        mutation["mutation_applied"] = !failedExecution;
+        mutation["mutation_applied"] = mutationApplied;
+        mutation["mutated_shadow"] = mutationApplied;
+        mutation["prior_mutation_applied"] = priorMutationApplied;
+        mutation["partial_mutation"] = partialMutation;
+        mutation["successful_mutation_count"] =
+                aAttempt->m_CandidateSuccessfulMutationCount;
+        mutation["failed_operation_count"] =
+                aAttempt->m_CandidateFailedOperationCount;
+        mutation["repeated_call"] = !mutationExecuted;
         mutation["checkpoint_first"] = aAttempt->m_BaseCheckpointId != 0;
         mutation["journal_first"] = journal.contains( "operations" );
         mutation["session_journal"] = std::move( journal );
 
-        if( failedExecution )
+        if( hasFailure )
         {
             const wxString errorCode =
-                    failedExecution->m_ErrorCode.IsEmpty()
+                    aAttempt->m_CandidateMutationErrorCode.IsEmpty()
                             ? wxString( wxS( "operation_failed" ) )
-                            : failedExecution->m_ErrorCode;
+                            : aAttempt->m_CandidateMutationErrorCode;
             const wxString message =
-                    failedExecution->m_Message.IsEmpty()
+                    aAttempt->m_CandidateMutationMessage.IsEmpty()
                             ? wxString( wxS( "Candidate mutation failed." ) )
-                            : failedExecution->m_Message;
+                            : aAttempt->m_CandidateMutationMessage;
             mutation["error_code"] = toUtf8String( errorCode );
             mutation["message"] = toUtf8String( message );
-            return makeResult( false, false, errorCode, message,
+            return makeResult( priorMutationApplied, mutationApplied,
+                               errorCode, message,
                                std::move( mutation ) );
         }
 

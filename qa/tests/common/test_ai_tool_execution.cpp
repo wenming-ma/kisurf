@@ -1066,6 +1066,7 @@ BOOST_AUTO_TEST_CASE( ToolResultEnvelopeSerializesModelVisibleFacts )
     envelope.m_ExecutionId = 99;
     envelope.m_Message = wxS( "created via" );
     envelope.m_StateChanged = true;
+    envelope.m_BoardChanged = true;
     envelope.m_PayloadJson = wxS( "{\"created_items\":[\"via-1\"]}" );
 
     nlohmann::json payload = envelope.ToJson();
@@ -1082,6 +1083,35 @@ BOOST_AUTO_TEST_CASE( ToolResultEnvelopeSerializesModelVisibleFacts )
     BOOST_CHECK_EQUAL( payload["payload"]["created_items"][0].get<std::string>(),
                        "via-1" );
     BOOST_CHECK( !envelope.ToJsonString().IsEmpty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ToolResultEnvelopeKeepsHiddenAndLiveBoardChangesExplicit )
+{
+    AI_TOOL_RESULT_ENVELOPE hidden;
+    hidden.m_ToolName = wxS( "shadow_apply_candidate" );
+    hidden.m_Ok = true;
+    hidden.m_Status = wxS( "success" );
+    hidden.m_EffectClass = AI_TOOL_EFFECT_CLASS::HiddenMutation;
+    hidden.m_ExecutionId = 100;
+    hidden.m_StateChanged = true;
+
+    const nlohmann::json hiddenJson = hidden.ToJson();
+    BOOST_CHECK( hiddenJson["state_changed"].get<bool>() );
+    BOOST_CHECK( !hiddenJson["board_changed"].get<bool>() );
+
+    AI_TOOL_RESULT_ENVELOPE live;
+    live.m_ToolName = wxS( "pcb.create_via" );
+    live.m_Ok = true;
+    live.m_Status = wxS( "success" );
+    live.m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
+    live.m_ExecutionId = 101;
+    live.m_StateChanged = true;
+    live.m_BoardChanged = true;
+
+    const nlohmann::json liveJson = live.ToJson();
+    BOOST_CHECK( liveJson["state_changed"].get<bool>() );
+    BOOST_CHECK( liveJson["board_changed"].get<bool>() );
 }
 
 

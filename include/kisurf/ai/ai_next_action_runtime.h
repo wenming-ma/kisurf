@@ -209,6 +209,11 @@ struct KICOMMON_API AI_NEXT_ACTION_ATTEMPT_RECORD
     wxString                       m_RenderOutputsJson;
     wxString                       m_ValidationFactsJson;
     wxString                       m_RollbackJson;
+    bool                           m_CandidateMutationAttempted = false;
+    size_t                         m_CandidateSuccessfulMutationCount = 0;
+    size_t                         m_CandidateFailedOperationCount = 0;
+    wxString                       m_CandidateMutationErrorCode;
+    wxString                       m_CandidateMutationMessage;
     AI_NEXT_ACTION_BUDGET_COUNTERS m_BudgetCounters;
     wxString                       m_ProvenanceJson;
 };

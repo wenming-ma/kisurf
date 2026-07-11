@@ -430,7 +430,7 @@ nlohmann::json AI_TOOL_RESULT_ENVELOPE::ToJson() const
         { "details", std::move( details ) },
         { "diagnostics", diagnosticsJson( m_Ok, status, m_ErrorCode, m_Message ) },
         { "state_changed", m_StateChanged },
-        { "board_changed", m_BoardChanged || m_StateChanged },
+        { "board_changed", m_BoardChanged },
         { "payload", std::move( payload ) }
     };
 }
@@ -533,7 +533,11 @@ wxString modelVisibleEnvelopeJson( const wxString& aToolName,
     envelope.m_ErrorCode = aErrorCode;
     envelope.m_PayloadJson = aPayloadJson;
     envelope.m_StateChanged = aStateChanged;
-    envelope.m_BoardChanged = aStateChanged;
+    envelope.m_BoardChanged =
+            aStateChanged
+            && ( aEffectClass == AI_TOOL_EFFECT_CLASS::LiveMutation
+                 || aEffectClass
+                            == AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion );
     return envelope.ToJsonString();
 }
 

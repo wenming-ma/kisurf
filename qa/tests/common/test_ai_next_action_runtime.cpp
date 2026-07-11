@@ -9578,7 +9578,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesAbandonedHiddenAttemptAuditArtifact )
                        wxString( wxS( "next_action" ) ) );
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains( wxS( "abandoned" ) ) );
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains(
-            wxS( "render_freshness_failed" ) ) );
+            wxS( "render_gate_failed" ) ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -11856,7 +11856,7 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesShadowApplyCandidateToolAgainstHiddenAttemp
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
 
-    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_REQUIRE( suggestion.has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
@@ -11877,20 +11877,33 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesShadowApplyCandidateToolAgainstHiddenAttemp
     BOOST_CHECK( result.m_ResultJson.Contains(
             wxS( "\"tool\":\"shadow.apply_candidate\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"status\":\"candidate_applied\"" ) ) );
+            wxS( "\"status\":\"candidate_already_applied\"" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"candidate_index\":0" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"checkpoint_id\":" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"session_journal\"" ) ) );
-    BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"mutation_applied\":true" ) ) );
+    BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"mutation_applied\":false" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"publish_allowed\":false" ) ) );
     BOOST_CHECK( result.m_ResultJson.Contains( wxS( "\"pcb.create_via\"" ) ) );
 
+    const nlohmann::json repeatedEnvelope = toolResultEnvelopeJson( result );
+    BOOST_REQUIRE( repeatedEnvelope.is_object() );
+    BOOST_CHECK( repeatedEnvelope.value( "ok", false ) );
+    BOOST_CHECK_EQUAL( repeatedEnvelope.value( "status", std::string() ),
+                       "no_change" );
+    BOOST_CHECK_EQUAL( repeatedEnvelope.value( "effect", std::string() ),
+                       "no_state_change" );
+    BOOST_CHECK( !repeatedEnvelope.value( "state_changed", true ) );
+    BOOST_CHECK( !repeatedEnvelope.value( "board_changed", true ) );
+    const nlohmann::json repeatedPayload = toolResultPayloadJson( result );
+    BOOST_CHECK_EQUAL( repeatedPayload.value( "status", std::string() ),
+                       "candidate_already_applied" );
+    BOOST_CHECK( !repeatedPayload.value( "mutation_applied", true ) );
+    BOOST_CHECK( repeatedPayload.value( "prior_mutation_applied", false ) );
+
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
-                 == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
-    BOOST_CHECK( runtime.Steps().front().m_ReviewDecisionJson.Contains(
-            wxS( "render_freshness_failed" ) ) );
-    BOOST_CHECK( runtime.Suggestions().empty() );
+                 == AI_NEXT_ACTION_STEP_STATUS::Published );
+    BOOST_REQUIRE_EQUAL( runtime.Suggestions().size(), 1 );
 }
 
 
@@ -13505,7 +13518,7 @@ BOOST_AUTO_TEST_CASE( RuntimeCandidateMutationProvenanceComesFromUnifiedExecutor
     BOOST_CHECK_EQUAL( mutation.value( "attempt_id", uint64_t{ 0 } ),
                        attempt.m_Id );
     BOOST_CHECK( mutation.value( "state_changed", false ) );
-    BOOST_CHECK( mutation.value( "board_changed", false ) );
+    BOOST_CHECK( !mutation.value( "board_changed", true ) );
     BOOST_REQUIRE( mutation.contains( "payload" ) );
     BOOST_REQUIRE( mutation["payload"].is_object() );
     BOOST_CHECK_EQUAL( mutation["payload"].value( "tool", std::string() ),
@@ -13515,8 +13528,153 @@ BOOST_AUTO_TEST_CASE( RuntimeCandidateMutationProvenanceComesFromUnifiedExecutor
     BOOST_CHECK_EQUAL( mutation["payload"].value( "candidate_index", size_t{ 1 } ),
                        attempt.m_CandidateIndex );
     BOOST_CHECK( mutation["payload"].value( "mutation_applied", false ) );
+    BOOST_CHECK( mutation["payload"].value( "mutated_shadow", false ) );
     BOOST_CHECK( !mutation["payload"].value( "live_board_touched", true ) );
     BOOST_CHECK( mutation["payload"].contains( "session_journal" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ShadowApplyCandidatePreservesDirectFailureAcrossRepeatedCall )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 9401;
+    AI_OBSERVATION_PACKET observation;
+    observation.m_Id = 9402;
+
+    AI_NEXT_ACTION_ATTEMPT_RECORD attempt;
+    attempt.m_Id = 9403;
+    attempt.m_CandidateIndex = 0;
+    attempt.m_HiddenSessionId = attempt.m_Id;
+    attempt.m_Candidate.m_ArgumentsJson = wxS( "{}" );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = attempt.m_HiddenSessionId;
+    options.m_BoardId = wxS( "next-action-direct-failure" );
+    options.m_BaseHash = wxS( "direct-failure-base" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+    attempt.m_BaseCheckpointId = session.Checkpoint( wxS( "before failure" ) );
+    attempt.m_HiddenStepId = session.BeginStep( wxS( "failing candidate" ) );
+
+    AI_NEXT_ACTION_TOOL_EXECUTION_BINDING binding;
+    binding.m_Tools = &nextActionTools;
+    binding.m_Observation = &observation;
+    binding.m_Attempt = &attempt;
+    binding.m_AttemptSession = &session;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_direct_failure" );
+    call.m_ToolName = wxS( "shadow_apply_candidate" );
+    call.m_ArgumentsJson = wxS( "{\"candidate_index\":0}" );
+
+    const AI_TOOL_INVOCATION_RESULT first =
+            executor.HandleToolCall( request, call, &binding );
+    const nlohmann::json firstEnvelope = nlohmann::json::parse(
+            first.m_ResultJson.ToStdString() );
+    const nlohmann::json& firstPayload = firstEnvelope["payload"];
+    BOOST_CHECK( !firstEnvelope.value( "ok", true ) );
+    BOOST_CHECK( !firstEnvelope.value( "state_changed", true ) );
+    BOOST_CHECK( !firstEnvelope.value( "board_changed", true ) );
+    BOOST_CHECK_EQUAL( firstPayload.value( "status", std::string() ),
+                       "candidate_failed" );
+    BOOST_CHECK( !firstPayload.value( "mutation_applied", true ) );
+    BOOST_CHECK( !firstPayload.value( "mutated_shadow", true ) );
+    BOOST_CHECK_EQUAL( firstPayload.value( "successful_mutation_count", 99 ), 0 );
+    BOOST_CHECK_EQUAL( firstPayload.value( "failed_operation_count", 0 ), 1 );
+    const size_t operationCount = session.Journal().Operations().size();
+    BOOST_REQUIRE_EQUAL( operationCount, 1 );
+
+    call.m_ToolCallId = wxS( "call_direct_failure_repeat" );
+    const AI_TOOL_INVOCATION_RESULT repeated =
+            executor.HandleToolCall( request, call, &binding );
+    const nlohmann::json repeatedEnvelope = nlohmann::json::parse(
+            repeated.m_ResultJson.ToStdString() );
+    const nlohmann::json& repeatedPayload = repeatedEnvelope["payload"];
+    BOOST_CHECK( !repeatedEnvelope.value( "ok", true ) );
+    BOOST_CHECK( !repeatedEnvelope.value( "state_changed", true ) );
+    BOOST_CHECK( !repeatedEnvelope.value( "board_changed", true ) );
+    BOOST_CHECK_EQUAL( repeatedPayload.value( "status", std::string() ),
+                       "candidate_failed" );
+    BOOST_CHECK( !repeatedPayload.value( "mutation_applied", true ) );
+    BOOST_CHECK( !repeatedPayload.value( "mutated_shadow", true ) );
+    BOOST_CHECK_EQUAL( repeatedPayload.value( "successful_mutation_count", 99 ), 0 );
+    BOOST_CHECK_EQUAL( repeatedPayload.value( "failed_operation_count", 0 ), 1 );
+    BOOST_CHECK_EQUAL( session.Journal().Operations().size(), operationCount );
+}
+
+
+BOOST_AUTO_TEST_CASE( ShadowApplyCandidateReportsPartialPlanMutationFacts )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
+                               executorLog );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 9411;
+    AI_OBSERVATION_PACKET observation;
+    observation.m_Id = 9412;
+
+    AI_NEXT_ACTION_ATTEMPT_RECORD attempt;
+    attempt.m_Id = 9413;
+    attempt.m_CandidateIndex = 0;
+    attempt.m_HiddenSessionId = attempt.m_Id;
+    attempt.m_Candidate.m_ArgumentsJson =
+            wxS( "{\"plan\":{\"operations\":["
+                 "{\"kind\":\"pcb.create_via\",\"arguments\":{"
+                 "\"position\":{\"x\":1000,\"y\":2000},"
+                 "\"net\":\"GND\",\"alias\":\"partial_via\"}},"
+                 "{\"kind\":\"pcb.create_shape\",\"arguments\":{}}]}}" );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = attempt.m_HiddenSessionId;
+    options.m_BoardId = wxS( "next-action-partial-failure" );
+    options.m_BaseHash = wxS( "partial-failure-base" );
+    options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    AI_EXECUTION_SESSION session( options );
+    attempt.m_BaseCheckpointId = session.Checkpoint( wxS( "before partial" ) );
+    attempt.m_HiddenStepId = session.BeginStep( wxS( "partial candidate" ) );
+
+    AI_NEXT_ACTION_TOOL_EXECUTION_BINDING binding;
+    binding.m_Tools = &nextActionTools;
+    binding.m_Observation = &observation;
+    binding.m_Attempt = &attempt;
+    binding.m_AttemptSession = &session;
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_RequestId = request.m_RequestId;
+    call.m_ToolCallId = wxS( "call_partial_failure" );
+    call.m_ToolName = wxS( "shadow_apply_candidate" );
+    call.m_ArgumentsJson = wxS( "{\"candidate_index\":0}" );
+
+    const AI_TOOL_INVOCATION_RESULT result =
+            executor.HandleToolCall( request, call, &binding );
+    const nlohmann::json envelope = nlohmann::json::parse(
+            result.m_ResultJson.ToStdString() );
+    const nlohmann::json& payload = envelope["payload"];
+    BOOST_CHECK( !envelope.value( "ok", true ) );
+    BOOST_CHECK_EQUAL( envelope.value( "effect", std::string() ),
+                       "hidden_mutation" );
+    BOOST_CHECK( envelope.value( "state_changed", false ) );
+    BOOST_CHECK( !envelope.value( "board_changed", true ) );
+    BOOST_CHECK_EQUAL( payload.value( "status", std::string() ),
+                       "candidate_partially_applied" );
+    BOOST_CHECK( payload.value( "mutation_applied", false ) );
+    BOOST_CHECK( payload.value( "mutated_shadow", false ) );
+    BOOST_CHECK( payload.value( "partial_mutation", false ) );
+    BOOST_CHECK_EQUAL( payload.value( "successful_mutation_count", 0 ), 1 );
+    BOOST_CHECK_EQUAL( payload.value( "failed_operation_count", 0 ), 1 );
+    BOOST_CHECK_EQUAL( session.Journal().Operations().size(), 2 );
 }
 
 
