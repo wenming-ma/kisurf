@@ -12189,8 +12189,8 @@ void RegisterNextActionRuntimeTools(
     aRegistry.Register( std::make_unique<AI_ATOMIC_OPERATION_TOOL>(
             AI_TOOL_EFFECT_CLASS::HiddenMutation,
             AI_AGENT_PROFILE_KIND::NextAction,
-            [&aTools]( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                       const nlohmann::json& aArguments )
+            []( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                const nlohmann::json& aArguments )
             {
                 const auto* binding = static_cast<
                         const AI_NEXT_ACTION_TOOL_EXECUTION_BINDING*>(
@@ -12218,7 +12218,7 @@ void RegisterNextActionRuntimeTools(
                         fromUtf8String( aArguments.dump() );
 
                 AI_TOOL_INVOCATION_RESULT delegated =
-                        aTools.HandleToolCall(
+                        binding->m_Tools->HandleToolCall(
                                 aContext.m_Request, delegatedCall,
                                 *binding->m_Observation, binding->m_Attempt,
                                 binding->m_AttemptSession );

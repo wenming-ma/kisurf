@@ -58,6 +58,31 @@ BOOST_AUTO_TEST_CASE( ProductionRuntimeDoesNotExposeLegacyAtomicOperationToolNam
     }
 }
 
+
+BOOST_AUTO_TEST_CASE( NextActionAtomicOperationDispatchUsesActiveProfileBinding )
+{
+    const std::string source = readRepoFile( {
+            "common", "kisurf", "ai", "ai_next_action_runtime.cpp" } );
+    const size_t registrationStart = source.find(
+            "void RegisterNextActionRuntimeTools(" );
+    const size_t registrationEnd = source.find(
+            "nlohmann::json nextActionRuntimeParametersFor(",
+            registrationStart + 1 );
+
+    BOOST_REQUIRE_NE( registrationStart, std::string::npos );
+    BOOST_REQUIRE_NE( registrationEnd, std::string::npos );
+
+    const std::string registration = source.substr(
+            registrationStart, registrationEnd - registrationStart );
+
+    BOOST_CHECK_EQUAL( registration.find( "[&aTools]" ), std::string::npos );
+    BOOST_CHECK_EQUAL( registration.find( "aTools.HandleToolCall" ),
+                       std::string::npos );
+    BOOST_CHECK_NE( registration.find(
+                            "binding->m_Tools->HandleToolCall" ),
+                    std::string::npos );
+}
+
 BOOST_AUTO_TEST_CASE( SessionRuntimeDocsUseCanonicalModelFacingScriptTool )
 {
     const std::string spec = readRepoFile( {

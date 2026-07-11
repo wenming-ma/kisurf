@@ -353,6 +353,36 @@ BOOST_AUTO_TEST_CASE( AtomicOperationToolContractIsSharedAcrossProfiles )
 }
 
 
+BOOST_AUTO_TEST_CASE( AtomicOperationObservabilityTracksLiveBoardChangeOnly )
+{
+    FAKE_HANDLER_TOOL_TARGET     chatTarget;
+    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTarget;
+    AI_TOOL_REGISTRY             chatRegistry;
+    AI_TOOL_REGISTRY             nextActionRegistry;
+
+    RegisterChatSessionRuntimeTools( chatRegistry, chatTarget );
+    RegisterNextActionRuntimeTools( nextActionRegistry, nextActionTarget );
+
+    const AI_TOOL_BASE* chatTool =
+            chatRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
+    const AI_TOOL_BASE* nextActionTool =
+            nextActionRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
+
+    BOOST_REQUIRE( chatTool );
+    BOOST_REQUIRE( nextActionTool );
+
+    const nlohmann::json chatMetadata = nlohmann::json::parse(
+            chatTool->ObservabilityMetadataJson().ToStdString() );
+    const nlohmann::json nextActionMetadata = nlohmann::json::parse(
+            nextActionTool->ObservabilityMetadataJson().ToStdString() );
+
+    BOOST_CHECK( chatMetadata.value( "records_board_changed", false ) );
+    BOOST_CHECK( !nextActionMetadata.value( "records_board_changed", true ) );
+    BOOST_CHECK( chatMetadata.value( "records_result_envelope", false ) );
+    BOOST_CHECK( nextActionMetadata.value( "records_result_envelope", false ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( SharedScriptToolContractDeclaresAtomicOperationEntries )
 {
     const nlohmann::json entries =

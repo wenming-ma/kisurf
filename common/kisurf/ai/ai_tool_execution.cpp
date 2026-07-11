@@ -808,11 +808,17 @@ wxString AI_ATOMIC_OPERATION_TOOL::PolicyRequirementsJson() const
 
 wxString AI_ATOMIC_OPERATION_TOOL::ObservabilityMetadataJson() const
 {
-    return wxS( R"({"trace_kind":"tool_execution",)"
-                R"("records_execution_id":true,"records_tool_call":true,)"
-                R"("records_result_envelope":true,)"
-                R"("records_board_changed":true,)"
-                R"("source":"kisurf_run_atomic_operation"})" );
+    const nlohmann::json metadata = {
+        { "trace_kind", "tool_execution" },
+        { "records_execution_id", true },
+        { "records_tool_call", true },
+        { "records_result_envelope", true },
+        { "records_board_changed",
+          m_EffectClass == AI_TOOL_EFFECT_CLASS::LiveMutation },
+        { "source", "kisurf_run_atomic_operation" }
+    };
+
+    return fromUtf8String( metadata.dump() );
 }
 
 
