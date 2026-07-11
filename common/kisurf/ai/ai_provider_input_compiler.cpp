@@ -1103,6 +1103,21 @@ void appendProviderToolResultMessages(
                                { "content", providerToolResultContent(
                                      toolResult, aContextVersion ) } } );
     }
+
+    for( const AI_TOOL_CALL_RECORD& toolResult : aToolResults )
+    {
+        if( !toolResult.m_Visual.HasPixels() )
+            continue;
+
+        wxString imageLabel;
+        imageLabel << wxS( "Image returned by " ) << toolResult.m_ToolName << wxS( " (tool_call_id=" )
+                   << toolResult.m_ToolCallId
+                   << wxS( "). Inspect this image as the visual result of that "
+                           "tool call." );
+
+        aMessages.push_back(
+                { { "role", "user" }, { "content", providerUserMessageContent( imageLabel, toolResult.m_Visual ) } } );
+    }
 }
 
 
@@ -1135,6 +1150,35 @@ void maybeOmitVisualPixels( AI_PROVIDER_REQUEST& aRequest )
 }
 
 
+void applyToolResultVisualPolicy( AI_PROVIDER_REQUEST& aRequest, AI_TOOL_CALL_RECORD& aToolResult )
+{
+    if( !aToolResult.m_Visual.HasPixels() )
+        return;
+
+    AI_VISUAL_FRAME_POLICY policy;
+    policy.m_AllowPixels = aRequest.m_AllowVisualPixels;
+    policy.m_MaxDataUriChars = aRequest.m_MaxVisualDataUriChars;
+
+    AI_VISUAL_FRAME_POLICY_RESULT policyResult = ApplyAiVisualFramePolicy( aToolResult.m_Visual, policy );
+
+    if( policyResult.m_PixelsIncluded )
+        return;
+
+    AI_PROVIDER_INPUT_BLOCK block;
+    block.m_Id = wxS( "tool.visual." )
+                 + ( aToolResult.m_ToolCallId.IsEmpty() ? aToolResult.m_ToolName : aToolResult.m_ToolCallId );
+    block.m_Kind = wxS( "tool_result_visual" );
+    block.m_Source = aToolResult.m_ToolName;
+    block.m_Included = false;
+    block.m_OmissionReason = policyResult.m_OmissionReason;
+    block.m_OriginalChars = aToolResult.m_Visual.m_DataUri.length();
+    block.m_MetadataJson = policyResult.m_SidecarJson;
+    aRequest.m_ProviderInputBlocks.push_back( std::move( block ) );
+    aRequest.m_ProviderInputWasShrunk = true;
+    aToolResult.m_Visual = std::move( policyResult.m_Snapshot );
+}
+
+
 bool isNextActionRequestKind( AI_PROVIDER_REQUEST_KIND aKind )
 {
     return aKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision
@@ -1142,35 +1186,24 @@ bool isNextActionRequestKind( AI_PROVIDER_REQUEST_KIND aKind )
 }
 
 
-wxString workspaceObservationToolNameForRequest(
-        AI_PROVIDER_REQUEST_KIND aKind )
+wxString boardViewToolName()
 {
-    if( isNextActionRequestKind( aKind ) )
-        return wxS( "observation_read" );
-
-    return wxS( "kisurf_get_workspace_view" );
+    return wxS( "kisurf_get_board_view" );
 }
 
 
-wxString workspaceObservationToolInstructionForRequest(
-        AI_PROVIDER_REQUEST_KIND aKind )
+wxString boardViewToolInstruction()
 {
-    if( isNextActionRequestKind( aKind ) )
-    {
-        return wxS( "Call observation_read when the current Next Action "
-                    "observation facts are needed. Use explicit render, "
-                    "validation, visual-reference, and hidden-attempt tools "
-                    "from the callable catalog for deeper inspection instead "
-                    "of assuming Chat workspace tools are available. " );
-    }
+    return wxS( "Call kisurf_get_board_view only when a current board image is "
+                "needed. Choose its scope, layers, zoom, item filters, overlays, "
+                "and output size through its parameters. " );
+}
 
-    return wxS( "Call kisurf_get_workspace_view when board state, board view, "
-                "selection, activity, panel state, or validation context is needed. "
-                "Use workspace view parameters to request layers, regions, "
-                "element filters, overlays, pixels, and concise or detailed "
-                "response format explicitly. Use current-board query tools for "
-                "item handles, counts, nets, layers, selection, and validation "
-                "facts when a concrete edit or inspection task needs them. " );
+
+wxString semanticObservationToolInstruction()
+{
+    return wxS( "Call observation_read when the current Next Action "
+                "semantic-event facts are needed. " );
 }
 
 
@@ -1402,6 +1435,7 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
     {
         const size_t originalIndex =
                 aRequest.m_ToolResults.size() - compiled.m_ToolResults.size() + ii;
+        applyToolResultVisualPolicy( compiled, compiled.m_ToolResults.at( ii ) );
         appendToolResultTrace( compiled, aRequest.m_ToolResults.at( originalIndex ),
                                compiled.m_ToolResults.at( ii ) );
     }
@@ -1444,10 +1478,11 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
     }
     else if( compiled.m_ContextSnapshot.HasContext() )
     {
-        const wxString observationTool =
-                workspaceObservationToolNameForRequest( compiled.m_RequestKind );
-        const bool observationToolAvailable = toolCatalogContainsFunction(
-                compiled.m_ToolCatalogJson, observationTool );
+        const wxString boardViewTool = boardViewToolName();
+        const bool boardViewToolAvailable = toolCatalogContainsFunction( compiled.m_ToolCatalogJson, boardViewTool );
+        const bool semanticObservationToolAvailable =
+                isNextActionRequestKind( compiled.m_RequestKind )
+                && toolCatalogContainsFunction( compiled.m_ToolCatalogJson, wxS( "observation_read" ) );
 
         if( !compiled.m_ToolCatalogJson.IsEmpty() )
         {
@@ -1461,13 +1496,26 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
             contextAccessBlock
                     << wxS( "Editor context is not injected into this prompt. " );
 
-            if( observationToolAvailable )
+            if( boardViewToolAvailable )
             {
-                metadata["workspace_observation_tool"] =
-                        toUtf8String( observationTool );
-                contextAccessBlock
-                        << workspaceObservationToolInstructionForRequest(
-                                   compiled.m_RequestKind );
+                metadata["board_view_tool"] = toUtf8String( boardViewTool );
+            }
+
+            if( semanticObservationToolAvailable )
+                metadata["semantic_observation_tool"] = "observation_read";
+
+            if( semanticObservationToolAvailable )
+                contextAccessBlock << semanticObservationToolInstruction();
+
+            if( boardViewToolAvailable )
+                contextAccessBlock << boardViewToolInstruction();
+
+            if( boardViewToolAvailable || semanticObservationToolAvailable )
+            {
+                contextAccessBlock << wxS( "Use current-board query tools for item handles, "
+                                           "counts, nets, layers, selection, and validation "
+                                           "facts when a concrete edit or inspection task "
+                                           "needs them. " );
             }
             else
             {

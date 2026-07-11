@@ -279,17 +279,15 @@ BOOST_AUTO_TEST_CASE( LogSummaryOverridesCountText )
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
     view.m_LogEntryCount = 3;
-    view.m_LogSummary =
-            wxS( "#1 Input: Model input\n#2 Tool: kisurf_get_workspace_view" );
+    view.m_LogSummary = wxS( "#1 Input: Model input\n#2 Tool: kisurf_get_board_view" );
 
     AI_SEMANTIC_UI_TREE tree = AiAgentPanelSemanticTree( view );
     const AI_SEMANTIC_UI_NODE* log = tree.FindNode( wxS( "agent.log.entries" ) );
 
     BOOST_REQUIRE( log );
     BOOST_CHECK( log->m_TextPolicy == AI_SEMANTIC_UI_TEXT_POLICY::Plain );
-    BOOST_CHECK_EQUAL( log->m_TextValue,
-                       wxString( wxS( "#1 Input: Model input\n"
-                                      "#2 Tool: kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK_EQUAL( log->m_TextValue, wxString( wxS( "#1 Input: Model input\n"
+                                                        "#2 Tool: kisurf_get_board_view" ) ) );
 }
 
 

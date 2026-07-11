@@ -9,6 +9,7 @@
 #include <kisurf/ai/ai_preview_manager.h>
 #include <kisurf/ai/ai_provider_input_compiler.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
+#include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
@@ -1175,7 +1176,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_requested" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = m_RenderArgumentsJson;
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2144,7 +2145,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_surface_patch" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2231,7 +2232,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_surface_patch_fill_ops" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2320,7 +2321,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_wrong_surface_patch" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2409,7 +2410,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_surface_patch_revision" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2487,7 +2488,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_routing_bus_edit" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2590,7 +2591,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_candidate_plan" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2716,95 +2717,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_stale_validation" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
-                call.m_ArgumentsJson = wxS( "{}" );
-                response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
-                return response;
-            }
-
-            response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
-            return response;
-        }
-
-        response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
-        return response;
-    }
-
-    int                              m_CallCount = 0;
-    std::vector<AI_PROVIDER_REQUEST> m_Requests;
-};
-
-
-class CONSTRAINT_CANDIDATE_OBSERVE_ONLY_NEXT_ACTION_PROVIDER : public AI_PROVIDER
-{
-public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_CallCount;
-        m_Requests.push_back( aRequest );
-
-        AI_PROVIDER_RESPONSE response;
-        response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "constraint candidate observe only next action" );
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-        {
-            response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
-                                  "\"opportunity_type\":\"routing\","
-                                  "\"selected_candidate_index\":0,"
-                                  "\"declared_net\":\"GND\","
-                                  "\"declared_layer\":\"F.Cu\","
-                                  "\"reason_code\":\"candidate_exploration_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
-            return response;
-        }
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
-        {
-            if( aRequest.m_ToolResults.empty() )
-            {
-                response.m_Body = wxS( "Create a route subject for candidate exploration." );
-
-                AI_TOOL_CALL_RECORD call;
-                call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_create_route_subject" );
-                call.m_ToolName = wxS( "kisurf_run_script" );
-                call.m_ArgumentsJson =
-                        runScriptArguments( wxS( "route_subject" ), 4 );
-                response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
-                return response;
-            }
-
-            if( aRequest.m_ToolResults.size() == 1 )
-            {
-                response.m_Body = wxS( "Observe a non-mutating constraint hint." );
-
-                AI_TOOL_CALL_RECORD call;
-                call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_observe_constraint_hint" );
-                call.m_ToolName = wxS( "observation_resolve_visual_reference" );
-                call.m_ArgumentsJson =
-                        wxS( "{\"reference\":{\"kind\":\"routing_anchor\","
-                             "\"anchor_id\":\"candidate-only-anchor\","
-                             "\"validation_hint\":\"run_validate_hidden_attempt_before_publish\"},"
-                             "\"sidecar\":{\"anchors\":[]}}" );
-                response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
-                return response;
-            }
-
-            if( aRequest.m_ToolResults.size() == 2 )
-            {
-                response.m_Body = wxS( "Render after candidate exploration only." );
-
-                AI_TOOL_CALL_RECORD call;
-                call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_render_after_candidate_exploration" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2918,7 +2831,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_candidate_rollback" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -2989,7 +2902,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_before_candidate_plan" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3095,7 +3008,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_script" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3173,7 +3086,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_script" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3316,7 +3229,7 @@ public:
 
             for( const AI_TOOL_CALL_RECORD& result : aRequest.m_ToolResults )
             {
-                if( result.m_ToolName == wxS( "render_hidden_attempt" ) )
+                if( result.m_ToolName == wxS( "kisurf_get_board_view" ) )
                     hasRender = true;
             }
 
@@ -3328,7 +3241,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_render_gate" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3393,7 +3306,7 @@ public:
 
             for( const AI_TOOL_CALL_RECORD& result : aRequest.m_ToolResults )
             {
-                if( result.m_ToolName == wxS( "render_hidden_attempt" ) )
+                if( result.m_ToolName == wxS( "kisurf_get_board_view" ) )
                     hasRender = true;
 
                 if( result.m_ToolName == wxS( "validate_hidden_attempt" ) )
@@ -3429,7 +3342,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_gate_feedback" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3513,7 +3426,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_edit" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3595,7 +3508,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_render_after_script" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 attachDefaultDecisionCandidateToolResult( aRequest, response );
@@ -3851,7 +3764,7 @@ public:
 };
 
 
-class PASSING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE
+class PASSING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE, public AI_BOARD_VIEW_SERVICE
 {
 public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
@@ -3874,13 +3787,47 @@ public:
 
     void ClearPreview( uint64_t ) override {}
 
+    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
+                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    {
+        AI_BOARD_VIEW_RESULT result;
+
+        if( !aHiddenSession )
+        {
+            result.m_ErrorCode = wxS( "missing_hidden_session" );
+            result.m_Message = wxS( "A hidden attempt is required." );
+            result.m_ResultJson = wxS( "{\"status\":\"missing_hidden_session\"}" );
+            return result;
+        }
+
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        result.m_Ok = preview.m_Ok;
+        result.m_ErrorCode = preview.m_ErrorCode;
+        result.m_Message = preview.m_Message;
+        result.m_ResultJson =
+                preview.m_Ok ? wxString( wxS( "{\"status\":\"board_view_captured\",\"target\":\"hidden_attempt\"}" ) )
+                             : preview.m_ResultJson;
+
+        if( preview.m_Ok )
+        {
+            result.m_Visual.m_Source = wxS( "test.next_action.board_view" );
+            result.m_Visual.m_MimeType = wxS( "image/png" );
+            result.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+            result.m_Visual.m_WidthPx = 16;
+            result.m_Visual.m_HeightPx = 8;
+            result.m_Visual.m_ByteSize = 64;
+        }
+
+        return result;
+    }
+
     int                      m_RenderCount = 0;
     std::vector<std::string> m_RenderArgs;
 };
 
 
-class FIRST_FAILING_THEN_PASSING_SESSION_PREVIEW_SERVICE :
-        public AI_SESSION_PREVIEW_SERVICE
+class FIRST_FAILING_THEN_PASSING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE,
+                                                           public AI_BOARD_VIEW_SERVICE
 {
 public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
@@ -3908,6 +3855,36 @@ public:
     }
 
     void ClearPreview( uint64_t ) override {}
+
+    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
+                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    {
+        AI_BOARD_VIEW_RESULT result;
+
+        if( !aHiddenSession )
+        {
+            result.m_ErrorCode = wxS( "missing_hidden_session" );
+            result.m_ResultJson = wxS( "{\"status\":\"missing_hidden_session\"}" );
+            return result;
+        }
+
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        result.m_Ok = preview.m_Ok;
+        result.m_ResultJson =
+                preview.m_Ok ? wxString( wxS( "{\"status\":\"board_view_captured\"}" ) ) : preview.m_ResultJson;
+
+        if( preview.m_Ok )
+        {
+            result.m_Visual.m_Source = wxS( "test.next_action.board_view" );
+            result.m_Visual.m_MimeType = wxS( "image/png" );
+            result.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+            result.m_Visual.m_WidthPx = 16;
+            result.m_Visual.m_HeightPx = 8;
+            result.m_Visual.m_ByteSize = 64;
+        }
+
+        return result;
+    }
 
     int m_RenderCount = 0;
 };
@@ -5114,16 +5091,10 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
         callableNames.insert( tool["function"]["name"].get<std::string>() );
     }
 
-    const std::set<std::string> handlerNames = {
-        "observation_read",
-        "observation_resolve_visual_reference",
-        "shadow_apply_candidate",
-        "render_hidden_attempt",
-        "validate_hidden_attempt",
-        "rollback_attempt",
-        "routing_create_bus_segments",
-        "kisurf_run_script"
-    };
+    const std::set<std::string> handlerNames = { "observation_read",      "shadow_apply_candidate",
+                                                 "kisurf_get_board_view", "validate_hidden_attempt",
+                                                 "rollback_attempt",      "routing_create_bus_segments",
+                                                 "kisurf_run_script" };
 
     std::vector<std::string> missingHandlers;
 
@@ -5193,21 +5164,18 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInternalDottedToolNamesAtCallBoundary )
     request.m_RequestId = 531;
     AI_OBSERVATION_PACKET observation;
 
-    const std::vector<wxString> internalToolNames = {
-        wxS( "observation.read" ),
-        wxS( "observation.resolve_visual_reference" ),
-        wxS( "shadow.apply_candidate" ),
-        wxS( "render.hidden_attempt" ),
-        wxS( "validate.hidden_attempt" ),
-        wxS( "rollback.attempt" ),
-        wxS( "placement.create_via" ),
-        wxS( "placement.move_items" ),
-        wxS( "placement.set_footprint_orientation" ),
-        wxS( "routing.create_segment" ),
-        wxS( "routing.create_polyline" ),
-        wxS( "routing.create_bus_segments" ),
-        wxS( "surface.apply_patch" )
-    };
+    const std::vector<wxString> internalToolNames = { wxS( "observation.read" ),
+                                                      wxS( "shadow.apply_candidate" ),
+                                                      wxS( "runtime.render_attempt" ),
+                                                      wxS( "validate.hidden_attempt" ),
+                                                      wxS( "rollback.attempt" ),
+                                                      wxS( "placement.create_via" ),
+                                                      wxS( "placement.move_items" ),
+                                                      wxS( "placement.set_footprint_orientation" ),
+                                                      wxS( "routing.create_segment" ),
+                                                      wxS( "routing.create_polyline" ),
+                                                      wxS( "routing.create_bus_segments" ),
+                                                      wxS( "surface.apply_patch" ) };
 
     for( const wxString& toolName : internalToolNames )
     {
@@ -9531,145 +9499,10 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesProviderToolCallsBeforeDecisionAndReview )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeVisualReferenceToolResolvesObservationAnchor )
+BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedBoardViewArgumentsBeforeService )
 {
-    AI_NEXT_ACTION_TOOL_REGISTRY registry;
-    AI_PROVIDER_REQUEST request;
-    request.m_RequestId = 77;
-
-    AI_OBSERVATION_PACKET observation;
-    observation.m_ContextSnapshot.m_Visual.m_SidecarJson =
-            wxS( "{\"anchors\":[{"
-                 "\"anchor_id\":\"A1\","
-                 "\"object_id\":\"via-1\","
-                 "\"handle\":\"ai://session/7/handle/3\","
-                 "\"layer\":\"F.Cu\","
-                 "\"net_name\":\"GND\","
-                 "\"world_xy\":{\"x\":300.0,\"y\":200.0},"
-                 "\"world_bounds\":{\"left\":280.0,\"top\":180.0,"
-                 "\"right\":320.0,\"bottom\":220.0},"
-                 "\"pixel_bounds\":{\"left\":20.0,\"top\":10.0,"
-                 "\"right\":40.0,\"bottom\":30.0}"
-                 "}]}" );
-
-    AI_TOOL_CALL_RECORD call;
-    call.m_ToolCallId = wxS( "call_resolve_anchor" );
-    call.m_ToolName = wxS( "observation_resolve_visual_reference" );
-    call.m_ArgumentsJson = wxS( "{\"reference\":{\"anchor_id\":\"A1\"}}" );
-
-    AI_TOOL_INVOCATION_RESULT result =
-            registry.HandleToolCall( request, call, observation );
-
-    BOOST_CHECK( result.m_Allowed );
-    BOOST_CHECK( result.m_Executed );
-    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
-
-    const nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-
-    BOOST_CHECK_EQUAL( payload["tool"].get<std::string>(),
-                       "observation.resolve_visual_reference" );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "resolved" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["kind"].get<std::string>(),
-                       "anchor" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["anchor_id"].get<std::string>(),
-                       "A1" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["handle"].get<std::string>(),
-                       "ai://session/7/handle/3" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["object_id"].get<std::string>(),
-                       "via-1" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["layer"].get<std::string>(),
-                       "F.Cu" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["net_name"].get<std::string>(),
-                       "GND" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["world_xy"]["x"].get<double>(),
-                       300.0 );
-    BOOST_CHECK( !payload.value( "publish_allowed", true ) );
-}
-
-
-BOOST_AUTO_TEST_CASE( RuntimeVisualReferenceToolResolvesProvidedPreviewSidecarAnchor )
-{
-    AI_NEXT_ACTION_TOOL_REGISTRY registry;
-    AI_PROVIDER_REQUEST request;
-    AI_OBSERVATION_PACKET observation;
-
-    AI_TOOL_CALL_RECORD call;
-    call.m_ToolCallId = wxS( "call_resolve_preview_anchor" );
-    call.m_ToolName = wxS( "observation_resolve_visual_reference" );
-    call.m_ArgumentsJson =
-            wxS( "{\"reference\":{\"anchor_id\":\"preview_item:via-1\"},"
-                 "\"sidecar_json\":\"{\\\"anchors\\\":[{"
-                 "\\\"anchor_id\\\":\\\"preview_item:via-1\\\","
-                 "\\\"object_id\\\":\\\"via-1\\\","
-                 "\\\"handle\\\":\\\"session:117/handle:1/gen:1/via-1\\\","
-                 "\\\"layer\\\":\\\"F.Cu\\\","
-                 "\\\"net_name\\\":\\\"GND\\\","
-                 "\\\"world_xy\\\":{\\\"x\\\":400.0,\\\"y\\\":500.0},"
-                 "\\\"world_bounds\\\":{\\\"left\\\":300.0,\\\"top\\\":400.0,"
-                 "\\\"right\\\":500.0,\\\"bottom\\\":600.0},"
-                 "\\\"pixel_bounds\\\":{\\\"left\\\":3.0,\\\"top\\\":4.0,"
-                 "\\\"right\\\":5.0,\\\"bottom\\\":6.0}"
-                 "}]}\"}" );
-
-    AI_TOOL_INVOCATION_RESULT result =
-            registry.HandleToolCall( request, call, observation );
-
-    BOOST_CHECK( result.m_Allowed );
-    BOOST_CHECK( result.m_Executed );
-    BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
-
-    const nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "resolved" );
-    BOOST_CHECK_EQUAL( payload["visual_anchor_count"].get<size_t>(), 1 );
-    BOOST_CHECK_EQUAL( payload["resolution"]["anchor_id"].get<std::string>(),
-                       "preview_item:via-1" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["handle"].get<std::string>(),
-                       "session:117/handle:1/gen:1/via-1" );
-    BOOST_CHECK_EQUAL( payload["resolution"]["pixel_bounds"]["right"].get<double>(),
-                       5.0 );
-    BOOST_CHECK( !payload.value( "publish_allowed", true ) );
-}
-
-
-BOOST_AUTO_TEST_CASE( RuntimeVisualReferenceToolRejectsPixelOnlyReference )
-{
-    AI_NEXT_ACTION_TOOL_REGISTRY registry;
-    AI_PROVIDER_REQUEST request;
-    AI_OBSERVATION_PACKET observation;
-
-    AI_TOOL_CALL_RECORD call;
-    call.m_ToolCallId = wxS( "call_resolve_pixel" );
-    call.m_ToolName = wxS( "observation_resolve_visual_reference" );
-    call.m_ArgumentsJson =
-            wxS( "{\"reference\":{\"pixel_position\":{\"x\":21,\"y\":37}}}" );
-
-    AI_TOOL_INVOCATION_RESULT result =
-            registry.HandleToolCall( request, call, observation );
-
-    BOOST_CHECK( result.m_Allowed );
-    BOOST_CHECK( result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "pixel_only_reference" ) ) );
-
-    const nlohmann::json payload =
-            nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "rejected" );
-    BOOST_CHECK_EQUAL( payload["error_code"].get<std::string>(),
-                       "pixel_only_reference" );
-    BOOST_CHECK( payload["message"].get<std::string>().find( "anchor" )
-                 != std::string::npos );
-    BOOST_CHECK( !payload.value( "publish_allowed", true ) );
-}
-
-
-BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedRenderToolArgumentsBeforeService )
-{
-    auto* provider = new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER(
-            wxS( "render_hidden_attempt" ), wxS( "{\"unexpected\":true}" ) );
+    auto* provider = new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER( wxS( "kisurf_get_board_view" ),
+                                                                            wxS( "{\"unexpected\":true}" ) );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -9686,8 +9519,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedRenderToolArgumentsBeforeService )
 
     const AI_TOOL_CALL_RECORD& result =
             provider->m_Requests.at( 2 ).m_ToolResults.front();
-    BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( result.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
@@ -9700,10 +9532,10 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMalformedRenderToolArgumentsBeforeService )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRenderToolArgumentsBeforeService )
+BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonBoardViewArgumentsBeforeService )
 {
-    auto* provider = new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER(
-            wxS( "render_hidden_attempt" ), wxS( "{" ) );
+    auto* provider =
+            new INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER( wxS( "kisurf_get_board_view" ), wxS( "{" ) );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -9720,8 +9552,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonRenderToolArgumentsBeforeService 
 
     const AI_TOOL_CALL_RECORD& result =
             provider->m_Requests.at( 2 ).m_ToolResults.front();
-    BOOST_CHECK_EQUAL( result.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( result.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
@@ -10004,46 +9835,6 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsMutationToolBeforeExceedingPolicy )
             runtime.Attempts().front().m_BudgetCounters.m_MutationCount, 8 );
     BOOST_CHECK( !runtime.Attempts().front().m_JournalJson.Contains(
             wxS( "budget_via_8" ) ) );
-    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
-    BOOST_CHECK( runtime.Steps().front().m_ReviewDecisionJson.Contains(
-            wxS( "provider_tool_result_failed" ) ) );
-}
-
-
-BOOST_AUTO_TEST_CASE( RuntimeRejectsRenderToolBeforeExceedingPolicy )
-{
-    auto* provider = new FACT_TOOL_BUDGET_NEXT_ACTION_PROVIDER(
-            wxS( "render_hidden_attempt" ), wxS( "call_render_budget" ),
-            wxS( "{\"mode\":\"native_preview_candidate\"}" ) );
-
-    PUBLISH_READY_NEXT_ACTION_SERVICES services;
-    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
-                                    &services.m_Validation,
-                                    &services.m_Preview };
-    attachDefaultNextActionScriptWorker( runtime );
-
-    BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
-
-    const std::vector<AI_TOOL_CALL_RECORD> toolResults =
-            toolResultsWithoutPreviewGateFeedback( provider->m_Requests.back() );
-    BOOST_REQUIRE_EQUAL( toolResults.size(), 4 );
-    BOOST_CHECK( toolResults.at( 2 ).m_Executed );
-
-    const AI_TOOL_CALL_RECORD& rejected = toolResults.at( 3 );
-    BOOST_CHECK_EQUAL( rejected.m_ToolCallId,
-                       wxString( wxS( "call_render_budget_4" ) ) );
-    BOOST_CHECK( !rejected.m_Allowed );
-    BOOST_CHECK( !rejected.m_Executed );
-    BOOST_CHECK_EQUAL( rejected.m_ErrorCode,
-                       wxString( wxS( "render_budget_exceeded" ) ) );
-    BOOST_CHECK( rejected.m_ResultJson.Contains(
-            wxS( "\"status\":\"render_budget_exceeded\"" ) ) );
-    BOOST_CHECK( rejected.m_ResultJson.Contains(
-            wxS( "\"attempt_render_count\":4" ) ) );
-
-    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
-    BOOST_CHECK_EQUAL(
-            runtime.Attempts().front().m_BudgetCounters.m_RenderCount, 4 );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_ReviewDecisionJson.Contains(
             wxS( "provider_tool_result_failed" ) ) );
@@ -10353,7 +10144,7 @@ BOOST_AUTO_TEST_CASE( RuntimeLowersSurfacePatchPlanIntoHiddenAttemptJournal )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesSurfacePatchPreviewFacts )
+BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesSurfacePatchPreviewFacts )
 {
     auto* provider = new SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
@@ -10378,10 +10169,8 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesSurfacePatchPreviewFacts )
             publishRequest.m_ToolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_surface_patch" ) ) );
-    BOOST_CHECK_EQUAL( renderResult.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"render.hidden_attempt\"" ) ) );
+    BOOST_CHECK_EQUAL( renderResult.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"tool\":\"kisurf_get_board_view\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"surface_patch_previews\"" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
@@ -10465,8 +10254,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesSurfacePatchPreviewFacts )
             wxS( "\"direct_publish\":false" ) ) );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"publish_allowed\":false" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"attempt_session_journal\"" ) ) );
+    BOOST_CHECK( renderResult.m_Visual.HasPixels() );
 
     const AI_TOOL_CALL_RECORD& validationResult =
             publishRequest.m_ToolResults.at( 2 );
@@ -10477,7 +10265,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesSurfacePatchPreviewFacts )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRenderToolExpandsSurfacePatchFillOps )
+BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExpandsSurfacePatchFillOps )
 {
     auto* provider = new SURFACE_PATCH_FILL_OPS_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
@@ -10502,8 +10290,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExpandsSurfacePatchFillOps )
             publishRequest.m_ToolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_surface_patch_fill_ops" ) ) );
-    BOOST_CHECK_EQUAL( renderResult.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( renderResult.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
 
     nlohmann::json renderPayload = toolResultPayloadJson( renderResult );
     BOOST_REQUIRE( renderPayload.contains( "surface_patch_previews" ) );
@@ -10626,7 +10413,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBeginPreviewProjectsSurfacePatchDiffOverlays )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesValueAwareSurfacePatchDiff )
+BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesValueAwareSurfacePatchDiff )
 {
     auto* provider = new SURFACE_PATCH_REVISE_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
@@ -10651,8 +10438,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesValueAwareSurfacePatchDiff )
             publishRequest.m_ToolResults.at( 2 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_surface_patch_revision" ) ) );
-    BOOST_CHECK_EQUAL( renderResult.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( renderResult.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
 
     nlohmann::json renderPayload = toolResultPayloadJson( renderResult );
     BOOST_REQUIRE( renderPayload.contains( "surface_patch_previews" ) );
@@ -10688,7 +10474,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolExposesValueAwareSurfacePatchDiff )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateBusSegmentsToolLowersAndFeedsRender )
+BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateBusSegmentsToolLowersAndFeedsBoardView )
 {
     auto* provider =
             new ROUTING_CREATE_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER();
@@ -10743,16 +10529,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRoutingCreateBusSegmentsToolLowersAndFeedsRender )
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_routing_bus_edit" ) ) );
-    BOOST_CHECK_EQUAL( renderResult.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"attempt_session_journal\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_bus_edit:lane:0\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"routing_bus_edit:lane:1\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"kind\":\"pcb.create_track_segment\"" ) ) );
+    BOOST_CHECK_EQUAL( renderResult.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( renderResult.m_Visual.HasPixels() );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"render_valid\":true" ) ) );
 }
 
 
@@ -10803,14 +10582,9 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesRoutingCandidateBoundedPlanThroughScriptToo
             toolResults.at( 2 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_candidate_plan" ) ) );
-    BOOST_CHECK_EQUAL( renderResult.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"attempt_session_journal\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"call_execute_candidate_plan\"" ) ) );
+    BOOST_CHECK_EQUAL( renderResult.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( renderResult.m_Visual.HasPixels() );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"render_valid\":true" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK( runtime.Attempts().front().m_JournalJson.Contains(
@@ -10951,43 +10725,6 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConstraintRerouteWhenHintedValidationPrecedes
     BOOST_CHECK( runtime.Steps().front().m_ReviewDecisionJson.Contains(
             wxS( "validation_hint_not_satisfied" ) ) );
     BOOST_CHECK( runtime.Suggestions().empty() );
-}
-
-
-BOOST_AUTO_TEST_CASE( RuntimeAllowsUnusedConstraintCandidateWithoutHintedValidation )
-{
-    auto* provider = new CONSTRAINT_CANDIDATE_OBSERVE_ONLY_NEXT_ACTION_PROVIDER();
-
-    PUBLISH_READY_NEXT_ACTION_SERVICES services;
-    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
-                                    &services.m_Validation,
-                                    &services.m_Preview };
-    attachDefaultNextActionScriptWorker( runtime );
-
-    std::optional<AI_SUGGESTION_RECORD> suggestion =
-            runtime.Update( makeRoutingTrigger() );
-
-    BOOST_CHECK( !suggestion.has_value() );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 5 );
-
-    const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
-    const std::vector<AI_TOOL_CALL_RECORD> toolResults =
-            toolResultsWithoutPreviewGateFeedback( publishRequest );
-    BOOST_REQUIRE_EQUAL( toolResults.size(), 3 );
-
-    const AI_TOOL_CALL_RECORD& observationResult =
-            toolResults.at( 1 );
-    BOOST_CHECK_EQUAL(
-            observationResult.m_ToolName,
-            wxString( wxS( "observation_resolve_visual_reference" ) ) );
-    BOOST_CHECK( observationResult.m_ResultJson.Contains(
-            wxS( "run_validate_hidden_attempt_before_publish" ) ) );
-
-    BOOST_CHECK( !runtime.Steps().front().m_ReviewDecisionJson.Contains(
-            wxS( "validation_hint_not_satisfied" ) ) );
-    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
-    BOOST_CHECK( runtime.Attempts().front().m_ProvenanceJson.Contains(
-            wxS( "\"call_observe_constraint_hint\"" ) ) );
 }
 
 
@@ -11923,7 +11660,7 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRenderToolSeesScriptJournalWithinSameReviewLoop )
+BOOST_AUTO_TEST_CASE( RuntimeBoardViewSeesScriptResultWithinSameReviewLoop )
 {
     auto* provider = new SCRIPT_THEN_RENDER_NEXT_ACTION_PROVIDER();
 
@@ -11950,17 +11687,15 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolSeesScriptJournalWithinSameReviewLoop )
             toolResults.at( 1 );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_after_script" ) ) );
-    BOOST_CHECK_EQUAL( renderResult.m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"render.hidden_attempt\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"attempt_session_journal\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"script_via_1\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
+    BOOST_CHECK_EQUAL( renderResult.m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( renderResult.m_Visual.HasPixels() );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"tool\":\"kisurf_get_board_view\"" ) ) );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"render_valid\":true" ) ) );
+
+    const AI_TOOL_CALL_RECORD& scriptResult = toolResults.at( 0 );
+    BOOST_CHECK( scriptResult.m_ResultJson.Contains( wxS( "\"script_via_1\"" ) ) );
+    BOOST_CHECK( scriptResult.m_ResultJson.Contains( wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
+    BOOST_CHECK( scriptResult.m_ResultJson.Contains( wxS( "\"merged_from_tool_call_id\":\"call_script_plan\"" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK_EQUAL( runtime.Attempts().front().m_BudgetCounters.m_ToolRoundCount,
@@ -12006,8 +11741,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksScriptMutationPublishWithoutFreshValidation )
     const std::vector<AI_TOOL_CALL_RECORD> toolResults =
             toolResultsWithoutPreviewGateFeedback( provider->m_Requests.back() );
     BOOST_REQUIRE_EQUAL( toolResults.size(), 2 );
-    BOOST_CHECK_EQUAL( toolResults.at( 1 ).m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( toolResults.at( 1 ).m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
                  == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
@@ -12042,8 +11776,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
                        wxString( wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 2 ).m_ToolName,
                        wxString( wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK_EQUAL(
@@ -12145,8 +11878,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsRecoverableRenderGateFailureBackIntoReviewLoop
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK( requestToolResultsAreRegisteredNextActionTools( publishRequest ) );
 
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK_EQUAL(
             publishRequest.m_ToolResults.at( 0 ).m_ToolCallId,
             wxString( wxS( "call_render_after_render_gate" ) ) );
@@ -12189,8 +11921,7 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsSequentialPreviewGateFailuresBackIntoReviewLoo
 
     BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 0 ).m_ToolName,
                        wxString( wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName,
-                       wxString( wxS( "render_hidden_attempt" ) ) );
+    BOOST_CHECK_EQUAL( publishRequest.m_ToolResults.at( 1 ).m_ToolName, wxString( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK_EQUAL(
             publishRequest.m_ToolResults.at( 1 ).m_ToolCallId,
             wxString( wxS( "call_render_after_gate_feedback" ) ) );
@@ -12260,15 +11991,9 @@ BOOST_AUTO_TEST_CASE( RuntimeEditToolWritesActiveFrameAndFeedsRender )
 
     const AI_TOOL_CALL_RECORD& renderResult =
             toolResults.at( 1 );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"render.hidden_attempt\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"attempt_session_journal\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"edit_via_1\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool\":\"kisurf_run_script\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"merged_from_tool_call_id\":\"call_edit_plan\"" ) ) );
+    BOOST_CHECK( renderResult.m_Visual.HasPixels() );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"tool\":\"kisurf_get_board_view\"" ) ) );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"render_valid\":true" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     const wxString& journal = runtime.Attempts().front().m_JournalJson;
@@ -12326,10 +12051,9 @@ BOOST_AUTO_TEST_CASE( RuntimeValidateToolRefreshesAttemptSessionAfterScriptInSam
             wxS( "\"attempt_session_journal\"" ) ) );
     BOOST_CHECK_EQUAL( renderResult.m_ToolCallId,
                        wxString( wxS( "call_render_after_script" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"tool\":\"render.hidden_attempt\"" ) ) );
-    BOOST_CHECK( renderResult.m_ResultJson.Contains(
-            wxS( "\"attempt_session_journal\"" ) ) );
+    BOOST_CHECK( renderResult.m_Visual.HasPixels() );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"tool\":\"kisurf_get_board_view\"" ) ) );
+    BOOST_CHECK( renderResult.m_ResultJson.Contains( wxS( "\"render_valid\":true" ) ) );
 
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     BOOST_CHECK_EQUAL( runtime.Attempts().front().m_BudgetCounters.m_MutationCount,
@@ -12376,12 +12100,14 @@ BOOST_AUTO_TEST_CASE( RuntimeValidateToolPassesRequestedValidationArgs )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRenderToolPassesRequestedRenderArgs )
+BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolPassesRequestedViewArgs )
 {
-    auto* provider = new RENDER_TOOL_NEXT_ACTION_PROVIDER(
-            wxS( "{\"mode\":\"visual_review\","
-                 "\"region\":{\"x\":10,\"y\":20,\"width\":300,\"height\":400},"
-                 "\"layer_mask\":[\"F.Cu\",\"B.Cu\"]}" ) );
+    auto* provider =
+            new RENDER_TOOL_NEXT_ACTION_PROVIDER( wxS( "{\"scope\":\"region\","
+                                                       "\"region\":{\"x\":10,\"y\":20,\"width\":300,\"height\":400},"
+                                                       "\"visible_layers\":[\"F.Cu\",\"B.Cu\"],"
+                                                       "\"include_item_types\":[\"tracks\",\"vias\"],"
+                                                       "\"include_overlays\":false,\"max_edge_pixels\":1440}" ) );
 
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
@@ -12398,21 +12124,18 @@ BOOST_AUTO_TEST_CASE( RuntimeRenderToolPassesRequestedRenderArgs )
     nlohmann::json toolRenderArgs =
             nlohmann::json::parse( previewService.m_RenderArgs.back() );
 
-    BOOST_CHECK_EQUAL( toolRenderArgs["mode"].get<std::string>(),
-                       "visual_review" );
-    BOOST_CHECK_EQUAL( toolRenderArgs["scope"].get<std::string>(),
-                       "session" );
+    BOOST_CHECK_EQUAL( toolRenderArgs["scope"].get<std::string>(), "region" );
     BOOST_CHECK_EQUAL( toolRenderArgs["region"]["width"].get<int>(), 300 );
-    BOOST_REQUIRE_EQUAL( toolRenderArgs["layer_mask"].size(), 2 );
-    BOOST_CHECK_EQUAL( toolRenderArgs["layer_mask"].at( 0 ).get<std::string>(),
-                       "F.Cu" );
+    BOOST_REQUIRE_EQUAL( toolRenderArgs["visible_layers"].size(), 2 );
+    BOOST_CHECK_EQUAL( toolRenderArgs["visible_layers"].at( 0 ).get<std::string>(), "F.Cu" );
+    BOOST_REQUIRE_EQUAL( toolRenderArgs["include_item_types"].size(), 2 );
+    BOOST_CHECK( !toolRenderArgs["include_overlays"].get<bool>() );
+    BOOST_CHECK_EQUAL( toolRenderArgs["max_edge_pixels"].get<int>(), 1440 );
 
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 1 );
-    BOOST_CHECK( publishRequest.m_ToolResults.front().m_ResultJson.Contains(
-            wxS( "\"render_args\"" ) ) );
-    BOOST_CHECK( publishRequest.m_ToolResults.front().m_ResultJson.Contains(
-            wxS( "\"visual_review\"" ) ) );
+    BOOST_CHECK( publishRequest.m_ToolResults.front().m_ResultJson.Contains( wxS( "\"render_valid\":true" ) ) );
+    BOOST_CHECK( publishRequest.m_ToolResults.front().m_Visual.HasPixels() );
 }
 
 
@@ -12723,8 +12446,8 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPublishWithoutNativeRenderAndValidationFacts
     BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
     BOOST_CHECK( runtime.Suggestions().empty() );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
-    BOOST_CHECK( runtime.Attempts().front().m_RenderOutputsJson.Contains(
-            wxS( "\"tool\":\"render.hidden_attempt\"" ) ) );
+    BOOST_CHECK(
+            runtime.Attempts().front().m_RenderOutputsJson.Contains( wxS( "\"tool\":\"runtime.render_attempt\"" ) ) );
     BOOST_CHECK( runtime.Attempts().front().m_ValidationFactsJson.Contains(
             wxS( "\"tool\":\"validate.hidden_attempt\"" ) ) );
 }

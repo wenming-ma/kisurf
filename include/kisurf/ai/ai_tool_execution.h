@@ -66,6 +66,7 @@ struct KICOMMON_API AI_TOOL_EXECUTION_OUTPUT
     bool     m_StateChanged = false;
     bool     m_HasAttemptId = false;
     uint64_t m_AttemptId = 0;
+    AI_VISUAL_SNAPSHOT m_Visual;
 };
 
 struct KICOMMON_API AI_TOOL_RESULT_ENVELOPE

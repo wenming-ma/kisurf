@@ -26,105 +26,43 @@ AI_TOOL_CALL_RECORD toolCall( const wxString& aToolName, const wxString& aArgume
 }
 
 
-AI_CONTEXT_ANCHOR positionedRouteAnchor( const wxString& aId,
-                                         AI_CONTEXT_ANCHOR_KIND aKind,
-                                         const VECTOR2I& aPosition )
+class DIRECT_USE_BOARD_VIEW_SERVICE : public AI_BOARD_VIEW_SERVICE
 {
-    AI_CONTEXT_ANCHOR anchor;
-    anchor.m_Id = aId;
-    anchor.m_Kind = aKind;
-    anchor.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    anchor.m_Label = aId;
-    anchor.m_Summary = wxS( "direct-use smoke anchor" );
-    anchor.m_Position = aPosition;
-    anchor.m_HasPosition = true;
-    anchor.m_Layer = 0;
-    anchor.m_Confidence = 1.0;
-    return anchor;
-}
+public:
+    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
+                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    {
+        m_RequestId = aRequest.m_RequestId;
+        m_ArgumentsJson = aArgumentsJson;
+        m_HiddenSession = aHiddenSession;
+
+        AI_BOARD_VIEW_RESULT result;
+        result.m_Ok = true;
+        result.m_Message = wxS( "Board view captured." );
+        result.m_ResultJson = wxS( "{\"status\":\"board_view_captured\","
+                                   "\"image\":{\"mime_type\":\"image/png\",\"width_px\":1280,\"height_px\":720},"
+                                   "\"effective_view\":{\"scope\":\"region\",\"visible_layers\":[\"F.Cu\"]}}" );
+        result.m_Visual.m_Source = wxS( "pcbnew.canvas" );
+        result.m_Visual.m_MimeType = wxS( "image/png" );
+        result.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+        result.m_Visual.m_WidthPx = 1280;
+        result.m_Visual.m_HeightPx = 720;
+        result.m_Visual.m_ByteSize = 2048;
+        return result;
+    }
+
+    uint64_t                    m_RequestId = 0;
+    wxString                    m_ArgumentsJson;
+    const AI_EXECUTION_SESSION* m_HiddenSession = nullptr;
+};
 
 
-AI_PROVIDER_REQUEST directUseWorkspaceRequest()
+AI_PROVIDER_REQUEST directUseBoardRequest()
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 901;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "show me what I can do now" );
-
-    AI_CONTEXT_SNAPSHOT& snapshot = request.m_ContextSnapshot;
-    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    snapshot.m_Summary = wxS( "direct-use smoke workspace" );
-    snapshot.m_Version.m_DocumentRevision = 11;
-    snapshot.m_Version.m_SelectionRevision = 2;
-    snapshot.m_Version.m_ViewRevision = 5;
-    snapshot.m_SelectedObjects.push_back(
-            AI_OBJECT_REF( KIID(), PCB_PAD_T, wxS( "U1.1" ) ) );
-    snapshot.m_VisibleObjects.push_back(
-            AI_OBJECT_REF( KIID(), PCB_FOOTPRINT_T, wxS( "U1" ),
-                           wxS( "{\"ref\":\"U1\"}" ) ) );
-
-    AI_ACTION_DESCRIPTOR routeAction;
-    routeAction.m_Name = wxS( "pcbnew.InteractiveRoute" );
-    routeAction.m_FriendlyName = wxS( "Route Track" );
-    routeAction.m_Description = wxS( "Start routing a PCB track." );
-    routeAction.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    routeAction.m_Safety = AI_ACTION_SAFETY::Interactive;
-    routeAction.m_Enabled = true;
-    snapshot.m_Actions.push_back( routeAction );
-
-    AI_ACTIVITY_RECORD activity;
-    activity.m_Sequence = 1;
-    activity.m_Kind = AI_ACTIVITY_KIND::UserAction;
-    activity.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    activity.m_ActionName = wxS( "pcbnew.InteractiveRoute" );
-    activity.m_Message = wxS( "routing started" );
-    activity.m_Allowed = true;
-    activity.m_Executed = true;
-    snapshot.m_RecentActivity.push_back( activity );
-
-    activity.m_Sequence = 2;
-    activity.m_Kind = AI_ACTIVITY_KIND::ModelToolRequest;
-    activity.m_ToolCallId = wxS( "call_workspace" );
-    activity.m_ActionName = wxS( "kisurf_get_workspace_view" );
-    activity.m_Message = wxS( "model requested workspace view" );
-    snapshot.m_RecentActivity.push_back( activity );
-
-    snapshot.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    snapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::RoutingTrack;
-    snapshot.m_ToolState.m_ContextVersion = snapshot.m_Version;
-    snapshot.m_ToolState.m_ActiveActionName = wxS( "pcbnew.InteractiveRoute" );
-    snapshot.m_ToolState.m_HasCursorBoardPosition = true;
-    snapshot.m_ToolState.m_CursorBoardPosition = VECTOR2I( 400, 800 );
-    snapshot.m_ToolState.m_ModeContextJson =
-            wxS( "{\"net\":\"/GPIO\",\"layer\":\"F.Cu\",\"width\":150000}" );
-
-    snapshot.m_Visual.m_Source = wxS( "pcbnew.canvas" );
-    snapshot.m_Visual.m_MimeType = wxS( "image/png" );
-    snapshot.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
-    snapshot.m_Visual.m_WidthPx = 1280;
-    snapshot.m_Visual.m_HeightPx = 720;
-    snapshot.m_Visual.m_ByteSize = 2048;
-
-    snapshot.m_Anchors.push_back(
-            positionedRouteAnchor( wxS( "tool.routing.start" ),
-                                   AI_CONTEXT_ANCHOR_KIND::RouteStart,
-                                   VECTOR2I( 100, 200 ) ) );
-    snapshot.m_Anchors.push_back(
-            positionedRouteAnchor( wxS( "pcb.pad.target" ),
-                                   AI_CONTEXT_ANCHOR_KIND::RouteTarget,
-                                   VECTOR2I( 500, 650 ) ) );
-
-    AI_AGENT_PANEL_SEMANTIC_VIEW panelView;
-    panelView.m_InputHasText = true;
-    panelView.m_HasActiveSuggestion = true;
-    panelView.m_CanPreviewSuggestion = true;
-    panelView.m_CanAcceptSuggestion = false;
-    panelView.m_MessageCount = 2;
-    panelView.m_SuggestionCount = 1;
-    panelView.m_LogEntryCount = 3;
-    panelView.m_LogSummary = wxS( "model requested workspace view" );
-    snapshot.m_PanelStates.push_back( AiAgentPanelSemanticStateRecord( panelView ) );
-
+    request.m_UserText = wxS( "show the selected board region" );
     return request;
 }
 
@@ -191,48 +129,38 @@ BOOST_AUTO_TEST_CASE( ProviderDoesNotInventDirectUseToolSurface )
 }
 
 
-BOOST_AUTO_TEST_CASE( WorkspaceViewToolReturnsDirectUseStateBundle )
+BOOST_AUTO_TEST_CASE( BoardViewToolReturnsDirectUseImage )
 {
-    AI_SEMANTIC_TOOL_CALL_HANDLER handler;
+    DIRECT_USE_BOARD_VIEW_SERVICE service;
+    AI_TOOL_REGISTRY              registry;
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( &service ) ) );
+    AI_ACTIVITY_LOG  activityLog;
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
 
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            directUseWorkspaceRequest(),
-            toolCall( wxS( "kisurf_get_workspace_view" ),
-                      wxS( "{\"views\":[\"context\",\"visual\",\"activity\"],"
-                           "\"context\":{\"include_panels\":true},"
-                           "\"visual\":{\"include_pixels\":true,\"max_bytes\":4096},"
-                           "\"activity\":{\"max_activity\":4}}" ) ) );
+    AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
+            directUseBoardRequest(), toolCall( wxS( "kisurf_get_board_view" ),
+                                               wxS( "{\"scope\":\"region\","
+                                                    "\"region\":{\"x\":100,\"y\":200,\"width\":300,\"height\":400},"
+                                                    "\"zoom\":1.5,\"visible_layers\":[\"F.Cu\"],"
+                                                    "\"include_item_types\":[\"footprints\",\"tracks\"],"
+                                                    "\"include_overlays\":false,\"max_edge_pixels\":1280}" ) ) );
 
     BOOST_CHECK( result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK( result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString() );
+    BOOST_CHECK_EQUAL( service.m_RequestId, 901 );
+    BOOST_CHECK( !service.m_HiddenSession );
+    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"scope\":\"region\"" ) ) );
+    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"visible_layers\":[\"F.Cu\"]" ) ) );
+    BOOST_REQUIRE( result.m_Visual.HasPixels() );
+    BOOST_CHECK_EQUAL( result.m_Visual.m_Source, wxString( wxS( "pcbnew.canvas" ) ) );
+    BOOST_CHECK_EQUAL( result.m_Visual.m_DataUri, wxString( wxS( "data:image/png;base64,dW5pdA==" ) ) );
 
     nlohmann::json payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "workspace_view_ready" );
-
-    const nlohmann::json& workspaceView = payload["workspace_view"];
-    BOOST_REQUIRE( workspaceView.contains( "context" ) );
-    BOOST_REQUIRE( workspaceView.contains( "visual" ) );
-    BOOST_REQUIRE( workspaceView.contains( "activity" ) );
-
-    BOOST_CHECK_EQUAL( workspaceView["context"]["editor"].get<std::string>(), "pcb" );
-    BOOST_CHECK_EQUAL(
-            workspaceView["context"]["dynamic_context"]["kind"].get<std::string>(),
-            "routing" );
-    BOOST_REQUIRE_EQUAL( workspaceView["context"]["panel_states"].size(), 1 );
-    BOOST_CHECK_EQUAL( workspaceView["context"]["panel_states"][0]["id"].get<std::string>(),
-                       "agent.panel" );
-
-    BOOST_CHECK_EQUAL( workspaceView["visual"]["source"].get<std::string>(),
-                       "pcbnew.canvas" );
-    BOOST_CHECK_EQUAL( workspaceView["visual"]["data_uri"].get<std::string>(),
-                       "data:image/png;base64,dW5pdA==" );
-    BOOST_CHECK_EQUAL( workspaceView["visual"]["anchor_overlay_count"].get<int>(), 2 );
-
-    BOOST_CHECK_EQUAL( workspaceView["activity"]["activity_count"].get<int>(), 2 );
-    BOOST_REQUIRE_EQUAL( workspaceView["activity"]["records"].size(), 2 );
-    BOOST_CHECK_EQUAL( workspaceView["activity"]["records"][0]["action"].get<std::string>(),
-                       "pcbnew.InteractiveRoute" );
+    BOOST_CHECK( payload["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( payload["tool"].get<std::string>(), "kisurf_get_board_view" );
+    BOOST_CHECK_EQUAL( payload["payload"]["status"].get<std::string>(), "board_view_captured" );
+    BOOST_CHECK_EQUAL( payload["payload"]["effective_view"]["scope"].get<std::string>(), "region" );
 }
 
 

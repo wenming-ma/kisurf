@@ -24,6 +24,7 @@
 #include <kisurf/ai/ai_script_execution_service.h>
 #include <kisurf/ai/ai_script_operation_runtime.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
+#include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
@@ -1235,26 +1236,7 @@ bool runtimeToolHandleArrayField( const nlohmann::json& aArguments,
 }
 
 
-bool validateRuntimeRenderToolArguments( const nlohmann::json& aArguments,
-                                         wxString& aError )
-{
-    return runtimeToolObjectHasOnlyFields(
-                   aArguments,
-                   { "scope", "mode", "region", "layer_mask", "view_mode" },
-                   aError )
-           && runtimeToolEnumStringField(
-                      aArguments, "scope",
-                      { "session", "affected_area", "selection", "region" },
-                      aError )
-           && runtimeToolStringField( aArguments, "mode", aError )
-           && runtimeToolBoxField( aArguments, "region", aError )
-           && runtimeToolStringArrayField( aArguments, "layer_mask", aError )
-           && runtimeToolStringField( aArguments, "view_mode", aError );
-}
-
-
-bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments,
-                                             wxString& aError )
+bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments, wxString& aError )
 {
     return runtimeToolObjectHasOnlyFields(
                    aArguments,
@@ -1279,14 +1261,8 @@ std::string providerVisibleNextActionToolName( const std::string& aToolName )
     if( aToolName == "observation.read" )
         return "observation_read";
 
-    if( aToolName == "observation.resolve_visual_reference" )
-        return "observation_resolve_visual_reference";
-
     if( aToolName == "shadow.apply_candidate" )
         return "shadow_apply_candidate";
-
-    if( aToolName == "render.hidden_attempt" )
-        return "render_hidden_attempt";
 
     if( aToolName == "validate.hidden_attempt" )
         return "validate_hidden_attempt";
@@ -1319,11 +1295,8 @@ void replaceAllAscii( std::string& aText, const std::string& aNeedle,
 
 std::string providerVisibleNextActionToolText( std::string aText )
 {
-    for( const char* name :
-         { "observation.read", "observation.resolve_visual_reference",
-           "shadow.apply_candidate",
-           "render.hidden_attempt", "validate.hidden_attempt",
-           "rollback.attempt", "routing.create_bus_segments" } )
+    for( const char* name : { "observation.read", "shadow.apply_candidate", "validate.hidden_attempt",
+                              "rollback.attempt", "routing.create_bus_segments" } )
     {
         replaceAllAscii( aText, name,
                          providerVisibleNextActionToolName( name ) );
@@ -1735,11 +1708,8 @@ bool toolRecordIsExecutedRender( const nlohmann::json& aToolRecord )
     const std::string providerToolName =
             aToolRecord.value( "tool_name", std::string() );
 
-    if( providerToolName == "render_hidden_attempt"
-        || providerToolName == "render.hidden_attempt" )
-    {
+    if( providerToolName == "kisurf_get_board_view" )
         return true;
-    }
 
     if( !aToolRecord.contains( "result" )
         || !aToolRecord["result"].is_object() )
@@ -1750,8 +1720,7 @@ bool toolRecordIsExecutedRender( const nlohmann::json& aToolRecord )
     const nlohmann::json& result =
             nextActionPayloadOrSelf( aToolRecord["result"] );
 
-    return result.value( "tool", std::string() )
-           == "render.hidden_attempt";
+    return result.value( "status", std::string() ) == "board_view_captured";
 }
 
 
@@ -2770,53 +2739,6 @@ nlohmann::json toolCallRecordsJson(
 
     for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
         records.push_back( toolCallRecordJson( toolCall ) );
-
-    return records;
-}
-
-
-std::vector<AI_TOOL_CALL_RECORD> toolCallRecordsFromReviewJson(
-        const wxString& aReviewJson )
-{
-    std::vector<AI_TOOL_CALL_RECORD> records;
-    nlohmann::json review = parseObjectBody( aReviewJson );
-
-    if( !review.contains( "provider_tool_results" )
-        || !review["provider_tool_results"].is_array() )
-    {
-        return records;
-    }
-
-    for( const nlohmann::json& item : review["provider_tool_results"] )
-    {
-        if( !item.is_object() )
-            continue;
-
-        AI_TOOL_CALL_RECORD record;
-
-        if( item.contains( "request_id" ) && item["request_id"].is_number_unsigned() )
-            record.m_RequestId = item["request_id"].get<uint64_t>();
-
-        record.m_ToolCallId = fromUtf8String(
-                item.value( "tool_call_id", std::string() ) );
-        record.m_ToolName = fromUtf8String(
-                item.value( "tool_name", std::string() ) );
-        record.m_ArgumentsJson = fromUtf8String(
-                item.value( "arguments_json", std::string( "{}" ) ) );
-        record.m_Allowed = item.value( "allowed", false );
-        record.m_Executed = item.value( "executed", false );
-        record.m_ErrorCode = fromUtf8String(
-                item.value( "error_code", std::string() ) );
-        record.m_Message = fromUtf8String(
-                item.value( "message", std::string() ) );
-
-        if( item.contains( "result" ) )
-            record.m_ResultJson = fromUtf8String( item["result"].dump() );
-        else
-            record.m_ResultJson = wxS( "{}" );
-
-        records.push_back( std::move( record ) );
-    }
 
     return records;
 }
@@ -4621,36 +4543,6 @@ std::vector<AI_VISUAL_ANCHOR_RECORD> visualAnchorsFromSidecarJson(
     }
 
     return anchors;
-}
-
-
-nlohmann::json visualBoundsJson( const AI_VISUAL_BOUNDS& aBounds )
-{
-    return {
-        { "left", aBounds.m_Left },
-        { "top", aBounds.m_Top },
-        { "right", aBounds.m_Right },
-        { "bottom", aBounds.m_Bottom }
-    };
-}
-
-
-nlohmann::json visualAnchorResolutionJson(
-        const AI_VISUAL_ANCHOR_RESOLUTION& aResolution )
-{
-    return {
-        { "kind", toUtf8String( aResolution.m_Kind ) },
-        { "anchor_id", toUtf8String( aResolution.m_AnchorId ) },
-        { "object_id", toUtf8String( aResolution.m_ObjectId ) },
-        { "handle", toUtf8String( aResolution.m_Handle ) },
-        { "layer", toUtf8String( aResolution.m_Layer ) },
-        { "net_name", toUtf8String( aResolution.m_NetName ) },
-        { "world_xy",
-          { { "x", aResolution.m_WorldX }, { "y", aResolution.m_WorldY } } },
-        { "world_bounds", visualBoundsJson( aResolution.m_WorldBounds ) },
-        { "pixel_bounds", visualBoundsJson( aResolution.m_PixelBounds ) },
-        { "resolved", aResolution.m_Resolved }
-    };
 }
 
 
@@ -11758,6 +11650,12 @@ bool AI_NEXT_ACTION_TOOL_REGISTRY::HasHiddenAttemptServices() const
 }
 
 
+AI_BOARD_VIEW_SERVICE* AI_NEXT_ACTION_TOOL_REGISTRY::BoardViewService() const
+{
+    return dynamic_cast<AI_BOARD_VIEW_SERVICE*>( m_PreviewService );
+}
+
+
 AI_NEXT_ACTION_RUNTIME_TOOL::AI_NEXT_ACTION_RUNTIME_TOOL(
         wxString aName,
         wxString aDescription,
@@ -11843,16 +11741,11 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::CapabilityFlagsJson() const
                 return std::string( "runtime" );
             };
 
-    auto isAtomicCapability =
-            []( const std::string& aName )
-            {
-                return aName == "observation_read"
-                       || aName == "observation_resolve_visual_reference"
-                       || aName == "shadow_apply_candidate"
-                       || aName == "render_hidden_attempt"
-                       || aName == "validate_hidden_attempt"
-                       || aName == "rollback_attempt";
-            };
+    auto isAtomicCapability = []( const std::string& aName )
+    {
+        return aName == "observation_read" || aName == "shadow_apply_candidate" || aName == "validate_hidden_attempt"
+               || aName == "rollback_attempt";
+    };
 
     nlohmann::json flags = {
         { "namespace", namespaceForSafeName( name ) },
@@ -11997,6 +11890,15 @@ void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
         const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
 {
+    aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>(
+            aTools.BoardViewService(),
+            []( const AI_TOOL_EXECUTION_CONTEXT& aContext ) -> const AI_EXECUTION_SESSION*
+            {
+                const auto* binding =
+                        static_cast<const AI_NEXT_ACTION_TOOL_EXECUTION_BINDING*>( aContext.m_ProfileContext );
+                return binding ? binding->m_AttemptSession : nullptr;
+            } ) );
+
     struct TOOL_DEFINITION
     {
         const char*          m_RuntimeName;
@@ -12006,14 +11908,10 @@ void RegisterNextActionRuntimeTools(
 
     static constexpr TOOL_DEFINITION definitions[] = {
         { "observation.read", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
-        { "observation.resolve_visual_reference",
-          AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "shadow.apply_candidate", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "render.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "rollback.attempt", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
-        { "routing.create_bus_segments",
-          AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "routing.create_bus_segments", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
         { "kisurf_run_script", AI_TOOL_EFFECT_CLASS::HiddenMutation, true }
     };
 
@@ -12163,34 +12061,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                                 { "minItems", aMinItems }
                             };
                         };
-
-                if( aName == "observation.resolve_visual_reference" )
-                {
-                    parameters["properties"]["reference"] =
-                            { { "type", "object" },
-                              { "additionalProperties", true },
-                              { "description",
-                                "Visual reference produced from a VLM observation. "
-                                "Use anchor_id when available. Pixel-only references "
-                                "are rejected as mutation truth." } };
-                    parameters["properties"]["sidecar_json"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional visual observation sidecar JSON to resolve "
-                                "against, such as preview_frame.sidecar returned by "
-                                "render_hidden_attempt. If omitted, the current "
-                                "observation visual sidecar is used." } };
-                    parameters["properties"]["sidecar"] =
-                            { { "type", "object" },
-                              { "additionalProperties", true },
-                              { "description",
-                                "Optional parsed visual observation sidecar object. "
-                                "Use this instead of sidecar_json when the provider "
-                                "can pass structured tool arguments." } };
-                    parameters["required"] =
-                            nlohmann::json::array( { "reference" } );
-                    return parameters;
-                }
 
                 auto geometryPatchSchema =
                         [&]()
@@ -12461,32 +12331,6 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                     parameters["required"] = nlohmann::json::array(
                             { "candidate_index" } );
                 }
-                else if( aName == "render.hidden_attempt" )
-                {
-                    parameters["properties"]["scope"] =
-                            { { "type", "string" },
-                              { "enum",
-                                nlohmann::json::array( { "session",
-                                                          "affected_area",
-                                                          "selection",
-                                                          "region" } ) },
-                              { "description",
-                                "Render scope requested for the hidden attempt." } };
-                    parameters["properties"]["mode"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Render mode requested for model review, for example visual_review." } };
-                    parameters["properties"]["region"] =
-                            boxSchema(
-                                    "Optional board-space region to render around the hidden attempt." );
-                    parameters["properties"]["layer_mask"] =
-                            stringArraySchema(
-                                    "Optional layer names to include in the rendered view." );
-                    parameters["properties"]["view_mode"] =
-                            { { "type", "string" },
-                              { "description",
-                                "Optional visual review mode or viewport profile requested by the model." } };
-                }
                 else if( aName == "validate.hidden_attempt" )
                 {
                     parameters["properties"]["scope"] =
@@ -12640,19 +12484,18 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::RenderAttempt(
         if( serviceResult.is_discarded() )
             serviceResult = nlohmann::json::object();
 
-        nlohmann::json render =
-                { { "tool", "render.hidden_attempt" },
-                  { "service_connected", true },
-                  { "hidden", true },
-                  { "mode", "native_preview_candidate" },
-                  { "operation", toUtf8String( operationSummary( aCandidate ) ) },
-                  { "status", result.m_Ok ? "preview_rendered" : "render_failed" },
-                  { "render_valid", result.m_Ok },
-                  { "preview_id", result.m_PreviewId },
-                  { "rendered_item_count", result.m_RenderedItemCount },
-                  { "render_args", renderArgs },
-                  { "service_result", serviceResult },
-                  { "publish_allowed", false } };
+        nlohmann::json render = { { "tool", "runtime.render_attempt" },
+                                  { "service_connected", true },
+                                  { "hidden", true },
+                                  { "mode", "native_preview_candidate" },
+                                  { "operation", toUtf8String( operationSummary( aCandidate ) ) },
+                                  { "status", result.m_Ok ? "preview_rendered" : "render_failed" },
+                                  { "render_valid", result.m_Ok },
+                                  { "preview_id", result.m_PreviewId },
+                                  { "rendered_item_count", result.m_RenderedItemCount },
+                                  { "render_args", renderArgs },
+                                  { "service_result", serviceResult },
+                                  { "publish_allowed", false } };
 
         if( !surfacePatchPreviews.empty() )
         {
@@ -12669,12 +12512,11 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::RenderAttempt(
         return fromUtf8String( render.dump() );
     }
 
-    nlohmann::json render =
-            { { "tool", "render.hidden_attempt" },
-              { "hidden", true },
-              { "mode", "native_preview_candidate" },
-              { "operation", toUtf8String( operationSummary( aCandidate ) ) },
-              { "publish_allowed", false } };
+    nlohmann::json render = { { "tool", "runtime.render_attempt" },
+                              { "hidden", true },
+                              { "mode", "native_preview_candidate" },
+                              { "operation", toUtf8String( operationSummary( aCandidate ) ) },
+                              { "publish_allowed", false } };
 
     if( !surfacePatchPreviews.empty() )
     {
@@ -12914,19 +12756,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                 if( name == "observation_read" )
                     return std::string( "observation.read" );
 
-                if( name == "observation_resolve_visual_reference" )
-                {
-                    return std::string( "observation.resolve_visual_reference" );
-                }
-
                 if( name == "shadow_apply_candidate" )
                 {
                     return std::string( "shadow.apply_candidate" );
-                }
-
-                if( name == "render_hidden_attempt" )
-                {
-                    return std::string( "render.hidden_attempt" );
                 }
 
                 if( name == "validate_hidden_attempt" )
@@ -13025,58 +12857,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                            { { "tool", "observation.read" },
                               { "status", "observed" },
                               { "observation", observation } } );
-    }
-
-    if( toolName == "observation.resolve_visual_reference" )
-    {
-        nlohmann::json args;
-
-        if( auto malformedResult = parseArgumentsOrMalformed( toolName, args ) )
-            return *malformedResult;
-
-        if( !args.contains( "reference" ) || !args["reference"].is_object() )
-        {
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ),
-                    wxS( "observation.resolve_visual_reference requires a "
-                         "reference object." ),
-                    { { "tool", toolName },
-                      { "status", "malformed_arguments" } } );
-        }
-
-        wxString sidecarJson = aObservation.m_ContextSnapshot.m_Visual.m_SidecarJson;
-        std::string sidecarSource = "observation";
-
-        if( args.contains( "sidecar_json" ) && args["sidecar_json"].is_string() )
-        {
-            sidecarJson = fromUtf8String( args["sidecar_json"].get<std::string>() );
-            sidecarSource = "tool_argument";
-        }
-        else if( args.contains( "sidecar" ) && args["sidecar"].is_object() )
-        {
-            sidecarJson = fromUtf8String( args["sidecar"].dump() );
-            sidecarSource = "tool_argument";
-        }
-
-        std::vector<AI_VISUAL_ANCHOR_RECORD> anchors =
-                visualAnchorsFromSidecarJson( sidecarJson );
-
-        AI_VISUAL_ANCHOR_RESOLUTION resolution =
-                ResolveAiVisualReferenceJson(
-                        fromUtf8String( args["reference"].dump() ), anchors );
-
-        nlohmann::json payload =
-                { { "tool", "observation.resolve_visual_reference" },
-                  { "status", resolution.m_Resolved ? "resolved" : "rejected" },
-                  { "sidecar_source", sidecarSource },
-                  { "visual_anchor_count", anchors.size() },
-                  { "resolution", visualAnchorResolutionJson( resolution ) },
-                  { "reference", args["reference"] },
-                  { "pixel_only_mutation_truth", false } };
-
-        return makeResult(
-                true, true, resolution.m_ErrorCode, resolution.m_Message,
-                std::move( payload ) );
     }
 
     if( toolName == "shadow.apply_candidate" )
@@ -14169,81 +13949,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                            std::move( rollback ) );
     }
 
-    if( toolName == "render.hidden_attempt" )
-    {
-        if( !aAttempt )
-        {
-            return makeResult(
-                    false, false, wxS( "missing_attempt_context" ),
-                    wxS( "render.hidden_attempt requires an active attempt." ),
-                    { { "tool", "render.hidden_attempt" },
-                      { "status", "missing_attempt_context" } } );
-        }
-
-        nlohmann::json args;
-        wxString       argumentError;
-
-        if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
-                                              argumentError )
-            || !validateRuntimeRenderToolArguments( args, argumentError ) )
-        {
-            return makeResult(
-                    false, false, wxS( "malformed_arguments" ), argumentError,
-                    { { "tool", "render.hidden_attempt" },
-                      { "status", "malformed_arguments" },
-                      { "message", toUtf8String( argumentError ) } } );
-        }
-
-        const ATTEMPT_BUDGET_POLICY renderPolicy =
-                attemptPolicyForWorkState( budgetPolicyWorkStateForCandidate(
-                        aAttempt->m_Candidate ) );
-
-        if( aAttempt->m_BudgetCounters.m_RenderCount
-            >= renderPolicy.m_MaxRenderCount )
-        {
-            return makeResult(
-                    false, false, wxS( "render_budget_exceeded" ),
-                    wxS( "render.hidden_attempt would exceed the attempt "
-                         "render budget." ),
-                    { { "tool", "render.hidden_attempt" },
-                      { "status", "render_budget_exceeded" },
-                      { "attempt_render_count",
-                        aAttempt->m_BudgetCounters.m_RenderCount },
-                      { "remaining_render_budget", 0 },
-                      { "max_render_count", renderPolicy.m_MaxRenderCount } } );
-        }
-
-        std::unique_ptr<AI_EXECUTION_SESSION> fallbackSession;
-        AI_EXECUTION_SESSION* session = aAttemptSession;
-
-        if( !session )
-        {
-            fallbackSession = attemptSessionFromJournal( *aAttempt );
-            session = fallbackSession.get();
-        }
-
-        aAttempt->m_RenderOutputsJson =
-                RenderAttempt( *session, aAttempt->m_Candidate,
-                               fromUtf8String( args.dump() ) );
-        ++aAttempt->m_BudgetCounters.m_RenderCount;
-        syncAttemptBudgetCountersToProvenance( *aAttempt );
-
-        nlohmann::json render =
-                nlohmann::json::parse( toUtf8String( aAttempt->m_RenderOutputsJson ),
-                                       nullptr, false );
-
-        if( render.is_discarded() )
-            render = nlohmann::json::object();
-
-        render["attempt_session_journal"] =
-                objectFromJsonText( aAttempt->m_JournalJson );
-        render["active_attempt_frame"] = aAttemptSession != nullptr;
-
-        return makeResult( true, true, wxString(),
-                           wxS( "Hidden attempt render facts returned." ),
-                           std::move( render ) );
-    }
-
     if( toolName == "validate.hidden_attempt" )
     {
         if( !aAttempt )
@@ -14775,6 +14480,53 @@ void attachNextActionValidationIssueCrops( AI_ARTIFACT_STORE* aStore,
             nextActionToolResultWithPayload( aToolCall.m_ResultJson,
                                              std::move( result ) );
 }
+
+
+void attachNextActionBoardViewFacts( AI_TOOL_CALL_RECORD& aToolCall, AI_TOOL_INVOCATION_RESULT& aResult,
+                                     AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
+                                     const AI_EXECUTION_SESSION*    aAttemptSession )
+{
+    if( !aAttempt || !aAttemptSession || aToolCall.m_ToolName != wxS( "kisurf_get_board_view" ) || !aResult.m_Allowed
+        || !aResult.m_Executed )
+    {
+        return;
+    }
+
+    nlohmann::json payload = nextActionToolResultPayloadJson( aResult.m_ResultJson );
+    nlohmann::json surfacePatchPreviews = surfacePatchPreviewFactsJson( *aAttemptSession );
+    const bool     renderValid = aResult.m_Visual.HasPixels();
+
+    payload["render_valid"] = renderValid;
+    payload["hidden_attempt"] = true;
+    payload["attempt_id"] = aAttempt->m_Id;
+
+    if( !surfacePatchPreviews.empty() )
+    {
+        payload["surface_patch_preview_count"] = surfacePatchPreviews.size();
+        payload["surface_patch_previews"] = surfacePatchPreviews;
+    }
+
+    aResult.m_ResultJson = nextActionToolResultWithPayload( aResult.m_ResultJson, payload );
+    aToolCall.m_ResultJson = aResult.m_ResultJson;
+
+    nlohmann::json renderFacts = { { "tool", "runtime.board_view_observation" },
+                                   { "status", renderValid ? "board_view_captured" : "render_failed" },
+                                   { "render_valid", renderValid },
+                                   { "service_connected", true },
+                                   { "hidden", true },
+                                   { "attempt_id", aAttempt->m_Id },
+                                   { "publish_allowed", false } };
+
+    if( !surfacePatchPreviews.empty() )
+    {
+        renderFacts["surface_patch_preview_count"] = surfacePatchPreviews.size();
+        renderFacts["surface_patch_previews"] = std::move( surfacePatchPreviews );
+    }
+
+    aAttempt->m_RenderOutputsJson = fromUtf8String( renderFacts.dump() );
+    ++aAttempt->m_BudgetCounters.m_RenderCount;
+    syncAttemptBudgetCountersToProvenance( *aAttempt );
+}
 }
 
 
@@ -14823,6 +14575,9 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                 aToolCall.m_ErrorCode = aResult.m_ErrorCode;
                 aToolCall.m_Message = aResult.m_Message;
                 aToolCall.m_ResultJson = aResult.m_ResultJson;
+                aToolCall.m_Visual = aResult.m_Visual;
+
+                attachNextActionBoardViewFacts( aToolCall, aResult, aAttempt, attemptFrame );
 
                 attachNextActionValidationIssueCrops( m_ArtifactStore, aRequest,
                                                       aToolCall );
@@ -15213,8 +14968,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
             if( reviewNeedsSchemaFeedback( review )
                 && reviewSchemaFeedbackRounds < 1 )
             {
-                reviewInitialToolResults =
-                        toolCallRecordsFromReviewJson( review.m_RawJson );
+                reviewInitialToolResults = review.m_ToolResults;
                 reviewRuntimeFeedbackBlocks.push_back(
                         reviewSchemaFeedbackBlock(
                                 review, ++reviewSchemaFeedbackRounds ) );
@@ -15234,8 +14988,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
                         && gateFeedbackRounds < 2
                         && attemptHasReviewToolRoundsRemaining( attempt ) )
                     {
-                        reviewInitialToolResults =
-                                toolCallRecordsFromReviewJson( publish.m_RawJson );
+                        reviewInitialToolResults = review.m_ToolResults;
                         reviewRuntimeFeedbackBlocks.push_back(
                                 previewGateFeedbackBlock(
                                         publish, ++gateFeedbackRounds ) );
@@ -16160,22 +15913,21 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     applyNextActionProviderBudgetDefaults( request );
     request.m_UserText = fromUtf8String( reviewInput.dump() );
     request.m_ToolResults = aInitialToolResults;
-    request.m_SystemPromptOverride =
-            wxS( "You are reviewing a hidden KiSurf Next Action attempt. Decide "
-                 "whether to publish, retry, rollback_retry, or abandon. "
-                 "When previous_attempts are present, use their render, validation, "
-                 "rollback, and review feedback to avoid repeating failed work. "
-                 "Publishing requires review_basis.render_valid, "
-                 "review_basis.validation_passed, review_basis.budget_within_limits, "
-                 "and review_basis.self_review_passed to be true. "
-                 "If you execute hidden mutation tools during review, call "
-                 "render_hidden_attempt and validate_hidden_attempt after the final "
-                 "hidden mutation before requesting publish. Return one JSON "
-                 "object, not a JSON schema. Required field: decision_kind, one "
-                 "of publish, retry, rollback_retry, abandon. If publishing, "
-                 "include review_basis with render_valid, validation_passed, "
-                 "budget_within_limits, and self_review_passed all true. Never "
-                 "return {\"type\":\"object\"}." );
+    request.m_SystemPromptOverride = wxS( "You are reviewing a hidden KiSurf Next Action attempt. Decide "
+                                          "whether to publish, retry, rollback_retry, or abandon. "
+                                          "When previous_attempts are present, use their render, validation, "
+                                          "rollback, and review feedback to avoid repeating failed work. "
+                                          "Publishing requires review_basis.render_valid, "
+                                          "review_basis.validation_passed, review_basis.budget_within_limits, "
+                                          "and review_basis.self_review_passed to be true. "
+                                          "If you execute hidden mutation tools during review, call "
+                                          "kisurf_get_board_view and validate_hidden_attempt after the final "
+                                          "hidden mutation before requesting publish. Return one JSON "
+                                          "object, not a JSON schema. Required field: decision_kind, one "
+                                          "of publish, retry, rollback_retry, abandon. If publishing, "
+                                          "include review_basis with render_valid, validation_passed, "
+                                          "budget_within_limits, and self_review_passed all true. Never "
+                                          "return {\"type\":\"object\"}." );
     request.m_ResponseFormatJson = wxS( "{\"type\":\"json_object\"}" );
     request.m_ToolCatalogJson = callableCatalogJson;
     const ATTEMPT_BUDGET_POLICY policy = attemptPolicyForWorkState(
@@ -16238,6 +15990,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         review.m_RawJson = fromUtf8String( providerError.dump() );
         review.m_ToolResultsJson =
                 fromUtf8String( toolCallRecordsJson( response.m_ToolCalls ).dump() );
+        review.m_ToolResults = response.m_ToolCalls;
         return review;
     }
 
@@ -16247,6 +16000,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     review.m_RawJson = parsed.empty() ? response.m_Body : fromUtf8String( parsed.dump() );
     review.m_ToolResultsJson =
             fromUtf8String( toolCallRecordsJson( response.m_ToolCalls ).dump() );
+    review.m_ToolResults = response.m_ToolCalls;
     return review;
 }
 

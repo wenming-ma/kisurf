@@ -11,13 +11,19 @@
 #include <kisurf_ai_pcb_session_preview_service.h>
 
 #include <board.h>
+#include <class_draw_panel_gal.h>
 #include <kisurf/ai/ai_shadow_board.h>
+#include <layer_ids.h>
 #include <nlohmann/json.hpp>
+#include <view/view.h>
 
+#include <algorithm>
+#include <array>
+#include <cmath>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
-#include <algorithm>
 #include <wx/thread.h>
 
 namespace
@@ -311,10 +317,10 @@ nlohmann::json previewFrameJson( const AI_VISUAL_SNAPSHOT& aSnapshot,
 }
 
 
-AI_VISUAL_SNAPSHOT capturePreviewFrameFromCanvas(
-        EDA_DRAW_PANEL_GAL& aCanvas, uint64_t aPreviewId,
-        const AI_EXECUTION_SESSION& aSession,
-        const std::vector<AI_VISUAL_ANCHOR_RECORD>& aAnchors )
+AI_VISUAL_SNAPSHOT capturePreviewFrameFromCanvas( EDA_DRAW_PANEL_GAL& aCanvas, uint64_t aPreviewId,
+                                                  const AI_EXECUTION_SESSION&                 aSession,
+                                                  const std::vector<AI_VISUAL_ANCHOR_RECORD>& aAnchors,
+                                                  const AI_VISUAL_CAPTURE_OPTIONS&            aOptions )
 {
     AI_VISUAL_CONTEXT_FRAME_REQUEST request;
     request.m_FrameId = wxString::Format(
@@ -331,7 +337,7 @@ AI_VISUAL_SNAPSHOT capturePreviewFrameFromCanvas(
     request.m_Anchors = aAnchors;
 
     AI_VISUAL_OBSERVATION_ARTIFACT artifact;
-    BuildAiVisualContextFrameFromCanvas( aCanvas, artifact, request );
+    BuildAiVisualContextFrameFromCanvas( aCanvas, artifact, request, aOptions );
     return artifact.m_Snapshot;
 }
 
@@ -1041,6 +1047,244 @@ std::optional<AI_OBJECT_REF> previewRefForShadowItem( const AI_SHADOW_ITEM& aIte
 }
 
 
+struct BOARD_VIEW_STATE_GUARD
+{
+    BOARD_VIEW_STATE_GUARD( KIGFX::VIEW& aView, EDA_DRAW_PANEL_GAL& aCanvas ) :
+            m_View( aView ),
+            m_Canvas( aCanvas ),
+            m_Scale( aView.GetScale() ),
+            m_Center( aView.GetCenter() )
+    {
+        m_LayerVisibility.reserve( GAL_LAYER_ID_END );
+
+        for( int layer = 0; layer < GAL_LAYER_ID_END; ++layer )
+            m_LayerVisibility.push_back( aView.IsLayerVisible( layer ) );
+    }
+
+    ~BOARD_VIEW_STATE_GUARD()
+    {
+        for( int layer = 0; layer < static_cast<int>( m_LayerVisibility.size() ); ++layer )
+        {
+            m_View.SetLayerVisible( layer, m_LayerVisibility[layer] );
+        }
+
+        m_View.SetScale( m_Scale );
+        m_View.SetCenter( m_Center );
+        m_Canvas.Refresh();
+    }
+
+    KIGFX::VIEW&        m_View;
+    EDA_DRAW_PANEL_GAL& m_Canvas;
+    double              m_Scale;
+    VECTOR2D            m_Center;
+    std::vector<bool>   m_LayerVisibility;
+};
+
+
+bool jsonNumber( const nlohmann::json& aObject, const char* aKey, double& aValue )
+{
+    if( !aObject.is_object() || !aObject.contains( aKey ) || !aObject[aKey].is_number() )
+    {
+        return false;
+    }
+
+    aValue = aObject[aKey].get<double>();
+    return std::isfinite( aValue );
+}
+
+
+std::optional<BOX2I> jsonBox( const nlohmann::json& aValue )
+{
+    double x = 0.0;
+    double y = 0.0;
+    double width = 0.0;
+    double height = 0.0;
+
+    if( !jsonNumber( aValue, "x", x ) || !jsonNumber( aValue, "y", y ) || !jsonNumber( aValue, "width", width )
+        || !jsonNumber( aValue, "height", height ) || width <= 0.0 || height <= 0.0 )
+    {
+        return std::nullopt;
+    }
+
+    return BOX2I( VECTOR2I( KiROUND( x ), KiROUND( y ) ), VECTOR2I( KiROUND( width ), KiROUND( height ) ) );
+}
+
+
+std::optional<BOX2I> objectRefBox( const AI_OBJECT_REF& aRef )
+{
+    nlohmann::json details = nlohmann::json::parse( toUtf8String( aRef.m_DetailsJson ), nullptr, false );
+
+    if( details.is_discarded() || !details.is_object() )
+        return std::nullopt;
+
+    for( const char* key : { "bbox", "bounding_box", "bounds" } )
+    {
+        if( details.contains( key ) )
+        {
+            if( std::optional<BOX2I> box = jsonBox( details[key] ) )
+                return box;
+        }
+    }
+
+    return jsonBox( details );
+}
+
+
+std::optional<BOX2I> selectionBox( const AI_CONTEXT_SNAPSHOT& aSnapshot )
+{
+    std::optional<BOX2I> combined;
+
+    for( const AI_OBJECT_REF& ref : aSnapshot.m_SelectedObjects )
+    {
+        std::optional<BOX2I> box = objectRefBox( ref );
+
+        if( !box )
+            continue;
+
+        if( combined )
+            combined->Merge( *box );
+        else
+            combined = *box;
+    }
+
+    return combined;
+}
+
+
+void fitViewToBox( KIGFX::VIEW& aView, EDA_DRAW_PANEL_GAL& aCanvas, const BOX2I& aBox )
+{
+    if( aBox.GetWidth() <= 0 || aBox.GetHeight() <= 0 )
+        return;
+
+    aView.SetScale( 1.0 );
+    const wxSize clientSize = aCanvas.GetClientSize();
+    VECTOR2D     screenSize = aView.ToWorld( VECTOR2D( clientSize.GetWidth(), clientSize.GetHeight() ), false );
+    VECTOR2D     boxSize = aBox.GetSize();
+
+    const double ratio = std::max( std::fabs( boxSize.x / screenSize.x ), std::fabs( boxSize.y / screenSize.y ) );
+
+    if( std::isfinite( ratio ) && ratio > 0.0 )
+        aView.SetScale( aView.GetScale() / ratio / 1.08 );
+
+    aView.SetCenter( aBox.Centre() );
+}
+
+
+void setBoardLayerVisible( KIGFX::VIEW& aView, PCB_LAYER_ID aLayer, bool aVisible )
+{
+    if( aLayer < 0 || aLayer >= PCB_LAYER_ID_COUNT )
+        return;
+
+    aView.SetLayerVisible( aLayer, aVisible );
+    aView.SetLayerVisible( ZONE_LAYER_FOR( aLayer ), aVisible );
+    aView.SetLayerVisible( PAD_COPPER_LAYER_FOR( aLayer ), aVisible );
+    aView.SetLayerVisible( VIA_COPPER_LAYER_FOR( aLayer ), aVisible );
+    aView.SetLayerVisible( CLEARANCE_LAYER_FOR( aLayer ), aVisible );
+}
+
+
+bool applyNamedLayers( BOARD& aBoard, KIGFX::VIEW& aView, const nlohmann::json& aArguments, wxString& aError )
+{
+    auto applyList = [&]( const char* aKey, bool aVisible )
+    {
+        if( !aArguments.contains( aKey ) )
+            return true;
+
+        for( const nlohmann::json& value : aArguments[aKey] )
+        {
+            const wxString     name = wxString::FromUTF8( value.get_ref<const std::string&>().c_str() );
+            const PCB_LAYER_ID layer = aBoard.GetLayerID( name );
+
+            if( layer == UNDEFINED_LAYER )
+            {
+                aError = wxString::Format( wxS( "Unknown board layer '%s'." ), name );
+                return false;
+            }
+
+            setBoardLayerVisible( aView, layer, aVisible );
+        }
+
+        return true;
+    };
+
+    if( aArguments.contains( "visible_layers" ) )
+    {
+        for( int layer = 0; layer < PCB_LAYER_ID_COUNT; ++layer )
+            setBoardLayerVisible( aView, static_cast<PCB_LAYER_ID>( layer ), false );
+
+        if( !applyList( "visible_layers", true ) )
+            return false;
+    }
+
+    return applyList( "hidden_layers", false );
+}
+
+
+void setItemTypeVisible( KIGFX::VIEW& aView, const std::string& aType, bool aVisible )
+{
+    if( aType == "tracks" )
+        aView.SetLayerVisible( LAYER_TRACKS, aVisible );
+    else if( aType == "vias" )
+        aView.SetLayerVisible( LAYER_VIAS, aVisible );
+    else if( aType == "pads" )
+        aView.SetLayerVisible( LAYER_PADS, aVisible );
+    else if( aType == "zones" )
+        aView.SetLayerVisible( LAYER_ZONES, aVisible );
+    else if( aType == "footprints" )
+    {
+        aView.SetLayerVisible( LAYER_FOOTPRINTS_FR, aVisible );
+        aView.SetLayerVisible( LAYER_FOOTPRINTS_BK, aVisible );
+    }
+}
+
+
+void applyItemTypeFilters( KIGFX::VIEW& aView, const nlohmann::json& aArguments )
+{
+    static const std::array<const char*, 5> allTypes = { "tracks", "vias", "pads", "zones", "footprints" };
+
+    if( aArguments.contains( "include_item_types" ) )
+    {
+        for( const char* type : allTypes )
+            setItemTypeVisible( aView, type, false );
+
+        for( const nlohmann::json& value : aArguments["include_item_types"] )
+            setItemTypeVisible( aView, value.get<std::string>(), true );
+    }
+
+    if( aArguments.contains( "exclude_item_types" ) )
+    {
+        for( const nlohmann::json& value : aArguments["exclude_item_types"] )
+            setItemTypeVisible( aView, value.get<std::string>(), false );
+    }
+}
+
+
+void applyOverlayVisibility( KIGFX::VIEW& aView, const nlohmann::json& aArguments )
+{
+    if( !aArguments.contains( "include_overlays" ) || aArguments["include_overlays"].get<bool>() )
+    {
+        return;
+    }
+
+    for( int layer : { LAYER_SELECT_OVERLAY, LAYER_CURSOR, LAYER_RATSNEST, LAYER_ANCHOR, LAYER_POINTS, LAYER_GP_OVERLAY,
+                       LAYER_AUX_ITEMS } )
+    {
+        aView.SetLayerVisible( layer, false );
+    }
+}
+
+
+AI_VISUAL_CAPTURE_OPTIONS captureOptions( const nlohmann::json& aArguments )
+{
+    AI_VISUAL_CAPTURE_OPTIONS options;
+
+    if( aArguments.contains( "max_edge_pixels" ) )
+        options.m_MaxEdgePixels = aArguments["max_edge_pixels"].get<int>();
+
+    return options;
+}
+
+
 bool isHiddenAttemptRenderMode( const wxString& aArgumentsJson )
 {
     const nlohmann::json arguments = parseObjectJson( aArgumentsJson );
@@ -1104,6 +1348,7 @@ AI_SESSION_PREVIEW_RESULT renderSemanticOnlyPreview(
     result.m_Ok = true;
     result.m_PreviewId = previewId;
     result.m_RenderedItemCount = renderedItemCount;
+    result.m_Visual = previewFrame;
     result.m_ResultJson = fromJson( {
         { "status", "preview_rendered" },
         { "native_preview", true },
@@ -1275,14 +1520,15 @@ AI_SESSION_PREVIEW_RESULT KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::RenderPreview(
     {
         if( EDA_DRAW_PANEL_GAL* canvas = m_CanvasProvider() )
         {
-            previewFrame = capturePreviewFrameFromCanvas( *canvas, previewId,
-                                                          aSession, previewAnchors );
+            previewFrame = capturePreviewFrameFromCanvas( *canvas, previewId, aSession, previewAnchors,
+                                                          captureOptions( parseObjectJson( aArgumentsJson ) ) );
         }
     }
 
     result.m_Ok = true;
     result.m_PreviewId = previewId;
     result.m_RenderedItemCount = renderedItemCount;
+    result.m_Visual = previewFrame;
     result.m_ResultJson = fromJson( {
         { "status", "preview_rendered" },
         { "native_preview", true },
@@ -1294,6 +1540,180 @@ AI_SESSION_PREVIEW_RESULT KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::RenderPreview(
                             renderedItemCount, renderedOverlayCount,
                             previewAnchors ) }
     } );
+    return result;
+}
+
+
+AI_BOARD_VIEW_RESULT
+KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUEST&  aRequest,
+                                                         const wxString&             aArgumentsJson,
+                                                         const AI_EXECUTION_SESSION* aHiddenSession )
+{
+    AI_BOARD_VIEW_RESULT result;
+
+    if( !wxThread::IsMain() )
+    {
+        result.m_ErrorCode = wxS( "board_view_capture_requires_main_thread" );
+        result.m_Message = wxS( "PCB board-view capture must run on the editor thread." );
+        result.m_ResultJson = fromJson( { { "status", "board_view_capture_requires_main_thread" } } );
+        return result;
+    }
+
+    AI_SESSION_PREVIEW_RESULT backendResult;
+
+    if( !ensureBackend( backendResult ) )
+    {
+        result.m_ErrorCode = backendResult.m_ErrorCode;
+        result.m_Message = backendResult.m_Message;
+        result.m_ResultJson = fromJson( { { "status", "board_view_backend_unavailable" } } );
+        return result;
+    }
+
+    EDA_DRAW_PANEL_GAL* canvas = m_CanvasProvider ? m_CanvasProvider() : nullptr;
+
+    if( !canvas )
+    {
+        result.m_ErrorCode = wxS( "board_view_canvas_unavailable" );
+        result.m_Message = wxS( "PCB board-view capture cannot access the active canvas." );
+        result.m_ResultJson = fromJson( { { "status", "board_view_canvas_unavailable" } } );
+        return result;
+    }
+
+    const nlohmann::json   arguments = parseObjectJson( aArgumentsJson );
+    BOARD_VIEW_STATE_GUARD viewState( *m_CurrentView, *canvas );
+    const std::string      scope = arguments.value( "scope", "current_view" );
+
+    if( scope == "board" )
+    {
+        fitViewToBox( *m_CurrentView, *canvas, m_CurrentBoard->GetBoundingBox() );
+    }
+    else if( scope == "selection" )
+    {
+        std::optional<BOX2I> box = selectionBox( aRequest.m_ContextSnapshot );
+
+        if( !box )
+        {
+            result.m_ErrorCode = wxS( "selection_view_unavailable" );
+            result.m_Message = wxS( "The current selection has no usable bounds." );
+            result.m_ResultJson = fromJson( { { "status", "selection_view_unavailable" } } );
+            return result;
+        }
+
+        fitViewToBox( *m_CurrentView, *canvas, *box );
+    }
+    else if( scope == "region" )
+    {
+        std::optional<BOX2I> box = arguments.contains( "region" ) ? jsonBox( arguments["region"] ) : std::nullopt;
+
+        if( !box )
+        {
+            result.m_ErrorCode = wxS( "invalid_board_view_region" );
+            result.m_Message = wxS( "scope=region requires a positive region rectangle." );
+            result.m_ResultJson = fromJson( { { "status", "invalid_board_view_region" } } );
+            return result;
+        }
+
+        fitViewToBox( *m_CurrentView, *canvas, *box );
+    }
+
+    if( arguments.contains( "center" ) )
+    {
+        double x = 0.0;
+        double y = 0.0;
+
+        if( jsonNumber( arguments["center"], "x", x ) && jsonNumber( arguments["center"], "y", y ) )
+        {
+            m_CurrentView->SetCenter( VECTOR2D( x, y ) );
+        }
+    }
+
+    if( arguments.contains( "zoom" ) )
+    {
+        m_CurrentView->SetScale( m_CurrentView->GetScale() * arguments["zoom"].get<double>() );
+    }
+
+    wxString layerError;
+
+    if( !applyNamedLayers( *m_CurrentBoard, *m_CurrentView, arguments, layerError ) )
+    {
+        result.m_ErrorCode = wxS( "unknown_board_layer" );
+        result.m_Message = layerError;
+        result.m_ResultJson =
+                fromJson( { { "status", "unknown_board_layer" }, { "message", toUtf8String( layerError ) } } );
+        return result;
+    }
+
+    applyItemTypeFilters( *m_CurrentView, arguments );
+    applyOverlayVisibility( *m_CurrentView, arguments );
+
+    AI_VISUAL_SNAPSHOT snapshot;
+    size_t             renderedItemCount = 0;
+
+    if( aHiddenSession )
+    {
+        nlohmann::json previewArguments = arguments;
+        previewArguments["mode"] = "board_view_capture";
+        previewArguments["scope"] = "session";
+
+        AI_SESSION_PREVIEW_RESULT previewResult = RenderPreview( *aHiddenSession, fromJson( previewArguments ) );
+        snapshot = previewResult.m_Visual;
+        renderedItemCount = previewResult.m_RenderedItemCount;
+        ClearPreview( aHiddenSession->SessionId() );
+
+        if( !previewResult.m_Ok )
+        {
+            result.m_ErrorCode = previewResult.m_ErrorCode;
+            result.m_Message = previewResult.m_Message;
+            result.m_ResultJson = fromJson( { { "status", "hidden_board_view_render_failed" } } );
+            return result;
+        }
+    }
+    else
+    {
+        AI_VISUAL_CONTEXT_FRAME_REQUEST frameRequest;
+        frameRequest.m_FrameId = wxS( "board_view_on_demand" );
+        frameRequest.m_FrameKind = wxS( "board_view" );
+        frameRequest.m_Source = wxS( "pcbnew.board_view_tool" );
+
+        AI_VISUAL_OBSERVATION_ARTIFACT artifact;
+        BuildAiVisualContextFrameFromCanvas( *canvas, artifact, frameRequest, captureOptions( arguments ) );
+        snapshot = std::move( artifact.m_Snapshot );
+    }
+
+    if( !snapshot.HasPixels() )
+    {
+        result.m_ErrorCode = wxS( "board_view_capture_failed" );
+        result.m_Message = snapshot.m_UnavailableReason.IsEmpty()
+                                   ? wxString( wxS( "The canvas did not return image pixels." ) )
+                                   : snapshot.m_UnavailableReason;
+        result.m_ResultJson = fromJson( { { "status", "board_view_capture_failed" },
+                                          { "unavailable_reason", toUtf8String( snapshot.m_UnavailableReason ) } } );
+        return result;
+    }
+
+    const VECTOR2D effectiveCenter = m_CurrentView->GetCenter();
+    nlohmann::json image = { { "attached_to_tool_result", true },
+                             { "source", toUtf8String( snapshot.m_Source ) },
+                             { "frame_id", toUtf8String( snapshot.m_FrameId ) },
+                             { "frame_kind", toUtf8String( snapshot.m_FrameKind ) },
+                             { "mime_type", toUtf8String( snapshot.m_MimeType ) },
+                             { "width_px", snapshot.m_WidthPx },
+                             { "height_px", snapshot.m_HeightPx },
+                             { "byte_size", snapshot.m_ByteSize },
+                             { "sidecar_json", toUtf8String( snapshot.m_SidecarJson ) } };
+
+    result.m_Ok = true;
+    result.m_Message = wxS( "Board view captured." );
+    result.m_Visual = std::move( snapshot );
+    result.m_ResultJson = fromJson( { { "status", "board_view_captured" },
+                                      { "target", aHiddenSession ? "hidden_attempt" : "live_board" },
+                                      { "image", std::move( image ) },
+                                      { "effective_view",
+                                        { { "scope", scope },
+                                          { "center", { { "x", effectiveCenter.x }, { "y", effectiveCenter.y } } },
+                                          { "scale", m_CurrentView->GetScale() },
+                                          { "rendered_hidden_item_count", renderedItemCount },
+                                          { "requested", arguments } } } } );
     return result;
 }
 

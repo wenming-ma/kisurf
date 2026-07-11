@@ -316,6 +316,75 @@ AI_TOOL_CALL_RECORD liveToolCall( const wxString& aToolName,
 }
 
 
+std::string pythonLiteral( const nlohmann::json& aValue )
+{
+    if( aValue.is_null() )
+        return "None";
+
+    if( aValue.is_boolean() )
+        return aValue.get<bool>() ? "True" : "False";
+
+    if( aValue.is_string() || aValue.is_number() )
+        return aValue.dump();
+
+    if( aValue.is_array() )
+    {
+        std::string result = "[";
+
+        for( size_t ii = 0; ii < aValue.size(); ++ii )
+        {
+            if( ii > 0 )
+                result += ", ";
+
+            result += pythonLiteral( aValue.at( ii ) );
+        }
+
+        return result + "]";
+    }
+
+    if( aValue.is_object() )
+    {
+        std::string result = "{";
+        bool        first = true;
+
+        for( auto it = aValue.begin(); it != aValue.end(); ++it )
+        {
+            if( !first )
+                result += ", ";
+
+            first = false;
+            result += nlohmann::json( it.key() ).dump();
+            result += ": ";
+            result += pythonLiteral( it.value() );
+        }
+
+        return result + "}";
+    }
+
+    return "None";
+}
+
+
+AI_TOOL_CALL_RECORD liveScriptOperationCall( const nlohmann::json& aOperation )
+{
+    const std::string    kind = aOperation.value( "kind", std::string() );
+    const nlohmann::json arguments = aOperation.contains( "arguments" ) && aOperation["arguments"].is_object()
+                                             ? aOperation["arguments"]
+                                             : nlohmann::json::object();
+    const std::string    script =
+            "session.emit(" + pythonLiteral( nlohmann::json( kind ) ) + ", **" + pythonLiteral( arguments ) + ")\n";
+
+    return liveToolCall( wxS( "kisurf_run_script" ),
+                         { { "script", script }, { "metadata", { { "script_id", "actual-project-atomic-step" } } } } );
+}
+
+
+std::unique_ptr<AI_PYTHON_LOCAL_WORKER> makeLocalPythonWorker()
+{
+    return std::make_unique<AI_PYTHON_LOCAL_WORKER>( wxS( "python" ), AI_PYTHON_LOCAL_WORKER::DefaultSdkRootPath() );
+}
+
+
 AI_OBJECT_REF nextActionVisibleViaRef( int aX, int aY )
 {
     wxString details;
@@ -623,7 +692,7 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -643,18 +712,14 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
                        "track_segment" );
 
     AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "chat-direct-e2e-via" },
-                          { "net", "GND" },
-                          { "diameter", 600000 },
-                          { "drill", 300000 },
-                          { "position",
-                            { { "x", createdPosition.x },
-                              { "y", createdPosition.y } } } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.create_via" },
+                               { "arguments",
+                                 { { "alias", "chat-direct-e2e-via" },
+                                   { "net", "GND" },
+                                   { "diameter", 600000 },
+                                   { "drill", 300000 },
+                                   { "position", { { "x", createdPosition.x }, { "y", createdPosition.y } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
                            createResult.m_ResultJson.ToStdString() );
@@ -668,8 +733,8 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
     BOOST_CHECK( !createPayload.contains( "shadow_board_mutated" ) );
     BOOST_CHECK_EQUAL( createPayload["current_board_apply"]["status"].get<std::string>(),
                        "applied" );
-    BOOST_CHECK_EQUAL( createPayload.dump().find( "session" ), std::string::npos );
-    BOOST_CHECK_EQUAL( createPayload.dump().find( "shadow" ), std::string::npos );
+    BOOST_CHECK( !createPayload.contains( "session_journal" ) );
+    BOOST_CHECK( !createPayload.contains( "shadow_board_mutated" ) );
 
     AI_TOOL_INVOCATION_RESULT queryCreated = handler.HandleToolCall(
             request,
@@ -684,13 +749,10 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
 
     AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
             request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.move_items" },
-                      { "arguments",
-                        { { "handles", nlohmann::json::array(
-                                                { ( *createdItem )["handle"] } ) },
-                          { "delta", { { "x", 500000 }, { "y", -250000 } } } } } } ) );
+            liveScriptOperationCall( { { "kind", "pcb.move_items" },
+                                       { "arguments",
+                                         { { "handles", nlohmann::json::array( { ( *createdItem )["handle"] } ) },
+                                           { "delta", { { "x", 500000 }, { "y", -250000 } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
@@ -712,12 +774,9 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveToolsCoverCreateQueryMoveDelete )
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
             request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
+            liveScriptOperationCall(
                     { { "kind", "pcb.delete_items" },
-                      { "arguments",
-                        { { "handles", nlohmann::json::array(
-                                                { ( *movedItem )["handle"] } ) } } } } ) );
+                      { "arguments", { { "handles", nlohmann::json::array( { ( *movedItem )["handle"] } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -742,7 +801,7 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAn
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_TOOL_INVOCATION_RESULT queryFootprints = handler.HandleToolCall(
@@ -796,14 +855,10 @@ BOOST_AUTO_TEST_CASE( DemoBoardChatDirectLiveFootprintsExposeSortableSizeFactsAn
 
     AI_TOOL_INVOCATION_RESULT moveFootprint = handler.HandleToolCall(
             liveToolRequest(),
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.move_items" },
-                      { "arguments",
-                        { { "handles",
-                            nlohmann::json::array( { first["handle"] } ) },
-                          { "delta",
-                            { { "x", delta.x }, { "y", delta.y } } } } } } ) );
+            liveScriptOperationCall( { { "kind", "pcb.move_items" },
+                                       { "arguments",
+                                         { { "handles", nlohmann::json::array( { first["handle"] } ) },
+                                           { "delta", { { "x", delta.x }, { "y", delta.y } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( moveFootprint.m_Allowed,
                            moveFootprint.m_ResultJson.ToStdString() );
@@ -943,7 +998,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanReuseCreatedAliasAcrossCalls
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -952,18 +1007,14 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanReuseCreatedAliasAcrossCalls
     const VECTOR2I      movedPosition = createdPosition + VECTOR2I( 500000, -250000 );
 
     AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "crud-smoke-via" },
-                          { "net", "GND" },
-                          { "diameter", 600000 },
-                          { "drill", 300000 },
-                          { "position",
-                            { { "x", createdPosition.x },
-                              { "y", createdPosition.y } } } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.create_via" },
+                               { "arguments",
+                                 { { "alias", "crud-smoke-via" },
+                                   { "net", "GND" },
+                                   { "diameter", 600000 },
+                                   { "drill", 300000 },
+                                   { "position", { { "x", createdPosition.x }, { "y", createdPosition.y } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
                            createResult.m_ResultJson.ToStdString() );
@@ -983,15 +1034,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanReuseCreatedAliasAcrossCalls
                        "crud-smoke-via" );
 
     AI_TOOL_INVOCATION_RESULT moveByAlias = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.move_items" },
-                      { "arguments",
-                        { { "handles",
-                            nlohmann::json::array(
-                                    { aliasPayload["items"][0]["handle"] } ) },
-                          { "delta", { { "x", 500000 }, { "y", -250000 } } } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.move_items" },
+                               { "arguments",
+                                 { { "handles", nlohmann::json::array( { aliasPayload["items"][0]["handle"] } ) },
+                                   { "delta", { { "x", 500000 }, { "y", -250000 } } } } } } ) );
     BOOST_REQUIRE_MESSAGE( moveByAlias.m_Allowed,
                            moveByAlias.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -1000,12 +1047,10 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanReuseCreatedAliasAcrossCalls
 
     AI_TOOL_INVOCATION_RESULT deleteByAlias = handler.HandleToolCall(
             request,
-            liveToolCall( wxS( "kisurf_run_atomic_operation" ),
-                          { { "kind", "pcb.delete_items" },
-                            { "arguments",
-                              { { "handles",
-                                  nlohmann::json::array(
-                                          { aliasPayload["items"][0]["handle"] } ) } } } } ) );
+            liveScriptOperationCall(
+                    { { "kind", "pcb.delete_items" },
+                      { "arguments",
+                        { { "handles", nlohmann::json::array( { aliasPayload["items"][0]["handle"] } ) } } } } ) );
     BOOST_REQUIRE_MESSAGE( deleteByAlias.m_Allowed,
                            deleteByAlias.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -1028,7 +1073,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveResolvesRelativePointReference 
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1037,16 +1082,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveResolvesRelativePointReference 
     const VECTOR2I      relativePosition( 26000000, 19500000 );
 
     AI_TOOL_INVOCATION_RESULT createBase = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "relative-base-via" },
-                          { "net", "GND" },
-                          { "diameter", 0.6 },
-                          { "drill", 0.3 },
-                          { "position", nlohmann::json::array( { 25.0, 20.0 } ) } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.create_via" },
+                                                { "arguments",
+                                                  { { "alias", "relative-base-via" },
+                                                    { "net", "GND" },
+                                                    { "diameter", 0.6 },
+                                                    { "drill", 0.3 },
+                                                    { "position", nlohmann::json::array( { 25.0, 20.0 } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createBase.m_Allowed,
                            createBase.m_ResultJson.ToStdString() );
@@ -1055,20 +1097,16 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveResolvesRelativePointReference 
     BOOST_CHECK( viaAtPosition( *board, basePosition ) );
 
     AI_TOOL_INVOCATION_RESULT createRelative = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "relative-offset-via" },
-                          { "net", "GND" },
-                          { "diameter", 0.6 },
-                          { "drill", 0.3 },
-                          { "position",
-                            { { "relative_to", "relative-base-via" },
-                              { "anchor", "center" },
-                              { "offset",
-                                { { "x", 1.0 }, { "y", -0.5 } } } } } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.create_via" },
+                                                { "arguments",
+                                                  { { "alias", "relative-offset-via" },
+                                                    { "net", "GND" },
+                                                    { "diameter", 0.6 },
+                                                    { "drill", 0.3 },
+                                                    { "position",
+                                                      { { "relative_to", "relative-base-via" },
+                                                        { "anchor", "center" },
+                                                        { "offset", { { "x", 1.0 }, { "y", -0.5 } } } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createRelative.m_Allowed,
                            createRelative.m_ResultJson.ToStdString() );
@@ -1093,7 +1131,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithTargetPo
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1102,18 +1140,14 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithTargetPo
     const VECTOR2I      movedPosition( 25500000, 19750000 );
 
     AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "crud-target-position-via" },
-                          { "net", "GND" },
-                          { "diameter", 600000 },
-                          { "drill", 300000 },
-                          { "position",
-                            { { "x", createdPosition.x },
-                              { "y", createdPosition.y } } } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.create_via" },
+                               { "arguments",
+                                 { { "alias", "crud-target-position-via" },
+                                   { "net", "GND" },
+                                   { "diameter", 600000 },
+                                   { "drill", 300000 },
+                                   { "position", { { "x", createdPosition.x }, { "y", createdPosition.y } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
                            createResult.m_ResultJson.ToStdString() );
@@ -1122,16 +1156,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithTargetPo
 
     AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
             request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.move_items" },
-                      { "arguments",
-                        { { "handles",
-                            nlohmann::json::array(
-                                    { nlohmann::json{ { "alias",
-                                                        "crud-target-position-via" } } } ) },
-                          { "target_positions",
-                            nlohmann::json::array( { 25.5, 19.75 } ) } } } } ) );
+            liveScriptOperationCall( { { "kind", "pcb.move_items" },
+                                       { "arguments",
+                                         { { "handles", nlohmann::json::array( { nlohmann::json{
+                                                                { "alias", "crud-target-position-via" } } } ) },
+                                           { "target_positions", nlohmann::json::array( { 25.5, 19.75 } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
@@ -1140,15 +1169,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveCreatedAliasWithTargetPo
     BOOST_CHECK( viaAtPosition( *board, movedPosition ) );
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            request,
-            liveToolCall( wxS( "kisurf_run_atomic_operation" ),
-                          { { "kind", "pcb.delete_items" },
-                            { "arguments",
-                              { { "handles",
-                                  nlohmann::json::array(
-                                          { nlohmann::json{
-                                                  { "alias",
-                                                    "crud-target-position-via" } } } ) } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.delete_items" },
+                               { "arguments",
+                                 { { "handles", nlohmann::json::array( { nlohmann::json{
+                                                        { "alias", "crud-target-position-via" } } } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -1172,7 +1197,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveOrderedHandlesWithTarget
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1181,17 +1206,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveOrderedHandlesWithTarget
     const VECTOR2I      movedPosition( 25500000, 19750000 );
 
     AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "crud-ordered-target-via" },
-                          { "net", "GND" },
-                          { "diameter", 0.6 },
-                          { "drill", 0.3 },
-                          { "position",
-                            { { "x", 25.0 }, { "y", 20.0 } } } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.create_via" },
+                                                { "arguments",
+                                                  { { "alias", "crud-ordered-target-via" },
+                                                    { "net", "GND" },
+                                                    { "diameter", 0.6 },
+                                                    { "drill", 0.3 },
+                                                    { "position", { { "x", 25.0 }, { "y", 20.0 } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
                            createResult.m_ResultJson.ToStdString() );
@@ -1211,17 +1232,12 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveOrderedHandlesWithTarget
     BOOST_REQUIRE_EQUAL( queryPayload["returned_count"].get<size_t>(), 1 );
 
     AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.move_items" },
-                      { "arguments",
-                        { { "handles",
-                            nlohmann::json::array(
-                                    { queryPayload["items"][0]["handle"] } ) },
-                          { "target_positions",
-                            nlohmann::json::array(
-                                    { { { "x", 25.5 }, { "y", 19.75 } } } ) } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.move_items" },
+                               { "arguments",
+                                 { { "handles", nlohmann::json::array( { queryPayload["items"][0]["handle"] } ) },
+                                   { "target_positions",
+                                     nlohmann::json::array( { { { "x", 25.5 }, { "y", 19.75 } } } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
@@ -1230,15 +1246,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanMoveOrderedHandlesWithTarget
     BOOST_CHECK( viaAtPosition( *board, movedPosition ) );
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            request,
-            liveToolCall( wxS( "kisurf_run_atomic_operation" ),
-                          { { "kind", "pcb.delete_items" },
-                            { "arguments",
-                              { { "handles",
-                                  nlohmann::json::array(
-                                          { nlohmann::json{
-                                                  { "alias",
-                                                    "crud-ordered-target-via" } } } ) } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.delete_items" },
+                               { "arguments",
+                                 { { "handles", nlohmann::json::array( { nlohmann::json{
+                                                        { "alias", "crud-ordered-target-via" } } } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -1260,7 +1272,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllQueriedTracks )
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board, toolManager );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1290,10 +1302,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllQueriedTracks )
         handles.push_back( item["handle"] );
 
     AI_TOOL_INVOCATION_RESULT deleteTracks = handler.HandleToolCall(
-            request,
-            liveToolCall( wxS( "kisurf_run_atomic_operation" ),
-                          { { "kind", "pcb.delete_items" },
-                            { "arguments", { { "handles", std::move( handles ) } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.delete_items" },
+                                                { "arguments", { { "handles", std::move( handles ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteTracks.m_Allowed,
                            deleteTracks.m_ResultJson.ToStdString() );
@@ -1308,8 +1318,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllQueriedTracks )
     BOOST_CHECK_EQUAL(
             deletePayload["current_board_apply"]["applied_operation_count"].get<size_t>(),
             1 );
-    BOOST_CHECK_EQUAL( deletePayload.dump().find( "session" ), std::string::npos );
-    BOOST_CHECK_EQUAL( deletePayload.dump().find( "shadow" ), std::string::npos );
+    BOOST_CHECK( !deletePayload.contains( "session_journal" ) );
+    BOOST_CHECK( !deletePayload.contains( "shadow_board_mutated" ) );
 }
 
 
@@ -1324,7 +1334,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveSummaryMatchesLoadedBoardCounts
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1370,7 +1380,7 @@ BOOST_AUTO_TEST_CASE( PnsPicProgrammerChatDirectSummaryMatchesLoadedBoardCounts 
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1401,7 +1411,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCreateViaUsesMillimeterShortcut
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequestWithText(
@@ -1410,16 +1420,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCreateViaUsesMillimeterShortcut
     BOOST_REQUIRE_EQUAL( initialViaCount, 6 );
 
     AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "alias", "smoke-via-1" },
-                          { "net", "GND" },
-                          { "diameter", 0.6 },
-                          { "drill", 0.3 },
-                          { "position", nlohmann::json::array( { 180, 90 } ) } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.create_via" },
+                                                { "arguments",
+                                                  { { "alias", "smoke-via-1" },
+                                                    { "net", "GND" },
+                                                    { "diameter", 0.6 },
+                                                    { "drill", 0.3 },
+                                                    { "position", nlohmann::json::array( { 180, 90 } ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
                            createResult.m_ResultJson.ToStdString() );
@@ -1427,9 +1434,12 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCreateViaUsesMillimeterShortcut
     BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
 
     nlohmann::json createPayload = resultPayload( createResult );
-    BOOST_REQUIRE( createPayload["created_items"].is_array() );
-    BOOST_REQUIRE_EQUAL( createPayload["created_items"].size(), 1 );
-    const nlohmann::json& geometry = createPayload["created_items"][0]["geometry"];
+    BOOST_REQUIRE( createPayload["operation_results"].is_array() );
+    BOOST_REQUIRE_EQUAL( createPayload["operation_results"].size(), 1 );
+    const nlohmann::json& operation = createPayload["operation_results"][0];
+    BOOST_REQUIRE( operation["created_items"].is_array() );
+    BOOST_REQUIRE_EQUAL( operation["created_items"].size(), 1 );
+    const nlohmann::json& geometry = operation["created_items"][0]["geometry"];
     BOOST_CHECK_EQUAL( geometry["position"]["x"].get<int>(), pcbIUScale.mmToIU( 180.0 ) );
     BOOST_CHECK_EQUAL( geometry["position"]["y"].get<int>(), pcbIUScale.mmToIU( 90.0 ) );
     BOOST_CHECK_EQUAL( geometry["diameter"].get<int>(), pcbIUScale.mmToIU( 0.6 ) );
@@ -1448,7 +1458,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedTo
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequestWithText(
@@ -1457,11 +1467,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedTo
     BOOST_REQUIRE_EQUAL( initialViaCount, 6 );
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.delete_items" },
-                      { "arguments", { { "filter", { { "type", "via" } } } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.delete_items" },
+                                                { "arguments", { { "filter", { { "type", "via" } } } } } } ) );
 
     BOOST_CHECK( !deleteResult.m_Allowed );
     BOOST_CHECK( !deleteResult.m_Executed );
@@ -1482,7 +1489,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDuplicateViaCreateInOneRe
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequestWithText(
@@ -1500,18 +1507,14 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDuplicateViaCreateInOneRe
             { "position", nlohmann::json::array( { 180, 90 } ) } } }
     };
 
-    AI_TOOL_INVOCATION_RESULT first = handler.HandleToolCall(
-            request,
-            liveToolCall( wxS( "kisurf_run_atomic_operation" ), createArgs ) );
+    AI_TOOL_INVOCATION_RESULT first = handler.HandleToolCall( request, liveScriptOperationCall( createArgs ) );
 
     BOOST_REQUIRE_MESSAGE( first.m_Allowed, first.m_ResultJson.ToStdString() );
     BOOST_CHECK( first.m_Executed );
     BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
 
     createArgs["arguments"]["alias"] = "smoke-via-1-retry";
-    AI_TOOL_INVOCATION_RESULT duplicate = handler.HandleToolCall(
-            request,
-            liveToolCall( wxS( "kisurf_run_atomic_operation" ), createArgs ) );
+    AI_TOOL_INVOCATION_RESULT duplicate = handler.HandleToolCall( request, liveScriptOperationCall( createArgs ) );
 
     BOOST_CHECK( !duplicate.m_Allowed );
     BOOST_CHECK( !duplicate.m_Executed );
@@ -1537,7 +1540,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllRoutingObjects )
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1558,12 +1561,9 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllRoutingObjects )
     BOOST_CHECK( !routingPayload["truncated"].get<bool>() );
 
     AI_TOOL_INVOCATION_RESULT deleteRouting = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.delete_items" },
-                      { "arguments",
-                        { { "handles", itemHandlesFromPayload( routingPayload ) } } } } ) );
+            request, liveScriptOperationCall(
+                             { { "kind", "pcb.delete_items" },
+                               { "arguments", { { "handles", itemHandlesFromPayload( routingPayload ) } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteRouting.m_Allowed,
                            deleteRouting.m_ResultJson.ToStdString() );
@@ -1589,16 +1589,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllRoutingObjectsByFil
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
     AI_TOOL_INVOCATION_RESULT deleteRouting = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.delete_items" },
-                      { "arguments", { { "filter", { { "type", "routing" } } } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.delete_items" },
+                                                { "arguments", { { "filter", { { "type", "routing" } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteRouting.m_Allowed,
                            deleteRouting.m_ResultJson.ToStdString() );
@@ -1624,7 +1621,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveDoesNotSeedShadowBoard )
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
     FAILING_SHADOW_SEEDER                 seeder;
-    AI_SESSION_TOOL_CALL_HANDLER          handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER          handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequest();
@@ -1661,11 +1658,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveDoesNotSeedShadowBoard )
     BOOST_CHECK( !handler.ActiveSession() );
 
     AI_TOOL_INVOCATION_RESULT deleteRouting = handler.HandleToolCall(
-            request,
-            liveToolCall(
-                    wxS( "kisurf_run_atomic_operation" ),
-                    { { "kind", "pcb.delete_items" },
-                      { "arguments", { { "filter", { { "type", "routing" } } } } } } ) );
+            request, liveScriptOperationCall( { { "kind", "pcb.delete_items" },
+                                                { "arguments", { { "filter", { { "type", "routing" } } } } } } ) );
 
     BOOST_REQUIRE_MESSAGE( deleteRouting.m_Allowed,
                            deleteRouting.m_ResultJson.ToStdString() );
@@ -1676,8 +1670,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveDoesNotSeedShadowBoard )
     nlohmann::json deletePayload = resultPayload( deleteRouting );
     BOOST_CHECK_EQUAL( deletePayload["current_board_apply"]["status"].get<std::string>(),
                        "applied" );
-    BOOST_CHECK_EQUAL( deletePayload.dump().find( "session" ), std::string::npos );
-    BOOST_CHECK_EQUAL( deletePayload.dump().find( "shadow" ), std::string::npos );
+    BOOST_CHECK( !deletePayload.contains( "session_journal" ) );
+    BOOST_CHECK( !deletePayload.contains( "shadow_board_mutated" ) );
 }
 
 

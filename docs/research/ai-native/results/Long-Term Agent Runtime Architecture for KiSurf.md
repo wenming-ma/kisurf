@@ -306,16 +306,16 @@ Chat 与 Next Action 的差异来自 `AI_EXECUTION_PROFILE`，不是来自两套
 - Chat profile：`kisurf_run_script` 绑定 live board；脚本降低出的多条 atomic operation 在一次 executor execution 内提交为一个 KiCad undoable commit；失败返回 no-state-change / partial facts；用户可用 KiCad Undo 或 `kisurf_revert_execution(execution_id)` 回退允许回退的执行。
 - Next Action profile：同一个 `kisurf_run_script` 绑定 hidden / speculative attempt；脚本降低出的 operation 进入 hidden journal；runtime 强制 render / validate / review；只有 runtime gate 通过后才能 publish preview；Accept 后 replay/promote 到 live board，并形成一个 KiCad undoable commit。
 
-当前 Chat 与 Next Action 的 model-facing script wrapper 名称都收敛到 canonical `kisurf_run_script`。`AI_SCRIPT_EXECUTION_SERVICE` 已落地为共享脚本执行服务边界：它集中管理 `kisurf_run_script` 的基础参数 contract，包括 `script`、`language=python`、`metadata` / `script_id`、`max_operation_count` 和 profile-specific `queries[]` prefetch policy；Chat 与 Next Action 的基础参数失败语义不再各自复制。它还集中负责 Python script request binding、Python worker invocation、worker result target validation、operation budget enforcement 和 run-script result payload assembly。Chat profile 绑定 current-board Python execution path；Next Action profile 接入同一个 `AI_PYTHON_WORKER` script execution path，并把 Python SDK 产生的 typed operations lowering 到 hidden-attempt journal。Next Action 内部仍复用 `AI_SCRIPT_OPERATION_RUNTIME` 完成 checkpoint-first hidden-attempt application、rollback-on-failure、journal merge 和 provenance 记录；旧工具名、旧参数或旧 operation-bundle 分支不作为兼容入口保留，除非用户明确要求某个发布版本必须兼容。
+当前 Chat 与 Next Action 的 model-facing script wrapper 名称都收敛到 canonical `kisurf_run_script`。`AI_SCRIPT_EXECUTION_SERVICE` 已落地为共享脚本执行服务边界：它集中管理 `kisurf_run_script` 的基础参数 contract，包括 `script`、`language=python`、`metadata` / `script_id`、`max_operation_count` 和 profile-specific `queries[]` prefetch policy；Chat 与 Next Action 的基础参数失败语义不再各自复制。它还集中负责 Python script request binding、Python worker invocation、worker result target validation、operation budget enforcement 和 run-script result payload assembly。Chat profile 绑定 current-board Python execution path；Next Action profile 接入同一个 `AI_PYTHON_WORKER` script execution path，并把 Python SDK 产生的 typed operations lowering 到 hidden-attempt journal。Next Action 内部仍复用 `AI_SCRIPT_OPERATION_RUNTIME` 完成 checkpoint-first hidden-attempt application、rollback-on-failure、journal merge 和 provenance 记录；旧工具名、旧参数或旧 operation-bundle 分支直接删除，不设置兼容入口。
 
 Atomic operation 只定义一份。不同 Agent 看到的是同一份 registry 的不同 policy projection：
 
-- Chat projection：live-safe query、observation、validation、atomic mutation、script wrapper、execution inspect / revert。
-- Next Action projection：hidden-attempt query、observation、atomic mutation、script wrapper、render、validate、rollback，以及 runtime 允许的 preview publication preparation。用户可见 accept / dismiss 默认由编辑器 UI 或快捷键触发，runtime 负责 gate 和 replay / invalidate；它不是模型用来完成 hidden attempt 的普通工具。
+- Chat projection：live-safe query、observation、validation、唯一通用 mutation wrapper `kisurf_run_script`、execution inspect / revert。Mutation atomic capability 通过脚本 SDK contract 暴露，不再各自成为顶层模型工具。
+- Next Action projection：hidden-attempt query/observation、同一个 `kisurf_run_script`、必要的 candidate/validation/rollback wrapper，以及 runtime 允许的 preview publication preparation。用户可见 accept / dismiss 默认由编辑器 UI 或快捷键触发，runtime 负责 gate 和 replay / invalidate；它不是模型用来完成 hidden attempt 的普通工具。
 
 工具返回语义必须事实化：`success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict`、`failed`、affected handles、operation count、validation facts、diagnostics、execution id / attempt id。工具描述和失败结果不写 retry / retryable / retry_hint / fallback strategy；是否重试、如何调整参数、是否改用其他工具，是 Agent prompt / policy / model 的职责，不是工具 contract 的职责。
 
-Observation 必须按需调用。Board state、visual frame、activity timeline、DRC、panel state、memory search 都是 scoped tool result，不是每轮 provider input 的默认大包。视觉能力应尽量收敛成少数参数化 observation/render 工具，通过 layer / net / bbox / selection / filter / mode 参数获取不同视图，而不是为每种视觉状态增加一个工具。
+Observation 必须按需调用。Board state、visual frame、activity timeline、DRC、panel state、memory search 都是 scoped tool result，不是每轮 provider input 的默认大包。板上视觉能力固定收敛为一个参数化工具 `kisurf_get_board_view`，通过 scope / region / center / zoom / layer / item-type / overlay / output-size 参数得到不同图像，不为 Chat、Next Action、live board、hidden attempt 或不同视图再增加平行工具。
 
 ### 2.3.4 Native Editor Evidence Normalized Into Rules
 
@@ -821,22 +821,20 @@ AI_PROVIDER_CONTEXT =
 
 它们作为工具能力提供。模型需要时主动调用工具，工具结果再作为 tool result append 到 message list。
 
-当前实现状态：Chat profile 的 workspace observation 入口收敛为 `kisurf_get_workspace_view`。不再暴露独立入口如 `kisurf_get_visual_frame` / `kisurf_get_context_snapshot` / `kisurf_get_activity_timeline`；视觉帧、上下文、活动和 panel state 都是 `kisurf_get_workspace_view` 的 scoped 子视图。`kisurf_get_workspace_view({})` 默认只返回 summary header，不返回 context / visual / activity / panels 大包；模型必须通过 `views` 或对应嵌套参数显式请求具体 section。
+当前实现状态：Chat 与 Next Action 共用同一个 C++ `AI_BOARD_VIEW_TOOL` 和同一个 provider-facing 名称 `kisurf_get_board_view`。它只在模型主动调用时捕获一张实际编辑器图像，参数可选择 `current_view` / `board` / `selection` / `region`，并控制 center、zoom、visible/hidden layers、include/exclude item types、overlays 和最大边长。工具结果中的 `AI_VISUAL_SNAPSHOT` 是 typed image sidecar；provider message compiler 把它追加为多模态 image message，JSON payload 只保留图像元数据和 effective view，不重复嵌入 base64。
 
-Next Action profile 的 observation packet 使用当前 callable catalog 中真实存在的 `observation_read` 获取本轮 observation facts，使用 `observation_resolve_visual_reference` 做 visual anchor / sidecar grounding。Next Action prompt 里的 `context_access.workspace_observation_tool` 必须和 provider-visible tool catalog 一致，不能提示 Chat-only 工具名。
+执行目标由 Agent Profile/runtime 绑定，模型不传 `live` / `shadow` / `hidden`：Chat 捕获当前 live board；Next Action 有 active hidden attempt 时先把该 attempt materialize 到 native preview scene，再捕获实际画布并清理临时 scene。相同工具因此能用于 Chat 的工作区观察，也能用于 Next Action 的 `act -> observe -> validate -> review` 内循环，而不会形成两个视觉协议。
 
-当前实现状态补充：Next Action decision turn 的 provider-visible input 不再携带 `internal_tool_catalog` 或 dotted internal tool names，例如 `observation.read`。Provider request 的 callable catalog 只投影 `observation_read`、`kisurf_run_script` 等模型真正可调用的名称；decision user input 只保留 `callable_tool_names` 和 observation facts，避免模型按内部 runtime 名称发起不可执行 tool call。
+Next Action 的 `observation_read` 仍只提供本轮 semantic event、active tool、selection、viewport fingerprint 等结构化触发事实；它不是第二个图像接口。旧 workspace-view、visual-reference resolver 和 model-facing hidden-render 工具已经直接删除，不保留别名或兼容入口。需要 grounding 时，图像 sidecar 与结构化 board query/handle facts 共同提供证据，pixel-only 信息仍不能作为 mutation truth。
 
-当前 provider input compiler 也必须按 request kind 生成 context-access hint：Chat / normal requests 提示 `kisurf_get_workspace_view`，Next Action decision / review requests 提示 `observation_read`。这样上下文压缩后的 on-demand context block 不会把 Next Action 模型引向不可调用的 Chat-only 工具。
-
-失败语义也必须跟随 model-facing 工具名：当 `kisurf_get_workspace_view` 的 nested context / visual / activity 参数非法时，返回消息应描述 `get_workspace_view context|visual|activity ...`，不能暴露已废弃的 `get_context_snapshot` / `get_visual_frame` / `get_activity_timeline` 子工具名。
+Provider input compiler 的 on-demand context hint 必须由当前 tool projection 推导：catalog 含 `kisurf_get_board_view` 时才提示模型按需调用；没有投影的工具不能出现在提示中。工具参数错误统一按 `kisurf_get_board_view` 的 schema 返回事实性 failure envelope，不暴露旧工具名。
 
 Observation 工具必须是 scoped、filterable、bounded 的，不应变成“实时大包”。最小 observation surface 应覆盖：
 
 - structural query：board / schematic / surface 的概要、nets、layers、rules、selection；
 - scoped geometry query：按 handle、region、net、layer、item type 查询 bbox、邻近对象、连接关系；
 - targeted validation：按 scope 运行 DRC/ERC subset、clearance、connectivity、surface validation；
-- render snapshot：按 region、layer mask、selection、preview/hidden/live source 渲染；
+- render snapshot：通过 `kisurf_get_board_view` 按 region、layers、selection、zoom、item filters 与 overlays 捕获；preview/hidden/live target 由 runtime profile 绑定；
 - delta inspection：比较一次 execution / attempt 前后的 created / modified / removed / validation changes。
 
 视觉图像只是 observation tool 的一种 artifact。它必须带 provenance、scope、state version 和可解析 sidecar；pixel coordinate 只能作为证据，不能直接成为最终 mutation truth。
@@ -973,7 +971,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 4. **Tool result envelope**
    - 统一 success/failure/partial/artifact/handle/execution id/attempt id 语义。
    - 工具失败必须返回事实，不写 retry 策略。
-   - 当前已落地公开 `AI_TOOL_RESULT_ENVELOPE` 类型，executor 使用它生成统一 model-visible result JSON；后续新增工具不得绕过 executor 自行定义另一套 tool result envelope。executor 已支持从 tool output 提升顶层 `attempt_id`，Next Action review / hidden-attempt 工具在绑定 attempt frame 时会把数字 attempt id 写入 model-visible envelope，避免模型只能从 payload 中猜测 attempt provenance。当前 Chat workspace observation 的 nested 参数错误已统一成 `kisurf_get_workspace_view` 语义，避免 model-visible failure 里出现不再暴露的 legacy 工具名。Next Action observation context access 只引用其 callable catalog 中存在的 `observation_read`。
+   - 当前已落地公开 `AI_TOOL_RESULT_ENVELOPE` 类型，executor 使用它生成统一 model-visible result JSON；后续新增工具不得绕过 executor 自行定义另一套 tool result envelope。executor 已支持从 tool output 提升顶层 `attempt_id`，Next Action review / hidden-attempt 工具在绑定 attempt frame 时会把数字 attempt id 写入 model-visible envelope，避免模型只能从 payload 中猜测 attempt provenance。`kisurf_get_board_view` 的失败按统一 schema 返回，并通过 typed `AI_VISUAL_SNAPSHOT` 携带成功图像；JSON envelope 不复制图像像素。
    - 当前 Chat live execution boundary 被 busy-state gate 或 command-acceptance gate 拒绝时，executor 返回 `execution_boundary_blocked` / no-state-change envelope，并在 payload / details 中保留 `requested_tool`、`blocked_reason` 和当前 profile 可用工具名。模型只能看到事实性阻断原因，不会收到 retry / fallback 策略。
 
 5. **Agent Core extraction**
@@ -986,9 +984,9 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 明确 `AI_SESSION_ENTRY`、`AI_AGENT_MESSAGE_LIST`、`AI_PROVIDER_CONTEXT`、`AI_CONTEXT_TRANSFORM`。
    - 实现 80%/200K 默认 context budget policy。
    - 当前 `AI_AGENT_SESSION_RUNTIME` 已实现默认 200000 context length、80% provider input budget、接近预算才触发 message projection/omission 的策略；`AI_AGENT_PANEL_MODEL` 会把模型配置中的 context length 注入 session runtime，并把计算后的 `m_MaxProviderInputChars` 传给 provider request。Provider input compiler 现在对 `system prompt + tool catalog + current user input + conversation messages + tool results` 做同一个总预算核算，而不是只估算动态 user block；system prompt 和 tool catalog 已超过总预算时会在本地返回事实性 `fixed_input_overflow`，不发送必然失败的 HTTP 请求。当前轮 tool result 会做有界语义压缩并保留 artifact reference，runtime gate feedback 等 required fact block 优先保留，历史 conversation message 最后使用剩余空间。Chat 工具调用完成后，bounded tool result facts 会进入 session message list，而不是作为每轮额外 `recent_tool_calls` block 注入。Conversation projection 对小预算做硬性 clamp，保证最终 provider 投影不超过 `m_MaxProviderInputChars`。Provider input compiler 继续按 block 记录 included/omitted/truncated trace，避免每轮把完整 board state、视觉 sidecar 或大 tool result 重新塞回上下文。
-   - 当前 workspace observation 工具默认 summary-only；context / visual / activity / panels 必须由模型显式按需请求，避免一次空参数调用把大量工作区状态重新塞入 message list。
+   - Board/visual/activity/panel 信息都不自动注入。结构化事实由对应 bounded query 按需获取；板上图像只由 `kisurf_get_board_view` 在模型调用时捕获一次，避免定时截图或每轮把工作区状态重新塞入 message list。
    - 当前 `kisurf_query_items` 已按 bounded observation 原则收敛：current-board adapter 和 session/shadow query 默认最多返回 200 个 item，模型可通过 `filter.max_items` 显式控制返回量，硬上限 1000，并可通过 0-based `filter.offset` 翻页。工具结果会同时返回 `total_count`、`returned_count`、`truncated`、`max_items`、`offset`；如果 `truncated=true`，模型应通过更具体的 `filter` 或 `filter.offset + filter.max_items` 后续查询继续获取所需对象，而不是依赖一次全量 board dump。真实项目 E2E 必须把默认 bounded query 和显式大页查询分开验证：默认查询验证 `total_count / truncated` 语义，只有显式 `filter.max_items` 足够覆盖目标集合时，才允许用返回 handles 做全量枚举式 mutation。
-   - 当前 provider input compiler 的 context-access hint 已按 request kind 投影：Chat 使用 `kisurf_get_workspace_view`，Next Action decision / review 使用 `observation_read`。Next Action decision input 只给 callable tool names，不再把 internal dotted catalog 塞入 user text。
+   - 当前 provider input compiler 的 context-access hint 从实际 catalog 投影：Chat 与 Next Action 都可按需使用 `kisurf_get_board_view` 获取图像；Next Action 另用 `observation_read` 获取 semantic-event facts。Next Action decision input 只给 callable tool names，不再把 internal dotted catalog 塞入 user text。
 
 7. **Current handler migration plan**
    - 把现有 `AI_TOOL_CALL_HANDLER` / `AI_SESSION_TOOL_CALL_HANDLER` 当成迁移来源。
@@ -1070,6 +1068,7 @@ Tool 模块还必须遵守下面的最终规则：
 - `AI_TOOL_EXECUTOR` 是唯一执行入口。每次 provider tool call 固定经过 lookup、schema validation、profile/policy check、target binding、execution context binding、C++ `Execute()`、result normalization 和 logging。
 - Atomic capability 只定义一份；Chat 和 Next Action 通过 profile projection 暴露不同子集和不同 target，不复制两套原子操作定义。
 - `kisurf_run_script` 是 canonical script wrapper tool；Chat 和 Next Action 共用同一个脚本执行服务、Python SDK facade、operation lowering、atomic operation contract 和 result envelope，只由 profile 绑定 live board 或 hidden attempt。
+- `kisurf_get_board_view` 是唯一的 board-image tool；Chat 和 Next Action 共用同一个定义与参数 schema，只由 runtime profile 绑定 live board 或 active hidden attempt。图像作为 typed multimodal tool result 进入 provider messages，不作为默认 context、轮询流或 JSON base64 大包。
 - Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、引用型 runtime workflow，以及高频跨任务复用的 stable capability；普通几步组合只能进入 script、recipe、internal helper 或 candidate generator。
 - 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只向模型投影必要的引用型工具，例如 inspect / revert execution。Next Action accept / dismiss 默认由用户 UI/runtime command 触发，不能被当成普通 provider-facing mutation tool。
 - Chat profile 下，一次产生状态变化的 `AI_TOOL_EXECUTOR` execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不制造空 undo。

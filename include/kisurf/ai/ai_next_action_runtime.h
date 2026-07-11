@@ -30,6 +30,7 @@
 #include <wx/arrstr.h>
 
 class AI_SESSION_PREVIEW_SERVICE;
+class AI_BOARD_VIEW_SERVICE;
 class AI_SESSION_VALIDATION_SERVICE;
 class AI_PROMPT_TRACE_STORE;
 class AI_MEMORY_STORE;
@@ -132,6 +133,7 @@ struct KICOMMON_API AI_NEXT_ACTION_REVIEW_DECISION
     uint64_t                     m_AttemptId = 0;
     wxString                     m_RawJson;
     wxString                     m_ToolResultsJson;
+    std::vector<AI_TOOL_CALL_RECORD> m_ToolResults;
 
     bool WantsPublish() const;
 };
@@ -495,6 +497,7 @@ public:
     void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
 
     bool HasHiddenAttemptServices() const;
+    AI_BOARD_VIEW_SERVICE*    BoardViewService() const;
     wxString BuildHiddenMutationResult( const AI_SUGGESTION_RECORD& aCandidate ) const;
     wxString RenderAttempt( const AI_EXECUTION_SESSION& aSession,
                             const AI_SUGGESTION_RECORD& aCandidate,

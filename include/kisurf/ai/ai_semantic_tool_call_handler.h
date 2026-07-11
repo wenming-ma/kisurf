@@ -7,14 +7,39 @@
 
 #include <functional>
 
+class AI_EXECUTION_SESSION;
+
 using AI_SEMANTIC_UI_TREE_PROVIDER = std::function<AI_SEMANTIC_UI_TREE()>;
 
 using AI_SEMANTIC_UI_ACTION_INVOKER =
         std::function<AI_SEMANTIC_UI_ACTION_RESULT( const AI_SEMANTIC_UI_ACTION_REQUEST& )>;
 
-class KICOMMON_API AI_WORKSPACE_VIEW_TOOL : public AI_TOOL_BASE
+struct KICOMMON_API AI_BOARD_VIEW_RESULT
+{
+    bool               m_Ok = false;
+    wxString           m_ErrorCode;
+    wxString           m_Message;
+    wxString           m_ResultJson = wxS( "{}" );
+    AI_VISUAL_SNAPSHOT m_Visual;
+};
+
+class KICOMMON_API AI_BOARD_VIEW_SERVICE
 {
 public:
+    virtual ~AI_BOARD_VIEW_SERVICE() = default;
+
+    virtual AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
+                                                   const AI_EXECUTION_SESSION* aHiddenSession ) = 0;
+};
+
+using AI_BOARD_VIEW_SESSION_RESOLVER = std::function<const AI_EXECUTION_SESSION*( const AI_TOOL_EXECUTION_CONTEXT& )>;
+
+class KICOMMON_API AI_BOARD_VIEW_TOOL : public AI_TOOL_BASE
+{
+public:
+    explicit AI_BOARD_VIEW_TOOL( AI_BOARD_VIEW_SERVICE*         aService = nullptr,
+                                 AI_BOARD_VIEW_SESSION_RESOLVER aSessionResolver = {} );
+
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
@@ -24,6 +49,10 @@ public:
 
     AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
                                       const nlohmann::json& aArguments ) override;
+
+private:
+    AI_BOARD_VIEW_SERVICE*         m_Service = nullptr;
+    AI_BOARD_VIEW_SESSION_RESOLVER m_SessionResolver;
 };
 
 class KICOMMON_API AI_SEMANTIC_UI_ACTION_TOOL : public AI_TOOL_BASE

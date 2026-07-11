@@ -231,15 +231,9 @@ nlohmann::json toolPayload( const AI_TOOL_INVOCATION_RESULT& aResult )
 class FAKE_CURRENT_BOARD_MUTATION_TOOL : public AI_TOOL_BASE
 {
 public:
-    wxString Name() const override
-    {
-        return wxS( "kisurf_run_atomic_operation" );
-    }
+    wxString Name() const override { return wxS( "kisurf_run_script" ); }
 
-    wxString Description() const override
-    {
-        return wxS( "Fake current-board mutation tool." );
-    }
+    wxString Description() const override { return wxS( "Fake current-board script tool." ); }
 
     wxString ParametersSchemaJson() const override
     {
@@ -287,6 +281,35 @@ public:
 
     AI_PYTHON_SCRIPT_RESULT m_Result;
     size_t                m_RunCount = 0;
+};
+
+
+class QUEUED_PCB_PYTHON_WORKER : public AI_PYTHON_WORKER
+{
+public:
+    explicit QUEUED_PCB_PYTHON_WORKER( std::vector<AI_PYTHON_SCRIPT_RESULT> aResults ) :
+            m_Results( std::move( aResults ) )
+    {
+    }
+
+    bool IsConnected() const override { return true; }
+
+    AI_PYTHON_SCRIPT_RESULT RunScript( const AI_EXECUTION_SESSION&     aSession,
+                                       const AI_PYTHON_SCRIPT_REQUEST& aRequest ) override
+    {
+        AI_PYTHON_SCRIPT_RESULT result =
+                m_NextResult < m_Results.size() ? m_Results[m_NextResult++] : AI_PYTHON_SCRIPT_RESULT();
+        result.m_HasSessionContext = true;
+        result.m_SessionId = aSession.SessionId();
+        result.m_BoardId = aRequest.m_BoardId;
+        result.m_BaseHash = aRequest.m_BaseHash;
+        result.m_Epoch = aRequest.m_Epoch;
+        return result;
+    }
+
+private:
+    std::vector<AI_PYTHON_SCRIPT_RESULT> m_Results;
+    size_t                               m_NextResult = 0;
 };
 
 
@@ -753,7 +776,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardAtomicDeleteItemsRemovesExistingRoutingItems )
 }
 
 
-BOOST_AUTO_TEST_CASE( CurrentBoardAtomicOperationKeepsExecutorBoundaryOpenForCommit )
+BOOST_AUTO_TEST_CASE( CurrentBoardScriptKeepsExecutorBoundaryOpenForCommit )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -843,7 +866,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardExecutionRevertRequiresLiveFrame )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorCurrentBoardAtomicOperationCommitsThroughBoundary )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptCommitsThroughBoundary )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -852,8 +875,17 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCurrentBoardAtomicOperationCommitsThroughBound
     TOOL_MANAGER toolManager;
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
+    AI_PYTHON_SCRIPT_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "create via" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia, wxS( "{\"alias\":\"executor-via\",\"net\":\"GND\","
+                                                         "\"position\":{\"x\":100,\"y\":200},"
+                                                         "\"diameter\":0.6,\"drill\":0.3}" ) } );
+
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
-    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    auto                                worker = std::make_unique<SCRIPTED_PCB_PYTHON_WORKER>( workerResult );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( std::move( worker ), &adapter );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_TOOL_REGISTRY registry;
@@ -865,11 +897,9 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCurrentBoardAtomicOperationCommitsThroughBound
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             pcbChatRequest(),
-            pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
-                         wxS( "{\"kind\":\"pcb.create_via\","
-                              "\"arguments\":{\"alias\":\"executor-via\","
-                              "\"net\":\"GND\",\"position\":{\"x\":100,\"y\":200},"
-                              "\"diameter\":0.6,\"drill\":0.3}}" ) ) );
+            pcbToolCall( wxS( "kisurf_run_script" ), wxS( "{\"script\":\"session.create_via("
+                                                          "position={'x': 100, 'y': 200}, net='GND', "
+                                                          "diameter=0.6, drill=0.3, alias='executor-via')\"}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
@@ -898,8 +928,15 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
     TOOL_MANAGER toolManager;
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
+    AI_PYTHON_SCRIPT_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "delete routing" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::DeleteItems, wxS( "{\"filter\":{\"type\":\"routing\"}}" ) } );
+
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
-    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    auto                                worker = std::make_unique<SCRIPTED_PCB_PYTHON_WORKER>( workerResult );
+    AI_SESSION_TOOL_CALL_HANDLER        handler( std::move( worker ), &adapter );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_TOOL_REGISTRY registry;
@@ -923,10 +960,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
     BOOST_REQUIRE_EQUAL( queryEnvelope["payload"]["returned_count"].get<size_t>(), 2 );
 
     AI_TOOL_INVOCATION_RESULT deleteResult = executor.HandleToolCall(
-            request, pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
-                                  wxS( "{\"kind\":\"pcb.delete_items\","
-                                       "\"arguments\":{\"filter\":{\"type\":"
-                                       "\"routing\"}}}" ) ) );
+            request, pcbToolCall( wxS( "kisurf_run_script" ), wxS( "{\"script\":\"session.delete_items("
+                                                                   "filter={'type': 'routing'})\"}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -939,7 +974,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
     BOOST_CHECK( deleteEnvelope["ok"].get<bool>() );
     BOOST_CHECK( deleteEnvelope["state_changed"].get<bool>() );
     BOOST_CHECK( deleteEnvelope["board_changed"].get<bool>() );
-    BOOST_CHECK_EQUAL( deleteEnvelope["payload"]["resolved_items"].size(), 2 );
+    BOOST_REQUIRE_EQUAL( deleteEnvelope["payload"]["operation_results"].size(), 1 );
+    BOOST_CHECK_EQUAL( deleteEnvelope["payload"]["operation_results"][0]["resolved_items"].size(), 2 );
     BOOST_CHECK_EQUAL( deleteEnvelope["payload"]["current_board_apply"]["status"]
                                .get<std::string>(),
                        "applied" );
@@ -1404,17 +1440,38 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerPerformsCurrentBoardCrud )
     TOOL_MANAGER toolManager;
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
+    AI_PYTHON_SCRIPT_RESULT create;
+    create.m_Ok = true;
+    create.m_StepLabel = wxS( "create via" );
+    create.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::CreateVia, wxS( "{\"alias\":\"crud-via\",\"net\":\"GND\","
+                                                         "\"position\":{\"x\":10,\"y\":20},"
+                                                         "\"diameter\":0.6,\"drill\":0.3}" ) } );
+
+    AI_PYTHON_SCRIPT_RESULT move;
+    move.m_Ok = true;
+    move.m_StepLabel = wxS( "move via" );
+    move.m_Operations.push_back( { AI_SESSION_OPERATION_KIND::MoveItems, wxS( "{\"handles\":[\"crud-via\"],"
+                                                                              "\"delta\":{\"x\":1,\"y\":2}}" ) } );
+
+    AI_PYTHON_SCRIPT_RESULT remove;
+    remove.m_Ok = true;
+    remove.m_StepLabel = wxS( "delete via" );
+    remove.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::DeleteItems, wxS( "{\"filter\":{\"type\":\"via\",\"net\":\"GND\"}}" ) } );
+
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
-    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    auto                                worker =
+            std::make_unique<QUEUED_PCB_PYTHON_WORKER>( std::vector<AI_PYTHON_SCRIPT_RESULT>{ create, move, remove } );
+    AI_SESSION_TOOL_CALL_HANDLER handler( std::move( worker ), &adapter );
     handler.SetDirectLiveApplyAfterMutation( true );
     AI_PROVIDER_REQUEST request = pcbChatRequest();
 
-    AI_TOOL_INVOCATION_RESULT createResult = handler.HandleToolCall(
-            request, pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
-                                  wxS( "{\"kind\":\"pcb.create_via\","
-                                       "\"arguments\":{\"alias\":\"crud-via\","
-                                       "\"net\":\"GND\",\"position\":{\"x\":10,\"y\":20},"
-                                       "\"diameter\":0.6,\"drill\":0.3}}" ) ) );
+    AI_TOOL_INVOCATION_RESULT createResult =
+            handler.HandleToolCall( request, pcbToolCall( wxS( "kisurf_run_script" ),
+                                                          wxS( "{\"script\":\"session.create_via("
+                                                               "position={'x': 10, 'y': 20}, net='GND', "
+                                                               "diameter=0.6, drill=0.3, alias='crud-via')\"}" ) ) );
     BOOST_REQUIRE_MESSAGE( createResult.m_Allowed,
                            createResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( createResult.m_Executed );
@@ -1432,11 +1489,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerPerformsCurrentBoardCrud )
     BOOST_CHECK_EQUAL( queryPayload["items"][0]["alias"].get<std::string>(),
                        "crud-via" );
 
-    AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
-            request, pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
-                                  wxS( "{\"kind\":\"pcb.move_items\","
-                                       "\"arguments\":{\"handles\":[\"crud-via\"],"
-                                       "\"delta\":{\"x\":1,\"y\":2}}}" ) ) );
+    AI_TOOL_INVOCATION_RESULT moveResult =
+            handler.HandleToolCall( request, pcbToolCall( wxS( "kisurf_run_script" ),
+                                                          wxS( "{\"script\":\"session.move_items("
+                                                               "handles=['crud-via'], delta={'x': 1, 'y': 2})\"}" ) ) );
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( moveResult.m_Executed );
@@ -1444,10 +1500,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectHandlerPerformsCurrentBoardCrud )
     BOOST_CHECK( boardVias( board ).front()->GetPosition() != originalPosition );
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            request, pcbToolCall( wxS( "kisurf_run_atomic_operation" ),
-                                  wxS( "{\"kind\":\"pcb.delete_items\","
-                                       "\"arguments\":{\"filter\":{\"type\":\"via\","
-                                       "\"net\":\"GND\"}}}" ) ) );
+            request, pcbToolCall( wxS( "kisurf_run_script" ), wxS( "{\"script\":\"session.delete_items("
+                                                                   "filter={'type': 'via', 'net': 'GND'})\"}" ) ) );
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( deleteResult.m_Executed );

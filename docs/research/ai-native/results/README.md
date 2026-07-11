@@ -111,6 +111,12 @@ The current observation contract is also bounded by default: model-facing board
 item queries such as `kisurf_query_items` return compact counts plus a bounded
 item slice, with explicit truncation metadata and offset-based paging instead
 of dumping full board contents into provider context.
+Board-image observation is now one shared on-demand tool,
+`kisurf_get_board_view`. Chat and Next Action use the same C++ definition and
+parameter schema; runtime profile binding selects live board or active hidden
+attempt. The image travels as a typed multimodal tool result, while JSON keeps
+only compact view/provenance metadata. No periodic screenshot or default visual
+packet is injected into provider context.
 `kisurf_query_items` now uses a single canonical argument shape:
 `{"filter":{...}}`; filter fields are not accepted as top-level shortcuts.
 The Long-Term architecture document also tracks source-spike status before

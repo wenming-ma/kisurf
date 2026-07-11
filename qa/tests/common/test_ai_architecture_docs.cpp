@@ -69,6 +69,33 @@ BOOST_AUTO_TEST_CASE( ModelFacingRuntimeUsesOneScriptMutationTool )
     BOOST_CHECK( foundScriptTool );
 }
 
+
+BOOST_AUTO_TEST_CASE( ModelFacingRuntimeUsesOneBoardViewTool )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "include", "kisurf", "ai", "ai_semantic_tool_call_handler.h" },
+        { "include", "kisurf", "ai", "ai_next_action_runtime.h" },
+        { "common", "kisurf", "ai", "ai_agent_panel.cpp" },
+        { "common", "kisurf", "ai", "ai_semantic_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" },
+        { "common", "kisurf", "ai", "ai_provider_input_compiler.cpp" }
+    };
+
+    bool foundBoardViewTool = false;
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+        foundBoardViewTool = foundBoardViewTool || source.find( "kisurf_get_board_view" ) != std::string::npos;
+
+        BOOST_CHECK_EQUAL( source.find( "kisurf_get_workspace_view" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "observation_resolve_visual_reference" ), std::string::npos );
+        BOOST_CHECK_EQUAL( source.find( "render_hidden_attempt" ), std::string::npos );
+    }
+
+    BOOST_CHECK( foundBoardViewTool );
+}
+
 BOOST_AUTO_TEST_CASE( ProductionRuntimeDoesNotExposeLegacyAtomicOperationToolName )
 {
     const std::initializer_list<std::initializer_list<const char*>> files = {

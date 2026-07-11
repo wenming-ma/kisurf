@@ -98,6 +98,7 @@ void copyToolResult( AI_TOOL_CALL_RECORD& aToolCall,
     aToolCall.m_ErrorCode = aResult.m_ErrorCode;
     aToolCall.m_Message = aResult.m_Message;
     aToolCall.m_ResultJson = aResult.m_ResultJson;
+    aToolCall.m_Visual = aResult.m_Visual;
 }
 
 

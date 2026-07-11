@@ -4,6 +4,8 @@
 
 这里的主语不是单一的 context、memory、VLM packet、工具列表或 Next Action。本文覆盖的是 KiSurf AI Native 系统从模型调用输入、观察、artifact、memory、工具执行、hidden attempt、review / gate、preview / accept 到实现路线的完整底层框架。`context` 只是其中一种输入材料；图片、工具结果、验证事实、journal、脚本输出、retrieved memory、preview artifact、response schema、provider trace、budget policy 和 accept provenance 都属于同一套 provider-input / runtime-substrate 编排链路。
 
+> 文档定位：本文保留按时间累积的源码 spike 与实现记录，因此早期条目中的工具名只描述当时状态，不是兼容合同。当前实现与后续开发以 `Long-Term Agent Runtime Architecture for KiSurf.md` 为唯一权威：模型 mutation 入口只有 `kisurf_run_script`；board image 入口只有 `kisurf_get_board_view`；Chat 绑定 live board，Next Action 绑定 active hidden attempt；旧工具名与旧参数不保留兼容入口。
+
 ## 1. 核心结论
 
 KiSurf 的 Next Action 不应该拆成 Placement Agent、Routing Agent、Auto-fill Agent 三套系统。正确方向是一个统一的 `AI_NEXT_ACTION_RUNTIME`：
@@ -87,7 +89,7 @@ Deterministic validators 的正确位置是 **Hybrid + Two-Gate**：
 
 这也排除了两个容易走偏的实现：第一，不能只把 DRC / geometry / surface validation 暴露成模型可选工具，因为那会把安全性变成“模型有没有想起来调用检查”；第二，也不能只在发布前做一次最终检查，因为那会让模型失去中间反馈，hidden attempt 很难自我修正。长期取舍应固定为：**validators are callable facts during the loop, mandatory policy gates at promotion / commit time**。
 
-Preview Gate 失败不应该只有“直接 abandon”一种结果。对于 `render_freshness_failed`、`validation_freshness_failed`、`render_hint_not_satisfied`、`validation_hint_not_satisfied` 这类可由模型继续调用工具补齐证据的失败，runtime 应把结构化 `preview_gate_result` 作为 `preview_gate_feedback` 注入同一个 review tool trace，让 LLM 在预算内继续调用 `render_hidden_attempt` / `validate_hidden_attempt` / edit / rollback 工具。`render_gate_failed` / `validation_gate_failed` 默认仍是终止型；只有 review JSON 显式声明 `recoverable_gate_failures:["render_gate_failed"]` 或 `recoverable_gate_failures:["validation_gate_failed"]` 时，runtime 才会把它作为可恢复 gate failure 回灌给模型。对于 `context_drift`、`budget_policy_failed`、`semantic_relevance_failed`、target scope mismatch 这类终止型失败，则不能重入，应直接 abandon / expire / supersede。
+Preview Gate 失败不应该只有“直接 abandon”一种结果。对于 `render_freshness_failed`、`validation_freshness_failed`、`render_hint_not_satisfied`、`validation_hint_not_satisfied` 这类可由模型继续调用工具补齐证据的失败，runtime 应把结构化 `preview_gate_result` 作为 `preview_gate_feedback` 注入同一个 review tool trace，让 LLM 在预算内继续调用 `kisurf_get_board_view` / `validate_hidden_attempt` / edit / rollback 工具。`render_gate_failed` / `validation_gate_failed` 默认仍是终止型；只有 review JSON 显式声明 `recoverable_gate_failures:["render_gate_failed"]` 或 `recoverable_gate_failures:["validation_gate_failed"]` 时，runtime 才会把它作为可恢复 gate failure 回灌给模型。对于 `context_drift`、`budget_policy_failed`、`semantic_relevance_failed`、target scope mismatch 这类终止型失败，则不能重入，应直接 abandon / expire / supersede。
 
 ### 1.2 最新 inner-loop 调研应固化成的工程契约
 

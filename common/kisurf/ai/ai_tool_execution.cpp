@@ -1674,6 +1674,7 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_Executed = output.m_Succeeded;
         result.m_ErrorCode = output.m_ErrorCode;
         result.m_Message = output.m_Message;
+        result.m_Visual = std::move( output.m_Visual );
 
         wxString status = output.m_Status;
 

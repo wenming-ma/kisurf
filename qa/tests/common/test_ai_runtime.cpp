@@ -3410,8 +3410,7 @@ BOOST_AUTO_TEST_CASE( RuntimeAppliesRequestKindBudgetBeforeProviderAndPromptTrac
             wxS( "activity-39" ) ) );
     BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
             wxS( "observation_read" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK( provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(
             wxS( "compressed_tool_result" ) ) );

@@ -324,6 +324,7 @@ struct KICOMMON_API AI_TOOL_CALL_RECORD
     bool     m_Executed = false;
     wxString m_ErrorCode;
     wxString m_Message;
+    AI_VISUAL_SNAPSHOT m_Visual;
 };
 
 struct KICOMMON_API AI_PROVIDER_INPUT_BLOCK
@@ -430,6 +431,7 @@ struct KICOMMON_API AI_TOOL_INVOCATION_RESULT
     wxString m_ErrorCode;
     wxString m_Message;
     wxString m_ResultJson;
+    AI_VISUAL_SNAPSHOT m_Visual;
 
     wxString AsTraceText() const;
 };

@@ -87,6 +87,7 @@ struct KICOMMON_API AI_SESSION_PREVIEW_RESULT
     uint64_t m_PreviewId = 0;
     size_t   m_RenderedItemCount = 0;
     wxString m_ResultJson = wxS( "{}" );
+    AI_VISUAL_SNAPSHOT m_Visual;
 };
 
 class KICOMMON_API AI_SESSION_PREVIEW_SERVICE

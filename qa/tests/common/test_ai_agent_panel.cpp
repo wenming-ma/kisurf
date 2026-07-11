@@ -1017,13 +1017,11 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersSemanticToolsAsNativeToolClasses )
             "void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,",
             "wxString suggestionStatusText(" );
 
-    BOOST_CHECK( registerBody.find( "std::make_unique<AI_WORKSPACE_VIEW_TOOL>" )
-                 != std::string::npos );
+    BOOST_CHECK( registerBody.find( "std::make_unique<AI_BOARD_VIEW_TOOL>" ) != std::string::npos );
     BOOST_CHECK( registerBody.find( "std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( registerBody.find(
-                               "registerHandlerBackedTool(\n"
-                               "            aRegistry, aHandler, wxS( \"kisurf_get_workspace_view\" )" ),
+    BOOST_CHECK_EQUAL( registerBody.find( "registerHandlerBackedTool(\n"
+                                          "            aRegistry, aHandler, wxS( \"kisurf_get_board_view\" )" ),
                        std::string::npos );
     BOOST_CHECK_EQUAL( registerBody.find(
                                "registerHandlerBackedTool(\n"
@@ -1713,25 +1711,20 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsModelOutputObservabilityDetails )
     entry.m_Kind = AI_AGENT_OBSERVABILITY_KIND::ModelOutput;
     entry.m_Title = wxS( "Routing assistant" );
     entry.m_Summary = wxS( "I can preview the next segment." );
-    entry.m_DetailsJson = wxString::FromUTF8(
-            nlohmann::json{
-                    { "request_id", 42 },
-                    { "body", "I can preview the next segment." },
-                    { "body_length", 31 },
-                    { "tool_call_count", 2 },
-                    { "cancelled", false },
-                    { "tool_calls",
-                      nlohmann::json::array(
-                              { {
-                                        { "id", "call_1" },
-                                        { "name", "kisurf_get_workspace_view" },
-                                        { "arguments_json",
-                                          "{\"views\":[\"visual\",\"panels\"]}" },
-                                        { "allowed", true },
-                                        { "executed", false },
-                                        { "message", "workspace view requested" }
-                                } } ) }
-            }.dump().c_str() );
+    entry.m_DetailsJson = wxString::FromUTF8( nlohmann::json{
+            { "request_id", 42 },
+            { "body", "I can preview the next segment." },
+            { "body_length", 31 },
+            { "tool_call_count", 2 },
+            { "cancelled", false },
+            { "tool_calls", nlohmann::json::array( { { { "id", "call_1" },
+                                                       { "name", "kisurf_get_board_view" },
+                                                       { "arguments_json", "{\"views\":[\"visual\",\"panels\"]}" },
+                                                       { "allowed", true },
+                                                       { "executed", false },
+                                                       { "message", "workspace view requested" } } } ) } }
+                                                      .dump()
+                                                      .c_str() );
 
     wxString text = AiAgentObservabilityEntryText( entry );
 
@@ -1741,7 +1734,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelFormatsModelOutputObservabilityDetails )
     BOOST_CHECK( text.Contains( wxS( "tool_calls=2" ) ) );
     BOOST_CHECK( text.Contains( wxS( "cancelled=false" ) ) );
     BOOST_CHECK( text.Contains( wxS( "body: I can preview the next segment." ) ) );
-    BOOST_CHECK( text.Contains( wxS( "tool call: call_1 kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK( text.Contains( wxS( "tool call: call_1 kisurf_get_board_view" ) ) );
     BOOST_CHECK( text.Contains( wxS( "\"views\":[\"visual\",\"panels\"]" ) ) );
     BOOST_CHECK( text.Contains( wxS( "message: workspace view requested" ) ) );
 }

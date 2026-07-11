@@ -800,8 +800,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              == std::string::npos );
                 BOOST_CHECK( content.find( "\"kisurf_context\"" ) == std::string::npos );
                 BOOST_CHECK( content.find( "\"selected_objects\"" ) == std::string::npos );
-                BOOST_CHECK( content.find( "kisurf_get_workspace_view" )
-                             != std::string::npos );
+                BOOST_CHECK( content.find( "kisurf_get_board_view" ) != std::string::npos );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body = wxS( "{\"choices\":[{\"message\":{\"content\":\"preview ready\"}}]}" );
@@ -815,11 +814,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_SelectedObjects.push_back(
             AI_OBJECT_REF( KIID(), PCB_PAD_T, wxS( "U1.1" ) ) );
-    request.m_ToolCatalogJson =
-            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_workspace_view\","
-                 "\"description\":\"Read workspace view.\","
-                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+    request.m_ToolCatalogJson = wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
+                                     "\"description\":\"Read workspace view.\","
+                                     "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                                     "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1406,8 +1404,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesNextActionPreflightBudget )
                              != std::string::npos );
                 BOOST_CHECK( content.find( "observation_read" )
                              != std::string::npos );
-                BOOST_CHECK( content.find( "kisurf_get_workspace_view" )
-                             == std::string::npos );
+                BOOST_CHECK( content.find( "kisurf_get_board_view" ) == std::string::npos );
                 BOOST_CHECK( content.find( "activity-39" ) == std::string::npos );
                 BOOST_CHECK( content.find( "activity-00" ) == std::string::npos );
                 BOOST_CHECK( bodyText.find( "NEXT_ACTION_RAW_TOOL_RESULT_NEEDLE" )
@@ -1509,11 +1506,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotSendDefaultVisualSnapshotAsImageUrlCo
     request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
     request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
     request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
-    request.m_ToolCatalogJson =
-            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_workspace_view\","
-                 "\"description\":\"Read workspace view.\","
-                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+    request.m_ToolCatalogJson = wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
+                                     "\"description\":\"Read workspace view.\","
+                                     "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                                     "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1564,11 +1560,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotWhenContextInlineIsExplic
     request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
     request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
     request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
-    request.m_ToolCatalogJson =
-            wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_workspace_view\","
-                 "\"description\":\"Read workspace view.\","
-                 "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+    request.m_ToolCatalogJson = wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
+                                     "\"description\":\"Read workspace view.\","
+                                     "\"parameters\":{\"type\":\"object\",\"properties\":{},"
+                                     "\"additionalProperties\":false}}}]" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1635,8 +1630,7 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerKeepsRecentActivityAndTracesOmissions
     BOOST_CHECK( compiled.m_ProviderInputWasShrunk );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-39" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-00" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "recent_activity" ) ) );
@@ -1963,10 +1957,8 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotAdvertiseUnavailableObservatio
 
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "UNAVAILABLE_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "kisurf_get_workspace_view" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "workspace_observation_tool" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "board_view_tool" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "Editor context is available on demand through tools" ) ) );
 }
@@ -1988,10 +1980,8 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotNameMissingObservationTool )
 
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "UNRELATED_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "kisurf_get_workspace_view" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "workspace_observation_tool" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "board_view_tool" ) ) );
     BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
 }
@@ -2680,8 +2670,7 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerOmitsVisualObservationSidecarByDefaul
             wxS( "visual_observation_artifact" ) ) );
     BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "kisurf_get_workspace_view" ) ) );
+    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
 }
 
 
@@ -2818,6 +2807,73 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerAddsToolResultBoardStateProvenance 
                     .get<uint64_t>(),
             42 );
     BOOST_CHECK( toolContent["result"].contains( "validation_passed" ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderMessageCompilerAttachesBoardViewToolImage )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 102;
+    request.m_UserText = wxS( "inspect the board view" );
+
+    AI_TOOL_CALL_RECORD toolResult;
+    toolResult.m_ToolCallId = wxS( "call-board-view" );
+    toolResult.m_ToolName = wxS( "kisurf_get_board_view" );
+    toolResult.m_ArgumentsJson = wxS( "{\"scope\":\"board\"}" );
+    toolResult.m_ResultJson = wxS( "{\"status\":\"board_view_captured\"}" );
+    toolResult.m_Allowed = true;
+    toolResult.m_Executed = true;
+    toolResult.m_Visual.m_Source = wxS( "pcbnew.board_view_tool" );
+    toolResult.m_Visual.m_MimeType = wxS( "image/png" );
+    toolResult.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+    toolResult.m_Visual.m_WidthPx = 12;
+    toolResult.m_Visual.m_HeightPx = 8;
+    toolResult.m_Visual.m_ByteSize = 48;
+    request.m_ToolResults.push_back( toolResult );
+
+    wxString       messagesJson = AiCompileProviderMessagesJson( request, wxS( "Default system prompt." ) );
+    nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
+
+    BOOST_REQUIRE_EQUAL( messages.size(), 5 );
+    BOOST_CHECK_EQUAL( messages.at( 2 )["role"].get<std::string>(), "assistant" );
+    BOOST_CHECK_EQUAL( messages.at( 3 )["role"].get<std::string>(), "tool" );
+    BOOST_CHECK_EQUAL( messages.at( 4 )["role"].get<std::string>(), "user" );
+    BOOST_REQUIRE( messages.at( 4 )["content"].is_array() );
+    BOOST_CHECK( messages.at( 4 )["content"].at( 0 )["text"].get<std::string>().find( "call-board-view" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( messages.at( 4 )["content"].at( 1 )["image_url"]["url"].get<std::string>(),
+                       "data:image/png;base64,dW5pdA==" );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderInputCompilerAppliesPolicyToBoardViewToolImage )
+{
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 103;
+    request.m_UserText = wxS( "inspect without pixels" );
+    request.m_AllowVisualPixels = false;
+
+    AI_TOOL_CALL_RECORD toolResult;
+    toolResult.m_ToolCallId = wxS( "call-board-view-policy" );
+    toolResult.m_ToolName = wxS( "kisurf_get_board_view" );
+    toolResult.m_ResultJson = wxS( "{\"status\":\"board_view_captured\"}" );
+    toolResult.m_Allowed = true;
+    toolResult.m_Executed = true;
+    toolResult.m_Visual.m_Source = wxS( "pcbnew.board_view_tool" );
+    toolResult.m_Visual.m_MimeType = wxS( "image/png" );
+    toolResult.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+    toolResult.m_Visual.m_WidthPx = 12;
+    toolResult.m_Visual.m_HeightPx = 8;
+    toolResult.m_Visual.m_ByteSize = 48;
+    request.m_ToolResults.push_back( toolResult );
+
+    AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
+
+    BOOST_REQUIRE_EQUAL( compiled.m_ToolResults.size(), 1 );
+    BOOST_CHECK( !compiled.m_ToolResults.front().m_Visual.HasPixels() );
+    BOOST_CHECK_EQUAL( compiled.m_ToolResults.front().m_Visual.m_UnavailableReason,
+                       wxString( wxS( "visual_pixels_disabled" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "tool.visual.call-board-view-policy" ) ) );
 }
 
 

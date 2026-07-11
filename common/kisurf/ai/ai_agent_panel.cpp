@@ -31,14 +31,13 @@ namespace
 constexpr int CHAT_START_DEFER_MS = 50;
 
 
-void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry,
-                               AI_TOOL_CALL_HANDLER& aHandler,
-                               AI_ACTIVITY_LOG& aActivityLog,
-                               AI_EXECUTION_REVERT_SERVICE* aRevertService,
-                               AI_SEMANTIC_UI_TREE_PROVIDER aSemanticUiTreeProvider,
+void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER& aHandler,
+                               AI_ACTIVITY_LOG& aActivityLog, AI_EXECUTION_REVERT_SERVICE* aRevertService,
+                               AI_BOARD_VIEW_SERVICE*        aBoardViewService,
+                               AI_SEMANTIC_UI_TREE_PROVIDER  aSemanticUiTreeProvider,
                                AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker )
 {
-    aRegistry.Register( std::make_unique<AI_WORKSPACE_VIEW_TOOL>() );
+    aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( aBoardViewService ) );
     aRegistry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( aActivityLog ) );
 
     if( aRevertService )
@@ -1557,16 +1556,17 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     m_ToolRegistry = std::make_unique<AI_TOOL_REGISTRY>();
     AI_EXECUTION_REVERT_SERVICE* revertService =
             dynamic_cast<AI_EXECUTION_REVERT_SERVICE*>( aExecutionBoundary );
-    registerChatRuntimeTools( *m_ToolRegistry, *m_RuntimeToolCallHandler,
-                              m_ToolActivityLog, revertService,
-                              [this]()
-                              {
-                                  return SemanticUiTree();
-                              },
-                              [this]( const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest )
-                              {
-                                  return InvokeSemanticUiAction( aRequest );
-                              } );
+    registerChatRuntimeTools(
+            *m_ToolRegistry, *m_RuntimeToolCallHandler, m_ToolActivityLog, revertService,
+            dynamic_cast<AI_BOARD_VIEW_SERVICE*>( nextActionPreviewService ),
+            [this]()
+            {
+                return SemanticUiTree();
+            },
+            [this]( const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest )
+            {
+                return InvokeSemanticUiAction( aRequest );
+            } );
     m_Model->RegisterMemorySearchTool( *m_ToolRegistry );
     m_ToolExecutor = std::make_unique<AI_TOOL_EXECUTOR>(
             *m_ToolRegistry, AI_AGENT_PROFILE_KIND::Chat, m_ToolActivityLog );

@@ -11,6 +11,7 @@
 #pragma once
 
 #include <kisurf/ai/ai_preview_manager.h>
+#include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 #include <kisurf_ai_pcb_object_resolver.h>
@@ -29,7 +30,7 @@ namespace KIGFX
 class VIEW;
 }
 
-class KISURF_AI_PCB_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE
+class KISURF_AI_PCB_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE, public AI_BOARD_VIEW_SERVICE
 {
 public:
     using BOARD_PROVIDER = std::function<BOARD*()>;
@@ -49,6 +50,8 @@ public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
             const AI_EXECUTION_SESSION& aSession,
             const wxString& aArgumentsJson ) override;
+    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
+                                           const AI_EXECUTION_SESSION* aHiddenSession ) override;
     void ClearPreview( uint64_t aSessionId ) override;
     void SetPreviewFrameCaptureProvider(
             PREVIEW_FRAME_CAPTURE_PROVIDER aProvider );

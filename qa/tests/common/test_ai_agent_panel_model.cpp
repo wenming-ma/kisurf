@@ -10,6 +10,7 @@
 #include <kisurf/ai/ai_next_action_session_store.h>
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
+#include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf/ai/ai_tool_execution.h>
@@ -1161,7 +1162,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_python_render" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
@@ -1266,7 +1267,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_render_surface_patch" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
@@ -1336,7 +1337,7 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_route_render" );
-                call.m_ToolName = wxS( "render_hidden_attempt" );
+                call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
@@ -1462,7 +1463,7 @@ public:
 };
 
 
-class BLOCKING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE
+class BLOCKING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE, public AI_BOARD_VIEW_SERVICE
 {
 public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
@@ -1483,12 +1484,31 @@ public:
 
     void ClearPreview( uint64_t ) override {}
 
+    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
+                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    {
+        AI_BOARD_VIEW_RESULT result;
+
+        if( !aHiddenSession )
+        {
+            result.m_ErrorCode = wxS( "missing_hidden_session" );
+            return result;
+        }
+
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        result.m_Ok = preview.m_Ok;
+        result.m_ErrorCode = preview.m_ErrorCode;
+        result.m_Message = preview.m_Message;
+        result.m_ResultJson = preview.m_ResultJson;
+        return result;
+    }
+
     int      m_RenderCount = 0;
     uint64_t m_LastSessionId = 0;
 };
 
 
-class PASSING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE
+class PASSING_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE, public AI_BOARD_VIEW_SERVICE
 {
 public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
@@ -1508,6 +1528,29 @@ public:
     }
 
     void ClearPreview( uint64_t ) override {}
+
+    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
+                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    {
+        AI_BOARD_VIEW_RESULT result;
+
+        if( !aHiddenSession )
+        {
+            result.m_ErrorCode = wxS( "missing_hidden_session" );
+            return result;
+        }
+
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        result.m_Ok = preview.m_Ok;
+        result.m_ResultJson = wxS( "{\"status\":\"board_view_captured\",\"target\":\"hidden_attempt\"}" );
+        result.m_Visual.m_Source = wxS( "test.next_action.board_view" );
+        result.m_Visual.m_MimeType = wxS( "image/png" );
+        result.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+        result.m_Visual.m_WidthPx = 16;
+        result.m_Visual.m_HeightPx = 8;
+        result.m_Visual.m_ByteSize = 64;
+        return result;
+    }
 
     int m_RenderCount = 0;
 };

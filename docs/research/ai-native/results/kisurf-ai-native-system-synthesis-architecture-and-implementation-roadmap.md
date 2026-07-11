@@ -207,6 +207,8 @@ Wrapper capability 也不能成为无限增长的组合工具集合。只有当�
 
 最终 Tool 模块规范还包含一个明确替换方向：Chat Agent 和 Next Action Agent 不应维护两套脚本执行框架。目标架构中，脚本执行收敛为同一个 `AI_SCRIPT_EXECUTION_SERVICE` 和同一个 model-facing wrapper tool，例如 `kisurf_run_script(script, language, options)`。Chat profile 把该工具绑定到 live board，一次产生状态变化的脚本工具执行形成一个 KiCad undoable commit；只读脚本仍返回 execution id 和事实结果，但不创建空 undo。Next Action profile 把同一个工具绑定到 hidden attempt，脚本 lowered operations 进入 hidden journal，经过 render / validate / review / preview gate 后才可能 Accept 到 live board。当前 Chat 与 Next Action 的 provider-visible script wrapper 名称都已使用 canonical `kisurf_run_script`；`AI_SCRIPT_EXECUTION_SERVICE` 已承担共享参数 contract / validation / extraction、Python script request binding、Python worker invocation、worker result target validation、budget enforcement 和 result payload assembly；Next Action 内部仍通过 bounded operation lowering 写入 hidden journal，后续按最新规范替换内部实现时不保留旧工具名或旧参数兼容分支。
 
+板上视觉能力也只定义一份：`kisurf_get_board_view` 是 Chat 与 Next Action 共用的唯一 board-image tool。模型按需用 scope、region、center、zoom、layers、item filters、overlays 和 output size 定制一次捕获；runtime profile 自动把 Chat 绑定到 live board、把 Next Action 绑定到 active hidden attempt。成功结果通过 typed image sidecar 进入多模态 provider message，JSON 只包含视图与 provenance 元数据。它不是实时推流，也不在每轮上下文中自动截图。
+
 模型不管理 session、checkpoint、undo commit 或 hidden attempt。Runtime 自动创建 execution context、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record。模型需要回看或撤回时，只使用引用型工具，例如 inspect / revert execution；普通工具和脚本工具的返回结果必须包含事实性执行摘要，而不是让模型理解 KiCad 内部 transaction 细节。
 
 工具失败语义也按最新规范收敛：工具只返回事实，例如 status、error code、invalid field、blocked reason、affected handles、validation facts、diagnostics、execution id；不在工具描述或失败 payload 中写 retry / retryable / retry_hint / fallback strategy。这类策略属于 Agent prompt、profile policy 或模型推理，不属于工具 contract。

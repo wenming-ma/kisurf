@@ -86,7 +86,7 @@ BOOST_AUTO_TEST_CASE( ModelInputDetailsExposeTypedContextSummary )
 
     AI_TOOL_CALL_RECORD toolResult;
     toolResult.m_ToolCallId = wxS( "call_1" );
-    toolResult.m_ToolName = wxS( "kisurf_get_workspace_view" );
+    toolResult.m_ToolName = wxS( "kisurf_get_board_view" );
     toolResult.m_ResultJson = wxS( "{\"status\":\"workspace_view_ready\"}" );
     trace.m_Request.m_ToolResults.push_back( toolResult );
     trace.m_Response.m_Body = wxS( "ok" );
@@ -139,7 +139,7 @@ BOOST_AUTO_TEST_CASE( ModelOutputDetailsExposeHandledToolCallSummary )
 
     AI_TOOL_CALL_RECORD call;
     call.m_ToolCallId = wxS( "call_1" );
-    call.m_ToolName = wxS( "kisurf_get_workspace_view" );
+    call.m_ToolName = wxS( "kisurf_get_board_view" );
     call.m_ArgumentsJson = wxS( "{\"views\":[\"visual\",\"panels\"]}" );
     call.m_Allowed = true;
     call.m_Executed = false;
@@ -166,8 +166,7 @@ BOOST_AUTO_TEST_CASE( ModelOutputDetailsExposeHandledToolCallSummary )
     BOOST_REQUIRE_EQUAL( details["tool_calls"].size(), 1 );
     BOOST_CHECK_EQUAL( details["tool_calls"][0]["id"].get<std::string>(),
                        "call_1" );
-    BOOST_CHECK_EQUAL( details["tool_calls"][0]["name"].get<std::string>(),
-                       "kisurf_get_workspace_view" );
+    BOOST_CHECK_EQUAL( details["tool_calls"][0]["name"].get<std::string>(), "kisurf_get_board_view" );
     BOOST_CHECK_EQUAL( details["tool_calls"][0]["arguments_json"].get<std::string>(),
                        "{\"views\":[\"visual\",\"panels\"]}" );
     BOOST_CHECK( details["tool_calls"][0]["allowed"].get<bool>() );
@@ -284,7 +283,7 @@ BOOST_AUTO_TEST_CASE( DetailsRedactSecretsAndDoNotCopyRawVisualData )
 
     AI_TOOL_CALL_RECORD call;
     call.m_ToolCallId = wxS( "call_visual" );
-    call.m_ToolName = wxS( "kisurf_get_workspace_view" );
+    call.m_ToolName = wxS( "kisurf_get_board_view" );
     call.m_ResultJson =
             wxS( "{\"visual\":{\"data_uri\":\"data:image/png;base64,AAAASECRETTOOLPAYLOAD\"}}" );
     trace.m_Response.m_ToolCalls.push_back( call );

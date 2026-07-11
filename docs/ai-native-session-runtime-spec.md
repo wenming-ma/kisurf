@@ -62,7 +62,7 @@ constraints.
 
 Current representative model-facing PCB/chat tools:
 
-- `kisurf_get_workspace_view`
+- `kisurf_get_board_view`
 - `kisurf_query_board_summary`
 - `kisurf_query_items`
 - `kisurf_query_item`
@@ -72,20 +72,26 @@ Current representative model-facing PCB/chat tools:
 - `kisurf_query_design_rules`
 - `kisurf_query_viewport`
 - `kisurf_query_activity_timeline`
-- `kisurf_run_atomic_operation`
 - `kisurf_run_script`
 - `kisurf_run_validation`
 - `kisurf_inspect_execution`
 - `kisurf_revert_execution`
 - `kisurf_search_memory`
 
-This list is not a frozen compatibility contract. It documents the current
-profile projection shape. Read-only board queries are atomic observation
-capabilities, not a third tool layer. They may be separate projected tools when
-that gives the model a small, scoped way to fetch facts, or they may be reached
-through a broader observation tool such as `kisurf_get_workspace_view`. The
-hard boundary is still the C++ registry projection and unified executor, not a
-particular historical tool name.
+This list documents the current profile projection and is replaced directly
+when the specification changes; legacy names are not aliases.
+Read-only board queries are atomic observation capabilities, not a third tool layer. Structured
+facts stay in small scoped query tools. All board-image capture is provided by
+the single parameterized `kisurf_get_board_view` tool.
+
+`kisurf_get_board_view` captures one image only when the model calls it. Its
+schema controls scope, region, center, zoom, visible/hidden layers, included or
+excluded item types, editor overlays, and maximum image size. Chat and Next
+Action share the same definition. The runtime binds Chat to the live board and
+Next Action to the active hidden attempt; the model cannot select a live or
+shadow target. The image is carried as a typed multimodal tool-result sidecar
+and appended to provider messages. JSON contains metadata/effective-view facts,
+not a duplicate base64 payload.
 
 Chat Agent and Next Action Agent share the same tool definitions and script
 backend, but profile/policy controls the execution target. Chat tools execute
@@ -584,20 +590,20 @@ Implemented in the current C++ common layer:
   Validation-only or record-only sessions may be accepted and closed with
   `board_mutated=false`; mutating PCB sessions still go through one
   `BOARD_COMMIT::Push()` when the adapter has staged changes.
-- The Chat Agent dispatcher now constructs the session handler with the
-  default local Python worker and the PCB session preview service when the PCB
-  editor has an active board/view, so UI-triggered `kisurf_run_script` can
-  execute Python SDK cells and render native preview in the development build
-  when `python` is on `PATH`.
+- The Chat Agent registry/executor path constructs the session handler with the
+  default local Python worker when the PCB editor has an active board, so
+  UI-triggered `kisurf_run_script` can execute Python SDK cells against the live
+  board when `python` is on `PATH`. Visual inspection is a separate on-demand
+  `kisurf_get_board_view` call and does not auto-render after every script.
 - Session base hash selection now prefers an editor-provided `base_hash`,
   `board_hash`, or `board_content_hash` from the current context payload before
   falling back to the revision tuple. The PCB editor context now provides a
   sorted content hash over footprints, tracks/vias, zones, and drawings.
 - Model-facing legacy `script_run_operation_bundle` and `pcb_fill_via_matrix`
   are removed.
-- Model-facing session tools are collapsed into `kisurf_run_script`,
-  `kisurf_run_atomic_operation`, canonical query/validation tools, and
-  runtime-managed execution inspection/revert tools. Session/checkpoint/
+- Model-facing mutation is collapsed into `kisurf_run_script`; canonical
+  query/validation tools and runtime-managed execution inspection/revert tools
+  remain separate. Session/checkpoint/
   rollback/accept/reject/cancel plumbing remains owned by the runtime and SDK.
 - `AI_SHADOW_BOARD::QueryItems` supports selection-scoped filtering via
   `{"selection": true}` over the selected metadata seeded from pcbnew or set by
