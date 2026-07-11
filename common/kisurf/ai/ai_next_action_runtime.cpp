@@ -1274,12 +1274,6 @@ bool validateRuntimeValidationToolArguments( const nlohmann::json& aArguments,
 }
 
 
-bool isAtomicRunOperationTool( const std::string& aToolName )
-{
-    return aToolName == "atomic.run_operation";
-}
-
-
 std::string providerVisibleNextActionToolName( const std::string& aToolName )
 {
     if( aToolName == "observation.read" )
@@ -1290,9 +1284,6 @@ std::string providerVisibleNextActionToolName( const std::string& aToolName )
 
     if( aToolName == "shadow.apply_candidate" )
         return "shadow_apply_candidate";
-
-    if( aToolName == "atomic.run_operation" )
-        return "kisurf_run_atomic_operation";
 
     if( aToolName == "render.hidden_attempt" )
         return "render_hidden_attempt";
@@ -1330,7 +1321,7 @@ std::string providerVisibleNextActionToolText( std::string aText )
 {
     for( const char* name :
          { "observation.read", "observation.resolve_visual_reference",
-           "shadow.apply_candidate", "atomic.run_operation",
+           "shadow.apply_candidate",
            "render.hidden_attempt", "validate.hidden_attempt",
            "rollback.attempt", "routing.create_bus_segments" } )
     {
@@ -1405,8 +1396,7 @@ bool isRoutingCreateBusSegmentsTool( const std::string& aToolName )
 
 bool isHiddenMutationBatchTool( const std::string& aToolName )
 {
-    return isAtomicRunOperationTool( aToolName )
-           || isRoutingCreateBusSegmentsTool( aToolName );
+    return isRoutingCreateBusSegmentsTool( aToolName );
 }
 
 
@@ -5587,12 +5577,9 @@ nlohmann::json routingReachabilityFactsJson(
                         toolArgs["width"] = modeContext["width"];
                     }
 
-                    fact["suggested_tool_call"] =
-                            { { "name", "kisurf_run_atomic_operation" },
-                              { "purpose", "hidden_attempt_edit_hint" },
-                              { "arguments",
-                                { { "kind", "pcb.create_track_segment" },
-                                  { "arguments", toolArgs } } } };
+                    fact["suggested_atomic_arguments"] =
+                            { { "method", "session.create_track_segment" },
+                              { "arguments", toolArgs } };
                 }
 
                 if( modeContext.contains( "layer" )
@@ -5843,8 +5830,11 @@ nlohmann::json routingReachabilitySummaryJson( const nlohmann::json& aFacts )
         summary["top_suggested_landing_endpoint"] =
                 top["suggested_landing_endpoint"];
 
-    if( top.contains( "suggested_tool_call" ) )
-        summary["top_suggested_tool_call"] = top["suggested_tool_call"];
+    if( top.contains( "suggested_atomic_arguments" ) )
+    {
+        summary["top_suggested_atomic_arguments"] =
+                top["suggested_atomic_arguments"];
+    }
 
     if( top.contains( "router_cost_hint" ) )
         summary["top_router_cost_hint"] = top["router_cost_hint"];
@@ -7200,17 +7190,14 @@ nlohmann::json placementCandidateFactJson(
         && modeContext.contains( "layer_pair" )
         && modeContext["layer_pair"].is_object() )
     {
-        fact["suggested_tool_call"] =
-                { { "name", "kisurf_run_atomic_operation" },
-                  { "purpose", "hidden_attempt_edit_hint" },
+        fact["suggested_atomic_arguments"] =
+                { { "method", "session.create_via" },
                   { "arguments",
-                    { { "kind", "pcb.create_via" },
-                      { "arguments",
-                        { { "position", fact["candidate_position"] },
-                          { "net", modeContext["net"] },
-                          { "diameter", modeContext["diameter"] },
-                          { "drill", modeContext["drill"] },
-                          { "layer_pair", modeContext["layer_pair"] } } } } } };
+                    { { "position", fact["candidate_position"] },
+                      { "net", modeContext["net"] },
+                      { "diameter", modeContext["diameter"] },
+                      { "drill", modeContext["drill"] },
+                      { "layer_pair", modeContext["layer_pair"] } } } };
     }
 
     nlohmann::json details = objectFromJsonText( aAnchor.m_DetailsJson );
@@ -7322,8 +7309,11 @@ nlohmann::json placementCandidateSummaryJson( const nlohmann::json& aFacts )
     if( top->contains( "candidate_position" ) )
         summary["top_candidate_position"] = ( *top )["candidate_position"];
 
-    if( top->contains( "suggested_tool_call" ) )
-        summary["top_suggested_tool_call"] = ( *top )["suggested_tool_call"];
+    if( top->contains( "suggested_atomic_arguments" ) )
+    {
+        summary["top_suggested_atomic_arguments"] =
+                ( *top )["suggested_atomic_arguments"];
+    }
 
     if( top->contains( "suggested_render_region" ) )
         summary["top_suggested_render_region"] =
@@ -7453,12 +7443,9 @@ nlohmann::json routingCorridorFactJson(
     if( fact.contains( "width" ) )
         toolArgs["width"] = fact["width"];
 
-    fact["suggested_tool_call"] =
-            { { "name", "kisurf_run_atomic_operation" },
-              { "purpose", "hidden_attempt_edit_hint" },
-              { "arguments",
-                { { "kind", "pcb.create_track_segment" },
-                  { "arguments", toolArgs } } } };
+    fact["suggested_atomic_arguments"] =
+            { { "method", "session.create_track_segment" },
+              { "arguments", toolArgs } };
 
     int cursorX = 0;
     int cursorY = 0;
@@ -11847,9 +11834,6 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::CapabilityFlagsJson() const
                 if( aName.rfind( "observation_", 0 ) == 0 )
                     return std::string( "observation" );
 
-                if( aName.rfind( "atomic_", 0 ) == 0 )
-                    return std::string( "atomic" );
-
                 if( aName == "kisurf_run_script"
                     || aName.rfind( "script_", 0 ) == 0 )
                 {
@@ -11865,7 +11849,6 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::CapabilityFlagsJson() const
                 return aName == "observation_read"
                        || aName == "observation_resolve_visual_reference"
                        || aName == "shadow_apply_candidate"
-                       || aName == "kisurf_run_atomic_operation"
                        || aName == "render_hidden_attempt"
                        || aName == "validate_hidden_attempt"
                        || aName == "rollback_attempt";
@@ -12014,79 +11997,6 @@ void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
         const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
 {
-    aRegistry.Register( std::make_unique<AI_ATOMIC_OPERATION_TOOL>(
-            AI_TOOL_EFFECT_CLASS::HiddenMutation,
-            AI_AGENT_PROFILE_KIND::NextAction,
-            []( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                const nlohmann::json& aArguments )
-            {
-                const auto* binding = static_cast<
-                        const AI_NEXT_ACTION_TOOL_EXECUTION_BINDING*>(
-                                aContext.m_ProfileContext );
-
-                if( !binding || !binding->m_Tools || !binding->m_Observation )
-                {
-                    AI_TOOL_EXECUTION_OUTPUT output;
-                    output.m_Allowed = false;
-                    output.m_Succeeded = false;
-                    output.m_Status = wxS( "failed" );
-                    output.m_ErrorCode = wxS( "missing_next_action_context" );
-                    output.m_Message = wxS( "Next Action atomic operation "
-                                            "requires bound observation context." );
-                    output.m_PayloadJson = wxS(
-                            R"({"tool":"kisurf_run_atomic_operation",)"
-                            R"("status":"missing_next_action_context"})" );
-                    return output;
-                }
-
-                AI_TOOL_CALL_RECORD delegatedCall = aContext.m_ToolCall;
-                delegatedCall.m_ToolName =
-                        wxS( "kisurf_run_atomic_operation" );
-                delegatedCall.m_ArgumentsJson =
-                        fromUtf8String( aArguments.dump() );
-
-                AI_TOOL_INVOCATION_RESULT delegated =
-                        binding->m_Tools->HandleToolCall(
-                                aContext.m_Request, delegatedCall,
-                                *binding->m_Observation, binding->m_Attempt,
-                                binding->m_AttemptSession );
-                nlohmann::json payload = nlohmann::json::parse(
-                        toUtf8String( delegated.m_ResultJson ), nullptr, false );
-
-                if( payload.is_discarded() )
-                {
-                    payload = {
-                        { "text", toUtf8String( delegated.m_ResultJson ) }
-                    };
-                }
-
-                AI_TOOL_EXECUTION_OUTPUT output;
-                output.m_Allowed = delegated.m_Allowed;
-                output.m_Succeeded =
-                        delegated.m_Allowed && delegated.m_ErrorCode.IsEmpty();
-                output.m_Status = payload.is_object()
-                                          && payload.contains( "status" )
-                                          && payload["status"].is_string()
-                                          ? fromUtf8String(
-                                                    payload["status"]
-                                                            .get<std::string>() )
-                                          : output.m_Succeeded
-                                                    ? wxString( wxS( "success" ) )
-                                                    : wxString( wxS( "failed" ) );
-                output.m_ErrorCode = delegated.m_ErrorCode;
-                output.m_Message = delegated.m_Message;
-                output.m_PayloadJson = fromUtf8String( payload.dump() );
-                output.m_StateChanged = delegated.m_Executed;
-
-                if( binding->m_Attempt )
-                {
-                    output.m_HasAttemptId = true;
-                    output.m_AttemptId = binding->m_Attempt->m_Id;
-                }
-
-                return output;
-            } ) );
-
     struct TOOL_DEFINITION
     {
         const char*          m_RuntimeName;
@@ -13014,11 +12924,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     return std::string( "shadow.apply_candidate" );
                 }
 
-                if( name == "kisurf_run_atomic_operation" )
-                {
-                    return std::string( "atomic.run_operation" );
-                }
-
                 if( name == "render_hidden_attempt" )
                 {
                     return std::string( "render.hidden_attempt" );
@@ -13833,29 +13738,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "message", toUtf8String( argumentError ) } } );
         }
 
-        if( isAtomicRunOperationTool( toolName ) )
-        {
-            if( !args.contains( "kind" ) || !args["kind"].is_string()
-                || args["kind"].get_ref<const std::string&>().empty()
-                || !args.contains( "arguments" )
-                || !args["arguments"].is_object() )
-            {
-                return makeResult(
-                        false, false, wxS( "malformed_arguments" ),
-                        wxS( "atomic.run_operation requires kind and object arguments." ),
-                        { { "tool", operationBatchToolName },
-                          { "status", "malformed_arguments" } } );
-            }
-
-            args =
-                    { { "plan",
-                        { { "operations",
-                            nlohmann::json::array(
-                                    { { { "kind", args["kind"] },
-                                        { "arguments", args["arguments"] } } } ) } } },
-                      { "max_steps", 1 } };
-        }
-        else if( isRoutingCreateBusSegmentsTool( toolName ) )
+        if( isRoutingCreateBusSegmentsTool( toolName ) )
         {
             if( !args.contains( "segments" ) || !args["segments"].is_array()
                 || args["segments"].empty() || args["segments"].size() > 16 )
@@ -14210,12 +14093,8 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         nlohmann::json payload =
                 { { "tool", operationBatchToolName },
                   { "status",
-                    failed ? ( isAtomicRunOperationTool( operationBatchToolName )
-                                       ? "atomic_operation_failed"
-                                       : "script_operation_batch_failed" )
-                           : ( isAtomicRunOperationTool( operationBatchToolName )
-                                       ? "atomic_operation_executed"
-                                       : "script_operation_batch_executed" ) },
+                    failed ? "script_operation_batch_failed"
+                           : "script_operation_batch_executed" },
                   { "attempt_id", aAttempt->m_Id },
                   { "hidden_session_id", aAttempt->m_HiddenSessionId },
                   { "checkpoint_id", checkpointId },

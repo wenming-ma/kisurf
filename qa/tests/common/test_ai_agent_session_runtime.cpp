@@ -99,8 +99,9 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolResultMessageKeepsEnvelopeSummary )
     AI_TOOL_CALL_RECORD      toolCall;
     toolCall.m_RequestId = 12;
     toolCall.m_ToolCallId = wxS( "call-large" );
-    toolCall.m_ToolName = wxS( "kisurf_run_atomic_operation" );
-    toolCall.m_ArgumentsJson = wxS( "{\"kind\":\"pcb.move_items\"}" );
+    toolCall.m_ToolName = wxS( "kisurf_run_script" );
+    toolCall.m_ArgumentsJson =
+            wxS( "{\"script\":\"session.move_items(...)\"}" );
     toolCall.m_Allowed = true;
     toolCall.m_Executed = true;
     toolCall.m_ErrorCode = wxS( "none" );

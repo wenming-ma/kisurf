@@ -104,7 +104,6 @@ bool isSessionTool( const wxString& aToolName )
     return aToolName == wxS( "kisurf_open_session" )
            || aToolName == wxS( "kisurf_close_session" )
            || aToolName == wxS( "kisurf_run_script" )
-           || aToolName == wxS( "kisurf_run_atomic_operation" )
            || aToolName == wxS( "kisurf_begin_step" )
            || aToolName == wxS( "kisurf_end_step" )
            || aToolName == wxS( "kisurf_checkpoint" )
@@ -132,7 +131,6 @@ nlohmann::json modelFacingSessionToolNamesJson()
 {
     return nlohmann::json::array(
             { "kisurf_run_script",
-              "kisurf_run_atomic_operation",
               "kisurf_query_board_summary",
               "kisurf_query_items",
               "kisurf_query_item",
@@ -156,7 +154,6 @@ nlohmann::json chatDirectToolNamesJson()
 bool isChatDirectTool( const wxString& aToolName )
 {
     return aToolName == wxS( "kisurf_run_script" )
-           || aToolName == wxS( "kisurf_run_atomic_operation" )
            || aToolName == wxS( "kisurf_query_board_summary" )
            || aToolName == wxS( "kisurf_query_items" )
            || aToolName == wxS( "kisurf_query_item" )
@@ -790,8 +787,7 @@ AI_TOOL_EFFECT_CLASS resultEffectClass( const AI_TOOL_INVOCATION_RESULT& aResult
     if( name == wxS( "kisurf_accept_session" ) )
         return AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion;
 
-    if( name == wxS( "kisurf_run_script" )
-        || name == wxS( "kisurf_run_atomic_operation" ) )
+    if( name == wxS( "kisurf_run_script" ) )
     {
         const std::string mode = aPayload.value( "mode", std::string() );
 
@@ -876,9 +872,6 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
         return KISURF_AI_SCRIPT_TOOL_CONTRACT::RunScriptParametersJson(
                 "current_board", true, DEFAULT_SCRIPT_OPERATION_LIMIT );
     }
-
-    if( aToolName == wxS( "kisurf_run_atomic_operation" ) )
-        return KISURF_AI_SCRIPT_TOOL_CONTRACT::AtomicOperationParametersJson();
 
     if( aToolName == wxS( "kisurf_render_preview" ) )
         return catalogRenderPreviewArgumentsSchema();
@@ -2992,60 +2985,6 @@ bool isSessionObservationToolName( const wxString& aToolName )
 }
 
 
-AI_SESSION_OPERATION_KIND operationKindForAtomicOperationId( const std::string& aKind )
-{
-    if( aKind == "pcb.create_via" )
-        return AI_SESSION_OPERATION_KIND::CreateVia;
-
-    if( aKind == "pcb.create_track_segment" )
-        return AI_SESSION_OPERATION_KIND::CreateTrackSegment;
-
-    if( aKind == "pcb.create_track_polyline" )
-        return AI_SESSION_OPERATION_KIND::CreateTrackPolyline;
-
-    if( aKind == "pcb.create_zone" )
-        return AI_SESSION_OPERATION_KIND::CreateZone;
-
-    if( aKind == "pcb.create_shape" )
-        return AI_SESSION_OPERATION_KIND::CreateShape;
-
-    if( aKind == "pcb.move_items" )
-        return AI_SESSION_OPERATION_KIND::MoveItems;
-
-    if( aKind == "pcb.delete_items" )
-        return AI_SESSION_OPERATION_KIND::DeleteItems;
-
-    if( aKind == "pcb.update_item_geometry" )
-        return AI_SESSION_OPERATION_KIND::UpdateItemGeometry;
-
-    if( aKind == "pcb.set_item_net" )
-        return AI_SESSION_OPERATION_KIND::SetItemNet;
-
-    if( aKind == "pcb.set_item_layer" )
-        return AI_SESSION_OPERATION_KIND::SetItemLayer;
-
-    if( aKind == "pcb.set_item_properties" )
-        return AI_SESSION_OPERATION_KIND::SetItemProperties;
-
-    if( aKind == "pcb.set_metadata" )
-        return AI_SESSION_OPERATION_KIND::SetMetadata;
-
-    if( aKind == "pcb.refill_zones" )
-        return AI_SESSION_OPERATION_KIND::RefillZones;
-
-    if( aKind == "pcb.rebuild_connectivity" )
-        return AI_SESSION_OPERATION_KIND::RebuildConnectivity;
-
-    if( aKind == "pcb.run_validation" )
-        return AI_SESSION_OPERATION_KIND::RunValidation;
-
-    if( aKind == "surface.apply_patch" )
-        return AI_SESSION_OPERATION_KIND::ApplySurfacePatch;
-
-    return AI_SESSION_OPERATION_KIND::Unknown;
-}
-
-
 bool isMutationOperation( AI_SESSION_OPERATION_KIND aKind )
 {
     AI_SESSION_OPERATION_RECORD record;
@@ -3989,16 +3928,6 @@ nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
         };
     }
 
-    if( aToolName == wxS( "kisurf_run_atomic_operation" ) )
-    {
-        return {
-            { "capability_kind", "atomic" },
-            { "role", "edit_apply" },
-            { "raw_board_access", false },
-            { "direct_publish", false }
-        };
-    }
-
     if( aToolName == wxS( "kisurf_run_validation" ) )
     {
         return {
@@ -4026,8 +3955,7 @@ nlohmann::json sessionToolTargetRequirementsJson( const wxString& aToolName )
         { "current_board_implicit", true }
     };
 
-    if( aToolName == wxS( "kisurf_run_script" )
-        || aToolName == wxS( "kisurf_run_atomic_operation" ) )
+    if( aToolName == wxS( "kisurf_run_script" ) )
     {
         target["requires_current_board_apply_adapter"] = true;
     }
@@ -4232,22 +4160,6 @@ void RegisterChatSessionRuntimeTools(
         wxString             m_Description;
         AI_TOOL_EFFECT_CLASS m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
     };
-
-    aRegistry.Register( std::make_unique<AI_ATOMIC_OPERATION_TOOL>(
-            AI_TOOL_EFFECT_CLASS::LiveMutation, AI_AGENT_PROFILE_KIND::Chat,
-            [&aSessionHandler]( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                const nlohmann::json& aArguments )
-            {
-                AI_TOOL_CALL_RECORD toolCall = aContext.m_ToolCall;
-                toolCall.m_ToolName = wxS( "kisurf_run_atomic_operation" );
-                toolCall.m_ArgumentsJson = fromJson( aArguments );
-
-                AI_TOOL_INVOCATION_RESULT delegated =
-                        aSessionHandler.HandleToolCall( aContext.m_Request,
-                                                        toolCall );
-                return toolOutputFromInvocationResult(
-                        delegated, AI_TOOL_EFFECT_CLASS::LiveMutation );
-            } ) );
 
     const std::vector<TOOL_SPEC> tools =
             { { wxS( "kisurf_run_script" ),
@@ -4874,92 +4786,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                             aCurrentBoardResult.m_Message, std::move( payload ) );
                 }
 
-                if( aToolCall.m_ToolName == wxS( "kisurf_run_atomic_operation" ) )
-                {
-                    if( !payload.contains( "created_items" )
-                        || !payload["created_items"].is_array() )
-                    {
-                        payload["created_items"] = nlohmann::json::array();
-                    }
-
-                    if( !payload.contains( "resolved_items" )
-                        || !payload["resolved_items"].is_array() )
-                    {
-                        payload["resolved_items"] = nlohmann::json::array();
-                    }
-
-                    if( !payload.contains( "current_board_apply" )
-                        || !payload["current_board_apply"].is_object() )
-                    {
-                        payload["current_board_apply"] = {
-                            { "status", aCurrentBoardResult.m_Executed
-                                                ? "applied"
-                                                : "not_executed" },
-                            { "applied_operation_count",
-                              aCurrentBoardResult.m_Executed ? 1 : 0 }
-                        };
-                    }
-
-                    nlohmann::json aliases = payload.value(
-                            "aliases", nlohmann::json::array() );
-
-                    if( !aliases.is_array() )
-                        aliases = nlohmann::json::array();
-
-                    auto addAlias =
-                            [&aliases]( const nlohmann::json& aAlias )
-                            {
-                                if( !aAlias.is_string()
-                                    || aAlias.get_ref<const std::string&>().empty() )
-                                {
-                                    return;
-                                }
-
-                                const std::string alias =
-                                        aAlias.get_ref<const std::string&>();
-
-                                if( std::find( aliases.begin(), aliases.end(),
-                                               alias ) == aliases.end() )
-                                {
-                                    aliases.push_back( alias );
-                                }
-                            };
-
-                    if( payload.contains( "arguments" )
-                        && payload["arguments"].is_object()
-                        && payload["arguments"].contains( "alias" ) )
-                    {
-                        addAlias( payload["arguments"]["alias"] );
-                    }
-
-                    auto collectItemAliases =
-                            [&addAlias]( const nlohmann::json& aItems )
-                            {
-                                if( !aItems.is_array() )
-                                    return;
-
-                                for( const nlohmann::json& item : aItems )
-                                {
-                                    if( item.is_object()
-                                        && item.contains( "alias" ) )
-                                    {
-                                        addAlias( item["alias"] );
-                                    }
-                                }
-                            };
-
-                    collectItemAliases( payload["created_items"] );
-                    collectItemAliases( payload["resolved_items"] );
-                    payload["aliases"] = aliases;
-
-                    if( !payload.contains( "current_board_reference_policy" ) )
-                    {
-                        payload["current_board_reference_policy"] = {
-                            { "handles_in_this_result_reusable", true }
-                        };
-                    }
-                }
-
                 return allowedResult( aRequest, aToolCall,
                                       aCurrentBoardResult.m_Executed,
                                       aCurrentBoardResult.m_Message,
@@ -5146,79 +4972,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             return currentBoardInvocationResult( std::move( currentBoardResult ) );
         }
 
-        if( aToolCall.m_ToolName == wxS( "kisurf_run_atomic_operation" ) )
-        {
-            if( !arguments.contains( "kind" ) || !arguments["kind"].is_string()
-                || !arguments.contains( "arguments" )
-                || !arguments["arguments"].is_object() )
-            {
-                return deniedChatDirectResult(
-                        aRequest, aToolCall, wxS( "malformed_arguments" ),
-                        wxS( "kisurf_run_atomic_operation requires kind and "
-                             "arguments object." ) );
-            }
-
-            const std::string kindName =
-                    arguments["kind"].get_ref<const std::string&>();
-            const AI_SESSION_OPERATION_KIND operationKind =
-                    operationKindForAtomicOperationId( kindName );
-
-            if( operationKind == AI_SESSION_OPERATION_KIND::Unknown )
-            {
-                return deniedChatDirectResult(
-                        aRequest, aToolCall, wxS( "unsupported_operation_kind" ),
-                        wxString::Format( wxS( "Unsupported atomic operation kind '%s'." ),
-                                          wxString::FromUTF8( kindName.c_str() ) ) );
-            }
-
-            nlohmann::json operationArguments = arguments["arguments"];
-
-            if( std::optional<wxString> argumentError =
-                        chatDirectCanonicalOperationArgumentError(
-                                operationKind, operationArguments ) )
-            {
-                return deniedChatDirectResult(
-                        aRequest, aToolCall, wxS( "malformed_arguments" ),
-                        *argumentError,
-                        { { "status", "malformed_arguments" },
-                          { "message", toUtf8String( *argumentError ) },
-                          { "attempted_arguments", operationArguments },
-                          { "board_mutated", false } } );
-            }
-
-            if( auto blocked = blockedChatDirectDestructiveOperation(
-                        aRequest, aToolCall, operationKind, operationArguments ) )
-            {
-                return *blocked;
-            }
-
-            if( isMutationOperation( operationKind ) )
-            {
-                std::string mutationSignature;
-
-                if( chatDirectMutationAlreadyApplied(
-                            aRequest, aToolCall, operationKind, operationArguments,
-                            mutationSignature ) )
-                {
-                    return blockedChatDirectDuplicateMutation(
-                            aRequest, aToolCall, operationKind, operationArguments,
-                            mutationSignature );
-                }
-            }
-
-            AI_CURRENT_BOARD_TOOL_RESULT currentBoardResult =
-                    currentBoardAdapter->RunCurrentBoardAtomicOperation(
-                            operationKind, fromJson( operationArguments ) );
-
-            if( currentBoardResult.m_Ok && currentBoardResult.m_Executed
-                && isMutationOperation( operationKind ) )
-            {
-                rememberChatDirectMutation(
-                        aRequest, aToolCall, operationKind, operationArguments );
-            }
-
-            return currentBoardInvocationResult( currentBoardResult );
-        }
     }
 
     if( aToolCall.m_ToolName == wxS( "kisurf_open_session" ) )
@@ -6235,177 +5988,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                   { "session", sessionJson( *m_Session ) },
                   { "python_worker", "not_connected" },
                   { "board_mutated", false } } );
-    }
-
-    if( aToolCall.m_ToolName == wxS( "kisurf_run_atomic_operation" ) )
-    {
-        if( !arguments.contains( "kind" ) || !arguments["kind"].is_string()
-            || arguments["kind"].get_ref<const std::string&>().empty()
-            || !arguments.contains( "arguments" ) || !arguments["arguments"].is_object() )
-        {
-            return deniedForMode( wxS( "malformed_arguments" ),
-                                 wxS( "kisurf_run_atomic_operation requires kind and "
-                                      "object arguments." ) );
-        }
-
-        const std::string kindName = arguments["kind"].get_ref<const std::string&>();
-        const AI_SESSION_OPERATION_KIND operationKind =
-                operationKindForAtomicOperationId( kindName );
-
-        if( operationKind == AI_SESSION_OPERATION_KIND::Unknown )
-        {
-            return deniedForMode(
-                    wxS( "unsupported_operation_kind" ),
-                    wxString::Format( wxS( "Unsupported KiSurf atomic operation '%s'." ),
-                                      wxString::FromUTF8( kindName.c_str() ) ) );
-        }
-
-        std::string forbiddenPath;
-        if( findForbiddenSessionRuntimeCapability( arguments, std::string(),
-                                                   forbiddenPath ) )
-        {
-            nlohmann::json payload = {
-                { "status", "forbidden_runtime_capability" },
-                { "kind", kindName },
-                { "forbidden_field", forbiddenPath },
-                { "board_mutated", false }
-            };
-            const wxString message = wxString::Format(
-                    wxS( "Atomic operation requested forbidden runtime "
-                         "capability: %s." ),
-                    wxString::FromUTF8( forbiddenPath.c_str() ) );
-
-            if( m_DirectLiveApplyAfterMutation )
-            {
-                return deniedChatDirectResult(
-                        aRequest, aToolCall, wxS( "forbidden_runtime_capability" ),
-                        message, std::move( payload ) );
-            }
-
-            return deniedResult(
-                    aRequest, aToolCall, wxS( "forbidden_runtime_capability" ),
-                    message, std::move( payload ) );
-        }
-
-        if( m_DirectLiveApplyAfterMutation && !currentBoardAdapter )
-        {
-            return deniedChatDirectResult(
-                    aRequest, aToolCall, wxS( "current_board_tool_unavailable" ),
-                    wxS( "Chat current-board atomic operations require an editor "
-                         "adapter that exposes current-board mutation tools." ),
-                    { { "status", "current_board_tool_unavailable" },
-                      { "mode", "chat_direct" },
-                      { "board_mutated", false },
-                      { "current_board_apply",
-                        { { "status", "unavailable" },
-                          { "error_code", "current_board_tool_unavailable" },
-                          { "message",
-                            "No current-board tool adapter is configured for this "
-                            "editor." } } } } );
-        }
-
-        if( !m_Session || m_Session->Status() != AI_EXECUTION_SESSION_STATUS::Open )
-            openSessionFromRequest( aRequest, wxEmptyString, contextBaseHash( aRequest ) );
-
-        if( m_Session->SelectionRevisionConflicts( effectiveContextVersion( aRequest ) ) )
-        {
-            return deniedForMode( wxS( "selection_conflict" ),
-                                 wxS( "Session selection revision changed after the "
-                                      "session was opened." ) );
-        }
-
-        if( sessionOperationNeedsShadowSeed( operationKind,
-                                             arguments.contains( "arguments" )
-                                                     && arguments["arguments"].is_object()
-                                                     ? &arguments["arguments"]
-                                                     : nullptr ) )
-        {
-            wxString seedErrorCode;
-            wxString seedMessage;
-
-            if( !ensureShadowBoardSeeded( aRequest, seedErrorCode, seedMessage ) )
-                return deniedForMode( seedErrorCode, seedMessage );
-        }
-
-        const bool hadOpenStep = m_Session->HasOpenStep();
-        uint64_t   stepId = 0;
-
-        if( !hadOpenStep )
-        {
-            stepId = m_Session->BeginStep(
-                    wxString::Format( wxS( "atomic %s" ),
-                                      wxString::FromUTF8( kindName.c_str() ) ) );
-
-            if( stepId == 0 )
-            {
-                return deniedForMode( wxS( "step_not_started" ),
-                                     wxS( "Unable to start an AI execution step for the "
-                                          "atomic operation." ) );
-            }
-        }
-
-        const wxString operationArgumentsJson = fromJson( arguments["arguments"] );
-        AI_ATOMIC_EXECUTION_RESULT execution = AI_ATOMIC_OPERATION_EXECUTOR::Execute(
-                *m_Session, operationKind, operationArgumentsJson );
-
-        if( !execution.m_Ok )
-        {
-            if( stepId != 0 )
-                m_Session->FailStep( stepId, execution.m_Message );
-
-            return deniedForMode( execution.m_ErrorCode,
-                                 execution.m_Message );
-        }
-
-        wxString validationErrorCode;
-        wxString validationMessage;
-
-        if( operationKind == AI_SESSION_OPERATION_KIND::RunValidation
-            && !applyValidationServiceResult( *m_Session, operationArgumentsJson,
-                                              execution, m_ValidationService,
-                                              validationErrorCode, validationMessage ) )
-        {
-            if( stepId != 0 )
-                m_Session->FailStep( stepId, validationMessage );
-
-            return deniedForMode( validationErrorCode,
-                                 validationMessage );
-        }
-
-        if( operationKind == AI_SESSION_OPERATION_KIND::RunValidation )
-            projectValidationIssuesToShadowMetadata( *m_Session, execution );
-
-        AI_SESSION_OBSERVATION observation;
-
-        if( stepId != 0 )
-            observation = m_Session->EndStep( stepId );
-
-        nlohmann::json payload = {
-            { "status", "atomic_operation_executed" },
-            { "kind", kindName },
-            { "arguments", arguments["arguments"] },
-            { "applied_operation_count", execution.m_OperationIds.size() },
-            { "operation_ids", operationIdsJson( execution.m_OperationIds ) },
-            { "created_handles", handlesJson( execution.m_CreatedHandles ) },
-            { "resolved_handles", handlesJson( execution.m_ResolvedHandles ) },
-            { "warnings", warningsJson( execution.m_Warnings ) },
-            { "result", parseObjectJson( execution.m_ResultJson ) },
-            { "step_id", stepId },
-            { "observation",
-              stepId != 0 ? parseObjectJson( observation.AsJsonText() )
-                          : nlohmann::json::object() },
-            { "session", sessionJson( *m_Session ) },
-            { "shadow_board_mutated",
-              isMutationOperation( operationKind ) && !execution.m_OperationIds.empty() },
-            { "board_mutated", false }
-        };
-
-        AI_TOOL_INVOCATION_RESULT result = allowedResult(
-                aRequest, aToolCall, true,
-                wxS( "KiSurf atomic operation executed in the session." ),
-                std::move( payload ) );
-        return maybeApplyDirectLiveMutation( aRequest, aToolCall,
-                                             std::move( result ) );
     }
 
     if( m_DirectLiveApplyAfterMutation

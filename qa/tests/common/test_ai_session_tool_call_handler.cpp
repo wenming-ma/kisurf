@@ -424,8 +424,9 @@ AI_TOOL_CALL_RECORD toolCall( const wxString& aToolName, const wxString& aArgume
 wxString pythonSdkRootPath()
 {
     wxString sdkRoot = AI_PYTHON_LOCAL_WORKER::DefaultSdkRootPath();
-    wxFileName workerPy( sdkRoot, wxS( "worker.py" ) );
-    workerPy.PrependDir( wxS( "kisurf_ai" ) );
+    wxFileName workerPy( sdkRoot, wxEmptyString );
+    workerPy.AppendDir( wxS( "kisurf_ai" ) );
+    workerPy.SetFullName( wxS( "worker.py" ) );
 
     if( !sdkRoot.IsEmpty() && workerPy.FileExists() )
         return sdkRoot;
@@ -691,6 +692,17 @@ public:
     std::vector<AI_PYTHON_SCRIPT_RESULT> m_Results;
     size_t                             m_RunCount = 0;
 };
+
+
+AI_PYTHON_SCRIPT_RESULT scriptResult(
+        std::initializer_list<AI_PYTHON_OPERATION_REQUEST> aOperations )
+{
+    AI_PYTHON_SCRIPT_RESULT result;
+    result.m_Ok = true;
+    result.m_StepLabel = wxS( "test script" );
+    result.m_Operations.assign( aOperations.begin(), aOperations.end() );
+    return result;
+}
 
 
 class RECORDING_SESSION_ACCEPT_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER
@@ -1142,14 +1154,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_CHECK( runScript->m_ObservabilityMetadataJson.Contains(
             wxS( "records_execution_id" ) ) );
 
-    const AI_MODEL_TOOL_PROJECTION* atomic =
-            findTool( wxS( "kisurf_run_atomic_operation" ) );
-    BOOST_REQUIRE( atomic );
-    BOOST_CHECK( atomic->m_CapabilityFlagsJson.Contains(
-            wxS( "\"capability_kind\":\"atomic\"" ) ) );
-    BOOST_CHECK( !atomic->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
-    BOOST_CHECK( atomic->m_PolicyRequirementsJson.Contains(
-            wxS( "one_undo_commit_per_tool_execution" ) ) );
+    BOOST_CHECK( !findTool( wxS( "kisurf_run_atomic_operation" ) ) );
 
     const AI_MODEL_TOOL_PROJECTION* query =
             findTool( wxS( "kisurf_query_items" ) );
@@ -1559,7 +1564,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
 
     AI_TOOL_INVOCATION_RESULT malformed = handler.HandleToolCall(
             requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ), wxS( "not-json" ) ) );
+            toolCall( wxS( "kisurf_run_script" ), wxS( "not-json" ) ) );
 
     BOOST_CHECK( !malformed.m_Allowed );
     BOOST_CHECK( !malformed.m_Executed );
@@ -1608,32 +1613,6 @@ BOOST_AUTO_TEST_CASE( ChatDirectModeUsesChatFailureContractForUnknownAndMalforme
                                "current-board operation.create_via" ),
                        std::string::npos );
 
-    AI_TOOL_INVOCATION_RESULT unsupported = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.teleport_footprint\","
-                           "\"arguments\":{}}" ) ) );
-
-    BOOST_CHECK( !unsupported.m_Allowed );
-    BOOST_CHECK( !unsupported.m_Executed );
-    BOOST_CHECK_EQUAL( unsupported.m_ErrorCode,
-                       wxString( wxS( "unsupported_operation_kind" ) ) );
-
-    nlohmann::json unsupportedPayload =
-            resultPayload( unsupported );
-    BOOST_CHECK_EQUAL( unsupportedPayload["mode"].get<std::string>(),
-                       "chat_direct" );
-    BOOST_CHECK( !unsupportedPayload.contains( "retryable" ) );
-    BOOST_CHECK( !unsupportedPayload.contains( "retry_hint" ) );
-    BOOST_CHECK( unsupportedPayload["valid_operations"].is_array() );
-    BOOST_CHECK( std::find( unsupportedPayload["valid_tools"].begin(),
-                            unsupportedPayload["valid_tools"].end(),
-                            "kisurf_open_session" )
-                 == unsupportedPayload["valid_tools"].end() );
-    BOOST_CHECK( std::find( unsupportedPayload["valid_tools"].begin(),
-                            unsupportedPayload["valid_tools"].end(),
-                            "kisurf_accept_session" )
-                 == unsupportedPayload["valid_tools"].end() );
 }
 
 
@@ -1907,32 +1886,6 @@ BOOST_AUTO_TEST_CASE( RunScriptAutoOpensSessionButDoesNotMutateBoard )
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["session"]["base_hash"].get<std::string>(),
                        "doc=10;sel=2;view=4" );
-}
-
-
-BOOST_AUTO_TEST_CASE( HandlerReportsPendingSessionAfterAtomicMutation )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_open_session" ), wxS( "{}" ) ) ).m_Allowed );
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\","
-                           "\"arguments\":{\"position\":{\"x\":25,\"y\":50},"
-                           "\"alias\":\"pending-via\"}}" ) ) ).m_Allowed );
-    BOOST_CHECK( handler.HasPendingSessionPreview() );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_reject_session" ), wxS( "{}" ) ) ).m_Allowed );
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
 }
 
 
@@ -2345,242 +2298,6 @@ BOOST_AUTO_TEST_CASE( RunScriptRejectsCallerOperationLimitAboveRuntimeCap )
     BOOST_REQUIRE( payload["expected_arguments"].is_object() );
     BOOST_CHECK( payload["expected_arguments"].dump().find( "max_operation_count" )
                  != std::string::npos );
-    BOOST_CHECK( !handler.ActiveSession() );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationAppliesToShadowSessionOnly )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"direct-via\",\"net\":\"GND\","
-                           "\"position\":{\"x\":25,\"y\":50}}}" ) ) );
-
-    BOOST_REQUIRE( result.m_Allowed );
-    BOOST_CHECK( result.m_Executed );
-    BOOST_REQUIRE( handler.ActiveSession() );
-
-    nlohmann::json payload = resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "atomic_operation_executed" );
-    BOOST_CHECK_EQUAL( payload["kind"].get<std::string>(), "pcb.create_via" );
-    BOOST_CHECK_EQUAL( payload["applied_operation_count"].get<size_t>(), 1 );
-    BOOST_CHECK( payload["shadow_board_mutated"].get<bool>() );
-    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
-    BOOST_REQUIRE( payload["operation_ids"].is_array() );
-    BOOST_REQUIRE_EQUAL( payload["operation_ids"].size(), 1 );
-    BOOST_CHECK_EQUAL( payload["operation_ids"][0].get<uint64_t>(), 1 );
-
-    BOOST_REQUIRE_EQUAL( handler.ActiveSession()->Journal().Operations().size(), 1 );
-    BOOST_CHECK( handler.ActiveSession()->Journal().Operations()[0].m_Kind
-                 == AI_SESSION_OPERATION_KIND::CreateVia );
-    BOOST_CHECK_EQUAL( handler.ActiveSession()->ShadowBoard().LiveItemCount(), 1 );
-    BOOST_REQUIRE( handler.ActiveSession()->ResolveAlias( wxS( "direct-via" ) ).has_value() );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationAcceptsMillimeterPointAndLengthShortcuts )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":{"
-                           "\"alias\":\"mm-via\",\"position\":[100,100],"
-                           "\"diameter\":0.3,\"drill\":0.2}}" ) ) );
-
-    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
-    BOOST_CHECK( result.m_Executed );
-    BOOST_REQUIRE( handler.ActiveSession() );
-
-    std::optional<AI_SESSION_HANDLE> handle =
-            handler.ActiveSession()->ResolveAlias( wxS( "mm-via" ) );
-    BOOST_REQUIRE( handle.has_value() );
-
-    const AI_SHADOW_ITEM* item =
-            handler.ActiveSession()->ShadowBoard().FindItem( *handle );
-    BOOST_REQUIRE( item != nullptr );
-
-    nlohmann::json geometry =
-            nlohmann::json::parse( item->m_GeometryJson.ToStdString() );
-    BOOST_CHECK_EQUAL( geometry["position"]["x"].get<long long>(), 100000000 );
-    BOOST_CHECK_EQUAL( geometry["position"]["y"].get<long long>(), 100000000 );
-    BOOST_CHECK_EQUAL( geometry["diameter"].get<long long>(), 300000 );
-    BOOST_CHECK_EQUAL( geometry["drill"].get<long long>(), 200000 );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationResolvesRelativePointReference )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"anchor-via\",\"net\":\"GND\","
-                           "\"position\":{\"x\":100,\"y\":200}}}" ) ) )
-                           .m_Allowed );
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"relative-via\",\"net\":\"GND\","
-                           "\"position\":{\"relative_to\":\"anchor-via\","
-                           "\"anchor\":\"center\","
-                           "\"offset\":{\"x\":30,\"y\":-10}}}}" ) ) );
-
-    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
-    BOOST_REQUIRE( handler.ActiveSession() );
-
-    std::optional<AI_SESSION_HANDLE> handle =
-            handler.ActiveSession()->ResolveAlias( wxS( "relative-via" ) );
-    BOOST_REQUIRE( handle.has_value() );
-
-    const AI_SHADOW_ITEM* item =
-            handler.ActiveSession()->ShadowBoard().FindItem( *handle );
-    BOOST_REQUIRE( item != nullptr );
-
-    nlohmann::json geometry =
-            nlohmann::json::parse( item->m_GeometryJson.ToStdString() );
-    BOOST_CHECK_EQUAL( geometry["position"]["x"].get<int>(), 130 );
-    BOOST_CHECK_EQUAL( geometry["position"]["y"].get<int>(), 190 );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationResolvesPercentageBetweenReferences )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"left-anchor\",\"net\":\"GND\","
-                           "\"position\":{\"x\":0,\"y\":0}}}" ) ) )
-                           .m_Allowed );
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"right-anchor\",\"net\":\"GND\","
-                           "\"position\":{\"x\":100,\"y\":0}}}" ) ) )
-                           .m_Allowed );
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"percent-via\",\"net\":\"GND\","
-                           "\"position\":{\"between\":[\"left-anchor\","
-                           "\"right-anchor\"],\"percent\":75,"
-                           "\"offset\":{\"x\":0,\"y\":5}}}}" ) ) );
-
-    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
-    BOOST_REQUIRE( handler.ActiveSession() );
-
-    std::optional<AI_SESSION_HANDLE> handle =
-            handler.ActiveSession()->ResolveAlias( wxS( "percent-via" ) );
-    BOOST_REQUIRE( handle.has_value() );
-
-    const AI_SHADOW_ITEM* item =
-            handler.ActiveSession()->ShadowBoard().FindItem( *handle );
-    BOOST_REQUIRE( item != nullptr );
-
-    nlohmann::json geometry =
-            nlohmann::json::parse( item->m_GeometryJson.ToStdString() );
-    BOOST_CHECK_EQUAL( geometry["position"]["x"].get<int>(), 75 );
-    BOOST_CHECK_EQUAL( geometry["position"]["y"].get<int>(), 5 );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationCreatesParallelTrackFromReference )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_track_segment\",\"arguments\":"
-                           "{\"alias\":\"base-track\",\"net\":\"GND\","
-                           "\"layer\":\"F.Cu\",\"width\":100,"
-                           "\"start\":{\"x\":100,\"y\":200},"
-                           "\"end\":{\"x\":300,\"y\":200}}}" ) ) )
-                           .m_Allowed );
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_track_segment\",\"arguments\":"
-                           "{\"alias\":\"parallel-track\",\"net\":\"GND\","
-                           "\"layer\":\"F.Cu\",\"width\":100,"
-                           "\"parallel_to\":\"base-track\","
-                           "\"offset\":{\"x\":0,\"y\":50}}}" ) ) );
-
-    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
-    BOOST_REQUIRE( handler.ActiveSession() );
-
-    std::optional<AI_SESSION_HANDLE> handle =
-            handler.ActiveSession()->ResolveAlias( wxS( "parallel-track" ) );
-    BOOST_REQUIRE( handle.has_value() );
-
-    const AI_SHADOW_ITEM* item =
-            handler.ActiveSession()->ShadowBoard().FindItem( *handle );
-    BOOST_REQUIRE( item != nullptr );
-
-    nlohmann::json geometry =
-            nlohmann::json::parse( item->m_GeometryJson.ToStdString() );
-    BOOST_CHECK_EQUAL( geometry["start"]["x"].get<int>(), 100 );
-    BOOST_CHECK_EQUAL( geometry["start"]["y"].get<int>(), 250 );
-    BOOST_CHECK_EQUAL( geometry["end"]["x"].get<int>(), 300 );
-    BOOST_CHECK_EQUAL( geometry["end"]["y"].get<int>(), 250 );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationRejectsRawBoardAccessBeforeMutation )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"arguments\":"
-                           "{\"alias\":\"raw-board-via\",\"net\":\"GND\","
-                           "\"position\":{\"x\":25,\"y\":50},"
-                           "\"raw_board_access\":true}}" ) ) );
-
-    BOOST_CHECK( !result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "forbidden_runtime_capability" ) ) );
-    BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"forbidden_field\":\"arguments.raw_board_access\"" ) ) );
-    BOOST_CHECK( !handler.ActiveSession() );
-}
-
-
-BOOST_AUTO_TEST_CASE( DirectAtomicOperationRejectsTopLevelDirectPublishBeforeMutation )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\",\"direct_publish\":true,"
-                           "\"arguments\":{\"alias\":\"top-level-publish-via\","
-                           "\"net\":\"GND\",\"position\":{\"x\":25,\"y\":50}}}" ) ) );
-
-    BOOST_CHECK( !result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "forbidden_runtime_capability" ) ) );
-    BOOST_CHECK( result.m_ResultJson.Contains(
-            wxS( "\"forbidden_field\":\"direct_publish\"" ) ) );
     BOOST_CHECK( !handler.ActiveSession() );
 }
 
@@ -3614,61 +3331,6 @@ BOOST_AUTO_TEST_CASE( UpdateItemGeometryPatchesWithoutDroppingExistingGeometry )
 }
 
 
-BOOST_AUTO_TEST_CASE( UpdateItemGeometryRejectsInvalidPatchWithoutJournalMutation )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_open_session" ), wxS( "{}" ) ) )
-                           .m_Allowed );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_begin_step" ),
-                      wxS( "{\"label\":\"create patch target\"}" ) ) )
-                           .m_Allowed );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\","
-                           "\"arguments\":{\"alias\":\"bad-patch-target\","
-                           "\"position\":{\"x\":25,\"y\":50}}}" ) ) )
-                           .m_Executed );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_end_step" ), wxS( "{\"step_id\":1}" ) ) )
-                           .m_Allowed );
-
-    BOOST_REQUIRE( handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_begin_step" ),
-                      wxS( "{\"label\":\"invalid geometry patch\"}" ) ) )
-                           .m_Allowed );
-
-    const uint64_t epochBefore = handler.ActiveSession()->Epoch();
-    const size_t operationCountBefore =
-            handler.ActiveSession()->Journal().Operations().size();
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.update_item_geometry\","
-                           "\"arguments\":{\"handle\":\"bad-patch-target\","
-                           "\"geometry_patch\":\"not an object\"}}" ) ) );
-
-    BOOST_CHECK( !result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "invalid_arguments" ) ) );
-    BOOST_REQUIRE( handler.ActiveSession() );
-    BOOST_CHECK_EQUAL( handler.ActiveSession()->Epoch(), epochBefore );
-    BOOST_CHECK_EQUAL( handler.ActiveSession()->Journal().Operations().size(),
-                       operationCountBefore );
-}
-
-
 BOOST_AUTO_TEST_CASE( QueryItemToolReturnsCreateZoneTypedProperties )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
@@ -4683,145 +4345,6 @@ BOOST_AUTO_TEST_CASE( AcceptWithAdapterReplaysJournalBeforeClosingSession )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectLiveApplyCommitsAtomicOperationImmediately )
-{
-    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    AI_SESSION_TOOL_CALL_HANDLER     handler( nullptr, &adapter );
-    handler.SetDirectLiveApplyAfterMutation( true );
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\","
-                           "\"arguments\":{\"alias\":\"direct-current-via\","
-                           "\"net\":\"GND\",\"position\":{\"x\":11,\"y\":12}}}" ) ) );
-
-    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
-    BOOST_CHECK( result.m_Executed );
-    BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
-    BOOST_REQUIRE_EQUAL( adapter.m_OperationKinds.size(), 1 );
-    BOOST_CHECK( adapter.m_OperationKinds.front()
-                 == AI_SESSION_OPERATION_KIND::CreateVia );
-    BOOST_CHECK( !handler.ActiveSession() );
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
-
-    nlohmann::json payload =
-            resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
-                       "atomic_operation_executed" );
-    BOOST_CHECK( payload["board_mutated"].get<bool>() );
-    BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
-                       "applied" );
-    BOOST_CHECK_EQUAL( payload["current_board_apply"]["applied_operation_count"].get<size_t>(),
-                       1 );
-    BOOST_CHECK( !payload.contains( "handle_lifecycle" ) );
-    BOOST_CHECK( !payload.contains( "shadow_board_mutated" ) );
-    BOOST_CHECK( !payload.contains( "step_id" ) );
-    BOOST_CHECK( !payload.contains( "observation" ) );
-    BOOST_CHECK( !payload.contains( "journaled" ) );
-    BOOST_CHECK( !payload.contains( "created_handles" ) );
-    BOOST_CHECK( !payload.contains( "resolved_handles" ) );
-    BOOST_REQUIRE( payload["created_items"].is_array() );
-    BOOST_REQUIRE( payload["resolved_items"].is_array() );
-    BOOST_REQUIRE( payload.contains( "aliases" ) );
-    BOOST_REQUIRE( payload["aliases"].is_array() );
-    BOOST_CHECK_EQUAL( payload["aliases"][0].get<std::string>(),
-                       "direct-current-via" );
-    BOOST_REQUIRE( payload.contains( "current_board_reference_policy" ) );
-    BOOST_CHECK( payload["current_board_reference_policy"]
-                        ["handles_in_this_result_reusable"].get<bool>() );
-    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
-            "preferred_followup_reference" ) );
-    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
-            "fallback_query_tool" ) );
-    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
-            "fallback_query_arguments" ) );
-    BOOST_CHECK( !payload["current_board_reference_policy"].contains(
-            "instruction" ) );
-
-    const std::string payloadText = payload.dump();
-    BOOST_CHECK_EQUAL( payloadText.find( "session" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "shadow" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "step" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "journal" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "direct-live" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "live-board" ), std::string::npos );
-}
-
-
-BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationFailsWhenCurrentBoardToolAdapterIsUnavailable )
-{
-    AI_SESSION_TOOL_CALL_HANDLER handler;
-    handler.SetDirectLiveApplyAfterMutation( true );
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.create_via\","
-                           "\"arguments\":{\"alias\":\"missing-adapter-via\","
-                           "\"position\":{\"x\":11,\"y\":12}}}" ) ) );
-
-    BOOST_CHECK( !result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "current_board_tool_unavailable" ) ) );
-    BOOST_CHECK( !handler.ActiveSession() );
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
-
-    nlohmann::json payload =
-            resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
-                       "current_board_tool_unavailable" );
-    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
-    BOOST_CHECK( !payload.contains( "shadow_board_mutated" ) );
-    BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
-                       "unavailable" );
-    BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(),
-                       "chat_direct" );
-    BOOST_CHECK( !payload.contains( "retryable" ) );
-    BOOST_CHECK( !payload.contains( "retry_hint" ) );
-    BOOST_CHECK( payload["expected_arguments"].is_object() );
-}
-
-
-BOOST_AUTO_TEST_CASE( ChatDirectLiveMutationRejectsLegacyAcceptAdapterFallback )
-{
-    RECORDING_SESSION_ACCEPT_ADAPTER adapter;
-    SEEDED_SESSION_SHADOW_BOARD_SEEDER seeder( 2 );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
-    handler.SetDirectLiveApplyAfterMutation( true );
-
-    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithContext(),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxS( "{\"kind\":\"pcb.delete_items\","
-                           "\"arguments\":{\"filter\":{\"type\":\"routing\"}}}" ) ) );
-
-    BOOST_CHECK( !result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "current_board_tool_unavailable" ) ) );
-    BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
-    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
-    BOOST_CHECK( !handler.ActiveSession() );
-
-    nlohmann::json payload =
-            resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
-                       "current_board_tool_unavailable" );
-    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
-    BOOST_CHECK_EQUAL( payload["mode"].get<std::string>(), "chat_direct" );
-    BOOST_CHECK( !payload.contains( "retryable" ) );
-    BOOST_CHECK( !payload.contains( "retry_hint" ) );
-    const std::string payloadText = payload.dump();
-    BOOST_CHECK_EQUAL( payloadText.find( "session" ), std::string::npos );
-    BOOST_CHECK_EQUAL( payloadText.find( "shadow" ), std::string::npos );
-}
-
-
 BOOST_AUTO_TEST_CASE( ChatDirectLiveRunScriptDoesNotAutoRenderPreview )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult;
@@ -4921,6 +4444,18 @@ BOOST_AUTO_TEST_CASE( ChatDirectRunScriptSupportsUnplacedFootprintQueryOperation
 
 BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
 {
+    std::vector<AI_PYTHON_SCRIPT_RESULT> scriptResults = {
+        scriptResult( {
+                { AI_SESSION_OPERATION_KIND::DeleteItems,
+                  wxS( "{\"handles\":[{\"uuid\":\"track:/GND\"}]}" ) }
+        } ),
+        scriptResult( {
+                { AI_SESSION_OPERATION_KIND::MoveItems,
+                  wxS( "{\"handles\":[{\"uuid\":\"via:/GND\"}],"
+                       "\"delta\":{\"x\":10,\"y\":-5}}" ) }
+        } )
+    };
+
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
     adapter.m_QueryItemsPayloads.push_back(
             { { "status", "items" },
@@ -4944,7 +4479,9 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
                                        { "net", "GND" },
                                        { "layer", "F.Cu" } } } ) },
               { "board_mutated", false } } );
-    AI_SESSION_TOOL_CALL_HANDLER     handler( nullptr, &adapter );
+    AI_SESSION_TOOL_CALL_HANDLER handler(
+            std::make_unique<QUEUED_PYTHON_WORKER>( std::move( scriptResults ) ),
+            &adapter );
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = requestWithContext();
@@ -4962,16 +4499,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
     BOOST_CHECK( !handler.ActiveSession() );
     BOOST_CHECK_EQUAL( adapter.m_QueryItemsCount, 1 );
 
-    nlohmann::json deleteArgs = {
-        { "kind", "pcb.delete_items" },
-        { "arguments",
-          { { "handles", nlohmann::json::array(
-                                { trackPayload["items"][0]["handle"] } ) } } }
-    };
-
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            request, toolCall( wxS( "kisurf_run_atomic_operation" ),
-                               wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
+            request, toolCall( wxS( "kisurf_run_script" ),
+                               wxS( "{\"script\":\"session.delete_items("
+                                    "handles=[track_handle])\"}" ) ) );
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -4984,17 +4515,10 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryDeleteAndMoveUseCurrentBoardHandles )
             resultPayload( viaQuery );
     BOOST_REQUIRE_EQUAL( viaPayload["items"].size(), 1 );
 
-    nlohmann::json moveArgs = {
-        { "kind", "pcb.move_items" },
-        { "arguments",
-          { { "handles", nlohmann::json::array(
-                                { viaPayload["items"][0]["handle"] } ) },
-            { "delta", { { "x", 10 }, { "y", -5 } } } } }
-    };
-
     AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
-            request, toolCall( wxS( "kisurf_run_atomic_operation" ),
-                               wxString::FromUTF8( moveArgs.dump().c_str() ) ) );
+            request, toolCall( wxS( "kisurf_run_script" ),
+                               wxS( "{\"script\":\"session.move_items("
+                                    "handles=[via_handle], delta=(10, -5))\"}" ) ) );
     BOOST_REQUIRE_MESSAGE( moveResult.m_Allowed,
                            moveResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
@@ -5075,20 +4599,22 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
 
 BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsCanResolveFilterWithoutQueryRoundTrip )
 {
+    AI_PYTHON_SCRIPT_RESULT workerResult = scriptResult( {
+            { AI_SESSION_OPERATION_KIND::DeleteItems,
+              wxS( "{\"filter\":{\"type\":\"routing\"}}" ) }
+    } );
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
     SEEDED_SESSION_SHADOW_BOARD_SEEDER seeder( 2 );
-    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, &seeder );
+    AI_SESSION_TOOL_CALL_HANDLER handler(
+            std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ), &adapter,
+            nullptr, &seeder );
     handler.SetDirectLiveApplyAfterMutation( true );
-
-    nlohmann::json deleteArgs = {
-        { "kind", "pcb.delete_items" },
-        { "arguments", { { "filter", { { "type", "routing" } } } } }
-    };
 
     AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
             requestWithUserText( wxS( "Delete all routing items from the board." ) ),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.delete_items("
+                           "filter={'type': 'routing'})\"}" ) ) );
 
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
@@ -5113,22 +4639,20 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsCanResolveFilterWithoutQueryRound
 
 BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent )
 {
+    AI_PYTHON_SCRIPT_RESULT workerResult = scriptResult( {
+            { AI_SESSION_OPERATION_KIND::DeleteItems,
+              wxS( "{\"filter\":{\"type\":\"via\"}}" ) }
+    } );
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    AI_SESSION_TOOL_CALL_HANDLER handler(
+            std::make_unique<SCRIPTED_PYTHON_WORKER>( workerResult ), &adapter );
     handler.SetDirectLiveApplyAfterMutation( true );
-
-    nlohmann::json deleteArgs = {
-        { "kind", "pcb.delete_items" },
-        { "arguments",
-          { { "filter", { { "type", "via" } } },
-            { "session_only", true },
-            { "live_board", true } } }
-    };
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
             requestWithUserText( wxS( "Create one GND via at 180mm, 90mm." ) ),
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
+            toolCall( wxS( "kisurf_run_script" ),
+                      wxS( "{\"script\":\"session.delete_items("
+                           "filter={'type': 'via'})\"}" ) ) );
 
     BOOST_CHECK( !result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
@@ -5139,157 +4663,26 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
     nlohmann::json payload =
             resultPayload( result );
     BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
-                       "destructive_intent_required" );
+                       "script_failed" );
     BOOST_CHECK( !payload["board_mutated"].get<bool>() );
-    BOOST_CHECK_EQUAL( payload["blocked_kind"].get<std::string>(),
+    BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
+    const nlohmann::json& operationFailure = payload["operation_results"][0];
+    BOOST_CHECK_EQUAL( operationFailure["error_code"].get<std::string>(),
+                       "destructive_intent_required" );
+    BOOST_REQUIRE( operationFailure["payload"].is_object() );
+    const nlohmann::json& failurePayload = operationFailure["payload"];
+    BOOST_CHECK_EQUAL( failurePayload["status"].get<std::string>(),
+                       "destructive_intent_required" );
+    BOOST_CHECK_EQUAL( failurePayload["blocked_kind"].get<std::string>(),
                        "pcb.delete_items" );
-    BOOST_REQUIRE( payload["attempted_arguments"].is_object() );
-    BOOST_CHECK( payload["attempted_arguments"].contains( "session_only" ) );
-    BOOST_CHECK( payload["attempted_arguments"].contains( "live_board" ) );
-    BOOST_CHECK_EQUAL( payload["required_user_intent"].get<std::string>(),
+    BOOST_REQUIRE( failurePayload["attempted_arguments"].is_object() );
+    BOOST_CHECK( failurePayload["attempted_arguments"].contains( "filter" ) );
+    BOOST_CHECK_EQUAL( failurePayload["required_user_intent"].get<std::string>(),
                        "delete_remove_clear" );
     BOOST_CHECK( !payload.contains( "retryable" ) );
     BOOST_CHECK( !payload.contains( "retry_hint" ) );
     BOOST_CHECK( resultEnvelope( result )["message"].get<std::string>().find(
                          "did not ask to delete" ) != std::string::npos );
-}
-
-
-BOOST_AUTO_TEST_CASE( ChatDirectLiveBlocksDuplicateMutationWithinRequest )
-{
-    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
-    handler.SetDirectLiveApplyAfterMutation( true );
-
-    AI_PROVIDER_REQUEST request = requestWithUserText(
-            wxS( "Create one GND via at 180mm, 90mm." ) );
-
-    nlohmann::json createArgs = {
-        { "kind", "pcb.create_via" },
-        { "arguments",
-          { { "alias", "smoke-via-1" },
-            { "net", "GND" },
-            { "diameter", 0.6 },
-            { "drill", 0.3 },
-            { "position", nlohmann::json::array( { 180, 90 } ) } } }
-    };
-
-    AI_TOOL_INVOCATION_RESULT first = handler.HandleToolCall(
-            request,
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxString::FromUTF8( createArgs.dump().c_str() ) ) );
-
-    BOOST_REQUIRE_MESSAGE( first.m_Allowed, first.m_ResultJson.ToStdString() );
-    BOOST_CHECK( first.m_Executed );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
-
-    createArgs["arguments"]["alias"] = "smoke-via-1-retry";
-
-    AI_TOOL_INVOCATION_RESULT duplicate = handler.HandleToolCall(
-            request,
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxString::FromUTF8( createArgs.dump().c_str() ) ) );
-
-    BOOST_CHECK( !duplicate.m_Allowed );
-    BOOST_CHECK( !duplicate.m_Executed );
-    BOOST_CHECK_EQUAL( duplicate.m_ErrorCode,
-                       wxString( wxS( "duplicate_mutation_blocked" ) ) );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
-
-    nlohmann::json duplicatePayload =
-            resultPayload( duplicate );
-    BOOST_CHECK_EQUAL( duplicatePayload["status"].get<std::string>(),
-                       "duplicate_mutation_blocked" );
-    BOOST_CHECK( !duplicatePayload["board_mutated"].get<bool>() );
-    BOOST_CHECK( !duplicatePayload.contains( "retryable" ) );
-    BOOST_CHECK( !duplicatePayload.contains( "retry_hint" ) );
-    BOOST_CHECK( resultEnvelope( duplicate )["message"].get<std::string>().find(
-                         "already been applied" ) != std::string::npos );
-
-    createArgs["arguments"]["position"] = nlohmann::json::array( { 182, 90 } );
-
-    AI_TOOL_INVOCATION_RESULT differentPosition = handler.HandleToolCall(
-            request,
-            toolCall( wxS( "kisurf_run_atomic_operation" ),
-                      wxString::FromUTF8( createArgs.dump().c_str() ) ) );
-
-    BOOST_REQUIRE_MESSAGE( differentPosition.m_Allowed,
-                           differentPosition.m_ResultJson.ToStdString() );
-    BOOST_CHECK( differentPosition.m_Executed );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 2 );
-}
-
-
-BOOST_AUTO_TEST_CASE( ChatDirectMoveItemsRejectsLegacyItemsAndPositionShortcuts )
-{
-    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    SEEDED_VIA_SHADOW_BOARD_SEEDER      seeder;
-    AI_SESSION_TOOL_CALL_HANDLER        handler( nullptr, &adapter, nullptr, &seeder );
-    handler.SetDirectLiveApplyAfterMutation( true );
-
-    nlohmann::json moveArgs = {
-        { "kind", "pcb.move_items" },
-        { "arguments",
-          { { "items", { { "alias", "live:via-0" } } },
-            { "position", nlohmann::json::array( { 12, 12 } ) } } }
-    };
-
-    AI_TOOL_INVOCATION_RESULT moveResult = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_atomic_operation" ),
-                                            wxString::FromUTF8( moveArgs.dump().c_str() ) ) );
-
-    BOOST_CHECK( !moveResult.m_Allowed );
-    BOOST_CHECK( !moveResult.m_Executed );
-    BOOST_CHECK_EQUAL( moveResult.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
-
-    nlohmann::json payload = resultPayload( moveResult );
-    const std::string payloadText = payload.dump();
-    BOOST_CHECK( payloadText.find( "items" ) != std::string::npos );
-    BOOST_CHECK( payloadText.find( "position" ) != std::string::npos );
-    BOOST_CHECK( payloadText.find( "handles" ) != std::string::npos );
-    BOOST_CHECK( payloadText.find( "target_positions" ) != std::string::npos );
-    BOOST_CHECK( !payload.contains( "retryable" ) );
-    BOOST_CHECK( !payload.contains( "retry_hint" ) );
-}
-
-
-BOOST_AUTO_TEST_CASE( ChatDirectDeleteItemsRejectsLegacyItemAliases )
-{
-    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
-    SEEDED_VIA_SHADOW_BOARD_SEEDER      seeder;
-    AI_SESSION_TOOL_CALL_HANDLER        handler( nullptr, &adapter, nullptr, &seeder );
-    handler.SetDirectLiveApplyAfterMutation( true );
-
-    nlohmann::json deleteArgs = {
-        { "kind", "pcb.delete_items" },
-        { "arguments", { { "items", { { "alias", "live:via-0" } } } } }
-    };
-
-    AI_TOOL_INVOCATION_RESULT deleteResult = handler.HandleToolCall(
-            requestWithContext(), toolCall( wxS( "kisurf_run_atomic_operation" ),
-                                            wxString::FromUTF8( deleteArgs.dump().c_str() ) ) );
-
-    BOOST_CHECK( !deleteResult.m_Allowed );
-    BOOST_CHECK( !deleteResult.m_Executed );
-    BOOST_CHECK_EQUAL( deleteResult.m_ErrorCode,
-                       wxString( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_BeginCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_CommitCount, 0 );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
-
-    nlohmann::json payload = resultPayload( deleteResult );
-    const std::string payloadText = payload.dump();
-    BOOST_CHECK( payloadText.find( "items" ) != std::string::npos );
-    BOOST_CHECK( payloadText.find( "handles" ) != std::string::npos );
-    BOOST_CHECK( payloadText.find( "filter" ) != std::string::npos );
-    BOOST_CHECK( !payload.contains( "retryable" ) );
-    BOOST_CHECK( !payload.contains( "retry_hint" ) );
 }
 
 

@@ -973,8 +973,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersRuntimeToolsWithParameterSchemas )
                  != std::string::npos );
     BOOST_CHECK( sessionToolSource.find( "\"current_board\", true, DEFAULT_SCRIPT_OPERATION_LIMIT" )
                  != std::string::npos );
-    BOOST_CHECK( sessionToolSource.find( "nlohmann::json::array( { \"kind\", \"arguments\" } )" )
-                 != std::string::npos );
+    BOOST_CHECK( sessionToolSource.find( "kisurf_run_atomic_operation" )
+                 == std::string::npos );
     BOOST_CHECK( sessionToolSource.find( "AI_SESSION_RUNTIME_TOOL" )
                  != std::string::npos );
     BOOST_CHECK( registerBody.find( "RegisterChatSessionRuntimeTools" )

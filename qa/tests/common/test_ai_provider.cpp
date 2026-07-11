@@ -741,7 +741,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                 BOOST_CHECK( systemContent.find(
                                      "do not present manual KiCad UI steps as a substitute completion" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "atomic operation tool path" )
+                BOOST_CHECK( systemContent.find( "kisurf_run_script remains" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "expected_arguments" )
                              != std::string::npos );
@@ -753,7 +753,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "use aliases or re-query" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "pcb.delete_items with filter" )
+                BOOST_CHECK( systemContent.find( "session.delete_items call with filter" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "{\"type\":\"routing\"}" )
                              != std::string::npos );
@@ -775,7 +775,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "geometry.area" )
                              != std::string::npos );
-                BOOST_CHECK( systemContent.find( "pcb.move_items" )
+                BOOST_CHECK( systemContent.find( "session.move_items" )
                              != std::string::npos );
                 BOOST_CHECK( systemContent.find( "kisurf_run_script queries[]" )
                              != std::string::npos );
@@ -847,7 +847,8 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSystemPromptRequiresValidationIssueAccuracy 
                 BOOST_CHECK( aRequest.m_Body.Contains( wxS( "warning" ) ) );
                 BOOST_CHECK( aRequest.m_Body.Contains( wxS( "use the supplied tools" ) ) );
                 BOOST_CHECK( aRequest.m_Body.Contains(
-                        wxS( "use current-board atomic or script tools directly" ) ) );
+                        wxS( "For every Chat Agent edit request, call "
+                             "kisurf_run_script" ) ) );
                 BOOST_CHECK( aRequest.m_Body.Contains(
                         wxS( "Do not use preview, accept, reject, checkpoint, "
                              "or rollback workflows" ) ) );
@@ -864,7 +865,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSystemPromptRequiresValidationIssueAccuracy 
                 BOOST_CHECK( aRequest.m_Body.Contains(
                         wxS( "Do not estimate board item counts" ) ) );
                 BOOST_CHECK( aRequest.m_Body.Contains(
-                        wxS( "script or atomic operation tool path" ) ) );
+                        wxS( "kisurf_run_script remains available" ) ) );
                 BOOST_CHECK( !aRequest.m_Body.Contains(
                         wxS( "session, script, or atomic operation tool path" ) ) );
                 BOOST_CHECK( !aRequest.m_Body.Contains( wxS( "session_only" ) ) );
@@ -2273,8 +2274,9 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerPreservesEnvelopeSummaryInLargeToolRe
     AI_TOOL_CALL_RECORD result;
     result.m_RequestId = 85;
     result.m_ToolCallId = wxS( "call_large_envelope" );
-    result.m_ToolName = wxS( "kisurf_run_atomic_operation" );
-    result.m_ArgumentsJson = wxS( "{\"kind\":\"pcb.move_items\"}" );
+    result.m_ToolName = wxS( "kisurf_run_script" );
+    result.m_ArgumentsJson =
+            wxS( "{\"script\":\"session.move_items(...)\"}" );
     result.m_ResultJson = wxString::FromUTF8( payload.dump().c_str() );
     result.m_Allowed = true;
     result.m_Executed = true;

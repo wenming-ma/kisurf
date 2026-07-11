@@ -318,7 +318,7 @@ public:
         }
 
         response.m_Body =
-                wxS( "call kisurf_run_atomic_operation(arguments)="
+                wxS( "call kisurf_run_script(arguments)="
                      "{\"kind\":\"pcb.create_via\","
                      "\"arguments\":{\"position\":{\"x\":10000000,"
                      "\"y\":10000000},\"diameter\":600000,"
@@ -351,7 +351,7 @@ public:
         }
 
         response.m_Body =
-                wxS( "call:kisurf_run_atomic_operation{arguments:{kind:pcb.create_via,"
+                wxS( "call:kisurf_run_script{arguments:{kind:pcb.create_via,"
                      "position:{x:10000000,y:10000000},diameter:600000,drill:300000}}" );
         return response;
     }
@@ -383,7 +383,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "nested_atomic_call" );
-        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
         call.m_ArgumentsJson =
                 wxS( "{\"kind\":\"pcb.create_via\","
                      "\"arguments\":{\"arguments\":{\"position\":{\"x\":10000000,"
@@ -620,8 +620,7 @@ public:
         if( m_Name.StartsWith( wxS( "kisurf_query_" ) ) )
             return AI_TOOL_EFFECT_CLASS::ReadOnly;
 
-        if( m_Name == wxS( "kisurf_run_atomic_operation" )
-            || m_Name == wxS( "kisurf_run_script" ) )
+        if( m_Name == wxS( "kisurf_run_script" ) )
         {
             return AI_TOOL_EFFECT_CLASS::LiveMutation;
         }
@@ -682,7 +681,6 @@ public:
                     wxS( "test.runtime_tool" ),
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
-                    wxS( "kisurf_run_atomic_operation" ),
                     wxS( "kisurf_run_script" ) } ) :
             m_Log( 64 )
     {
@@ -856,7 +854,7 @@ public:
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId =
                 wxString::Format( wxS( "call_duplicate_%d" ), m_CallCount );
-        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
         call.m_ArgumentsJson =
                 wxS( "{\"arguments\":{\"diameter\":0.6,\"drill\":0.3,"
                      "\"net\":\"GND\",\"position\":[180,90]},"
@@ -1095,7 +1093,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_live_mutation_before_failure" );
-        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
         call.m_ArgumentsJson =
                 wxS( "{\"kind\":\"pcb.create_via\","
                      "\"arguments\":{\"position\":{\"x\":10000000,\"y\":10000000},"
@@ -1629,7 +1627,7 @@ public:
 
         for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
         {
-            if( toolResult.m_ToolName == wxS( "kisurf_run_atomic_operation" )
+            if( toolResult.m_ToolName == wxS( "kisurf_run_script" )
                 && toolResult.m_Executed )
             {
                 sawMutation = true;
@@ -1650,10 +1648,10 @@ public:
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_delete_routing" );
-            call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+            call.m_ToolName = wxS( "kisurf_run_script" );
             call.m_ArgumentsJson =
-                    wxS( "{\"kind\":\"pcb.delete_items\","
-                         "\"arguments\":{\"filter\":{\"type\":\"routing\"}}}" );
+                    wxS( "{\"script\":\"session.delete_items("
+                         "filter={'type': 'routing'})\"}" );
             response.m_ToolCalls.push_back( call );
             return response;
         }
@@ -1780,11 +1778,11 @@ public:
         result.m_ActionName = aToolCall.m_ToolName;
         result.m_Allowed = true;
 
-        if( aToolCall.m_ToolName == wxS( "kisurf_run_atomic_operation" ) )
+        if( aToolCall.m_ToolName == wxS( "kisurf_run_script" ) )
         {
             ++m_MutationCallCount;
             result.m_Executed = true;
-            result.m_Message = wxS( "Current-board atomic operation applied." );
+            result.m_Message = wxS( "Current-board script applied." );
             result.m_ResultJson =
                     wxS( "{\"status\":\"operation\",\"kind\":\"pcb.delete_items\","
                          "\"board_mutated\":true,\"deleted_count\":376}" );
@@ -1831,7 +1829,7 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_create_via_array" );
-        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
         call.m_ArgumentsJson =
                 wxS( "{\"kind\":\"pcb.create_via\","
                      "\"arguments\":{\"position\":[100,100],\"net\":\"GND\"}}" );
@@ -1887,7 +1885,7 @@ public:
         result.m_Executed = true;
         result.m_Message = wxS( "Mutation failed but only the envelope reports failure." );
         result.m_ResultJson =
-                wxS( "{\"tool\":\"kisurf_run_atomic_operation\","
+                wxS( "{\"tool\":\"kisurf_run_script\","
                      "\"ok\":false,"
                      "\"status\":\"failed\","
                      "\"effect\":\"no_state_change\","
@@ -2111,7 +2109,7 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotImplementToolSpecificFallbacks )
                        std::string::npos );
     BOOST_CHECK_EQUAL( source.find( "normalizeToolCallArguments" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "kisurf_run_atomic_operation" ),
+    BOOST_CHECK_EQUAL( coreBody.find( "kisurf_run_script" ),
                        std::string::npos );
 }
 
@@ -2679,7 +2677,7 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
 
     AI_TOOL_REGISTRY registry;
     auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>(
-            wxS( "kisurf_run_atomic_operation" ) );
+            wxS( "kisurf_run_script" ) );
     RUNTIME_REGISTERED_TOOL* toolPtr = tool.get();
     toolPtr->m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
     toolPtr->m_StateChanged = true;
@@ -2711,7 +2709,7 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
 
     BOOST_CHECK( response.m_Body.Contains( wxS( "Tool execution completed" ) ) );
     BOOST_CHECK( response.m_Body.Contains( wxS( "provider follow-up failed" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( response.m_Body.Contains( wxS( "execution_id" ) ) );
     BOOST_CHECK( response.m_Body.Contains(
             wxString::Format( wxS( "%llu" ),
@@ -2973,7 +2971,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationReques
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_query_items" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
-                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
     BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequireToolCall );
 
@@ -2986,9 +2984,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationReques
         {
             sawMutationRequired = true;
             BOOST_CHECK( block.m_Text.Contains( wxS( "mutation" ) ) );
-            BOOST_CHECK( block.m_Text.Contains( wxS( "live_mutation" ) ) );
-            BOOST_CHECK( !block.m_Text.Contains(
-                    wxS( "kisurf_run_atomic_operation" ) ) );
+            BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_run_script" ) ) );
         }
     }
 
@@ -3067,7 +3063,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolForChineseFootprintArrangementR
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_query_items" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
-                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
     BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequireToolCall );
 
@@ -3114,7 +3110,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackAfterFailedMutationTool )
     BOOST_CHECK( !response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
 }
 
 
@@ -3141,7 +3137,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackWhenEnvelopeTopLevelFails )
     BOOST_CHECK( !response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_run_atomic_operation" ) ) );
+                       wxString( wxS( "kisurf_run_script" ) ) );
 }
 
 
@@ -3583,7 +3579,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallEvenWhenCatalogContain
     request.m_MaxToolRounds = 2;
     request.m_DisableDefaultTools = true;
     request.m_ToolCatalogJson =
-            singleFunctionToolCatalogJson( "kisurf_run_atomic_operation" );
+            singleFunctionToolCatalogJson( "kisurf_run_script" );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3591,7 +3587,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallEvenWhenCatalogContain
     BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 1 );
     BOOST_CHECK( providerPtr->m_LastRequest.m_ToolResults.empty() );
     BOOST_CHECK( response.m_ToolCalls.empty() );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "call kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "call kisurf_run_script" ) ) );
 }
 
 
@@ -3614,7 +3610,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallWithoutCatalog )
     BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
     BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 1 );
     BOOST_CHECK( response.m_ToolCalls.empty() );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "kisurf_run_script" ) ) );
 }
 
 
@@ -3632,7 +3628,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteColonTextualToolCallFallback )
     request.m_MaxToolRounds = 2;
     request.m_DisableDefaultTools = true;
     request.m_ToolCatalogJson =
-            singleFunctionToolCatalogJson( "kisurf_run_atomic_operation" );
+            singleFunctionToolCatalogJson( "kisurf_run_script" );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3640,7 +3636,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteColonTextualToolCallFallback )
     BOOST_CHECK_EQUAL( providerPtr->m_CallCount, 1 );
     BOOST_CHECK( providerPtr->m_LastRequest.m_ToolResults.empty() );
     BOOST_CHECK( response.m_ToolCalls.empty() );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "call:kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "call:kisurf_run_script" ) ) );
 }
 
 

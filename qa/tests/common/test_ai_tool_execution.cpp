@@ -326,7 +326,7 @@ public:
 BOOST_AUTO_TEST_SUITE( AiToolExecution )
 
 
-BOOST_AUTO_TEST_CASE( AtomicOperationToolContractIsSharedAcrossProfiles )
+BOOST_AUTO_TEST_CASE( AtomicOperationsAreAvailableOnlyThroughScriptTool )
 {
     FAKE_HANDLER_TOOL_TARGET         chatTarget;
     AI_NEXT_ACTION_TOOL_REGISTRY     nextActionTarget;
@@ -336,63 +336,10 @@ BOOST_AUTO_TEST_CASE( AtomicOperationToolContractIsSharedAcrossProfiles )
     RegisterChatSessionRuntimeTools( chatRegistry, chatTarget );
     RegisterNextActionRuntimeTools( nextActionRegistry, nextActionTarget );
 
-    const AI_TOOL_BASE* chatTool =
-            chatRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
-    const AI_TOOL_BASE* nextActionTool =
-            nextActionRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
-
-    BOOST_REQUIRE( chatTool );
-    BOOST_REQUIRE( nextActionTool );
-    BOOST_CHECK( !chatRegistry.Find( wxS( "atomic_run_operation" ) ) );
-    BOOST_CHECK( !nextActionRegistry.Find( wxS( "atomic_run_operation" ) ) );
-    BOOST_CHECK( typeid( *chatTool ) == typeid( *nextActionTool ) );
-
-    const nlohmann::json chatSchema = nlohmann::json::parse(
-            chatTool->ParametersSchemaJson().ToStdString() );
-    const nlohmann::json nextActionSchema = nlohmann::json::parse(
-            nextActionTool->ParametersSchemaJson().ToStdString() );
-
-    BOOST_CHECK_EQUAL( chatSchema.dump(), nextActionSchema.dump() );
-    BOOST_REQUIRE( chatSchema.contains( "$defs" ) );
-    BOOST_REQUIRE( chatSchema["$defs"].contains( "operation_contracts" ) );
-    BOOST_CHECK( chatSchema["$defs"]["operation_contracts"].contains(
-            "pcb.create_via" ) );
-    BOOST_CHECK( chatSchema["$defs"]["operation_contracts"].contains(
-            "surface.apply_patch" ) );
-    BOOST_CHECK( chatTool->EffectClass()
-                 == AI_TOOL_EFFECT_CLASS::LiveMutation );
-    BOOST_CHECK( nextActionTool->EffectClass()
-                 == AI_TOOL_EFFECT_CLASS::HiddenMutation );
-}
-
-
-BOOST_AUTO_TEST_CASE( AtomicOperationObservabilityTracksLiveBoardChangeOnly )
-{
-    FAKE_HANDLER_TOOL_TARGET     chatTarget;
-    AI_NEXT_ACTION_TOOL_REGISTRY nextActionTarget;
-    AI_TOOL_REGISTRY             chatRegistry;
-    AI_TOOL_REGISTRY             nextActionRegistry;
-
-    RegisterChatSessionRuntimeTools( chatRegistry, chatTarget );
-    RegisterNextActionRuntimeTools( nextActionRegistry, nextActionTarget );
-
-    const AI_TOOL_BASE* chatTool =
-            chatRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
-    const AI_TOOL_BASE* nextActionTool =
-            nextActionRegistry.Find( wxS( "kisurf_run_atomic_operation" ) );
-
-    BOOST_REQUIRE( chatTool );
-    BOOST_REQUIRE( nextActionTool );
-
-    const nlohmann::json chatMetadata = nlohmann::json::parse(
-            chatTool->ObservabilityMetadataJson().ToStdString() );
-    const nlohmann::json nextActionMetadata = nlohmann::json::parse(
-            nextActionTool->ObservabilityMetadataJson().ToStdString() );
-
-    BOOST_CHECK( chatMetadata.value( "records_board_changed", false ) );
-    BOOST_CHECK( !nextActionMetadata.value( "records_board_changed", true ) );
-    BOOST_CHECK( chatMetadata.value( "records_result_envelope", false ) );
-    BOOST_CHECK( nextActionMetadata.value( "records_result_envelope", false ) );
+    BOOST_CHECK( chatRegistry.Find( wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( nextActionRegistry.Find( wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( !chatRegistry.Find( wxS( "kisurf_run_atomic_operation" ) ) );
+    BOOST_CHECK( !nextActionRegistry.Find( wxS( "kisurf_run_atomic_operation" ) ) );
 }
 
 
@@ -2653,12 +2600,6 @@ BOOST_AUTO_TEST_CASE( ChatSessionRegistryProjectionUsesCapabilityKindMetadata )
                                           std::string() ),
                        "script" );
 
-    nlohmann::json atomicFlags =
-            capabilityFlagsFor( wxS( "kisurf_run_atomic_operation" ) );
-    BOOST_CHECK_EQUAL( atomicFlags.value( "capability_kind",
-                                          std::string() ),
-                       "atomic" );
-
     nlohmann::json queryFlags =
             capabilityFlagsFor( wxS( "kisurf_query_items" ) );
     BOOST_CHECK_EQUAL( queryFlags.value( "capability_kind",
@@ -2809,7 +2750,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesRuntimeManagedSession
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatAtomicOperationProjectionIncludesArgumentContracts )
+BOOST_AUTO_TEST_CASE( ChatScriptProjectionIncludesAtomicSdkContract )
 {
     AI_TOOL_REGISTRY registry;
     FAKE_HANDLER_TOOL_TARGET handler;
@@ -2818,40 +2759,34 @@ BOOST_AUTO_TEST_CASE( ChatAtomicOperationProjectionIncludesArgumentContracts )
     nlohmann::json catalog = nlohmann::json::parse(
             registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
-    const nlohmann::json* atomicTool = nullptr;
+    const nlohmann::json* scriptTool = nullptr;
 
     for( const nlohmann::json& tool : catalog )
     {
         if( tool["function"].value( "name", std::string() )
-            == "kisurf_run_atomic_operation" )
+            == "kisurf_run_script" )
         {
-            atomicTool = &tool["function"];
+            scriptTool = &tool["function"];
             break;
         }
     }
 
-    BOOST_REQUIRE( atomicTool );
-    BOOST_REQUIRE( ( *atomicTool )["parameters"].contains( "$defs" ) );
-    BOOST_REQUIRE( ( *atomicTool )["parameters"]["$defs"].contains(
-            "operation_contracts" ) );
+    BOOST_REQUIRE( scriptTool );
+    BOOST_REQUIRE( ( *scriptTool )["parameters"].contains( "$defs" ) );
+    BOOST_REQUIRE( ( *scriptTool )["parameters"]["$defs"].contains(
+            "script_runtime_contract" ) );
 
-    const nlohmann::json& contracts =
-            ( *atomicTool )["parameters"]["$defs"]["operation_contracts"];
-    BOOST_REQUIRE( contracts.contains( "pcb.create_via" ) );
-    BOOST_REQUIRE( contracts.contains( "surface.apply_patch" ) );
-    BOOST_CHECK( contracts["pcb.create_via"]["required"].dump().find(
-                         "position" ) != std::string::npos );
-    BOOST_CHECK( contracts["surface.apply_patch"]["required"].dump().find(
-                         "surface_id" ) != std::string::npos );
-    BOOST_REQUIRE( contracts["surface.apply_patch"]["properties"].contains(
-            "patch" ) );
-    BOOST_REQUIRE( contracts["surface.apply_patch"]["properties"]["patch"].contains(
-            "properties" ) );
-    const nlohmann::json& surfacePatchProperties =
-            contracts["surface.apply_patch"]["properties"]["patch"]["properties"];
-    BOOST_CHECK( surfacePatchProperties.contains( "operations" ) );
-    BOOST_CHECK( !surfacePatchProperties.contains( "ops" ) );
-    BOOST_CHECK( !surfacePatchProperties.contains( "changes" ) );
+    const nlohmann::json& runtimeContract =
+            ( *scriptTool )["parameters"]["$defs"]["script_runtime_contract"];
+    BOOST_REQUIRE( runtimeContract.contains( "atomic_operation_entries" ) );
+    BOOST_CHECK( std::find( runtimeContract["atomic_operation_entries"].begin(),
+                            runtimeContract["atomic_operation_entries"].end(),
+                            "pcb.create_via" )
+                 != runtimeContract["atomic_operation_entries"].end() );
+    BOOST_CHECK( std::find( runtimeContract["atomic_operation_entries"].begin(),
+                            runtimeContract["atomic_operation_entries"].end(),
+                            "surface.apply_patch" )
+                 != runtimeContract["atomic_operation_entries"].end() );
 }
 
 

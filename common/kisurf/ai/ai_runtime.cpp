@@ -481,8 +481,8 @@ AI_PROVIDER_INPUT_BLOCK toolRequiredFollowUpBlock()
                  "include any KiSurf tool call, so no current-board fact or edit "
                  "was observed. Runtime constraint for this follow-up turn: "
                  "require_tool_call=true. Available capability classes include "
-                 "read-only query tools for board facts and current-board "
-                 "atomic/script tools for edits." );
+                 "read-only query tools for board facts and kisurf_run_script "
+                 "for edits." );
     return block;
 }
 
@@ -581,8 +581,8 @@ AI_PROVIDER_INPUT_BLOCK mutationRequiredFollowUpBlock()
                  "not execute a successful mutation-capable tool. Runtime constraint "
                  "for this follow-up turn: require_tool_call=true. Current-board "
                  "mutation capability is exposed through the projected tool catalog "
-                 "as live_mutation tools. Simple filtered PCB edits should be "
-                 "represented through an available atomic or script tool. A no-match "
+                 "as kisurf_run_script. Simple filtered PCB edits should be "
+                 "represented through one script call. A no-match "
                  "result remains a factual tool result." );
     return block;
 }
@@ -599,7 +599,7 @@ AI_PROVIDER_RESPONSE requiredToolCallMissingResponse(
             wxS( "The AI provider did not return a required KiSurf tool call for "
                  "this concrete board request, so KiSurf did not execute or trust "
                  "the model's board-state answer. Submit the request with the "
-                 "current-board query or atomic/script tools available." );
+                 "current-board query or kisurf_run_script tool available." );
     wxUnusedVar( aRejectedResponse );
     return response;
 }

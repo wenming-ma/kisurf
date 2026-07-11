@@ -39,6 +39,36 @@ std::string readRepoFile( std::initializer_list<const char*> aParts )
 
 BOOST_AUTO_TEST_SUITE( AiArchitectureDocs )
 
+BOOST_AUTO_TEST_CASE( ModelFacingRuntimeUsesOneScriptMutationTool )
+{
+    const std::initializer_list<std::initializer_list<const char*>> files = {
+        { "include", "kisurf", "ai", "ai_tool_execution.h" },
+        { "include", "kisurf", "ai", "ai_semantic_tool_call_handler.h" },
+        { "include", "kisurf", "ai", "ai_session_tool_call_handler.h" },
+        { "include", "kisurf", "ai", "ai_next_action_runtime.h" },
+        { "common", "kisurf", "ai", "ai_tool_execution.cpp" },
+        { "common", "kisurf", "ai", "ai_semantic_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_session_tool_call_handler.cpp" },
+        { "common", "kisurf", "ai", "ai_next_action_runtime.cpp" },
+        { "common", "kisurf", "ai", "ai_provider_input_compiler.cpp" }
+    };
+
+    bool foundScriptTool = false;
+
+    for( const auto& file : files )
+    {
+        const std::string source = readRepoFile( file );
+
+        foundScriptTool = foundScriptTool
+                          || source.find( "kisurf_run_script" ) != std::string::npos;
+
+        BOOST_CHECK_EQUAL( source.find( "kisurf_run_atomic_operation" ),
+                           std::string::npos );
+    }
+
+    BOOST_CHECK( foundScriptTool );
+}
+
 BOOST_AUTO_TEST_CASE( ProductionRuntimeDoesNotExposeLegacyAtomicOperationToolName )
 {
     const std::initializer_list<std::initializer_list<const char*>> files = {
@@ -59,7 +89,7 @@ BOOST_AUTO_TEST_CASE( ProductionRuntimeDoesNotExposeLegacyAtomicOperationToolNam
 }
 
 
-BOOST_AUTO_TEST_CASE( NextActionAtomicOperationDispatchUsesActiveProfileBinding )
+BOOST_AUTO_TEST_CASE( NextActionRuntimeToolDispatchUsesActiveProfileBinding )
 {
     const std::string source = readRepoFile( {
             "common", "kisurf", "ai", "ai_next_action_runtime.cpp" } );
@@ -78,7 +108,7 @@ BOOST_AUTO_TEST_CASE( NextActionAtomicOperationDispatchUsesActiveProfileBinding 
     BOOST_CHECK_EQUAL( registration.find( "[&aTools]" ), std::string::npos );
     BOOST_CHECK_EQUAL( registration.find( "aTools.HandleToolCall" ),
                        std::string::npos );
-    BOOST_CHECK_NE( registration.find(
+    BOOST_CHECK_NE( source.find(
                             "binding->m_Tools->HandleToolCall" ),
                     std::string::npos );
 }

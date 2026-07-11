@@ -582,11 +582,10 @@ public:
             AI_TOOL_CALL_RECORD call;
             call.m_RequestId = aRequest.m_RequestId;
             call.m_ToolCallId = wxS( "call_create_via" );
-            call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+            call.m_ToolName = wxS( "kisurf_run_script" );
             call.m_ArgumentsJson =
-                    wxS( "{\"kind\":\"pcb.create_via\","
-                         "\"arguments\":{\"alias\":\"chat-auto-via\","
-                         "\"position\":{\"x\":25,\"y\":50}}}" );
+                    wxS( "{\"script\":\"session.create_via("
+                         "alias='chat-auto-via', position={'x':25,'y':50})\"}" );
             response.m_ToolCalls.push_back( call );
             return response;
         }
@@ -625,12 +624,11 @@ public:
         AI_TOOL_CALL_RECORD call;
         call.m_RequestId = aRequest.m_RequestId;
         call.m_ToolCallId = wxS( "call_live_create_via" );
-        call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+        call.m_ToolName = wxS( "kisurf_run_script" );
         call.m_ArgumentsJson =
-                wxS( "{\"kind\":\"pcb.create_via\","
-                     "\"arguments\":{\"alias\":\"chat-live-via\","
-                     "\"position\":{\"x\":10,\"y\":10},"
-                     "\"net\":\"GND\",\"diameter\":0.6,\"drill\":0.3}}" );
+                wxS( "{\"script\":\"session.create_via("
+                     "alias='chat-live-via', position={'x':10,'y':10}, "
+                     "net='GND', diameter=0.6, drill=0.3)\"}" );
         response.m_ToolCalls.push_back( call );
         return response;
     }
@@ -920,8 +918,7 @@ public:
         if( m_Name.StartsWith( wxS( "kisurf_query_" ) ) )
             return AI_TOOL_EFFECT_CLASS::ReadOnly;
 
-        if( m_Name == wxS( "kisurf_run_atomic_operation" )
-            || m_Name == wxS( "kisurf_run_script" ) )
+        if( m_Name == wxS( "kisurf_run_script" ) )
         {
             return AI_TOOL_EFFECT_CLASS::LiveMutation;
         }
@@ -982,7 +979,6 @@ public:
                     wxS( "test.panel_tool" ),
                     wxS( "kisurf_query_items" ),
                     wxS( "kisurf_query_board_summary" ),
-                    wxS( "kisurf_run_atomic_operation" ),
                     wxS( "kisurf_run_script" ) } ) :
             m_Log( 64 )
     {
@@ -1239,29 +1235,26 @@ public:
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
                 call.m_ToolCallId = wxS( "call_panel_surface_patch" );
-                call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        wxS( "{\"kind\":\"surface.apply_patch\","
-                             "\"arguments\":{"
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"expected_surface_revision\":17,"
-                             "\"expected_schema_version\":\"net-class-v1\","
-                             "\"expected_selection_fingerprint\":\"cell:row.power:class\","
-                             "\"expected_overlap_set\":[\"row.power\",\"row.gpio\"],"
-                             "\"target_scope\":{\"kind\":\"column\","
-                             "\"panel_id\":\"board_setup.clearance\","
-                             "\"surface_id\":\"board_setup.clearance\","
-                             "\"table_id\":\"clearance.rules\","
-                             "\"column\":\"class\"},"
-                             "\"patch\":{\"kind\":\"SurfacePatch\","
-                             "\"operations\":["
-                             "{\"op\":\"set_cell\",\"row_id\":\"row.power\","
-                             "\"column_id\":\"class\",\"value\":\"Power\"},"
-                             "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
-                             "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
-                             "\"write_policy\":\"fill_empty_only\","
-                             "\"alias\":\"panel_surface_patch_fill_class\"}}" );
+                        wxS( "{\"script\":\"session.apply_surface_patch("
+                             "surface_id='board_setup.clearance', "
+                             "table_id='clearance.rules', "
+                             "expected_surface_revision=17, "
+                             "expected_schema_version='net-class-v1', "
+                             "expected_selection_fingerprint='cell:row.power:class', "
+                             "expected_overlap_set=['row.power','row.gpio'], "
+                             "target_scope={'kind':'column','panel_id':"
+                             "'board_setup.clearance','surface_id':"
+                             "'board_setup.clearance','table_id':"
+                             "'clearance.rules','column':'class'}, "
+                             "patch={'kind':'SurfacePatch','operations':["
+                             "{'op':'set_cell','row_id':'row.power',"
+                             "'column_id':'class','value':'Power'},"
+                             "{'op':'set_cell','row_id':'row.gpio',"
+                             "'column_id':'class','value':'GPIO'}]}, "
+                             "write_policy='fill_empty_only', "
+                             "alias='panel_surface_patch_fill_class')\"}" );
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
@@ -2360,21 +2353,11 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionBoundary )
             sessionRequestWithContext(),
             sessionToolCall( wxS( "kisurf_open_session" ), wxS( "{}" ) ) )
                            .m_Allowed );
-    BOOST_REQUIRE( handler.HandleToolCall(
-            sessionRequestWithContext(),
-            sessionToolCall( wxS( "kisurf_run_atomic_operation" ),
-                             wxS( "{\"kind\":\"pcb.create_via\","
-                                  "\"arguments\":{\"alias\":\"new-chat-via\","
-                                  "\"position\":{\"x\":25,\"y\":50}}}" ) ) )
-                           .m_Allowed );
-
     BOOST_REQUIRE( handler.ActiveSession() );
-    BOOST_REQUIRE( handler.HasPendingSessionPreview() );
 
     model.StartNewChat();
 
     BOOST_CHECK( !handler.ActiveSession() );
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
 }
 
 
@@ -2400,16 +2383,7 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionThroughRuntimeCan
             sessionRequestWithContext(),
             sessionToolCall( wxS( "kisurf_open_session" ), wxS( "{}" ) ) )
                            .m_Allowed );
-    BOOST_REQUIRE( handler.HandleToolCall(
-            sessionRequestWithContext(),
-            sessionToolCall( wxS( "kisurf_run_atomic_operation" ),
-                             wxS( "{\"kind\":\"pcb.create_via\","
-                                  "\"arguments\":{\"alias\":\"new-chat-via\","
-                                  "\"position\":{\"x\":25,\"y\":50}}}" ) ) )
-                           .m_Allowed );
-
     BOOST_REQUIRE( handler.ActiveSession() );
-    BOOST_REQUIRE( handler.HasPendingSessionPreview() );
 
     bool cancelHookCalled = false;
     model.SetToolSessionCancelHandler(
@@ -2423,7 +2397,6 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionThroughRuntimeCan
 
     BOOST_CHECK( cancelHookCalled );
     BOOST_CHECK( !handler.ActiveSession() );
-    BOOST_CHECK( !handler.HasPendingSessionPreview() );
 }
 
 
@@ -4654,6 +4627,30 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeExecutesPythonScriptWorkerAfterProvi
 BOOST_AUTO_TEST_CASE( NextActionAgentRuntimePublishesStructuredSurfacePreviewFromPanelFocus )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+    AI_PYTHON_SCRIPT_RESULT workerResult;
+    workerResult.m_Ok = true;
+    workerResult.m_StepLabel = wxS( "panel surface patch" );
+    workerResult.m_Operations.push_back(
+            { AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+              wxS( "{\"surface_id\":\"board_setup.clearance\","
+                   "\"table_id\":\"clearance.rules\","
+                   "\"expected_surface_revision\":17,"
+                   "\"expected_schema_version\":\"net-class-v1\","
+                   "\"expected_selection_fingerprint\":\"cell:row.power:class\","
+                   "\"expected_overlap_set\":[\"row.power\",\"row.gpio\"],"
+                   "\"target_scope\":{\"kind\":\"column\","
+                   "\"panel_id\":\"board_setup.clearance\","
+                   "\"surface_id\":\"board_setup.clearance\","
+                   "\"table_id\":\"clearance.rules\",\"column\":\"class\"},"
+                   "\"patch\":{\"kind\":\"SurfacePatch\",\"operations\":["
+                   "{\"op\":\"set_cell\",\"row_id\":\"row.power\","
+                   "\"column_id\":\"class\",\"value\":\"Power\"},"
+                   "{\"op\":\"set_cell\",\"row_id\":\"row.gpio\","
+                   "\"column_id\":\"class\",\"value\":\"GPIO\"}]},"
+                   "\"write_policy\":\"fill_empty_only\","
+                   "\"alias\":\"panel_surface_patch_fill_class\"}" ) } );
+    model.ConfigureNextActionPythonWorker(
+            std::make_unique<PANEL_MODEL_SCRIPTED_PYTHON_WORKER>( workerResult ) );
     auto* nextActionProvider = new PANEL_SURFACE_PATCH_THEN_RENDER_PROVIDER();
     model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
@@ -5005,7 +5002,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProvider
     BOOST_CHECK( response.m_Body.Contains(
             wxS( "provider follow-up failed" ) ) );
     BOOST_CHECK( response.m_Body.Contains(
-            wxS( "kisurf_run_atomic_operation" ) ) );
+            wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( response.m_Body.Contains( wxS( "board_mutated=true" ) ) );
     BOOST_CHECK( response.m_Body.Contains( wxS( "via:chat-live-via" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
@@ -5019,7 +5016,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProvider
     BOOST_CHECK( model.Messages().back().m_Text.Contains(
             wxS( "Tool execution completed" ) ) );
     BOOST_CHECK( model.Messages().back().m_Text.Contains(
-            wxS( "kisurf_run_atomic_operation" ) ) );
+            wxS( "kisurf_run_script" ) ) );
 }
 
 
@@ -5039,7 +5036,7 @@ BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProvider
     AI_TOOL_CALL_RECORD call;
     call.m_RequestId = 77;
     call.m_ToolCallId = wxS( "call-live" );
-    call.m_ToolName = wxS( "kisurf_run_atomic_operation" );
+    call.m_ToolName = wxS( "kisurf_run_script" );
     call.m_Allowed = true;
     call.m_Executed = true;
     call.m_ResultJson =
@@ -5058,7 +5055,7 @@ BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProvider
     BOOST_CHECK( finished.m_Body.Contains(
             wxS( "provider follow-up failed" ) ) );
     BOOST_CHECK( finished.m_Body.Contains(
-            wxS( "kisurf_run_atomic_operation" ) ) );
+            wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( finished.m_Body.Contains( wxS( "execution_id=123" ) ) );
     BOOST_CHECK( finished.m_Body.Contains( wxS( "effect=live_mutation" ) ) );
     BOOST_CHECK( finished.m_Body.Contains( wxS( "state_changed=true" ) ) );
