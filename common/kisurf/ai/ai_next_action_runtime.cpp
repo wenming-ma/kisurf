@@ -12200,8 +12200,7 @@ AI_TOOL_EXECUTION_OUTPUT AI_NEXT_ACTION_RUNTIME_TOOL::Execute(
 
 namespace
 {
-wxString nextActionRuntimeToolCatalogJson();
-wxString nextActionRuntimeCallableToolCatalogJson();
+nlohmann::json nextActionRuntimeParametersFor( const std::string& aName );
 }
 
 
@@ -12209,332 +12208,60 @@ void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
         const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
 {
-    auto safeFunctionName =
-            []( std::string aName )
-            {
-                std::replace( aName.begin(), aName.end(), '.', '_' );
-                return aName;
-            };
-
-    auto effectFromSideEffect =
-            []( const std::string& aSideEffect )
-            {
-                if( aSideEffect == "shadow_mutation" )
-                    return AI_TOOL_EFFECT_CLASS::HiddenMutation;
-
-                if( aSideEffect == "runtime_promotion" )
-                    return AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion;
-
-                return AI_TOOL_EFFECT_CLASS::ReadOnly;
-            };
-
-    std::map<std::string, AI_TOOL_EFFECT_CLASS> effectBySafeName;
-    std::map<std::string, bool>                 visibleBySafeName;
-    nlohmann::json fullCatalog =
-            nlohmann::json::parse(
-                    toUtf8String( nextActionRuntimeToolCatalogJson() ),
-                                   nullptr, false );
-
-    if( fullCatalog.is_array() )
+    struct TOOL_DEFINITION
     {
-        for( const nlohmann::json& entry : fullCatalog )
-        {
-            if( !entry.is_object() || !entry.contains( "name" )
-                || !entry["name"].is_string() )
-            {
-                continue;
-            }
+        const char*          m_RuntimeName;
+        AI_TOOL_EFFECT_CLASS m_EffectClass;
+        bool                 m_VisibleToModel;
+    };
 
-            const std::string safeName =
-                    safeFunctionName( entry["name"].get<std::string>() );
-            effectBySafeName[safeName] = effectFromSideEffect(
-                    entry.value( "side_effect", std::string() ) );
-            visibleBySafeName[safeName] = entry.value( "model_visible", true );
-        }
-    }
+    static constexpr TOOL_DEFINITION definitions[] = {
+        { "observation.read", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
+        { "observation.resolve_visual_reference",
+          AI_TOOL_EFFECT_CLASS::ReadOnly, true },
+        { "shadow.apply_candidate", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "atomic.run_operation", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "render.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
+        { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
+        { "rollback.attempt", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "placement.create_via", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "placement.move_items", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "placement.set_footprint_orientation",
+          AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "routing.create_segment", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "routing.create_polyline", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "routing.create_bus_segments",
+          AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "surface.apply_patch", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
+        { "kisurf_run_script", AI_TOOL_EFFECT_CLASS::HiddenMutation, true }
+    };
 
-    nlohmann::json callableCatalog =
-            nlohmann::json::parse(
-                    toUtf8String( nextActionRuntimeCallableToolCatalogJson() ),
-                                   nullptr, false );
-
-    if( !callableCatalog.is_array() )
-        return;
-
-    for( const nlohmann::json& tool : callableCatalog )
+    for( const TOOL_DEFINITION& definition : definitions )
     {
-        if( !tool.is_object() || !tool.contains( "function" )
-            || !tool["function"].is_object() )
-        {
-            continue;
-        }
+        std::string name = definition.m_RuntimeName;
+        std::replace( name.begin(), name.end(), '.', '_' );
 
-        const nlohmann::json& function = tool["function"];
-
-        if( !function.contains( "name" ) || !function["name"].is_string() )
-            continue;
-
-        const std::string name = function["name"].get<std::string>();
         const std::string description =
-                function.value( "description", std::string( "Next Action runtime tool." ) );
-
-        nlohmann::json parameters = function.value(
-                "parameters",
-                nlohmann::json{ { "type", "object" },
-                                { "properties", nlohmann::json::object() },
-                                { "additionalProperties", true } } );
-
-        AI_TOOL_EFFECT_CLASS effect = AI_TOOL_EFFECT_CLASS::ReadOnly;
-        const auto effectIt = effectBySafeName.find( name );
-
-        if( effectIt != effectBySafeName.end() )
-            effect = effectIt->second;
-
-        bool visibleToModel = true;
-        const auto visibleIt = visibleBySafeName.find( name );
-
-        if( visibleIt != visibleBySafeName.end() )
-            visibleToModel = visibleIt->second;
+                "KiSurf Next Action callable tool: " + name
+                + ". Use this tool inside the hidden-attempt observe, act, "
+                  "render, validate, and review loop. Tool results are "
+                  "returned as factual AI_TOOL_RESULT_ENVELOPE records. "
+                  "This tool cannot publish a user-visible preview.";
+        const nlohmann::json parameters =
+                nextActionRuntimeParametersFor( definition.m_RuntimeName );
 
         aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
                 fromUtf8String( name ), fromUtf8String( description ),
-                fromUtf8String( parameters.dump() ), effect, aTools, false,
-                visibleToModel ) );
+                fromUtf8String( parameters.dump() ), definition.m_EffectClass,
+                aTools, false, definition.m_VisibleToModel ) );
     }
 }
 
 
 namespace
 {
-wxString nextActionRuntimeToolCatalogJson()
+nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
 {
-    nlohmann::json tools = nlohmann::json::array(
-            { { { "name", "observation.read" },
-                { "layer", "atomic" },
-                { "role", "facts" },
-                { "side_effect", "read_only" },
-                { "can_publish", false } },
-              { { "name", "observation.resolve_visual_reference" },
-                { "layer", "atomic" },
-                { "role", "visual_grounding" },
-                { "side_effect", "read_only" },
-                { "grounding_bridge", "visual_anchor_to_object_or_world" },
-                { "pixel_only_mutation_truth", false },
-                { "can_publish", false } },
-              { { "name", "shadow.apply_candidate" },
-                { "layer", "atomic" },
-                { "role", "hidden_mutation" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "live_board_touched", false } },
-              { { "name", "atomic.run_operation" },
-                { "layer", "atomic" },
-                { "role", "hidden_mutation" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "typed_atomic_operation" },
-                { "max_steps", 1 } },
-              { { "name", "render.hidden_attempt" },
-                { "layer", "atomic" },
-                { "role", "render" },
-                { "side_effect", "render" },
-                { "can_publish", false } },
-              { { "name", "validate.hidden_attempt" },
-                { "layer", "atomic" },
-                { "role", "validation" },
-                { "side_effect", "validate" },
-                { "can_publish", false } },
-              { { "name", "rollback.attempt" },
-                { "layer", "atomic" },
-                { "role", "checkpoint_rollback" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false } },
-              { { "name", "placement.create_via" },
-                { "layer", "integrated" },
-                { "role", "placement_edit" },
-                { "work_state", "placement" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "pcb.create_via" },
-                { "argument_contract",
-                  { { "net", "empty string for NoNet" } } },
-                { "max_steps", 1 } },
-              { { "name", "placement.move_items" },
-                { "layer", "integrated" },
-                { "role", "placement_edit" },
-                { "work_state", "placement" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "pcb.move_items" },
-                { "max_steps", 1 } },
-              { { "name", "placement.set_footprint_orientation" },
-                { "layer", "integrated" },
-                { "role", "placement_edit" },
-                { "work_state", "placement" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "pcb.set_item_properties" },
-                { "max_steps", 1 } },
-              { { "name", "routing.create_segment" },
-                { "layer", "integrated" },
-                { "role", "routing_edit" },
-                { "work_state", "routing" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "pcb.create_track_segment" },
-                { "max_steps", 1 } },
-              { { "name", "routing.create_polyline" },
-                { "layer", "integrated" },
-                { "role", "routing_edit" },
-                { "work_state", "routing" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "pcb.create_track_polyline" },
-                { "max_steps", 1 } },
-              { { "name", "routing.create_bus_segments" },
-                { "layer", "integrated" },
-                { "role", "routing_edit" },
-                { "work_state", "routing" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "pcb.create_track_segment[]" },
-                { "max_steps", 16 } },
-              { { "name", "surface.apply_patch" },
-                { "layer", "integrated" },
-                { "role", "surface_edit" },
-                { "work_state", "structured_surface" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "lowers_to", "surface.apply_patch" },
-                { "max_steps", 1 } },
-              { { "name", "kisurf_run_script" },
-                { "layer", "script" },
-                { "role", "bounded_batch_composition" },
-                { "side_effect", "shadow_mutation" },
-                { "can_publish", false },
-                { "raw_board_access", false },
-                { "direct_publish", false },
-                { "requires_checkpoint", true },
-                { "requires_journal", true },
-                { "requires_lowering_to",
-                  nlohmann::json::array( { "atomic", "wrapper" } ) },
-                { "max_steps", 32 } },
-              { { "publication_policy",
-                  { { "runtime_gate_owned", true },
-                    { "required_review_decision", "publish" },
-                    { "publish_is_callable_tool", false },
-                    { "publish_path", "review_decision_then_runtime_promotion" } } } } } );
-
-    auto namespaceForTool =
-            []( const std::string& aName )
-            {
-                if( aName.rfind( "placement.", 0 ) == 0 )
-                    return std::string( "placement" );
-
-                if( aName.rfind( "routing.", 0 ) == 0 )
-                    return std::string( "routing" );
-
-                if( aName.rfind( "surface.", 0 ) == 0 )
-                    return std::string( "surface" );
-
-                if( aName.rfind( "observation.", 0 ) == 0 )
-                    return std::string( "observation" );
-
-                if( aName.rfind( "atomic.", 0 ) == 0 )
-                    return std::string( "atomic" );
-
-                if( aName == "kisurf_run_script"
-                    || aName.rfind( "script.", 0 ) == 0 )
-                    return std::string( "script" );
-
-                return std::string( "runtime" );
-            };
-
-    for( nlohmann::json& tool : tools )
-    {
-        if( tool.is_object() && tool.contains( "name" ) )
-        {
-            const std::string name = tool.value( "name", std::string() );
-
-            tool["namespace"] = namespaceForTool(
-                    name );
-
-            const std::string catalogLayer =
-                    tool.value( "layer", std::string() );
-
-            if( catalogLayer == "atomic" )
-            {
-                tool["capability_kind"] = "atomic";
-            }
-            else if( catalogLayer == "integrated" || catalogLayer == "script" )
-            {
-                tool["capability_kind"] = "wrapper";
-
-                if( catalogLayer == "script" )
-                    tool["wrapper_subtype"] = "script";
-                else
-                    tool["wrapper_subtype"] = "edit";
-            }
-
-            tool.erase( "layer" );
-        }
-    }
-
-    return fromUtf8String( tools.dump() );
-}
-
-
-wxString nextActionRuntimeCallableToolCatalogJson()
-{
-    nlohmann::json fullCatalog =
-            nlohmann::json::parse(
-                    toUtf8String( nextActionRuntimeToolCatalogJson() ), nullptr,
-                                   false );
-
-    if( !fullCatalog.is_array() )
-        return wxS( "[]" );
-
-    nlohmann::json callable = nlohmann::json::array();
-
-    auto safeFunctionName =
-            []( std::string aName )
-            {
-                std::replace( aName.begin(), aName.end(), '.', '_' );
-                return aName;
-            };
-
     auto parametersFor =
             []( const std::string& aName )
             {
@@ -13374,51 +13101,7 @@ wxString nextActionRuntimeCallableToolCatalogJson()
                 return parameters;
             };
 
-    for( const nlohmann::json& tool : fullCatalog )
-    {
-        if( !tool.is_object() )
-            continue;
-
-        if( tool.value( "role", std::string() ) == "runtime_publication_gate"
-            || tool.value( "side_effect", std::string() ) == "publish_gated"
-            || tool.value( "layer", std::string() ) == "runtime_gate" )
-        {
-            continue;
-        }
-
-        const std::string name = tool.value( "name", std::string() );
-
-        if( name.empty() )
-            continue;
-
-        const std::string safeName = safeFunctionName( name );
-        std::string       description =
-                "KiSurf Next Action callable tool: " + safeName
-                + ". Use this tool inside the hidden-attempt observe, act, "
-                  "render, validate, and review loop. Tool results are "
-                  "returned as factual AI_TOOL_RESULT_ENVELOPE records.";
-
-        if( tool.value( "can_publish", false ) )
-        {
-            description +=
-                    " User-visible preview publication is still controlled "
-                    "by the Next Action runtime gate.";
-        }
-        else
-        {
-            description +=
-                    " This tool cannot publish a user-visible preview.";
-        }
-
-        callable.push_back(
-                { { "type", "function" },
-                  { "function",
-                    { { "name", safeName },
-                      { "description", description },
-                      { "parameters", parametersFor( name ) } } } } );
-    }
-
-    return fromUtf8String( callable.dump() );
+    return parametersFor( aName );
 }
 
 

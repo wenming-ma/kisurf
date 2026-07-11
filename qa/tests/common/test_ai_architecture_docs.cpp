@@ -234,4 +234,18 @@ BOOST_AUTO_TEST_CASE( AiToolSchemasDoNotAdvertiseSurfacePatchAliases )
     }
 }
 
+
+BOOST_AUTO_TEST_CASE( NextActionProviderCatalogComesOnlyFromToolRegistryProjection )
+{
+    const std::string source = readRepoFile( {
+            "common", "kisurf", "ai", "ai_next_action_runtime.cpp" } );
+
+    BOOST_CHECK_EQUAL(
+            source.find( "nextActionRuntimeCallableToolCatalogJson" ),
+            std::string::npos );
+    BOOST_CHECK_EQUAL(
+            source.find( "nextActionRuntimeToolCatalogJson" ),
+            std::string::npos );
+}
+
 BOOST_AUTO_TEST_SUITE_END()
