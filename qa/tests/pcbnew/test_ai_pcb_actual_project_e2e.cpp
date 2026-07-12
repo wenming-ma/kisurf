@@ -930,7 +930,6 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptSortsAllFootprintsBySizeOnCurren
 
     AI_ACTIVITY_LOG  activityLog( 32 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
 
     const std::string cellText =
             "payload = session.query_items(filter={'type': 'footprint', 'max_items': 1000})\n"

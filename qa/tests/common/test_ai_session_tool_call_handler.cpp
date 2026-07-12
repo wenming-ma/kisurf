@@ -788,6 +788,25 @@ public:
                                 { "board_mutated", false } } );
     }
 
+    AI_CURRENT_BOARD_TOOL_RESULT UndoCurrentBoard() override
+    {
+        ++m_UndoCount;
+
+        if( !m_UndoOk )
+        {
+            AI_CURRENT_BOARD_TOOL_RESULT undoResult;
+            undoResult.m_ErrorCode = wxS( "undo_stack_empty" );
+            undoResult.m_Message = wxS( "The editor Undo stack is empty." );
+            undoResult.m_ResultJson = wxS(
+                    "{\"status\":\"undo_stack_empty\",\"board_mutated\":false}" );
+            return undoResult;
+        }
+
+        return result( true, { { "status", "undone" },
+                               { "undo_description", "Move Items" },
+                               { "board_mutated", true } } );
+    }
+
     AI_CURRENT_BOARD_TOOL_RESULT RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson ) override
     {
@@ -815,7 +834,9 @@ public:
     int      m_QuerySummaryCount = 0;
     int      m_QueryItemsCount = 0;
     int      m_QueryNetsCount = 0;
+    int      m_UndoCount = 0;
     int      m_RunOperationCount = 0;
+    bool     m_UndoOk = true;
     wxString m_LastFilterJson;
     nlohmann::json m_QuerySummaryPayload;
     std::deque<nlohmann::json> m_QueryItemsPayloads;
@@ -4643,6 +4664,47 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
     BOOST_CHECK_EQUAL( payload["validation"]["issue_count"].get<size_t>(), 1 );
     BOOST_CHECK( !payload.contains( "session" ) );
     BOOST_CHECK_EQUAL( payload.dump().find( "shadow" ), std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectUndoUsesCurrentBoardNativeUndo )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    AI_SESSION_TOOL_CALL_HANDLER         handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_undo" ), wxS( "{}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK_EQUAL( adapter.m_UndoCount, 1 );
+
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "undone" );
+    BOOST_CHECK_EQUAL( payload["undo_description"].get<std::string>(),
+                       "Move Items" );
+    BOOST_CHECK( payload["board_mutated"].get<bool>() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectUndoReportsEmptyNativeUndoStack )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    adapter.m_UndoOk = false;
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_undo" ), wxS( "{}" ) ) );
+
+    BOOST_CHECK( !result.m_Allowed );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "undo_stack_empty" ) ) );
+    BOOST_CHECK_EQUAL( adapter.m_UndoCount, 1 );
 }
 
 

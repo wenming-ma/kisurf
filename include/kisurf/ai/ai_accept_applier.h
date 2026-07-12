@@ -48,6 +48,7 @@ public:
     virtual AI_CURRENT_BOARD_TOOL_RESULT QueryCurrentBoardItems(
             const wxString& aFilterJson ) = 0;
     virtual AI_CURRENT_BOARD_TOOL_RESULT QueryCurrentBoardNets() = 0;
+    virtual AI_CURRENT_BOARD_TOOL_RESULT UndoCurrentBoard() = 0;
     virtual AI_CURRENT_BOARD_TOOL_RESULT RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson ) = 0;
 };

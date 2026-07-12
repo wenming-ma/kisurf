@@ -124,6 +124,7 @@ bool isSessionTool( const wxString& aToolName )
            || aToolName == wxS( "kisurf_query_design_rules" )
            || aToolName == wxS( "kisurf_query_viewport" )
            || aToolName == wxS( "kisurf_query_activity_timeline" )
+           || aToolName == wxS( "kisurf_undo" )
            || aToolName == wxS( "kisurf_render_preview" )
            || aToolName == wxS( "kisurf_run_validation" );
 }
@@ -143,6 +144,7 @@ nlohmann::json modelFacingSessionToolNamesJson()
               "kisurf_query_design_rules",
               "kisurf_query_viewport",
               "kisurf_query_activity_timeline",
+              "kisurf_undo",
               "kisurf_run_validation" } );
 }
 
@@ -166,6 +168,7 @@ bool isChatDirectTool( const wxString& aToolName )
            || aToolName == wxS( "kisurf_query_design_rules" )
            || aToolName == wxS( "kisurf_query_viewport" )
            || aToolName == wxS( "kisurf_query_activity_timeline" )
+           || aToolName == wxS( "kisurf_undo" )
            || aToolName == wxS( "kisurf_run_validation" );
 }
 
@@ -181,7 +184,8 @@ bool chatDirectToolRequiresCurrentBoardAdapter( const wxString& aToolName )
     return aToolName == wxS( "kisurf_query_board_summary" )
            || aToolName == wxS( "kisurf_query_items" )
            || aToolName == wxS( "kisurf_query_item" )
-           || aToolName == wxS( "kisurf_query_nets" );
+           || aToolName == wxS( "kisurf_query_nets" )
+           || aToolName == wxS( "kisurf_undo" );
 }
 
 
@@ -820,6 +824,9 @@ AI_TOOL_EFFECT_CLASS resultEffectClass( const AI_TOOL_INVOCATION_RESULT& aResult
         return AI_TOOL_EFFECT_CLASS::HiddenMutation;
     }
 
+    if( name == wxS( "kisurf_undo" ) )
+        return AI_TOOL_EFFECT_CLASS::LiveMutation;
+
     if( name == wxS( "kisurf_open_session" )
         || name == wxS( "kisurf_close_session" )
         || name == wxS( "kisurf_begin_step" )
@@ -896,6 +903,12 @@ nlohmann::json expectedSessionArgumentsJson( const wxString& aToolName )
                 "current_board", true, DEFAULT_SCRIPT_OPERATION_LIMIT );
     }
 
+    if( aToolName == wxS( "kisurf_undo" ) )
+    {
+        return { { "type", "object" },
+                 { "additionalProperties", false } };
+    }
+
     if( aToolName == wxS( "kisurf_render_preview" ) )
         return catalogRenderPreviewArgumentsSchema();
 
@@ -967,11 +980,12 @@ AI_TOOL_INVOCATION_RESULT deniedChatDirectResult(
         const AI_TOOL_CALL_RECORD& aToolCall,
         const wxString& aErrorCode,
         const wxString& aMessage,
-        nlohmann::json aPayload )
+        nlohmann::json aPayload,
+        bool aStateChanged = false )
 {
     AI_TOOL_INVOCATION_RESULT result = makeResult( aRequest, aToolCall );
     result.m_Allowed = false;
-    result.m_Executed = false;
+    result.m_Executed = aStateChanged;
     result.m_ErrorCode = aErrorCode;
     result.m_Message = aMessage;
 
@@ -2171,7 +2185,8 @@ bool noArgumentSessionTool( const wxString& aToolName )
            || aToolName == wxS( "kisurf_query_layers" )
            || aToolName == wxS( "kisurf_query_design_rules" )
            || aToolName == wxS( "kisurf_query_viewport" )
-           || aToolName == wxS( "kisurf_query_activity_timeline" );
+           || aToolName == wxS( "kisurf_query_activity_timeline" )
+           || aToolName == wxS( "kisurf_undo" );
 }
 
 
@@ -4255,6 +4270,13 @@ bool AI_SESSION_RUNTIME_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) 
 }
 
 
+bool AI_SESSION_RUNTIME_TOOL::ParticipatesInRequestBoundary() const
+{
+    return m_Name != wxS( "kisurf_undo" )
+           && AI_TOOL_BASE::ParticipatesInRequestBoundary();
+}
+
+
 AI_TOOL_EXECUTION_OUTPUT AI_SESSION_RUNTIME_TOOL::Execute(
         const AI_TOOL_EXECUTION_CONTEXT& aContext,
         const nlohmann::json& aArguments )
@@ -4310,8 +4332,9 @@ void RegisterChatSessionRuntimeTools(
                      "emits operations first; current-board mutations are applied "
                      "after Python finishes, so intermediate inspection belongs in "
                      "a later tool call. The script lowers to "
-                     "typed atomic operations and one tool execution becomes one normal "
-                     "KiCad undo step." ),
+                     "typed atomic operations. Each operation follows its native "
+                     "KiCad editing path; this tool does not impose a separate Undo "
+                     "or commit policy." ),
                 AI_TOOL_EFFECT_CLASS::LiveMutation },
               { wxS( "kisurf_query_board_summary" ),
                 wxS( "Query the current board summary." ),
@@ -4349,6 +4372,11 @@ void RegisterChatSessionRuntimeTools(
               { wxS( "kisurf_query_activity_timeline" ),
                 wxS( "Query recent activity timeline entries." ),
                 AI_TOOL_EFFECT_CLASS::ReadOnly },
+              { wxS( "kisurf_undo" ),
+                wxS( "Run the current PCB editor's native Undo command once. "
+                     "This acts on KiCad's existing Undo stack and does not target "
+                     "an execution id or create a new transaction." ),
+                AI_TOOL_EFFECT_CLASS::LiveMutation },
               { wxS( "kisurf_run_validation" ),
                 wxS( "Run complete typed validation against current-board context. "
                      "The result returns paged issues and warnings; use offset and "
@@ -5014,6 +5042,10 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
             return currentBoardInvocationResult(
                     currentBoardAdapter->QueryCurrentBoardNets() );
 
+        if( aToolCall.m_ToolName == wxS( "kisurf_undo" ) )
+            return currentBoardInvocationResult(
+                    currentBoardAdapter->UndoCurrentBoard() );
+
         if( aToolCall.m_ToolName == wxS( "kisurf_run_validation" ) )
         {
             wxString argumentError;
@@ -5354,6 +5386,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
                 nlohmann::json operationResults = nlohmann::json::array();
                 size_t         appliedOperationCount = 0;
+                size_t         boardMutationOperationCount = 0;
                 wxString       operationErrorCode;
                 wxString       operationMessage;
                 const size_t   operationCount = workerResult.m_Operations.size();
@@ -5381,6 +5414,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     operationErrorCode = budgetResult.m_ErrorCode;
                     operationMessage = budgetResult.m_Message;
                     operationResults.push_back( budgetResult.m_Payload );
+                }
+
+                if( !workerResult.m_Ok && operationErrorCode.IsEmpty() )
+                {
+                    operationErrorCode = workerResult.m_ErrorCode.IsEmpty()
+                                                 ? wxString( wxS( "python_script_failed" ) )
+                                                 : workerResult.m_ErrorCode;
+                    operationMessage = workerResult.m_Message;
                 }
 
                 for( size_t operationIndex = 0;
@@ -5550,6 +5591,9 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
                     if( currentBoardResult.m_Executed )
                     {
+                        if( operationPayload.value( "board_mutated", false ) )
+                            ++boardMutationOperationCount;
+
                         if( isMutationOperation( operation.m_Kind ) )
                         {
                             rememberChatDirectMutation(
@@ -5576,9 +5620,12 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                       : workerResult.m_Message;
 
                 AI_SCRIPT_RUN_RESULT_PAYLOAD_OPTIONS payloadOptions;
+                const bool boardMutated = boardMutationOperationCount > 0;
                 payloadOptions.m_Status =
-                        failed ? wxString( wxS( "script_failed" ) )
-                               : wxString( wxS( "script_executed" ) );
+                        failed && boardMutated
+                                ? wxString( wxS( "script_partially_applied" ) )
+                                : failed ? wxString( wxS( "script_failed" ) )
+                                         : wxString( wxS( "script_executed" ) );
                 payloadOptions.m_Mode = wxS( "chat_direct" );
                 payloadOptions.m_ExecutionTarget = wxS( "current_board" );
                 payloadOptions.m_ScriptId = scriptId;
@@ -5601,10 +5648,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                 payloadOptions.m_Stdout = workerResult.m_Stdout;
                 payloadOptions.m_Stderr = workerResult.m_Stderr;
                 payloadOptions.m_CurrentBoardApply =
-                        { { "status", failed ? "failed" : "applied" },
-                          { "applied_operation_count", appliedOperationCount } };
-                payloadOptions.m_BoardMutated =
-                        !failed && appliedOperationCount > 0;
+                        { { "status",
+                            failed && boardMutated
+                                    ? "partially_applied"
+                                    : failed ? "failed" : "applied" },
+                          { "applied_operation_count", appliedOperationCount },
+                          { "board_mutation_operation_count",
+                            boardMutationOperationCount } };
+                payloadOptions.m_BoardMutated = boardMutated;
 
                 nlohmann::json payload =
                         AI_SCRIPT_EXECUTION_SERVICE::RunScriptResultPayload(
@@ -5630,14 +5681,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
                     AI_TOOL_INVOCATION_RESULT result = deniedChatDirectResult(
                             aRequest, aToolCall, errorCode, message,
-                            std::move( payload ) );
+                            std::move( payload ), boardMutated );
                     return result;
                 }
 
                 sanitizeChatLiveJson( payload );
                 clearActiveSessionState( true );
                 return allowedResult( aRequest, aToolCall,
-                                      appliedOperationCount > 0, message,
+                                      boardMutationOperationCount > 0, message,
                                       std::move( payload ) );
             }
 

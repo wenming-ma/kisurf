@@ -44,7 +44,7 @@ bool isRawPointerActivity( const AI_ACTIVITY_RECORD& aActivity )
 
 
 void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER& aHandler,
-                               AI_ACTIVITY_LOG& aActivityLog, AI_EXECUTION_REVERT_SERVICE* aRevertService,
+                               AI_ACTIVITY_LOG& aActivityLog,
                                AI_BOARD_VIEW_SERVICE*        aBoardViewService,
                                AI_SEMANTIC_UI_TREE_PROVIDER  aSemanticUiTreeProvider,
                                AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker )
@@ -61,12 +61,6 @@ void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER
     }
 
     aRegistry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( aActivityLog ) );
-
-    if( aRevertService )
-    {
-        aRegistry.Register( std::make_unique<AI_EXECUTION_REVERT_TOOL>(
-                aActivityLog, *aRevertService ) );
-    }
 
     aRegistry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
             std::move( aSemanticUiTreeProvider ),
@@ -2046,17 +2040,17 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
 {
     m_Model->SetToolExecutor( nullptr );
     m_Model->SetToolRegistry( nullptr, AI_AGENT_PROFILE_KIND::Chat );
+    m_ToolExecutor.reset();
+    m_MarshalledChatExecutionBoundary.reset();
     m_MarshalledNextActionPreviewService.reset();
     m_MarshalledNextActionShadowBoardSeeder.reset();
     m_MarshalledNextActionValidationService.reset();
-    m_MarshalledChatExecutionBoundary.reset();
 
     AI_SESSION_PREVIEW_SERVICE* nextActionPreviewService = aPreviewService;
     AI_SESSION_SHADOW_BOARD_SEEDER* nextActionShadowBoardSeeder =
             aShadowBoardSeeder;
     AI_SESSION_VALIDATION_SERVICE* nextActionValidationService =
             aValidationService;
-    AI_TOOL_EXECUTION_BOUNDARY* chatExecutionBoundary = aExecutionBoundary;
 
     auto dispatchToMainThread =
             [this]( std::function<void()> aTask )
@@ -2098,14 +2092,6 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                         *aValidationService, dispatchToMainThread, isMainThread );
         nextActionValidationService =
                 m_MarshalledNextActionValidationService.get();
-    }
-
-    if( aExecutionBoundary )
-    {
-        m_MarshalledChatExecutionBoundary =
-                std::make_unique<AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY>(
-                        *aExecutionBoundary, dispatchToMainThread, isMainThread );
-        chatExecutionBoundary = m_MarshalledChatExecutionBoundary.get();
     }
 
     m_Model->ConfigureNextActionServices( nextActionPreviewService,
@@ -2205,10 +2191,8 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                         return wxThread::IsMain();
                     } );
     m_ToolRegistry = std::make_unique<AI_TOOL_REGISTRY>();
-    AI_EXECUTION_REVERT_SERVICE* revertService =
-            dynamic_cast<AI_EXECUTION_REVERT_SERVICE*>( aExecutionBoundary );
     registerChatRuntimeTools(
-            *m_ToolRegistry, *m_RuntimeToolCallHandler, m_ToolActivityLog, revertService,
+            *m_ToolRegistry, *m_RuntimeToolCallHandler, m_ToolActivityLog,
             dynamic_cast<AI_BOARD_VIEW_SERVICE*>( nextActionPreviewService ),
             [this]()
             {
@@ -2222,7 +2206,16 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     m_Model->RegisterArtifactReadTool( *m_ToolRegistry );
     m_ToolExecutor = std::make_unique<AI_TOOL_EXECUTOR>(
             *m_ToolRegistry, AI_AGENT_PROFILE_KIND::Chat, m_ToolActivityLog );
-    m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary );
+
+    if( aExecutionBoundary )
+    {
+        m_MarshalledChatExecutionBoundary =
+                std::make_unique<AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY>(
+                        *aExecutionBoundary, dispatchToMainThread, isMainThread );
+        m_ToolExecutor->SetExecutionBoundary(
+                m_MarshalledChatExecutionBoundary.get() );
+    }
+
     m_Model->SetToolRegistry( m_ToolRegistry.get(), AI_AGENT_PROFILE_KIND::Chat );
     m_Model->SetToolExecutor( m_ToolExecutor.get() );
     m_Model->SetToolSessionCancelHandler(

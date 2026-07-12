@@ -671,19 +671,6 @@ bool validateToolArguments( const AI_TOOL_BASE& aTool,
 }
 
 
-wxString requestRollbackPayload( const wxString& aPayloadJson )
-{
-    nlohmann::json payload = nlohmann::json::parse(
-            toUtf8String( aPayloadJson ), nullptr, false );
-
-    if( payload.is_discarded() || !payload.is_object() )
-        payload = nlohmann::json::object();
-
-    payload["request_transaction_rolled_back"] = true;
-    return fromUtf8String( payload.dump() );
-}
-
-
 } // namespace
 
 
@@ -738,6 +725,12 @@ bool AI_TOOL_BASE::VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const
 bool AI_TOOL_BASE::AcceptsRawArguments() const
 {
     return false;
+}
+
+
+bool AI_TOOL_BASE::ParticipatesInRequestBoundary() const
+{
+    return EffectClass() == AI_TOOL_EFFECT_CLASS::LiveMutation;
 }
 
 
@@ -906,168 +899,6 @@ AI_TOOL_EXECUTION_OUTPUT AI_EXECUTION_INSPECT_TOOL::Execute(
     output.m_Message = wxS( "Execution record found." );
     output.m_PayloadJson = wxString::FromUTF8( payload.dump().c_str() );
     output.m_StateChanged = false;
-    return output;
-}
-
-
-AI_EXECUTION_REVERT_TOOL::AI_EXECUTION_REVERT_TOOL(
-        const AI_ACTIVITY_LOG& aActivityLog,
-        AI_EXECUTION_REVERT_SERVICE& aRevertService ) :
-        m_ActivityLog( aActivityLog ),
-        m_RevertService( aRevertService )
-{
-}
-
-
-wxString AI_EXECUTION_REVERT_TOOL::Name() const
-{
-    return wxS( "kisurf_revert_execution" );
-}
-
-
-wxString AI_EXECUTION_REVERT_TOOL::Description() const
-{
-    return wxS( "Revert a prior successful live-board AI execution by execution_id." );
-}
-
-
-wxString AI_EXECUTION_REVERT_TOOL::ParametersSchemaJson() const
-{
-    nlohmann::json schema = {
-        { "type", "object" },
-        { "properties",
-          { { "execution_id",
-              { { "type", "integer" },
-                { "minimum", 1 },
-                { "description",
-                  "The execution_id returned by the live-board tool execution to revert." } } } } },
-        { "required", nlohmann::json::array( { "execution_id" } ) },
-        { "additionalProperties", false }
-    };
-
-    return wxString::FromUTF8( schema.dump().c_str() );
-}
-
-
-wxString AI_EXECUTION_REVERT_TOOL::ResultSchemaJson() const
-{
-    nlohmann::json payloadSchema = {
-        { "type", "object" },
-        { "properties",
-          { { "reverted_execution_id",
-              { { "type", "integer" },
-                { "description", "The execution_id requested for revert." } } },
-            { "service_result",
-              { { "type", "object" },
-                { "description",
-                  "Runtime-specific facts returned by the editor revert service." } } } } }
-    };
-
-    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
-}
-
-
-AI_TOOL_EFFECT_CLASS AI_EXECUTION_REVERT_TOOL::EffectClass() const
-{
-    return AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion;
-}
-
-
-AI_TOOL_EXECUTION_OUTPUT AI_EXECUTION_REVERT_TOOL::Execute(
-        const AI_TOOL_EXECUTION_CONTEXT& aContext,
-        const nlohmann::json& aArguments )
-{
-    wxUnusedVar( aContext );
-
-    const uint64_t targetExecutionId =
-            aArguments.value( "execution_id", static_cast<uint64_t>( 0 ) );
-
-    const std::vector<AI_ACTIVITY_RECORD> records = m_ActivityLog.Records();
-    nlohmann::json targetEnvelope;
-    bool found = false;
-
-    for( const AI_ACTIVITY_RECORD& record : records )
-    {
-        if( record.m_Kind != AI_ACTIVITY_KIND::ToolResult )
-            continue;
-
-        nlohmann::json parsed =
-                nlohmann::json::parse( toUtf8String( record.m_ResultJson ), nullptr,
-                                       false );
-
-        if( parsed.is_discarded() || !parsed.is_object() )
-            continue;
-
-        if( parsed.value( "execution_id", static_cast<uint64_t>( 0 ) )
-            != targetExecutionId )
-        {
-            continue;
-        }
-
-        targetEnvelope = std::move( parsed );
-        found = true;
-        break;
-    }
-
-    if( !found )
-    {
-        AI_TOOL_EXECUTION_OUTPUT output;
-        output.m_Allowed = false;
-        output.m_Succeeded = false;
-        output.m_Status = wxS( "failed" );
-        output.m_ErrorCode = wxS( "execution_not_found" );
-        output.m_Message = wxS( "No recorded tool result has this execution_id." );
-        return output;
-    }
-
-    const bool wasOk = targetEnvelope.value( "ok", false );
-    const bool stateChanged = targetEnvelope.value( "state_changed", false );
-    const std::string effect = targetEnvelope.value( "effect", std::string() );
-
-    if( !wasOk || !stateChanged || effect != "live_mutation" )
-    {
-        AI_TOOL_EXECUTION_OUTPUT output;
-        output.m_Allowed = false;
-        output.m_Succeeded = false;
-        output.m_Status = wxS( "failed" );
-        output.m_ErrorCode = wxS( "execution_not_revertible" );
-        output.m_Message =
-                wxS( "Only successful state-changing live-board executions are revertible." );
-        return output;
-    }
-
-    AI_EXECUTION_REVERT_RESULT serviceResult =
-            m_RevertService.RevertExecution( targetExecutionId );
-
-    nlohmann::json servicePayload =
-            nlohmann::json::parse( toUtf8String( serviceResult.m_PayloadJson ),
-                                   nullptr, false );
-
-    if( servicePayload.is_discarded() )
-    {
-        servicePayload = serviceResult.m_PayloadJson.IsEmpty()
-                                 ? nlohmann::json::object()
-                                 : nlohmann::json{
-                                           { "text",
-                                             toUtf8String( serviceResult.m_PayloadJson ) } };
-    }
-
-    nlohmann::json payload = {
-        { "reverted_execution_id", targetExecutionId },
-        { "service_result", std::move( servicePayload ) }
-    };
-
-    AI_TOOL_EXECUTION_OUTPUT output;
-    output.m_Allowed = serviceResult.m_Ok;
-    output.m_Succeeded = serviceResult.m_Ok;
-    output.m_Status = serviceResult.m_Status.IsEmpty()
-                              ? ( serviceResult.m_Ok ? wxString( wxS( "reverted" ) )
-                                                     : wxString( wxS( "failed" ) ) )
-                              : serviceResult.m_Status;
-    output.m_ErrorCode = serviceResult.m_ErrorCode;
-    output.m_Message = serviceResult.m_Message;
-    output.m_PayloadJson = wxString::FromUTF8( payload.dump().c_str() );
-    output.m_StateChanged = serviceResult.m_Ok && serviceResult.m_StateChanged;
     return output;
 }
 
@@ -1454,7 +1285,8 @@ AI_TOOL_EXECUTOR::AI_TOOL_EXECUTOR( AI_TOOL_REGISTRY& aRegistry,
 }
 
 
-void AI_TOOL_EXECUTOR::SetExecutionBoundary( AI_TOOL_EXECUTION_BOUNDARY* aBoundary )
+void AI_TOOL_EXECUTOR::SetExecutionBoundary(
+        AI_TOOL_EXECUTION_BOUNDARY* aBoundary )
 {
     m_ExecutionBoundary = aBoundary;
 }
@@ -1467,9 +1299,9 @@ void AI_TOOL_EXECUTOR::BeginRequest( const AI_PROVIDER_REQUEST& aRequest )
 
     if( m_RequestBoundaryOpen && m_ExecutionBoundary )
     {
-        AI_PROVIDER_REQUEST previous;
-        previous.m_RequestId = m_ActiveRequestId;
-        m_ExecutionBoundary->RollbackRequest( previous );
+        AI_PROVIDER_REQUEST previousRequest;
+        previousRequest.m_RequestId = m_ActiveRequestId;
+        m_ExecutionBoundary->RollbackRequest( previousRequest );
     }
 
     m_ActiveRequestId = aRequest.m_RequestId;
@@ -1486,16 +1318,19 @@ bool AI_TOOL_EXECUTOR::FinishRequest( const AI_PROVIDER_REQUEST& aRequest,
 
     bool ok = true;
 
-    if( m_RequestBoundaryOpen && m_ExecutionBoundary && m_RequestHasMutation )
+    if( m_RequestBoundaryOpen && m_ExecutionBoundary )
     {
-        ok = m_ExecutionBoundary->CommitRequest( aRequest, aError );
+        if( m_RequestHasMutation )
+        {
+            ok = m_ExecutionBoundary->CommitRequest( aRequest, aError );
 
-        if( !ok )
+            if( !ok )
+                m_ExecutionBoundary->RollbackRequest( aRequest );
+        }
+        else
+        {
             m_ExecutionBoundary->RollbackRequest( aRequest );
-    }
-    else if( m_RequestBoundaryOpen && m_ExecutionBoundary )
-    {
-        m_ExecutionBoundary->RollbackRequest( aRequest );
+        }
     }
 
     m_ActiveRequestId = 0;
@@ -1703,9 +1538,7 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
     context.m_ExecutionId = executionId;
     context.m_ProfileContext = aProfileContext;
 
-    const bool useRequestBoundary =
-            m_ExecutionBoundary && m_Profile == AI_AGENT_PROFILE_KIND::Chat
-            && tool->EffectClass() == AI_TOOL_EFFECT_CLASS::LiveMutation;
+    const bool useRequestBoundary = tool->ParticipatesInRequestBoundary();
 
     if( useRequestBoundary )
     {
@@ -1716,21 +1549,12 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
             result.m_Allowed = false;
             result.m_Executed = false;
             result.m_ErrorCode = wxS( "execution_boundary_blocked" );
-            result.m_Message =
-                    boundaryError.IsEmpty()
-                            ? wxString( wxS( "Execution boundary rejected the tool call." ) )
-                            : boundaryError;
-            nlohmann::json payload = {
-                { "status", "execution_boundary_blocked" },
-                { "requested_tool", toUtf8String( aToolCall.m_ToolName ) },
-                { "blocked_reason", toUtf8String( result.m_Message ) },
-                { "valid_tools", validToolNamesJson( *m_Registry, m_Profile ) }
-            };
-            result.m_ResultJson = modelVisibleEnvelopeJson(
-                    aToolCall.m_ToolName, wxS( "blocked" ), false,
-                    tool->EffectClass(), context.m_ExecutionId, result.m_Message,
-                    result.m_ErrorCode, wxString::FromUTF8( payload.dump().c_str() ),
-                    false );
+            result.m_Message = boundaryError.IsEmpty()
+                                       ? wxString( wxS( "The editor rejected the request editing boundary." ) )
+                                       : boundaryError;
+            result.m_ResultJson = noStateChangeFailureEnvelopeJson(
+                    aToolCall.m_ToolName, wxS( "blocked" ),
+                    result.m_ErrorCode, result.m_Message, executionId );
             recordResult( AI_ACTIVITY_KIND::ToolResult, result );
             return result;
         }
@@ -1740,24 +1564,8 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
     {
         AI_TOOL_EXECUTION_OUTPUT output = tool->Execute( context, arguments );
 
-        if( useRequestBoundary )
-        {
-            if( output.m_Succeeded && output.m_StateChanged )
-            {
-                m_ExecutionBoundary->RecordMutationExecution( context, *tool );
-                m_RequestHasMutation = true;
-            }
-            else if( !output.m_Succeeded )
-            {
-                rollbackRequestBoundary( aRequest );
-                output.m_PayloadJson = requestRollbackPayload(
-                        output.m_ModelVisibleResultJson.IsEmpty()
-                                ? output.m_PayloadJson
-                                : output.m_ModelVisibleResultJson );
-                output.m_ModelVisibleResultJson.Clear();
-                output.m_StateChanged = false;
-            }
-        }
+        if( useRequestBoundary && output.m_StateChanged )
+            m_RequestHasMutation = true;
 
         result.m_Allowed = output.m_Allowed;
         result.m_Executed = output.m_Succeeded;
@@ -1784,9 +1592,6 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
     }
     catch( const std::exception& e )
     {
-        if( useRequestBoundary )
-            rollbackRequestBoundary( aRequest );
-
         result.m_Allowed = true;
         result.m_Executed = false;
         result.m_ErrorCode = wxS( "tool_exception" );
@@ -1794,9 +1599,7 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_ResultJson = modelVisibleEnvelopeJson(
                 aToolCall.m_ToolName, wxS( "failed" ), false, tool->EffectClass(),
                 context.m_ExecutionId, result.m_Message, result.m_ErrorCode,
-                useRequestBoundary ? requestRollbackPayload( wxString() )
-                                   : wxString(),
-                false );
+                wxString(), false );
     }
 
     recordResult( AI_ACTIVITY_KIND::ToolResult, result );

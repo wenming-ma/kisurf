@@ -93,24 +93,6 @@ KICOMMON_API wxString AiToolResultEnvelopeSchemaJson( nlohmann::json aPayloadSch
 KICOMMON_API wxString AiSummarizeToolCallResultForProviderFailure(
         const AI_TOOL_CALL_RECORD& aToolCall, size_t aMaxChars = 512 );
 
-struct KICOMMON_API AI_EXECUTION_REVERT_RESULT
-{
-    bool     m_Ok = false;
-    wxString m_Status;
-    wxString m_ErrorCode;
-    wxString m_Message;
-    wxString m_PayloadJson;
-    bool     m_StateChanged = false;
-};
-
-class KICOMMON_API AI_EXECUTION_REVERT_SERVICE
-{
-public:
-    virtual ~AI_EXECUTION_REVERT_SERVICE() = default;
-
-    virtual AI_EXECUTION_REVERT_RESULT RevertExecution( uint64_t aExecutionId ) = 0;
-};
-
 class KICOMMON_API AI_TOOL_BASE
 {
 public:
@@ -129,6 +111,7 @@ public:
     virtual bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const;
     virtual bool VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const;
     virtual bool AcceptsRawArguments() const;
+    virtual bool ParticipatesInRequestBoundary() const;
 
     virtual AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
                                               const nlohmann::json& aArguments ) = 0;
@@ -142,9 +125,6 @@ public:
 
     virtual bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
                                wxString& aError ) = 0;
-    virtual void RecordMutationExecution(
-            const AI_TOOL_EXECUTION_CONTEXT& aContext,
-            const AI_TOOL_BASE& aTool ) = 0;
     virtual bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
                                 wxString& aError ) = 0;
     virtual void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) = 0;
@@ -168,27 +148,6 @@ public:
 private:
     const AI_ACTIVITY_LOG& m_ActivityLog;
 };
-
-class KICOMMON_API AI_EXECUTION_REVERT_TOOL : public AI_TOOL_BASE
-{
-public:
-    AI_EXECUTION_REVERT_TOOL( const AI_ACTIVITY_LOG& aActivityLog,
-                              AI_EXECUTION_REVERT_SERVICE& aRevertService );
-
-    wxString Name() const override;
-    wxString Description() const override;
-    wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
-    AI_TOOL_EFFECT_CLASS EffectClass() const override;
-
-    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                      const nlohmann::json& aArguments ) override;
-
-private:
-    const AI_ACTIVITY_LOG&       m_ActivityLog;
-    AI_EXECUTION_REVERT_SERVICE& m_RevertService;
-};
-
 
 class KICOMMON_API AI_MEMORY_SEARCH_TOOL : public AI_TOOL_BASE
 {

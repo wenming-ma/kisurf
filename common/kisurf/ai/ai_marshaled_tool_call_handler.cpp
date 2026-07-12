@@ -49,6 +49,15 @@ struct MARSHALLED_SERVICE_CALL_STATE
 };
 
 
+struct MARSHALLED_SEED_CALL_STATE
+{
+    std::mutex              m_Mutex;
+    std::condition_variable m_Completed;
+    bool                    m_Done = false;
+    std::exception_ptr      m_Exception;
+};
+
+
 struct MARSHALLED_BOUNDARY_CALL_STATE
 {
     std::mutex              m_Mutex;
@@ -56,15 +65,6 @@ struct MARSHALLED_BOUNDARY_CALL_STATE
     bool                    m_Done = false;
     bool                    m_Result = false;
     wxString                m_Error;
-};
-
-
-struct MARSHALLED_SEED_CALL_STATE
-{
-    std::mutex              m_Mutex;
-    std::condition_variable m_Completed;
-    bool                    m_Done = false;
-    std::exception_ptr      m_Exception;
 };
 
 
@@ -208,22 +208,21 @@ bool AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::BeginRequest(
 
     if( !m_DispatchToTargetThread )
     {
-        aError = wxS( "No target-thread dispatcher is available for execution boundary." );
+        aError = wxS( "No target-thread dispatcher is available for request editing." );
         return false;
     }
 
     auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-
     m_DispatchToTargetThread(
-            [this, state, &aRequest]()
+            [this, state, aRequest]()
             {
                 wxString error;
-                bool result = m_Target.BeginRequest( aRequest, error );
+                const bool result = m_Target.BeginRequest( aRequest, error );
 
                 {
                     std::lock_guard<std::mutex> lock( state->m_Mutex );
                     state->m_Result = result;
-                    state->m_Error = error;
+                    state->m_Error = std::move( error );
                     state->m_Done = true;
                 }
 
@@ -237,38 +236,6 @@ bool AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::BeginRequest(
 }
 
 
-void AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::RecordMutationExecution(
-        const AI_TOOL_EXECUTION_CONTEXT& aContext, const AI_TOOL_BASE& aTool )
-{
-    if( m_IsTargetThread && m_IsTargetThread() )
-    {
-        m_Target.RecordMutationExecution( aContext, aTool );
-        return;
-    }
-
-    if( !m_DispatchToTargetThread )
-        return;
-
-    auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-
-    m_DispatchToTargetThread(
-            [this, state, &aContext, &aTool]()
-            {
-                m_Target.RecordMutationExecution( aContext, aTool );
-
-                {
-                    std::lock_guard<std::mutex> lock( state->m_Mutex );
-                    state->m_Done = true;
-                }
-
-                state->m_Completed.notify_one();
-            } );
-
-    std::unique_lock<std::mutex> lock( state->m_Mutex );
-    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
-}
-
-
 bool AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::CommitRequest(
         const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
 {
@@ -277,22 +244,21 @@ bool AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::CommitRequest(
 
     if( !m_DispatchToTargetThread )
     {
-        aError = wxS( "No target-thread dispatcher is available for execution boundary." );
+        aError = wxS( "No target-thread dispatcher is available for request editing." );
         return false;
     }
 
     auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-
     m_DispatchToTargetThread(
-            [this, state, &aRequest]()
+            [this, state, aRequest]()
             {
                 wxString error;
-                bool result = m_Target.CommitRequest( aRequest, error );
+                const bool result = m_Target.CommitRequest( aRequest, error );
 
                 {
                     std::lock_guard<std::mutex> lock( state->m_Mutex );
                     state->m_Result = result;
-                    state->m_Error = error;
+                    state->m_Error = std::move( error );
                     state->m_Done = true;
                 }
 
@@ -319,9 +285,8 @@ void AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::RollbackRequest(
         return;
 
     auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-
     m_DispatchToTargetThread(
-            [this, state, &aRequest]()
+            [this, state, aRequest]()
             {
                 m_Target.RollbackRequest( aRequest );
 

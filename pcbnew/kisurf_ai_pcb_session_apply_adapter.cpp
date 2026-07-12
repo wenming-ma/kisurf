@@ -2597,11 +2597,7 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::commitCurrentBoardToolTransaction(
         wxString& aError, uint64_t aRequestId )
 {
     if( m_DirectBoardApply )
-    {
-        m_RequestTransactionOpen = false;
-        m_AcceptTransactionUsesRequestBoundary = false;
         return true;
-    }
 
     if( !m_Commit )
     {
@@ -2611,21 +2607,19 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::commitCurrentBoardToolTransaction(
 
     if( !m_Commit->Empty() )
     {
-        wxString message = wxS( "AI chat request" );
+        wxString description = wxS( "AI tool operation" );
 
         if( aRequestId > 0 )
         {
-            message << wxString::Format(
-                    wxS( " #%llu" ),
+            description = wxString::Format(
+                    wxS( "AI chat request #%llu" ),
                     static_cast<unsigned long long>( aRequestId ) );
         }
 
-        m_Commit->Push( message );
+        m_Commit->Push( description );
     }
 
     m_Commit.reset();
-    m_RequestTransactionOpen = false;
-    m_AcceptTransactionUsesRequestBoundary = false;
     return true;
 }
 
@@ -2641,8 +2635,6 @@ void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::abortCurrentBoardToolTransaction()
     }
 
     m_DirectBoardMutated = false;
-    m_RequestTransactionOpen = false;
-    m_AcceptTransactionUsesRequestBoundary = false;
 }
 
 
@@ -2651,7 +2643,7 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginRequest(
 {
     if( m_RequestTransactionOpen || m_Commit )
     {
-        aError = wxS( "Current-board AI request transaction is already open." );
+        aError = wxS( "A current-board Chat request is already editing the board." );
         return false;
     }
 
@@ -2660,18 +2652,7 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginRequest(
 
     m_RequestTransactionOpen = true;
     m_ActiveRequestId = aRequest.m_RequestId;
-    m_ActiveRequestExecutionIds.clear();
     return true;
-}
-
-
-void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RecordMutationExecution(
-        const AI_TOOL_EXECUTION_CONTEXT& aContext, const AI_TOOL_BASE& aTool )
-{
-    wxUnusedVar( aTool );
-
-    if( m_RequestTransactionOpen && aContext.m_Request.m_RequestId == m_ActiveRequestId )
-        m_ActiveRequestExecutionIds.insert( aContext.m_ExecutionId );
 }
 
 
@@ -2680,21 +2661,13 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::CommitRequest(
 {
     if( !m_RequestTransactionOpen || aRequest.m_RequestId != m_ActiveRequestId )
     {
-        aError = wxS( "Current-board AI request transaction is not open." );
+        aError = wxS( "The current-board Chat request is not open." );
         return false;
     }
 
-    const bool hadBoardChanges = HasBoardChanges();
     const bool committed = commitCurrentBoardToolTransaction(
             aError, aRequest.m_RequestId );
-
-    if( committed && hadBoardChanges )
-    {
-        for( uint64_t executionId : m_ActiveRequestExecutionIds )
-            m_CommittedExecutionRequestIds[executionId] = aRequest.m_RequestId;
-    }
-
-    m_ActiveRequestExecutionIds.clear();
+    m_RequestTransactionOpen = false;
     m_ActiveRequestId = 0;
     return committed;
 }
@@ -2703,106 +2676,12 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::CommitRequest(
 void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RollbackRequest(
         const AI_PROVIDER_REQUEST& aRequest )
 {
-    wxUnusedVar( aRequest );
+    if( !m_RequestTransactionOpen || aRequest.m_RequestId != m_ActiveRequestId )
+        return;
 
-    if( m_RequestTransactionOpen || m_Commit )
-        abortCurrentBoardToolTransaction();
-
-    m_ActiveRequestExecutionIds.clear();
+    abortCurrentBoardToolTransaction();
+    m_RequestTransactionOpen = false;
     m_ActiveRequestId = 0;
-}
-
-
-AI_EXECUTION_REVERT_RESULT
-KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RevertExecution( uint64_t aExecutionId )
-{
-    auto fail =
-            []( const wxString& aCode,
-                const wxString& aMessage ) -> AI_EXECUTION_REVERT_RESULT
-            {
-                AI_EXECUTION_REVERT_RESULT result;
-                result.m_Ok = false;
-                result.m_Status = wxS( "failed" );
-                result.m_ErrorCode = aCode;
-                result.m_Message = aMessage;
-                return result;
-            };
-
-    if( m_RequestTransactionOpen || m_Commit )
-    {
-        return fail( wxS( "execution_revert_blocked" ),
-                     wxS( "Current-board AI request transaction is already open." ) );
-    }
-
-    if( !m_Frame )
-    {
-        return fail( wxS( "execution_revert_not_supported" ),
-                     wxS( "Reverting an execution requires a live PCB editor frame." ) );
-    }
-
-    wxString gateError;
-
-    if( !canOpenLiveBoardTransaction( gateError ) )
-    {
-        return fail( wxS( "execution_revert_blocked" ),
-                     gateError.IsEmpty()
-                             ? wxString( wxS( "PCB editor is not ready for current-board AI tools." ) )
-                             : gateError );
-    }
-
-    if( m_Frame->GetUndoCommandCount() <= 0 )
-    {
-        return fail( wxS( "execution_not_revertible" ),
-                     wxS( "No undo command is available." ) );
-    }
-
-    auto requestIt = m_CommittedExecutionRequestIds.find( aExecutionId );
-
-    if( requestIt == m_CommittedExecutionRequestIds.end() )
-    {
-        return fail( wxS( "execution_not_revertible" ),
-                     wxS( "This execution is not part of a committed AI chat request." ) );
-    }
-
-    const uint64_t requestId = requestIt->second;
-    const wxString expectedDescription =
-            wxString::Format( wxS( "AI chat request #%llu" ),
-                              static_cast<unsigned long long>( requestId ) );
-    const wxString actualDescription = m_Frame->GetUndoActionDescription();
-
-    if( actualDescription != expectedDescription )
-    {
-        return fail( wxS( "execution_not_at_undo_top" ),
-                     wxString::Format(
-                             wxS( "The latest undo command is '%s', not '%s'." ),
-                             actualDescription, expectedDescription ) );
-    }
-
-    wxCommandEvent dummyEvent;
-    m_Frame->RestoreCopyFromUndoList( dummyEvent );
-
-    nlohmann::json payload = {
-        { "reverted_execution_id", aExecutionId },
-        { "reverted_request_id", requestId },
-        { "undo_description", toUtf8String( actualDescription ) }
-    };
-
-    for( auto it = m_CommittedExecutionRequestIds.begin();
-         it != m_CommittedExecutionRequestIds.end(); )
-    {
-        if( it->second == requestId )
-            it = m_CommittedExecutionRequestIds.erase( it );
-        else
-            ++it;
-    }
-
-    AI_EXECUTION_REVERT_RESULT result;
-    result.m_Ok = true;
-    result.m_Status = wxS( "reverted" );
-    result.m_Message = wxS( "Execution reverted through KiCad undo." );
-    result.m_PayloadJson = wxString::FromUTF8( payload.dump().c_str() );
-    result.m_StateChanged = true;
-    return result;
 }
 
 
@@ -2868,15 +2747,6 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginTransaction(
     if( !canOpenLiveBoardTransaction( aError ) )
         return false;
 
-    if( m_RequestTransactionOpen )
-    {
-        m_ItemsByHandle.clear();
-        m_DirectBoardMutated = false;
-        m_AcceptTransactionUsesRequestBoundary = true;
-        seedLiveItemHandleMap( aSession );
-        return true;
-    }
-
     if( m_Commit )
     {
         aError = wxS( "AI session accept transaction is already open." );
@@ -2885,7 +2755,6 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginTransaction(
 
     m_ItemsByHandle.clear();
     m_DirectBoardMutated = false;
-    m_AcceptTransactionUsesRequestBoundary = false;
 
     if( !m_DirectBoardApply )
         m_Commit = std::make_unique<BOARD_COMMIT>( m_ToolManager, true, false );
@@ -3242,13 +3111,6 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::ApplyOperation(
 
 bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::CommitTransaction( wxString& aError )
 {
-    if( m_AcceptTransactionUsesRequestBoundary )
-    {
-        m_AcceptTransactionUsesRequestBoundary = false;
-        m_ItemsByHandle.clear();
-        return true;
-    }
-
     if( m_DirectBoardApply )
     {
         m_ItemsByHandle.clear();
@@ -3286,13 +3148,6 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::HasBoardChanges() const
 
 void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::AbortTransaction()
 {
-    if( m_AcceptTransactionUsesRequestBoundary )
-    {
-        abortCurrentBoardToolTransaction();
-        m_ItemsByHandle.clear();
-        return;
-    }
-
     if( m_Commit )
     {
         m_Commit->Revert();
@@ -3433,6 +3288,55 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::QueryCurrentBoardNets()
 
 
 AI_CURRENT_BOARD_TOOL_RESULT
+KISURF_AI_PCB_SESSION_APPLY_ADAPTER::UndoCurrentBoard()
+{
+    if( !m_Frame )
+    {
+        return currentBoardError(
+                wxS( "undo_unavailable" ),
+                wxS( "KiCad Undo requires a live PCB editor frame." ) );
+    }
+
+    if( m_Commit )
+    {
+        return currentBoardError(
+                wxS( "undo_blocked" ),
+                wxS( "KiCad Undo is unavailable while an editor operation is active." ) );
+    }
+
+    wxString gateError;
+
+    if( !canOpenLiveBoardTransaction( gateError ) )
+    {
+        return currentBoardError(
+                wxS( "undo_blocked" ),
+                gateError.IsEmpty()
+                        ? wxString( wxS( "PCB editor is not ready for Undo." ) )
+                        : gateError );
+    }
+
+    if( m_Frame->GetUndoCommandCount() <= 0 )
+    {
+        return currentBoardError(
+                wxS( "undo_stack_empty" ),
+                wxS( "The PCB editor Undo stack is empty." ) );
+    }
+
+    const wxString undoDescription = m_Frame->GetUndoActionDescription();
+    wxCommandEvent dummyEvent;
+    m_Frame->RestoreCopyFromUndoList( dummyEvent );
+    m_Board = m_Frame->GetBoard();
+
+    return currentBoardOk(
+            wxS( "KiCad Undo completed." ),
+            { { "status", "undone" },
+              { "undo_description", toUtf8String( undoDescription ) },
+              { "board_mutated", true } },
+            true );
+}
+
+
+AI_CURRENT_BOARD_TOOL_RESULT
 KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
         AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson )
 {
@@ -3447,11 +3351,12 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
     normalizeModelFacingLengthShortcutsInPlace( args );
 
     wxString error;
-    const bool transactionProvidedByBoundary =
+    const bool transactionProvidedByRequest =
             m_RequestTransactionOpen && ( m_DirectBoardApply || m_Commit );
-    const bool transactionOwnedByThisOperation = !transactionProvidedByBoundary;
+    const bool transactionOwnedByThisOperation = !transactionProvidedByRequest;
 
-    if( !transactionProvidedByBoundary && !beginCurrentBoardToolTransaction( error ) )
+    if( transactionOwnedByThisOperation
+        && !beginCurrentBoardToolTransaction( error ) )
         return currentBoardError( wxS( "current_board_unavailable" ), error );
 
     BOARD& board = *m_Board;
@@ -3833,7 +3738,8 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
     const bool boardMutated = HasBoardChanges() || appliedOperationCount > 0;
 
-    if( !transactionProvidedByBoundary && !commitCurrentBoardToolTransaction( error ) )
+    if( transactionOwnedByThisOperation
+        && !commitCurrentBoardToolTransaction( error ) )
         return fail( wxS( "commit_failed" ), error );
 
     nlohmann::json payload = {

@@ -29,6 +29,7 @@ private:
     IS_TARGET_THREAD            m_IsTargetThread;
 };
 
+
 class KICOMMON_API AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY :
         public AI_TOOL_EXECUTION_BOUNDARY
 {
@@ -44,8 +45,6 @@ public:
 
     bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
                        wxString& aError ) override;
-    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                  const AI_TOOL_BASE& aTool ) override;
     bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
                         wxString& aError ) override;
     void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override;
@@ -55,6 +54,7 @@ private:
     DISPATCH_TO_TARGET_THREAD   m_DispatchToTargetThread;
     IS_TARGET_THREAD            m_IsTargetThread;
 };
+
 
 class KICOMMON_API AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER :
         public AI_SESSION_SHADOW_BOARD_SEEDER

@@ -819,22 +819,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     startedEvent.m_Message = wxS( "Request started." );
     emitRuntimeEvent( eventSink, startedEvent );
 
-    if( executor )
-        executor->BeginRequest( aRequest );
-
-    struct REQUEST_EXECUTION_GUARD
-    {
-        AI_TOOL_EXECUTOR*          m_Executor = nullptr;
-        const AI_PROVIDER_REQUEST* m_Request = nullptr;
-        bool                       m_Finished = false;
-
-        ~REQUEST_EXECUTION_GUARD()
-        {
-            if( m_Executor && m_Request && !m_Finished )
-                m_Executor->AbortRequest( *m_Request );
-        }
-    } requestExecutionGuard{ executor, &aRequest, false };
-
     archiveVisualObservationForProviderInput( artifactStore, aRequest, agentKind );
 
     AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInput( aRequest );
@@ -1188,22 +1172,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         markCancelledResponse( response );
     }
 
-    if( executor )
-    {
-        wxString transactionError;
-
-        if( !executor->FinishRequest( aRequest, transactionError ) )
-        {
-            response.m_Title = wxS( "AI request transaction failed" );
-            response.m_Body = transactionError.IsEmpty()
-                                      ? wxString( wxS( "The editor could not commit the AI request transaction. No AI changes were committed." ) )
-                                      : wxString( wxS( "The editor could not commit the AI request transaction: " ) )
-                                                + transactionError;
-        }
-
-        requestExecutionGuard.m_Finished = true;
-    }
-
     response.m_OutputTokens = totalOutputTokens;
 
     if( !handledToolCalls.empty() )
@@ -1265,9 +1233,47 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
             context.m_EventSink = m_StreamEventSink;
     }
 
+    AI_TOOL_EXECUTOR* requestExecutor = context.m_ToolExecutor;
+    AI_PROVIDER_REQUEST requestBoundary = aRequest;
+
+    if( requestExecutor )
+        requestExecutor->BeginRequest( requestBoundary );
+
     AI_AGENT_CORE core;
-    AI_AGENT_CORE_RESULT run = core.Run( *provider, std::move( aRequest ),
-                                         std::move( context ) );
+    AI_AGENT_CORE_RESULT run;
+
+    try
+    {
+        run = core.Run( *provider, std::move( aRequest ),
+                        std::move( context ) );
+    }
+    catch( ... )
+    {
+        if( requestExecutor )
+            requestExecutor->AbortRequest( requestBoundary );
+
+        throw;
+    }
+
+    if( requestExecutor )
+    {
+        if( run.m_TraceRecord.m_Cancelled )
+        {
+            requestExecutor->AbortRequest( requestBoundary );
+        }
+        else
+        {
+            wxString commitError;
+
+            if( !requestExecutor->FinishRequest( requestBoundary, commitError ) )
+            {
+                run.m_Response.m_Body = commitError.IsEmpty()
+                                               ? wxString( wxS( "The editor could not commit this request's changes." ) )
+                                               : commitError;
+                run.m_TraceRecord.m_Response = run.m_Response;
+            }
+        }
+    }
 
     {
         std::lock_guard<std::mutex> lock( m_Mutex );

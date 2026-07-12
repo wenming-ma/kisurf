@@ -16,7 +16,6 @@
 #include <map>
 #include <functional>
 #include <memory>
-#include <set>
 #include <utility>
 
 class BOARD_COMMIT;
@@ -27,8 +26,7 @@ class TOOL_MANAGER;
 
 class KISURF_AI_PCB_SESSION_APPLY_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER,
                                              public AI_CURRENT_BOARD_TOOL_ADAPTER,
-                                             public AI_TOOL_EXECUTION_BOUNDARY,
-                                             public AI_EXECUTION_REVERT_SERVICE
+                                             public AI_TOOL_EXECUTION_BOUNDARY
 {
 public:
     explicit KISURF_AI_PCB_SESSION_APPLY_ADAPTER( PCB_EDIT_FRAME& aFrame );
@@ -48,16 +46,14 @@ public:
     AI_CURRENT_BOARD_TOOL_RESULT QueryCurrentBoardItems(
             const wxString& aFilterJson ) override;
     AI_CURRENT_BOARD_TOOL_RESULT QueryCurrentBoardNets() override;
+    AI_CURRENT_BOARD_TOOL_RESULT UndoCurrentBoard() override;
     AI_CURRENT_BOARD_TOOL_RESULT RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson ) override;
     bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
                        wxString& aError ) override;
-    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                  const AI_TOOL_BASE& aTool ) override;
     bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
                         wxString& aError ) override;
     void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override;
-    AI_EXECUTION_REVERT_RESULT RevertExecution( uint64_t aExecutionId ) override;
     void SetApiCommandAcceptanceGate(
             std::function<bool( wxString& aError )> aGate );
 
@@ -85,9 +81,6 @@ private:
     bool                              m_DirectBoardApply = false;
     bool                              m_DirectBoardMutated = false;
     bool                              m_RequestTransactionOpen = false;
-    bool                              m_AcceptTransactionUsesRequestBoundary = false;
     uint64_t                          m_ActiveRequestId = 0;
-    std::set<uint64_t>                m_ActiveRequestExecutionIds;
-    std::map<uint64_t, uint64_t>      m_CommittedExecutionRequestIds;
     std::function<bool( wxString& )>  m_ApiCommandAcceptanceGate;
 };

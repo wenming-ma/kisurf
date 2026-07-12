@@ -228,33 +228,6 @@ nlohmann::json toolPayload( const AI_TOOL_INVOCATION_RESULT& aResult )
 }
 
 
-class FAKE_CURRENT_BOARD_MUTATION_TOOL : public AI_TOOL_BASE
-{
-public:
-    wxString Name() const override { return wxS( "kisurf_run_script" ); }
-
-    wxString Description() const override { return wxS( "Fake current-board script tool." ); }
-
-    wxString ParametersSchemaJson() const override
-    {
-        return wxS( "{\"type\":\"object\"}" );
-    }
-
-    AI_TOOL_EFFECT_CLASS EffectClass() const override
-    {
-        return AI_TOOL_EFFECT_CLASS::LiveMutation;
-    }
-
-    AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                      const nlohmann::json& aArguments ) override
-    {
-        wxUnusedVar( aContext );
-        wxUnusedVar( aArguments );
-        return {};
-    }
-};
-
-
 class SCRIPTED_PCB_PYTHON_WORKER : public AI_PYTHON_WORKER
 {
 public:
@@ -776,7 +749,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardAtomicDeleteItemsRemovesExistingRoutingItems )
 }
 
 
-BOOST_AUTO_TEST_CASE( CurrentBoardScriptKeepsRequestBoundaryOpenForCommit )
+BOOST_AUTO_TEST_CASE( CurrentBoardAtomicOperationAppliesThroughItsNativePath )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -786,16 +759,6 @@ BOOST_AUTO_TEST_CASE( CurrentBoardScriptKeepsRequestBoundaryOpenForCommit )
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
-    FAKE_CURRENT_BOARD_MUTATION_TOOL    tool;
-    AI_TOOL_EXECUTION_CONTEXT           context;
-    context.m_Profile = AI_AGENT_PROFILE_KIND::Chat;
-    context.m_ExecutionId = 77;
-    context.m_Request.m_RequestId = 7001;
-
-    wxString error;
-    BOOST_REQUIRE_MESSAGE( adapter.BeginRequest( context.m_Request, error ),
-                           error.ToStdString() );
-
     AI_CURRENT_BOARD_TOOL_RESULT result =
             adapter.RunCurrentBoardAtomicOperation(
                     AI_SESSION_OPERATION_KIND::CreateVia,
@@ -804,15 +767,48 @@ BOOST_AUTO_TEST_CASE( CurrentBoardScriptKeepsRequestBoundaryOpenForCommit )
                          "\"diameter\":0.6,\"drill\":0.3}" ) );
 
     BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_ResultJson.ToStdString() );
-    BOOST_CHECK( boardVias( board ).empty() );
-    adapter.RecordMutationExecution( context, tool );
-    BOOST_CHECK_MESSAGE( adapter.CommitRequest( context.m_Request, error ),
-                         error.ToStdString() );
     BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 1 );
 }
 
 
-BOOST_AUTO_TEST_CASE( CurrentBoardExecutionBoundaryRejectsBusyEditor )
+BOOST_AUTO_TEST_CASE( CurrentBoardRequestBoundarySpansMultipleAtomicOperations )
+{
+    BOARD board;
+    NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 7001;
+    wxString error;
+    BOOST_REQUIRE_MESSAGE( adapter.BeginRequest( request, error ),
+                           error.ToStdString() );
+
+    AI_CURRENT_BOARD_TOOL_RESULT first = adapter.RunCurrentBoardAtomicOperation(
+            AI_SESSION_OPERATION_KIND::CreateVia,
+            wxS( "{\"alias\":\"request-via-1\",\"net\":\"GND\","
+                 "\"position\":{\"x\":100,\"y\":200},"
+                 "\"diameter\":0.6,\"drill\":0.3}" ) );
+    AI_CURRENT_BOARD_TOOL_RESULT second = adapter.RunCurrentBoardAtomicOperation(
+            AI_SESSION_OPERATION_KIND::CreateVia,
+            wxS( "{\"alias\":\"request-via-2\",\"net\":\"GND\","
+                 "\"position\":{\"x\":300,\"y\":200},"
+                 "\"diameter\":0.6,\"drill\":0.3}" ) );
+
+    BOOST_REQUIRE_MESSAGE( first.m_Ok, first.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( second.m_Ok, second.m_ResultJson.ToStdString() );
+    BOOST_CHECK( boardVias( board ).empty() );
+    BOOST_REQUIRE_MESSAGE( adapter.CommitRequest( request, error ),
+                           error.ToStdString() );
+    BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 2 );
+    BOOST_CHECK( !adapter.CommitRequest( request, error ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( CurrentBoardAtomicOperationRejectsBusyEditor )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -829,16 +825,6 @@ BOOST_AUTO_TEST_CASE( CurrentBoardExecutionBoundaryRejectsBusyEditor )
                 return false;
             } );
 
-    FAKE_CURRENT_BOARD_MUTATION_TOOL tool;
-    AI_TOOL_EXECUTION_CONTEXT        context;
-    context.m_Profile = AI_AGENT_PROFILE_KIND::Chat;
-    context.m_ExecutionId = 78;
-    context.m_Request.m_RequestId = 7002;
-
-    wxString error;
-    BOOST_CHECK( !adapter.BeginRequest( context.m_Request, error ) );
-    BOOST_CHECK( error.Contains( wxS( "busy" ) ) );
-
     AI_CURRENT_BOARD_TOOL_RESULT result =
             adapter.RunCurrentBoardAtomicOperation(
                     AI_SESSION_OPERATION_KIND::CreateVia,
@@ -851,25 +837,23 @@ BOOST_AUTO_TEST_CASE( CurrentBoardExecutionBoundaryRejectsBusyEditor )
 }
 
 
-BOOST_AUTO_TEST_CASE( CurrentBoardExecutionRevertRequiresLiveFrame )
+BOOST_AUTO_TEST_CASE( CurrentBoardUndoRequiresLiveEditorFrame )
 {
     BOARD board;
     TOOL_MANAGER toolManager;
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
-
-    AI_EXECUTION_REVERT_RESULT result = adapter.RevertExecution( 77 );
+    AI_CURRENT_BOARD_TOOL_RESULT result = adapter.UndoCurrentBoard();
 
     BOOST_CHECK( !result.m_Ok );
-    BOOST_CHECK_EQUAL( result.m_Status, wxString( wxS( "failed" ) ) );
     BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "execution_revert_not_supported" ) ) );
-    BOOST_CHECK( !result.m_StateChanged );
+                       wxString( wxS( "undo_unavailable" ) ) );
+    BOOST_CHECK( !result.m_Executed );
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptCommitsThroughBoundary )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptUsesToolOwnedAtomicOperations )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -896,19 +880,12 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptCommitsThroughBoundary )
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
-
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ), wxS( "{\"script\":\"session.create_via("
                                                           "position={'x': 100, 'y': 200}, net='GND', "
                                                           "diameter=0.6, drill=0.3, alias='executor-via')\"}" ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
-
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 1 );
@@ -952,10 +929,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
 
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
 
     AI_TOOL_INVOCATION_RESULT queryResult = executor.HandleToolCall(
             request, pcbToolCall( wxS( "kisurf_query_items" ),
@@ -971,10 +946,6 @@ BOOST_AUTO_TEST_CASE( ChatExecutorCanDeleteAllCurrentBoardRoutingItems )
     AI_TOOL_INVOCATION_RESULT deleteResult = executor.HandleToolCall(
             request, pcbToolCall( wxS( "kisurf_run_script" ), wxS( "{\"script\":\"session.delete_items("
                                                                    "filter={'type': 'routing'})\"}" ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
-
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
                            deleteResult.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( deleteResult.m_Executed,
@@ -1037,20 +1008,13 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesPythonViaArrayToCurrentBoard )
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
-
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ),
                          wxS( "{\"script\":\"for row in range(3):\\n"
                               "    for col in range(3):\\n"
                               "        pcb.create_via(...)\"}" ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
-
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( rawWorker->m_RunCount, 1 );
@@ -1076,7 +1040,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesPythonViaArrayToCurrentBoard )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptRollsBackPartialCurrentBoardFailure )
+BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptReportsPartialCurrentBoardFailure )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -1087,7 +1051,7 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptRollsBackPartialCurrentBoardFailure )
 
     AI_PYTHON_SCRIPT_RESULT workerResult;
     workerResult.m_Ok = true;
-    workerResult.m_StepLabel = wxS( "partial failure rollback" );
+    workerResult.m_StepLabel = wxS( "partial failure" );
     workerResult.m_Operations.push_back(
             { AI_SESSION_OPERATION_KIND::CreateVia,
               wxS( "{\"alias\":\"first_via\",\"net\":\"GND\","
@@ -1108,30 +1072,23 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptRollsBackPartialCurrentBoardFailure )
     AI_ACTIVITY_LOG activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
                                activityLog );
-    executor.SetExecutionBoundary( &adapter );
-
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ),
                          wxS( "{\"script\":\"session.create_via(...); "
                               "session.create_via(...)\"}" ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
-
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK( boardVias( board ).empty() );
+    BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 1 );
 
     nlohmann::json envelope =
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK( !envelope["ok"].get<bool>() );
-    BOOST_CHECK( !envelope["state_changed"].get<bool>() );
-    BOOST_CHECK( !envelope["board_changed"].get<bool>() );
+    BOOST_CHECK( envelope["state_changed"].get<bool>() );
+    BOOST_CHECK( envelope["board_changed"].get<bool>() );
     BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
-                       "no_state_change" );
+                       "live_mutation" );
     BOOST_REQUIRE( envelope["payload"].contains( "operation_results" ) );
     BOOST_CHECK_EQUAL( envelope["payload"]["operation_results"].size(), 1 );
     BOOST_CHECK_EQUAL( envelope["payload"]["operation_results"][0]
@@ -1139,7 +1096,8 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptRollsBackPartialCurrentBoardFailure )
                        "atomic_operation_executed" );
     BOOST_CHECK_EQUAL( envelope["payload"]["current_board_apply"]["status"]
                                .get<std::string>(),
-                       "failed" );
+                       "partially_applied" );
+    BOOST_CHECK( envelope["payload"]["board_mutated"].get<bool>() );
 }
 
 
@@ -1192,17 +1150,12 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptMoveItemsDoesNotSeedShadowBoard )
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
 
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ),
                          wxS( "{\"script\":\"session.move_items(...)\"}" ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
@@ -1255,7 +1208,6 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesRealPythonViaArrayToCurrentBoa
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
 
     const std::string cellText =
             "with session.step('create real 3x3 via array'):\n"
@@ -1271,14 +1223,10 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptAppliesRealPythonViaArrayToCurrentBoa
                             { "metadata", { { "script_id", "real-python-via-array" } } } };
 
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ),
                          wxString::FromUTF8( args.dump().c_str() ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
@@ -1341,7 +1289,6 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptDeletesRoutingByFilterFromCurrentBoar
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
 
     const std::string cellText =
             "with session.step('delete routing by filter'):\n"
@@ -1351,14 +1298,10 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptDeletesRoutingByFilterFromCurrentBoar
                             { "metadata", { { "script_id", "delete-routing-by-filter" } } } };
 
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ),
                          wxString::FromUTF8( args.dump().c_str() ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
@@ -1414,7 +1357,6 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptPrefetchesQueriesForFootprintSortingS
 
     AI_ACTIVITY_LOG  activityLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
-    executor.SetExecutionBoundary( &adapter );
 
     const std::string cellText =
             "payload = session.query_items(filter={'type': 'footprint'})\n"
@@ -1437,14 +1379,10 @@ BOOST_AUTO_TEST_CASE( ChatExecutorRunScriptPrefetchesQueriesForFootprintSortingS
     };
 
     AI_PROVIDER_REQUEST request = pcbChatRequest();
-    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             request,
             pcbToolCall( wxS( "kisurf_run_script" ),
                          wxString::FromUTF8( args.dump().c_str() ) ) );
-    wxString finishError;
-    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
-                           finishError.ToStdString() );
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );

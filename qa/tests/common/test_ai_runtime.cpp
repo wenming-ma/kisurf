@@ -523,52 +523,6 @@ public:
 };
 
 
-class FAKE_TOOL_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
-{
-public:
-    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
-                       wxString& aError ) override
-    {
-        wxUnusedVar( aError );
-        m_Events.push_back( wxString::Format( wxS( "begin:%llu" ),
-                                             static_cast<unsigned long long>(
-                                                     aRequest.m_RequestId ) ) );
-        m_LastRequestId = aRequest.m_RequestId;
-        return true;
-    }
-
-    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                  const AI_TOOL_BASE& aTool ) override
-    {
-        m_Events.push_back( wxS( "mutation:" ) + aTool.Name() );
-        m_LastExecutionId = aContext.m_ExecutionId;
-    }
-
-    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
-                        wxString& aError ) override
-    {
-        wxUnusedVar( aError );
-        m_Events.push_back( wxString::Format( wxS( "commit:%llu" ),
-                                             static_cast<unsigned long long>(
-                                                     aRequest.m_RequestId ) ) );
-        m_LastRequestId = aRequest.m_RequestId;
-        return true;
-    }
-
-    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        m_Events.push_back( wxString::Format( wxS( "rollback:%llu" ),
-                                             static_cast<unsigned long long>(
-                                                     aRequest.m_RequestId ) ) );
-        m_LastRequestId = aRequest.m_RequestId;
-    }
-
-    std::vector<wxString> m_Events;
-    uint64_t              m_LastExecutionId = 0;
-    uint64_t              m_LastRequestId = 0;
-};
-
-
 class RUNTIME_REGISTERED_TOOL : public AI_TOOL_BASE
 {
 public:
@@ -619,6 +573,56 @@ public:
     nlohmann::json m_LastArguments;
     AI_TOOL_EFFECT_CLASS m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
     bool                 m_StateChanged = false;
+};
+
+
+class RECORDING_REQUEST_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
+{
+public:
+    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
+                       wxString& aError ) override
+    {
+        ++m_BeginCount;
+        m_LastBeginRequestId = aRequest.m_RequestId;
+
+        if( !m_BeginOk )
+        {
+            aError = wxS( "request boundary unavailable" );
+            return false;
+        }
+
+        return true;
+    }
+
+    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
+                        wxString& aError ) override
+    {
+        ++m_CommitCount;
+        m_LastCommitRequestId = aRequest.m_RequestId;
+
+        if( !m_CommitOk )
+        {
+            aError = wxS( "request commit failed" );
+            return false;
+        }
+
+        return true;
+    }
+
+    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_RollbackCount;
+        m_LastRollbackRequestId = aRequest.m_RequestId;
+    }
+
+    int      m_BeginCount = 0;
+    int      m_CommitCount = 0;
+    int      m_RollbackCount = 0;
+    bool     m_BeginOk = true;
+    bool     m_CommitOk = true;
+    uint64_t m_LastBeginRequestId = 0;
+    uint64_t m_LastCommitRequestId = 0;
+    uint64_t m_LastRollbackRequestId = 0;
 };
 
 
@@ -2140,128 +2144,6 @@ BOOST_AUTO_TEST_CASE( MarshalledToolCallHandlerQueuesAndWaitsOffTargetThread )
 }
 
 
-BOOST_AUTO_TEST_CASE( MarshalledToolExecutionBoundaryQueuesAndWaitsOffTargetThread )
-{
-    FAKE_TOOL_EXECUTION_BOUNDARY target;
-    RUNTIME_REGISTERED_TOOL      tool( wxS( "kisurf_run_script" ) );
-    std::mutex                   mutex;
-    std::condition_variable      queued;
-    std::vector<std::function<void()>> tasks;
-
-    AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY boundary(
-            target,
-            [&]( std::function<void()> aTask )
-            {
-                {
-                    std::lock_guard<std::mutex> lock( mutex );
-                    tasks.push_back( std::move( aTask ) );
-                }
-
-                queued.notify_one();
-            },
-            []()
-            {
-                return false;
-            } );
-
-    AI_TOOL_EXECUTION_CONTEXT context;
-    context.m_ExecutionId = 123;
-    AI_PROVIDER_REQUEST request;
-    request.m_RequestId = 77;
-
-    auto runQueuedBool =
-            [&]( const std::function<bool()>& aCall ) -> bool
-            {
-                std::optional<bool> result;
-                std::thread worker( [&]() { result = aCall(); } );
-
-                std::function<void()> task;
-
-                {
-                    std::unique_lock<std::mutex> lock( mutex );
-                    BOOST_REQUIRE( queued.wait_for(
-                            lock, std::chrono::seconds( 5 ),
-                            [&]() { return !tasks.empty(); } ) );
-                    task = std::move( tasks.front() );
-                    tasks.clear();
-                }
-
-                BOOST_CHECK( !result.has_value() );
-
-                task();
-                worker.join();
-
-                BOOST_REQUIRE( result.has_value() );
-                return *result;
-            };
-
-    wxString beginError;
-    BOOST_CHECK( runQueuedBool(
-            [&]() { return boundary.BeginRequest( request, beginError ); } ) );
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 1 );
-    BOOST_CHECK_EQUAL( target.m_Events.front(),
-                       wxString( wxS( "begin:77" ) ) );
-
-    std::thread mutationWorker(
-            [&]()
-            {
-                boundary.RecordMutationExecution( context, tool );
-            } );
-
-    std::function<void()> mutationTask;
-
-    {
-        std::unique_lock<std::mutex> lock( mutex );
-        BOOST_REQUIRE( queued.wait_for(
-                lock, std::chrono::seconds( 5 ),
-                [&]() { return !tasks.empty(); } ) );
-        mutationTask = std::move( tasks.front() );
-        tasks.clear();
-    }
-
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 1 );
-    mutationTask();
-    mutationWorker.join();
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 2 );
-    BOOST_CHECK_EQUAL( target.m_Events.back(),
-                       wxString( wxS( "mutation:kisurf_run_script" ) ) );
-    BOOST_CHECK_EQUAL( target.m_LastExecutionId, 123 );
-
-    wxString commitError;
-    BOOST_CHECK( runQueuedBool(
-            [&]() { return boundary.CommitRequest( request, commitError ); } ) );
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 3 );
-    BOOST_CHECK_EQUAL( target.m_Events.back(),
-                       wxString( wxS( "commit:77" ) ) );
-
-    std::thread rollbackWorker(
-            [&]()
-            {
-                boundary.RollbackRequest( request );
-            } );
-
-    std::function<void()> rollbackTask;
-
-    {
-        std::unique_lock<std::mutex> lock( mutex );
-        BOOST_REQUIRE( queued.wait_for(
-                lock, std::chrono::seconds( 5 ),
-                [&]() { return !tasks.empty(); } ) );
-        rollbackTask = std::move( tasks.front() );
-        tasks.clear();
-    }
-
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 3 );
-
-    rollbackTask();
-    rollbackWorker.join();
-
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 4 );
-    BOOST_CHECK_EQUAL( target.m_Events.back(),
-                       wxString( wxS( "rollback:77" ) ) );
-}
-
-
 BOOST_AUTO_TEST_CASE( MarshalledSessionPreviewServiceQueuesAndWaitsOffTargetThread )
 {
     FAKE_SESSION_PREVIEW_SERVICE target;
@@ -2527,6 +2409,88 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredToolExecutor )
             response.m_ToolCalls.front().m_ResultJson.ToStdString() );
     BOOST_CHECK_EQUAL( result["tool"].get<std::string>(), "test.runtime_tool" );
     BOOST_CHECK_EQUAL( result["payload"]["source"].get<std::string>(), "registry" );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeGroupsAllLiveMutationsFromOneUserMessageIntoOneBoundary )
+{
+    auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>(
+            wxS( "test.runtime_tool" ) );
+    RUNTIME_REGISTERED_TOOL* toolPtr = tool.get();
+    toolPtr->m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
+    toolPtr->m_StateChanged = true;
+    BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               executorLog );
+    RECORDING_REQUEST_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+    runtime.SetToolExecutor( &executor );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "perform two board edits" );
+    request.m_MaxToolRounds = 2;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit( request );
+
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "All tool results received." ) ) );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
+    BOOST_CHECK_EQUAL( toolPtr->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( boundary.m_BeginCount, 1 );
+    BOOST_CHECK_EQUAL( boundary.m_CommitCount, 1 );
+    BOOST_CHECK_EQUAL( boundary.m_RollbackCount, 0 );
+    BOOST_CHECK_GT( boundary.m_LastBeginRequestId, 0 );
+    BOOST_CHECK_EQUAL( boundary.m_LastCommitRequestId,
+                       boundary.m_LastBeginRequestId );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeRollsBackOpenRequestBoundaryWhenCancelled )
+{
+    auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
+    AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_TOOL_REGISTRY registry;
+    auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>(
+            wxS( "test.runtime_tool" ) );
+    tool->m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
+    tool->m_StateChanged = true;
+    BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
+
+    AI_ACTIVITY_LOG executorLog( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
+                               executorLog );
+    RECORDING_REQUEST_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+    runtime.SetToolExecutor( &executor );
+
+    bool cancel = false;
+    AI_PROVIDER_REQUEST request;
+    request.m_UserText = wxS( "perform a cancellable board edit" );
+    request.m_MaxToolRounds = 4;
+
+    AI_PROVIDER_RESPONSE response = runtime.Submit(
+            request,
+            [&]( const AI_RUNTIME_STREAM_EVENT& aEvent )
+            {
+                if( aEvent.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished )
+                    cancel = true;
+            },
+            [&cancel]() { return cancel; } );
+
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "Request cancelled." ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_BeginCount, 1 );
+    BOOST_CHECK_EQUAL( boundary.m_CommitCount, 0 );
+    BOOST_CHECK_EQUAL( boundary.m_RollbackCount, 1 );
+    BOOST_CHECK_EQUAL( boundary.m_LastRollbackRequestId,
+                       boundary.m_LastBeginRequestId );
 }
 
 

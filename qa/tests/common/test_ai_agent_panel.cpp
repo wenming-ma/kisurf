@@ -1068,7 +1068,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelWrapsChatExecutionBoundaryForMainThread )
+BOOST_AUTO_TEST_CASE( AgentPanelMarshalsRequestExecutionBoundary )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string header =
@@ -1080,16 +1080,12 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsChatExecutionBoundaryForMainThread )
 
     BOOST_CHECK( header.find( "m_MarshalledChatExecutionBoundary" )
                  != std::string::npos );
-    BOOST_CHECK( configureBody.find(
-            "AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY" )
+    BOOST_CHECK( configureBody.find( "AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY" )
                  != std::string::npos );
-    BOOST_CHECK( configureBody.find(
-            "m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary )" )
+    BOOST_CHECK( configureBody.find( "SetExecutionBoundary" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL(
-            configureBody.find(
-                    "m_ToolExecutor->SetExecutionBoundary( aExecutionBoundary )" ),
-            std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "AI_EXECUTION_REVERT_SERVICE" ),
+                       std::string::npos );
 }
 
 
@@ -1132,7 +1128,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelInstallsRegistryExecutorForRuntimeTools )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find( "std::make_unique<AI_TOOL_EXECUTOR>" )
                  != std::string::npos );
-    BOOST_CHECK( configureBody.find( "m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary )" )
+    BOOST_CHECK( configureBody.find( "SetExecutionBoundary" )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find( "m_Model->SetToolExecutor( m_ToolExecutor.get() )" )
                  != std::string::npos );
@@ -1229,7 +1225,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersExecutionInspectionTool )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelRegistersExecutionRevertToolWhenServiceExists )
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRegisterExecutionRevertTool )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string registerBody = sourceFunctionBody(
@@ -1241,11 +1237,11 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersExecutionRevertToolWhenServiceExists )
             "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
             "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
 
-    BOOST_CHECK( registerBody.find( "std::make_unique<AI_EXECUTION_REVERT_TOOL>" )
-                 != std::string::npos );
-    BOOST_CHECK( configureBody.find(
-                         "dynamic_cast<AI_EXECUTION_REVERT_SERVICE*>( aExecutionBoundary )" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL(
+            registerBody.find( "std::make_unique<AI_EXECUTION_REVERT_TOOL>" ),
+            std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "AI_EXECUTION_REVERT_SERVICE" ),
+                       std::string::npos );
 }
 
 

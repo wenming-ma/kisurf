@@ -16,7 +16,7 @@ KiSurf 的 Next Action 不应该拆成 Placement Agent、Routing Agent、Auto-fi
 4. 在 hidden session / shadow board 中尝试操作。
 5. 渲染、验证、再次观察尝试结果。
 6. 由 LLM review，决定 retry、abandon 或 publish preview。
-7. 用户 Accept 后，才把 journal replay 到 live board，形成一个 undoable commit。
+7. 用户 Accept 后，才通过 editor adapter 把 journal replay/promote 到 live board。
 
 这条链路应作为所有 Next Action work state 的 canonical runtime pipeline：
 
@@ -57,7 +57,7 @@ observe
   -> user-visible preview
   -> user Accept
   -> Accept Gate
-  -> one undoable live commit
+  -> live-board apply through editor adapter
 ```
 
 这里的 `act` 可以是一组工具调用，而不是单个工具调用。模型可以在同一次 hidden attempt 中调用 atomic capabilities、wrapper capabilities，以及作为 wrapper 特例存在的 bounded script / batch composition；每执行一组动作后再调用 observation / render / validation 工具查看结果。如果模型发现结果不对，应该可以 rollback 到 checkpoint，修正参数或换策略，再继续尝试。这个循环类似 React 式的“执行一批动作 -> 观察结果 -> 再执行下一批动作”，直到模型认为可以请求发布 preview。
@@ -201,19 +201,19 @@ PendingAttempt
 
 6. **KiSurf 的执行边界必须是 in-process native runtime**
    - KiCad IPC / Python API 可以参考它的 stable schema、ID-based query/update 和 versioned payload 思路，但不能作为 KiSurf 的主执行边界。
-   - raw `BOARD*`、`BOARD_ITEM*`、`pcbnew.GetBoard()` 或旧 action-plugin 式 direct scripting 不能暴露给模型或脚本；它们绕过 capability filtering、undo grouping、busy-state gate、journal 和 result envelope。
+   - raw `BOARD*`、`BOARD_ITEM*`、`pcbnew.GetBoard()` 或旧 action-plugin 式 direct scripting 不能暴露给模型或脚本；它们绕过 capability filtering、busy-state gate、journal 和 result envelope。
    - 模型看到的是 C++ registry 投影出来的 capability surface；真实执行必须穿过 executor、execution context、atomic kernel 和 native editor integration。
 
 7. **Atomic / wrapper 只是能力颗粒度，不是完整运行时分层**
-   - 工具可以分成 atomic capability 和 wrapper capability，但 live/speculative execution、undo/rollback、busy-state arbitration、preview/accept、execution id、attempt id 和 profile filtering 属于 execution runtime / policy plane。
+   - 工具可以分成 atomic capability 和 wrapper capability；共享 executor 管 profile/execution id/result，具体工具管 editor binding/busy-state，Next Action runtime 管 speculative rollback、preview/accept 和 attempt id。
    - execution runtime / policy plane 不能被实现成某个普通 wrapper tool；所有 wrapper、脚本、候选生成器、渲染和验证都只能调用它，不能绕过它。
-   - 因此评审新工具时，除了问它是 atomic 还是 wrapper，还必须问它是否能被 runtime 建立 execution context、是否能形成明确 undo/rollback 边界、是否能返回标准 tool result envelope。
+   - 因此评审新工具时，除了问它是 atomic 还是 wrapper，还必须问它是否有明确 execution context、是否能返回标准 tool result envelope，以及 Next Action mutation 是否能进入 hidden journal。
 
 8. **Provider-callable tool 必须通过 in-process runtime 边界**
    - 新增工具只有在能通过 C++ registry / projection / executor 表达时，才允许进入 provider catalog。
    - 工具不能要求模型传 raw pointer、raw `BOARD*`、raw `BOARD_ITEM*` 或 unrestricted Python board object。
    - 工具结果必须是事实性 envelope：说明 status、effect、changed handles、diagnostics、artifacts、execution id / attempt id 和 validation facts；默认 status vocabulary 是 `success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict`、`failed`，clamp、normalization、skipped target、validation issue、busy state、stale base、lease mismatch 等细节进入 diagnostics / details / validation / blocking state；不能把 retry / correction / fallback 写进工具失败语义。
-   - Chat mutation 加入当前 user-request live transaction，整条 agent run 最多形成一个 undoable commit；Next Action mutation 的执行边界是 hidden attempt journal，发布和接受只能走 runtime gate。
+   - Chat mutation 由工具直接作用于 live board，同一用户消息的 live mutation 共享一个由 Runtime / Executor / editor adapter 协调的 request-level transaction；Agent Core 不感知该边界。Next Action mutation 的执行边界是 hidden attempt journal，发布和接受只能走 runtime gate。
 
 ### 1.5 最新 inner-loop 报告补强的实现原则
 
@@ -273,7 +273,7 @@ Chat Agent 的 `New Chat` 必须是真边界，而不是只清空 UI：
 - visible transcript 重新开始。
 - model conversation / chat session id 重新开始。
 - active execution session 应显式 close / cancel / freeze pending preview，不能静默继承。
-- 当前 board / schematic / undo stack / live editor state 保留。
+- 当前 board / schematic / live editor state 保留。
 - project durable memory、hard design constraints、accepted edit summaries 保留。
 - raw old transcript、hidden failed attempts、rejected / expired previews、speculative rationale 默认不进入新 chat 的 model-facing input。
 
@@ -539,7 +539,7 @@ Provider input / artifacts / memory / trace / session lifecycle 已收敛为单�
 - `AI_NEXT_ACTION_TOOL_REGISTRY` 是工具边界；当前已有候选生成、hidden attempt apply、render、validate、rollback、publish 等工具，并已把生产-facing catalog 拆成明确的 `placement.*` / `routing.*` / `surface.*` / `atomic.*` / `script.*` / `ops.*` / runtime 工具 namespace。候选工具只返回 facts / candidates，edit / atomic / script 工具只写 hidden session journal，publish 仍归 runtime gate。后续重点不是再拆 namespace，而是继续扩展 Placement / Routing / Structured Surface 的工具深度和真实 KiCad adapter 覆盖。
 - `AI_EXECUTION_SESSION` 是 hidden attempt substrate；每次 attempt 应基于 checkpoint 执行，把 mutation、render、validation 和 provenance 写入 attempt / step history。
 - `AI_PREVIEW_MANAGER` 负责用户可见 preview；只有 LLM review 通过并拿到 preview lease / accept token 的结果才能进入可见 preview。
-- Accept 路径负责把 published attempt journal replay 到 live board，并形成一个 undoable commit；当前 accept-time 的 context revalidation 仍然需要加强。
+- Accept 路径负责通过 editor adapter 把 published attempt journal replay/promote 到 live board；当前 accept-time 的 context revalidation 仍然需要加强。
 
 ```mermaid
 flowchart TD
@@ -559,7 +559,7 @@ flowchart TD
     L -->|Yes| N["AI_SUGGESTION_RECORD + preview lease + accept token"]
     N --> O["AI_PREVIEW_MANAGER user-visible preview"]
     O --> P["User Accept"]
-    P --> Q["Accept replay to live board as one undoable edit"]
+    P --> Q["Accept replay/promote to live board"]
 ```
 
 从源码角度看，当前架构的关键文件边界是：
@@ -574,7 +574,7 @@ flowchart TD
 
 1. **Observation substrate**：让模型真的看到 board state、active tool state、routing / placement anchor state、panel schema / focused cell state、visual frame 和 validation facts。
 2. **Layered tool substrate**：把当前 generic `candidate.generate` 升级为统一 registry/executor 下的工具能力体系：atomic capability、wrapper capability，以及作为 wrapper 特例的 bounded script / batch composition。Execution runtime / policy plane 不是工具层，而是所有工具调用必须经过的状态边界。
-3. **Production safety substrate**：把 validate、preview lease、accept ownership token、dependency fingerprint、accept-time revalidation、journal replay、undo commit 做成硬约束。
+3. **Production safety substrate**：把 validate、preview lease、accept ownership token、dependency fingerprint、accept-time revalidation 和 journal replay/promote 做成硬约束。
 
 ## 3. 必须坚持的架构原则
 
@@ -599,7 +599,7 @@ Deterministic algorithm、candidate generator、DRC、PNS router、schema provid
 - published preview 只显示 overlay / panel diff。
 - Accept 时校验 preview lease、accept token、base board hash、context version / dependency fingerprint。
 - 校验通过后，replay journal 到 live board。
-- live board 修改必须是一个清晰的 undoable commit。
+- live board 修改必须通过明确的 editor adapter 执行，不能绕过工具边界直接写 raw object。
 
 Accept-time revalidation 必须进入核心 API，而不是依赖外部流程“刚好先调用过 expire”。生产形态的 `Accept()` 应接收当前 editor context 或 dependency fingerprint，在 replay 前强制校验当前上下文与 preview lease / accept token 一致；不一致则 hard-fail。
 
@@ -622,7 +622,7 @@ Script / batch composition 不是第三个并列工具层，而是 wrapper capab
    - 模型可以把 atomic capabilities 和 wrapper capabilities 组合成一个 bounded attempt。
    - 脚本不能绕过 preview/review/publish gate。
 
-Execution runtime / policy plane 是单独的一等模块，不属于上面两类工具。它负责 live/speculative target binding、busy-state gate、undo grouping、checkpoint / rollback、preview lease、accept token、execution id / attempt id、profile filtering 和 result envelope。任何 atomic 或 wrapper 工具都不能绕过它。
+Execution runtime / policy plane 是单独的一等模块，不属于上面两类工具。共享 executor 负责 profile、execution id、result envelope 和 logging；具体工具负责 live editor target 与 busy-state gate；Next Action runtime 负责 speculative target、checkpoint / rollback、preview lease、accept token 和 attempt id。任何 atomic 或 wrapper 工具都不能绕过这些边界。
 
 Script wrapper 不应该等同于“给模型随便跑 Python”。更稳妥的长期边界是：模型生成一个 bounded、journalable 的 script plan / IR；这个 plan 可以复用现有 Python/session substrate 执行，但在执行前必须 lower 到批准过的 atomic / wrapper capability 调用。Runtime 必须能在计划级别限制步骤数、时间、创建对象数量、触碰对象范围，并强制 checkpoint-first、journal-first、render/validate-first。
 
@@ -758,7 +758,7 @@ Next Action 不应该直接复用 Chat Agent 的完整 session 语义，也不�
 
 注意：外部报告里多次提到直接 `BOARD::Clone()` 或类似 deep clone。这个不能直接采纳。KiSurf 应继续采用受控 `AI_SHADOW_BOARD` / semantic reconstruction / journal replay 方案。是否可以使用某种 KiCad clone/copy 能力，必须以本地源码验证为准，不能把外部报告里的 API 名字当成事实。
 
-Hidden attempt materialization 有三个可能方向：full shadow board、live board checkpoint branch、change-set overlay。当前默认原则仍然是：Accept 前 live board 不能被 hidden attempt 污染。除非源码证明 live board checkpoint branch 完全 non-leaky、不会触发 UI/undo/connectivity 副作用，否则不能把它作为默认方案。
+Hidden attempt materialization 有三个可能方向：full shadow board、live board checkpoint branch、change-set overlay。当前默认原则仍然是：Accept 前 live board 不能被 hidden attempt 污染。除非源码证明 live board checkpoint branch 完全 non-leaky、不会触发 UI/connectivity 副作用，否则不能把它作为默认方案。
 
 ## 6. 三类工作状态的落地方式
 
@@ -770,7 +770,7 @@ Auto-fill 是最容易形成闭环的 MVP，因为它主要是结构化数据 pa
 - schema provider 只提供字段结构、候选、校验错误。
 - hidden attempt 应生成 typed panel patch。
 - preview 应显示为 panel diff。
-- Accept 后作为一个 undoable edit 应用。
+- Accept 后通过 editor adapter 应用。
 
 适合作为第一个低风险 vertical slice。但长期形态不应该叫 panel fill，而应该叫 **Structured Surface work state**。
 
@@ -800,9 +800,9 @@ Auto-fill 是最容易形成闭环的 MVP，因为它主要是结构化数据 pa
    - Accept 前必须重新校验这些 token / fingerprint，不匹配则 expire/reject，而不是静默 merge 到新状态。
 
 6. **SurfacePatch**
-   - `SurfacePatch` 是 structured surface 的 accepted、replayable、undoable 单元。
+   - `SurfacePatch` 是 structured surface 的 accepted、replayable 单元。
    - 包含 normalized target operations、per-field provenance、validation output、human-readable explanation。
-   - Accept 后成为一个 undoable editor commit；未来支持 multi-surface 时可以成为 grouped commit。
+   - Accept 后由对应 structured-surface editor backend 写回；未来支持 multi-surface 时由 composite backend 协调。
 
 Auto-fill / Refill 的具体链路应固定为：
 
@@ -856,7 +856,7 @@ MVP 可以先只支持 single-footprint local placement，再扩展到 small gro
 
 仓库感知报告提出一个值得采纳的优先级调整：如果目标是产品化展示，Placement 应该作为第一个 production slice，因为它高价值、视觉上直观，也最能体现“preview 直接发生在工作区”。因此推荐区分两条线：
 
-- **安全闭环验证**：可以用 Auto-fill / refill 快速验证 typed patch、preview、accept、undo。
+- **安全闭环验证**：可以用 Auto-fill / refill 快速验证 typed patch、preview 和 accept。
 - **产品主线展示**：优先做 single-footprint semantic placement。
 
 ### 6.3 Routing
@@ -1009,11 +1009,11 @@ Auto-fill / Refill 的评估不能只看 static top-1 accuracy。它应该是 on
 - preview overlay / temporary target 的实际类和生命周期。
 - PNS router 可被后台/hidden session 调用的边界。
 - DRC / connectivity / refill 的区域化调用能力。
-- `BOARD_COMMIT` accept replay 的正确 undo 粒度。
+- PCB accept replay/promote 的 editor adapter 正确性。
 - panel/table/property grid 的 patch 和 validation 接口。
 - structured surface adapter 能否覆盖 KiCad 现有 table / property panel / dialog / rule form 的真实数据流。
 - surface revision、schema version、selection fingerprint、overlap set 的真实来源。
-- 通用 JSON-backed SurfacePatch replay 已验证；还需要源码确认它如何映射到真实 KiCad undo/redo、dialog Apply/OK、project file dirty state。
+- 通用 JSON-backed SurfacePatch replay 已验证；还需要源码确认它如何映射到真实 KiCad dialog Apply/OK 和 project file dirty state。
 - field origin tag 的可追踪来源：哪些值能可靠标记为 user-authored、inherited、imported、defaulted、ai-accepted。
 - Chat Agent session runtime 与 Next Action hidden attempt 的复用边界。
 - dependency fingerprint 所需 revision/hash 的真实来源。
@@ -1033,7 +1033,7 @@ Auto-fill / Refill 的评估不能只看 static top-1 accuracy。它应该是 on
 - 实现 `AI_VISUAL_ANCHOR`：`ResolveAiVisualReferenceJson()` 已能把 anchor id 映射到 object id、handle、net/layer、pixel bbox、world bbox/world xy，并允许显式 world coordinate；Next Action provider-callable `observation_resolve_visual_reference` 已接入同一 resolver；pixel-only reference 会返回失败 fact，不能作为最终 mutation truth。后续要把更多真实 editor/preview/validation frame 的 anchors 接进 visual sidecar。
 - 固化单一 context policy：`AI_AGENT_SESSION_RUNTIME` 只累计模型生成的 output token；达到模型 context length 的 80% 才压缩 message list，未知时使用 200K/160K。User/system text、tool catalog、tool execution result 和类型化图像不计入阈值。Chat 与 Next Action 不增加 request-kind、tool-result 或 visual 子预算。
 - Tool result 只做统一 envelope normalization，不做上下文压缩替换。长 JSON、stdout/stderr、视觉帧和 validation issue list 原样进入当前 provider continuation；artifact store 可独立归档完整 payload，但不能用 summary/reference 替换模型可见结果。
-- 扩展 `AI_TOOL_EXECUTOR` execution boundary：已新增 `AI_TOOL_EXECUTION_BOUNDARY` 注入点。Chat profile 在一条用户消息开始时打开 request-level begin / finish / abort boundary；该 agent run 中的 `LiveMutation` registry tool 与 `kisurf_run_script` 都加入同一个 transaction，最终最多形成一条用户可 undo 的 `BOARD_COMMIT`。Python SDK/worker 把脚本 lowering 成任意数量的 typed atomic operations，Chat direct runtime 使用 `current_board_operation_loop` 将 operations 逐条交给 `KISURF_AI_PCB_SESSION_APPLY_ADAPTER`；`RunCurrentBoardAtomicOperation()` 只是内部 typed-operation adapter，不是 model-facing tool，并且在 boundary 已打开时只 stage mutation。PCB live-board adapter 在打开 transaction 前经过 `PCB_EDIT_FRAME::CanAcceptApiCommands()` gate；拒绝时返回 blocked / no-state-change facts，不创建 commit 或修改 board。Chat 脚本不 seed shadow board，也不通过 `AI_ACCEPT_APPLIER::ApplyDirectLive()` replay hidden-session journal。回归测试覆盖一个脚本创建 3x3 via array、移动 footprint、按 filter 删除 routing，并成功落到真实 board。
+- `AI_TOOL_EXECUTOR` 对每个 provider tool call 保留独立 execution id / result envelope，同时为同一 Chat 用户消息惰性协调一个 request editing boundary；它不暴露 execution-specific revert。Python SDK/worker 把 `kisurf_run_script` lowering 成任意数量的 typed atomic operations，Chat direct runtime 使用 `current_board_operation_loop` 将 operations 逐个交给 `KISURF_AI_PCB_SESSION_APPLY_ADAPTER`，并复用该消息已经打开的 `BOARD_COMMIT`。PCB live-board adapter 在开始具体编辑前经过 `PCB_EDIT_FRAME::CanAcceptApiCommands()` gate；拒绝时返回 blocked / no-state-change facts。回归测试覆盖同一消息多次 mutation 只 Begin/Commit 一次、取消时 Rollback、脚本创建 3x3 via array、移动 footprint、按 filter 删除 routing，以及中途失败后准确报告 `partially_applied` 和已发生的 board change。
 - 强化 `kisurf_run_script` 的 model-facing SDK contract：Chat direct catalog helper 和实际 provider-facing registry projection 都明确脚本入口对象为 `session`，execution target 为 `current_board`，脚本会 lowering 到 atomic ops，并列出常用 SDK 方法如 `session.create_via(...)`、`session.create_track_segment(...)`、`session.create_track_polyline(...)`、`session.move_items(...)`、`session.delete_items(...)`、`session.query_items(...)`、`session.query_board_summary()`。这属于工具投影信息，不把 Python worker、raw board pointer、commit 实现或 session internals 暴露给模型。Chat direct `kisurf_run_script` 现在还支持顶层 `queries[]` 同次预取：runtime 在 Python worker 执行前通过 current-board adapter 执行 bounded observation，把结果注入 runtime-managed prefetched query cache，让 Python 能在同一个 cell 内对 footprint / routing / board summary facts 做排序、循环和批量规划；tool result 只返回紧凑 `prefetched_queries` 摘要，避免完整 query payload 被动回灌 provider context。
 - 固化 `AI_TOOL_RESULT_ENVELOPE`：公开 C++ 类型已落地，统一 tool、ok/status、effect、execution id、attempt id、blocking state、error code/message、diagnostics、state/board changed 和 payload 字段；`AI_TOOL_EXECUTOR` 已通过该类型生成 model-visible result JSON，后续新增工具只返回结构化 output / payload，不自行定义另一套 provider-facing result envelope。Executor 入口也已开始执行 provider-facing tool parameter schema validation：普通工具缺必填字段或类型不匹配时，会在 dispatch 前返回统一 `invalid_arguments` / `no_state_change` envelope，具体工具实现不会被调用；这类 dispatch 前失败同样带非零 execution id，便于模型和日志引用同一次工具调用；`AcceptsRawArguments()` 仅保留给内部 raw-payload 工具跳过此 gate。
 - 收敛 `AI_AGENT_CORE` profile policy：`AI_AGENT_CORE_CONTEXT` 已包含 `AI_AGENT_PROFILE_POLICY*`，`AI_RUNTIME::Submit()` 负责创建并注入 Chat profile policy；policy 当前只提供 system prompt。Core 不做 required-tool 推断、post-tool summary/verification、grounding correction、final-answer guard 或 destructive-intent 关键词判断；它只维护 typed provider turn、message append、tool-call loop、cancellation 和 stop condition。
@@ -1088,13 +1088,13 @@ Auto-fill / Refill 的评估不能只看 static top-1 accuracy。它应该是 on
 - 引入 `ATTEMPT_CONTEXT` 和 document-scoped ownership，避免 Chat Agent 与 Next Action 同时拥有写权限。
 - 替换 placeholder validation，至少让 placement/routing/refill 返回真实 work-state validation facts。
 - 实现 Preview Gate：模型请求 publish 后，runtime 自动检查 context signature、preview lease、LLM objective review basis、render validity、preview-grade validation、budget、staleness 和 semantic relevance。
-- 实现 Accept Gate：用户 Accept 时，runtime 自动检查 live board base hash、selection / tool / viewport / surface revision、accept token、latest accept-grade validation，并通过 exact attempt journal replay 形成一个 undoable commit。
+- 实现 Accept Gate：用户 Accept 时，runtime 自动检查 live board base hash、selection / tool / viewport / surface revision、accept token、latest accept-grade validation，并通过 editor adapter replay/promote exact attempt journal。
 - 把当前单次 `decision -> attempt -> review` 升级为 bounded inner loop：`act -> observe/render/validate -> model review -> revise/rollback -> repeat -> request publish`。
 - tool-call loop 的每个 mutation batch 都必须 checkpoint-first、journal-first；每个 observation / render / validation tool result 都必须进入 attempt trace，不能只放在 transient prompt text 里。
 - 将已落地的 attempt budget counters 扩展到多轮 inner loop：tool rounds、mutation count、render count、validation count、wall time、created object count、touched object set 都要跨多批工具调用累计，并接入 Preview Gate policy。
 - publish 应建模为 attempt promotion，而不是 render 的副作用；internal attempt preview 与 user-visible preview 必须分层。
 - 实现 failure-mode policy：context drift cheap cancel、published preview expire/supersede、soft warning annotation、hard blocker rejection、one active published preview、runtime-owned loop budget。
-- 引入 `SurfacePatch`，让 structured surface 的 shadow apply、diff render、validation、accept replay、undo/redo 走统一 contract。
+- 引入 `SurfacePatch`，让 structured surface 的 shadow apply、diff render、validation 和 accept replay 走统一 contract。
 - Auto-fill / Refill 默认实现 `fill_empty_only`，并在 accept 前校验 surface revision、schema version、selection fingerprint、overlap set。
 
 ### Phase 4: 先做一个窄 MVP
@@ -1102,7 +1102,7 @@ Auto-fill / Refill 的评估不能只看 static top-1 accuracy。它应该是 on
 推荐优先级：
 
 1. Single-footprint placement：第一个 production/product slice，最能体现画布 preview 价值。
-2. Auto-fill / refill：最快安全闭环，适合验证 Structured Surface Adapter、PatchPlan、SurfacePatch、typed patch、accept replay、undo。
+2. Auto-fill / refill：最快安全闭环，适合验证 Structured Surface Adapter、PatchPlan、SurfacePatch、typed patch 和 accept replay。
 3. Local route-to-anchor：产品展示效果强，但对 PNS、DRC、渲染和 staleness 要求最高。
 
 如果目标是尽快验证底层安全闭环，可以先做 Auto-fill；如果目标是展示 KiSurf 的 AI-native 体验主线，先做 single-footprint placement。两者不冲突，但 production narrative 应以 placement 为第一主线。
