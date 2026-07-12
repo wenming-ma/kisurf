@@ -1,5 +1,7 @@
 #include <kisurf/ai/ai_agent_session_runtime.h>
 
+#include <kisurf/ai/ai_provider_input_compiler.h>
+
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -19,60 +21,6 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
-nlohmann::json jsonValueOrText( const wxString& aText )
-{
-    if( aText.IsEmpty() )
-        return nlohmann::json();
-
-    nlohmann::json value = nlohmann::json::parse( toUtf8String( aText ), nullptr,
-                                                 false );
-
-    return value.is_discarded() ? nlohmann::json( toUtf8String( aText ) )
-                                : value;
-}
-
-
-wxString toolResultConversationText( const AI_TOOL_CALL_RECORD& aToolCall )
-{
-    nlohmann::json payload = {
-        { "kind", "tool_result" },
-        { "request_id", aToolCall.m_RequestId },
-        { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) },
-        { "tool_name", toUtf8String( aToolCall.m_ToolName ) },
-        { "allowed", aToolCall.m_Allowed },
-        { "executed", aToolCall.m_Executed },
-        { "error_code", toUtf8String( aToolCall.m_ErrorCode ) },
-        { "message", toUtf8String( aToolCall.m_Message ) },
-        { "result", jsonValueOrText( aToolCall.m_ResultJson ) }
-    };
-
-    return wxS( "Tool result:\n" ) + fromUtf8String( payload.dump() );
-}
-
-
-wxString toolCallConversationText( const AI_TOOL_CALL_RECORD& aToolCall )
-{
-    nlohmann::json payload = {
-        { "kind", "tool_call" },
-        { "request_id", aToolCall.m_RequestId },
-        { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) },
-        { "tool_name", toUtf8String( aToolCall.m_ToolName ) },
-        { "arguments", jsonValueOrText( aToolCall.m_ArgumentsJson ) }
-    };
-
-    return wxS( "Tool call:\n" ) + fromUtf8String( payload.dump() );
-}
-
-
-wxString providerRoleForMessage( const wxString& aRole )
-{
-    if( aRole == wxS( "tool_call" ) || aRole == wxS( "tool_result" ) )
-        return wxS( "assistant" );
-
-    return aRole;
-}
-
-
 size_t messageOutputTokens( const AI_AGENT_MESSAGE& aMessage )
 {
     return aMessage.m_Role == wxS( "assistant" )
@@ -89,6 +37,39 @@ size_t messagesOutputTokens( const std::vector<AI_AGENT_MESSAGE>& aMessages )
         tokens += messageOutputTokens( message );
 
     return tokens;
+}
+
+
+nlohmann::json transcriptToolCallJson( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    return { { "request_id", aToolCall.m_RequestId },
+             { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) },
+             { "tool_name", toUtf8String( aToolCall.m_ToolName ) },
+             { "arguments_json", toUtf8String( aToolCall.m_ArgumentsJson ) },
+             { "result_json", toUtf8String( aToolCall.m_ResultJson ) },
+             { "allowed", aToolCall.m_Allowed },
+             { "executed", aToolCall.m_Executed },
+             { "error_code", toUtf8String( aToolCall.m_ErrorCode ) },
+             { "message", toUtf8String( aToolCall.m_Message ) } };
+}
+
+
+nlohmann::json transcriptMessageJson( const AI_AGENT_MESSAGE& aMessage )
+{
+    nlohmann::json toolCalls = nlohmann::json::array();
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aMessage.m_ToolCalls )
+        toolCalls.push_back( transcriptToolCallJson( toolCall ) );
+
+    nlohmann::json result = { { "role", toUtf8String( aMessage.m_Role ) },
+                              { "text", toUtf8String( aMessage.m_Text ) },
+                              { "model_output_tokens", aMessage.m_ModelOutputTokens },
+                              { "tool_calls", std::move( toolCalls ) } };
+
+    if( aMessage.m_ToolResult )
+        result["tool_result"] = transcriptToolCallJson( *aMessage.m_ToolResult );
+
+    return result;
 }
 }
 
@@ -147,18 +128,13 @@ AI_CHAT_TRANSCRIPT_ARCHIVE AI_AGENT_SESSION_RUNTIME::BuildTranscriptArchive(
     nlohmann::json messages = nlohmann::json::array();
 
     for( const AI_AGENT_MESSAGE& message : aMessages )
-    {
-        messages.push_back( {
-                { "role", toUtf8String( message.m_Role ) },
-                { "text", toUtf8String( message.m_Text ) },
-                { "model_output_tokens", message.m_ModelOutputTokens } } );
-    }
+        messages.push_back( transcriptMessageJson( message ) );
 
     const wxString summaryText = TranscriptSummary( aMessages );
 
     nlohmann::json payload = {
         { "schema", { { "name", "kisurf.ai.chat_transcript" },
-                      { "version", 1 } } },
+                      { "version", 2 } } },
         { "conversation_id", aConversationId },
         { "message_count", aMessages.size() },
         { "model_output_tokens", messagesOutputTokens( aMessages ) },
@@ -213,16 +189,15 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
 }
 
 
-std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>
-AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
+std::vector<AI_MODEL_MESSAGE> AI_AGENT_SESSION_RUNTIME::BuildModelMessages(
         size_t aOutputTokenLimit ) const
 {
-    return BuildProviderConversationMessages( m_Messages, aOutputTokenLimit );
+    return BuildModelMessages( m_Messages, aOutputTokenLimit );
 }
 
 
-std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>
-AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
+std::vector<AI_MODEL_MESSAGE>
+AI_AGENT_SESSION_RUNTIME::BuildModelMessages(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
         size_t aOutputTokenLimit )
 {
@@ -245,41 +220,29 @@ AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
         projectedOutputTokens += entryTokens;
     }
 
-    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages;
+    std::vector<AI_MODEL_MESSAGE> messages;
     messages.reserve( includedMessageIndexes.size() );
 
     for( auto it = includedMessageIndexes.rbegin();
          it != includedMessageIndexes.rend(); ++it )
     {
-        const AI_AGENT_MESSAGE& message = aMessages[*it];
-        messages.push_back( { providerRoleForMessage( message.m_Role ),
-                              message.m_Text } );
+        messages.push_back( aMessages[*it] );
     }
 
-    return messages;
+    return
+        messages;
 }
 
 
-AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
+wxString AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
-        const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
+        const std::vector<AI_MODEL_MESSAGE>& aProjectedMessages,
         size_t aOutputTokenLimit,
-        const wxString& aContextLabel,
-        const wxString& aBlockNamespace )
+        const wxString& aContextLabel )
 {
-    AI_PROVIDER_INPUT_BLOCK block;
 
     if( aMessages.empty() || aProjectedMessages.size() >= aMessages.size() )
-        return block;
-
-    size_t originalChars = 0;
-    size_t sentMessageChars = 0;
-
-    for( const AI_AGENT_MESSAGE& message : aMessages )
-        originalChars += message.m_Text.length();
-
-    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message : aProjectedMessages )
-        sentMessageChars += message.m_Content.length();
+        return wxString();
 
     const size_t omittedMessageCount =
             aMessages.size() - aProjectedMessages.size();
@@ -287,7 +250,7 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
 
     wxString text;
     text << aContextLabel
-         << wxS( " context compaction notice: older " )
+         << wxS( " history summary: older " )
          << aContextLabel.Lower()
          << wxS( " messages were omitted "
                  "because the active context reached the provider input budget. "
@@ -295,29 +258,8 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
     text << wxS( "\nConversation summary: " ) << summary;
     text << wxS( "\nOmitted message count: " )
          << static_cast<unsigned long long>( omittedMessageCount );
-
-    nlohmann::json metadata = {
-        { "message_count", aMessages.size() },
-        { "sent_message_count", aProjectedMessages.size() },
-        { "omitted_message_count", omittedMessageCount },
-        { "original_message_chars", originalChars },
-        { "sent_message_chars", sentMessageChars },
-        { "model_output_tokens", messagesOutputTokens( aMessages ) },
-        { "context_output_token_limit", aOutputTokenLimit },
-        { "summary", toUtf8String( summary ) },
-        { "context_label", toUtf8String( aContextLabel ) },
-        { "block_namespace", toUtf8String( aBlockNamespace ) },
-        { "compression_policy", "message_list_budget_notice" }
-    };
-
-    block.m_Id = aBlockNamespace + wxS( ".context_compaction" );
-    block.m_Kind = aBlockNamespace + wxS( "_context_compaction" );
-    block.m_Source = aBlockNamespace + wxS( "_session" );
-    block.m_Text = text;
-    block.m_OriginalChars = originalChars;
-    block.m_SentChars = text.length();
-    block.m_MetadataJson = fromUtf8String( metadata.dump() );
-    return block;
+    text << wxS( "\nModel output token threshold: " ) << static_cast<unsigned long long>( aOutputTokenLimit );
+    return text;
 }
 
 
@@ -436,18 +378,28 @@ void AI_AGENT_SESSION_RUNTIME::RecordAssistantMessage( const wxString& aText,
 void AI_AGENT_SESSION_RUNTIME::RecordToolCallMessages(
         const AI_TOOL_CALL_RECORD& aToolCall )
 {
-    m_Messages.push_back(
-            { wxS( "tool_call" ), toolCallConversationText( aToolCall ), 0 } );
-    m_Messages.push_back(
-            { wxS( "tool_result" ), toolResultConversationText( aToolCall ), 0 } );
+    RecordToolCallMessages( std::vector<AI_TOOL_CALL_RECORD>{ aToolCall } );
 }
 
 
-void AI_AGENT_SESSION_RUNTIME::RecordToolCallMessages(
-        const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
+void AI_AGENT_SESSION_RUNTIME::RecordToolCallMessages( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
 {
+    if( aToolCalls.empty() )
+        return;
+
+    AI_AGENT_MESSAGE assistantMessage;
+    assistantMessage.m_Role = wxS( "assistant" );
+    assistantMessage.m_ToolCalls = aToolCalls;
+    m_Messages.push_back( std::move( assistantMessage ) );
     for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
-        RecordToolCallMessages( toolCall );
+    {
+        AI_AGENT_MESSAGE toolMessage;
+        toolMessage.m_Role = wxS( "tool" );
+        toolMessage.m_Text = AiBuildModelToolResultContent( toolCall );
+        toolMessage.m_ToolResult = toolCall;
+        toolMessage.m_ToolResult->m_Visual = AI_VISUAL_SNAPSHOT();
+        m_Messages.push_back( std::move( toolMessage ) );
+    }
 }
 
 

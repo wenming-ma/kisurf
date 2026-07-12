@@ -14777,21 +14777,17 @@ void AI_NEXT_ACTION_RUNTIME::prepareProviderMessageContext(
 
     aRequest.m_ContextOutputTokenLimit = session.ContextOutputTokenLimit();
     aRequest.m_ContextOutputTokens = session.ModelOutputTokens();
-    aRequest.m_ConversationMessages =
-            AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
+    aRequest.m_Context.m_Messages =
+            AI_AGENT_SESSION_RUNTIME::BuildModelMessages(
                     priorMessages, aRequest.m_ContextOutputTokenLimit );
 
     if( session.ShouldCompactMessages() )
     {
-        AI_PROVIDER_INPUT_BLOCK compactionNotice =
-                AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
-                        priorMessages, aRequest.m_ConversationMessages,
+        aRequest.m_Context.m_HistorySummary =
+                AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
+                        priorMessages, aRequest.m_Context.m_Messages,
                         aRequest.m_ContextOutputTokenLimit,
-                        wxS( "Next Action episode" ), wxS( "next_action" ) );
-
-        if( !compactionNotice.m_Text.IsEmpty() )
-            aRequest.m_ProviderInputBlocks.push_back(
-                    std::move( compactionNotice ) );
+                        wxS( "Next Action episode" ) );
     }
 
     session.RecordUserMessage( aRequest.m_UserText );
@@ -14834,14 +14830,14 @@ uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
 }
 
 
-wxString AI_NEXT_ACTION_RUNTIME::callableToolCatalogJson() const
+std::vector<AI_MODEL_TOOL_DEFINITION> AI_NEXT_ACTION_RUNTIME::callableModelTools() const
 {
     AI_TOOL_REGISTRY registry;
     RegisterNextActionRuntimeTools( registry, m_Tools );
     RegisterMemorySearchTool( registry, m_MemoryStore, m_LocalTextMemoryIndex );
     RegisterArtifactReadTool( registry,
                               [this]() { return m_ArtifactStore; } );
-    return registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
+    return registry.ProjectModelTools( AI_AGENT_PROFILE_KIND::NextAction );
 }
 
 
@@ -15817,61 +15813,39 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
 
-    const wxString callableCatalogJson = callableToolCatalogJson();
-    nlohmann::json callableCatalog =
-            nlohmann::json::parse( toUtf8String( callableCatalogJson ),
-                                   nullptr, false );
+    std::vector<AI_MODEL_TOOL_DEFINITION> callableTools = callableModelTools( );
     nlohmann::json callableToolNames = nlohmann::json::array();
+        for( const AI_MODEL_TOOL_DEFINITION& tool : callableTools )
+        callableToolNames.push_back( toUtf8String(tool.m_Name ) );
 
-    if( callableCatalog.is_array() )
-    {
-        for( const nlohmann::json& tool : callableCatalog )
-        {
-            if( !tool.is_object() || !tool.contains( "function" )
-                || !tool["function"].is_object() )
-            {
-                continue;
-            }
-
-            const nlohmann::json& function = tool["function"];
-
-            if( function.contains( "name" ) && function["name"].is_string() )
-                callableToolNames.push_back(
-                        function["name"].get<std::string>() );
-        }
-    }
-
-    nlohmann::json decisionInput =
-            { { "observation",
-                nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
-              { "callable_tool_names", std::move( callableToolNames ) },
-              { "publication_policy",
-                { { "runtime_gate_owned", true },
-                  { "required_review_decision", "publish" },
-                  { "publish_is_callable_tool", false },
-                  { "publish_path", "review_decision_then_runtime_promotion" } } },
-              { "tool_catalog_policy",
-                "Provider tool calls must use only callable_tool_names. Internal "
-                "runtime tool names are not model-callable." } };
+    nlohmann::json decisionInput = {
+        { "observation", nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
+        { "callable_tool_names", std::move(
+                callableToolNames ) },
+        { "publication_policy",
+          { { "runtime_gate_owned", true },
+            { "required_review_decision", "publish" },
+            { "publish_is_callable_tool", false },
+            { "publish_path", "review_decision_then_runtime_promotion" } } },
+        { "tool_catalog_policy", "Provider tool calls must use only callable_tool_names. Internal "
+                                 "runtime tool names are not model-callable." }
+    };
     normalizeNextActionToolNamesForProvider( decisionInput );
     request.m_UserText = fromUtf8String( decisionInput.dump() );
-    request.m_SystemPromptOverride =
-            wxS( "You are KiSurf's Next Action Agent. Decide whether the current "
-                 "observation should start a hidden attempt. Return one JSON "
-                 "object, not a JSON schema. Required field: decision_kind, one "
-                 "of attempt, wait, abandon. Optional fields: opportunity_type, "
-                 "reason_code, selected_candidate_index. For active routing, "
-                 "placement, or focused structured-surface fill states, prefer "
-                 "attempt when a generated candidate or callable tool can create "
-                 "a hidden attempt. Example: {\"decision_kind\":\"attempt\","
-                 "\"opportunity_type\":\"routing\",\"reason_code\":\"active_"
-                 "route_head\",\"selected_candidate_index\":0}. Never return "
-                 "{\"type\":\"object\"}." );
-    request.m_ResponseFormatJson = wxS( "{\"type\":\"json_object\"}" );
-    request.m_ToolCatalogJson = callableCatalogJson;
-    request.m_MaxToolRounds =
-            attemptPolicyForWorkState( aObservation.m_Kind ).m_MaxToolRounds;
-    request.m_DisableDefaultTools = true;
+    request.m_Context.m_SystemPrompt = wxS( "You are KiSurf's Next Action Agent. Decide whether the current "
+                                            "observation should start a hidden attempt. Return one JSON "
+                                            "object, not a JSON schema. Required field: decision_kind, one "
+                                            "of attempt, wait, abandon. Optional fields: opportunity_type, "
+                                            "reason_code, selected_candidate_index. For active routing, "
+                                            "placement, or focused structured-surface fill states, prefer "
+                                            "attempt when a generated candidate or callable tool can create "
+                                            "a hidden attempt. Example: {\"decision_kind\":\"attempt\","
+                                            "\"opportunity_type\":\"routing\",\"reason_code\":\"active_"
+                                            "route_head\",\"selected_candidate_index\":0}. Never return "
+                                            "{\"type\":\"object\"}." );
+    request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
+    request.m_Context.m_Tools = std::move( callableTools );
+    request.m_MaxToolRounds = attemptPolicyForWorkState( aObservation.m_Kind ).m_MaxToolRounds;
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
@@ -15912,29 +15886,10 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         return review;
     }
 
-    const wxString callableCatalogJson = callableToolCatalogJson();
-    nlohmann::json callableCatalog =
-            nlohmann::json::parse( toUtf8String( callableCatalogJson ),
-                                   nullptr, false );
+    std::vector<AI_MODEL_TOOL_DEFINITION> callableTools = callableModelTools( );
     nlohmann::json callableToolNames = nlohmann::json::array();
-
-    if( callableCatalog.is_array() )
-    {
-        for( const nlohmann::json& tool : callableCatalog )
-        {
-            if( !tool.is_object() || !tool.contains( "function" )
-                || !tool["function"].is_object() )
-            {
-                continue;
-            }
-
-            const nlohmann::json& function = tool["function"];
-
-            if( function.contains( "name" ) && function["name"].is_string() )
-                callableToolNames.push_back(
-                        function["name"].get<std::string>() );
-        }
-    }
+        for( const AI_MODEL_TOOL_DEFINITION& tool : callableTools )
+        callableToolNames.push_back( toUtf8String(tool.m_Name ) );
 
     nlohmann::json reviewInput =
             { { "observation", nlohmann::json::parse(
@@ -16026,7 +15981,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
     request.m_UserText = fromUtf8String( reviewInput.dump() );
     request.m_ToolResults = aInitialToolResults;
-    request.m_SystemPromptOverride = wxS( "You are reviewing a hidden KiSurf Next Action attempt. Decide "
+    request.m_Context.m_SystemPrompt = wxS( "You are reviewing a hidden KiSurf Next Action attempt. Decide "
                                           "whether to publish, retry, rollback_retry, or abandon. "
                                           "When previous_attempts are present, use their render, validation, "
                                           "rollback, and review feedback to avoid repeating failed work. "
@@ -16041,8 +15996,8 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "include review_basis with render_valid, validation_passed, "
                                           "budget_within_limits, and self_review_passed all true. Never "
                                           "return {\"type\":\"object\"}." );
-    request.m_ResponseFormatJson = wxS( "{\"type\":\"json_object\"}" );
-    request.m_ToolCatalogJson = callableCatalogJson;
+    request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
+    request.m_Context.m_Tools = std::move( callableTools );
     const ATTEMPT_BUDGET_POLICY policy = attemptPolicyForWorkState(
             budgetPolicyWorkStateForCandidate( aAttempt.m_Candidate ) );
     request.m_MaxToolRounds =
@@ -16051,7 +16006,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                            - aAttempt.m_BudgetCounters
                                                      .m_ToolRoundCount )
                     : 0;
-    request.m_DisableDefaultTools = true;
     request.m_ProviderInputBlocks.insert(
             request.m_ProviderInputBlocks.end(), aRuntimeFeedbackBlocks.begin(),
             aRuntimeFeedbackBlocks.end() );

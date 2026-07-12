@@ -18,6 +18,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
 #include <vector>
 #include <wx/string.h>
 
@@ -342,10 +343,53 @@ struct KICOMMON_API AI_PROVIDER_INPUT_BLOCK
     size_t   m_SentChars = 0;
 };
 
-struct KICOMMON_API AI_PROVIDER_CONVERSATION_MESSAGE
+struct KICOMMON_API AI_MODEL_MESSAGE
 {
     wxString m_Role;
-    wxString m_Content;
+    wxString                           m_Text;
+    size_t                             m_ModelOutputTokens = 0;
+    std::vector<AI_TOOL_CALL_RECORD>   m_ToolCalls;
+    std::optional<AI_TOOL_CALL_RECORD> m_ToolResult;
+    AI_VISUAL_SNAPSHOT                 m_Visual;
+};
+
+struct KICOMMON_API AI_MODEL_TOOL_DEFINITION
+{
+    wxString m_Name;
+    wxString m_Description;
+    wxString m_ParametersSchemaJson;
+};
+
+enum class AI_MODEL_RESPONSE_FORMAT_KIND
+{
+    Text,
+    JsonObject,
+    JsonSchema
+};
+
+struct KICOMMON_API AI_MODEL_RESPONSE_FORMAT
+{
+    AI_MODEL_RESPONSE_FORMAT_KIND m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::Text;
+    wxString                      m_Name;
+    wxString                      m_SchemaJson;
+    bool                          m_Strict = false;
+};
+
+enum class AI_MODEL_TOOL_CHOICE
+{
+    None,
+    Auto,
+    Required
+};
+
+struct KICOMMON_API AI_PROVIDER_CONTEXT
+{
+    wxString                              m_SystemPrompt;
+    wxString                              m_HistorySummary;
+    std::vector<AI_MODEL_MESSAGE>         m_Messages;
+    std::vector<AI_MODEL_TOOL_DEFINITION> m_Tools;
+    AI_MODEL_RESPONSE_FORMAT              m_ResponseFormat;
+    AI_MODEL_TOOL_CHOICE                  m_ToolChoice = AI_MODEL_TOOL_CHOICE::Auto;
 };
 
 enum class AI_PROVIDER_REQUEST_KIND
@@ -364,14 +408,9 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     AI_CONTEXT_VERSION               m_ContextVersion;
     AI_CONTEXT_SNAPSHOT              m_ContextSnapshot;
     wxString                         m_UserText;
-    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> m_ConversationMessages;
+    AI_PROVIDER_CONTEXT                  m_Context;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolResults;
-    wxString                         m_SystemPromptOverride;
-    wxString                         m_ResponseFormatJson;
-    wxString                         m_ToolCatalogJson;
     size_t                           m_MaxToolRounds = 1;
-    bool                             m_DisableDefaultTools = false;
-    bool                             m_RequireToolCall = false;
     size_t                           m_ContextOutputTokenLimit = 160000;
     size_t                           m_ContextOutputTokens = 0;
     bool                             m_IncludeContextSnapshotInPrompt = false;
@@ -380,7 +419,6 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     size_t                           m_ImmutableProviderInputChars = 0;
     size_t                           m_DynamicProviderInputChars = 0;
     size_t                           m_ContextEstimatedChars = 0;
-    wxString                         m_CompiledUserMessageText;
     wxString                         m_PromptTraceJson;
     std::vector<AI_PROVIDER_INPUT_BLOCK> m_ProviderInputBlocks;
     std::vector<AI_PROVIDER_INPUT_BLOCK> m_RetrievedMemoryBlocks;
@@ -396,6 +434,7 @@ struct KICOMMON_API AI_PROVIDER_RESPONSE
     wxString                         m_Body;
     wxString                         m_ProviderTraceJson;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolCalls;
+    std::vector<std::vector<AI_TOOL_CALL_RECORD>> m_CompletedToolCallRounds;
     size_t                           m_OutputTokens = 0;
 };
 

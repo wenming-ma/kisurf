@@ -2,6 +2,8 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+
 #include <cstddef>
 #include <string>
 #include <vector>
@@ -48,20 +50,43 @@ std::string editorKindName( AI_EDITOR_KIND aKind )
 }
 
 
-size_t conversationMessageChars(
-        const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+size_t toolResultChars( const AI_TOOL_CALL_RECORD& aResult );
+
+
+size_t modelMessageChars( const AI_MODEL_MESSAGE& aMessage )
 {
-    return aMessage.m_Role.length() + aMessage.m_Content.length();
+    size_t chars = aMessage.m_Role.length() + aMessage.m_Text.length() + aMessage.m_Visual.m_DataUri.length();
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aMessage.m_ToolCalls )
+        chars += toolResultChars( toolCall );
+
+    if( aMessage.m_ToolResult )
+        chars += toolResultChars( *aMessage.m_ToolResult );
+
+    return chars;
 }
 
 
-size_t conversationMessagesChars(
-        const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aMessages )
+size_t modelMessagesChars(
+        const std::vector<AI_MODEL_MESSAGE>& aMessages )
 {
     size_t chars = 0;
 
-    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message : aMessages )
-        chars += conversationMessageChars( message );
+    for( const AI_MODEL_MESSAGE& message : aMessages )
+        chars += modelMessageChars( message );
+
+    return chars;
+}
+
+
+size_t modelToolsChars( const std::vector<AI_MODEL_TOOL_DEFINITION>& aTools )
+{
+    size_t chars = 0;
+
+    for( const AI_MODEL_TOOL_DEFINITION& tool : aTools )
+    {
+        chars += tool.m_Name.length() + tool.m_Description.length() + tool.m_ParametersSchemaJson.length();
+    }
 
     return chars;
 }
@@ -322,21 +347,8 @@ void appendOmittedInputSummaryBlock( AI_PROVIDER_REQUEST& aRequest,
 }
 
 
-nlohmann::json providerUserMessageContent( const wxString& aUserContent,
-                                           const AI_VISUAL_SNAPSHOT& aVisual )
-{
-    if( !aVisual.HasPixels() )
-        return toUtf8String( aUserContent );
-
-    return nlohmann::json::array(
-            { { { "type", "text" }, { "text", toUtf8String( aUserContent ) } },
-              { { "type", "image_url" },
-                { "image_url", { { "url", toUtf8String( aVisual.m_DataUri ) } } } } } );
-}
-
-
-std::string providerToolResultContent( const AI_TOOL_CALL_RECORD& aToolCall,
-                                       const AI_CONTEXT_VERSION& aContextVersion )
+wxString modelToolResultContent( const AI_TOOL_CALL_RECORD& aToolCall,
+                                 const AI_CONTEXT_VERSION& aContextVersion )
 {
     nlohmann::json rawResult;
 
@@ -366,45 +378,30 @@ std::string providerToolResultContent( const AI_TOOL_CALL_RECORD& aToolCall,
             { "board_state_version", contextVersionJson( aContextVersion ) } } }
     };
 
-    return envelope.dump();
+    return fromUtf8String( envelope.dump() );
 }
 
 
-void appendProviderToolResultMessages(
-        nlohmann::json& aMessages,
-        const std::vector<AI_TOOL_CALL_RECORD>& aToolResults,
-        const AI_CONTEXT_VERSION& aContextVersion )
+void appendModelToolResultMessages( std::vector<AI_MODEL_MESSAGE>&          aMessages,
+                                    const std::vector<AI_TOOL_CALL_RECORD>& aToolResults,
+                                    const AI_CONTEXT_VERSION&               aContextVersion )
 {
     if( aToolResults.empty() )
         return;
 
-    nlohmann::json toolCalls = nlohmann::json::array();
+    AI_MODEL_MESSAGE assistantMessage;
+    assistantMessage.m_Role = wxS( "assistant" );
+    assistantMessage.m_ToolCalls = aToolResults;
+    aMessages.push_back( std::move( assistantMessage ) );
 
     for( const AI_TOOL_CALL_RECORD& toolResult : aToolResults )
     {
-        std::string arguments = toUtf8String( toolResult.m_ArgumentsJson );
-
-        if( arguments.empty() )
-            arguments = "{}";
-
-        toolCalls.push_back(
-                { { "id", toUtf8String( toolResult.m_ToolCallId ) },
-                  { "type", "function" },
-                  { "function",
-                    { { "name", toUtf8String( toolResult.m_ToolName ) },
-                      { "arguments", arguments } } } } );
-    }
-
-    aMessages.push_back( { { "role", "assistant" },
-                           { "content", nullptr },
-                           { "tool_calls", toolCalls } } );
-
-    for( const AI_TOOL_CALL_RECORD& toolResult : aToolResults )
-    {
-        aMessages.push_back( { { "role", "tool" },
-                               { "tool_call_id", toUtf8String( toolResult.m_ToolCallId ) },
-                               { "content", providerToolResultContent(
-                                     toolResult, aContextVersion ) } } );
+        AI_MODEL_MESSAGE toolMessage;
+        toolMessage.m_Role = wxS( "tool" );
+        toolMessage.m_Text = modelToolResultContent( toolResult, aContextVersion );
+        toolMessage.m_ToolResult = toolResult;
+        toolMessage.m_ToolResult->m_Visual = AI_VISUAL_SNAPSHOT();
+        aMessages.push_back( std::move( toolMessage ) );
     }
 
     for( const AI_TOOL_CALL_RECORD& toolResult : aToolResults )
@@ -418,8 +415,12 @@ void appendProviderToolResultMessages(
                    << wxS( "). Inspect this image as the visual result of that "
                            "tool call." );
 
-        aMessages.push_back(
-                { { "role", "user" }, { "content", providerUserMessageContent( imageLabel, toolResult.m_Visual ) } } );
+        AI_MODEL_MESSAGE imageMessage;
+        imageMessage.m_Role = wxS( "user" );
+        imageMessage.m_Text = imageLabel;
+        imageMessage.m_Visual = toolResult.m_Visual;
+
+        aMessages.push_back( std::move( imageMessage ) );
     }
 }
 
@@ -454,47 +455,12 @@ wxString semanticObservationToolInstruction()
 }
 
 
-bool toolCatalogContainsFunction( const wxString& aToolCatalogJson,
-                                  const wxString& aToolName )
+bool modelToolsContain( const std::vector<AI_MODEL_TOOL_DEFINITION>& aTools, const wxString& aToolName )
 {
-    nlohmann::json catalog = nlohmann::json::parse(
-            toUtf8String( aToolCatalogJson ), nullptr, false );
-
-    if( catalog.is_discarded() )
-        return false;
-
-    const nlohmann::json* tools = nullptr;
-
-    if( catalog.is_array() )
+    for( const AI_MODEL_TOOL_DEFINITION& tool : aTools )
     {
-        tools = &catalog;
-    }
-    else if( catalog.is_object() && catalog.contains( "tools" )
-             && catalog["tools"].is_array() )
-    {
-        tools = &catalog["tools"];
-    }
-
-    if( !tools )
-        return false;
-
-    const std::string expected = toUtf8String( aToolName );
-
-    for( const nlohmann::json& tool : *tools )
-    {
-        if( !tool.is_object() || !tool.contains( "function" )
-            || !tool["function"].is_object() )
-        {
-            continue;
-        }
-
-        const nlohmann::json& function = tool["function"];
-
-        if( function.contains( "name" ) && function["name"].is_string()
-            && function["name"].get<std::string>() == expected )
-        {
+        if( tool.m_Name == aToolName )
             return true;
-        }
     }
 
     return false;
@@ -526,21 +492,15 @@ void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
         { "provider_input_has_omissions", aRequest.m_ProviderInputHasOmissions },
         { "input_breakdown",
           { { "system_prompt_chars",
-              aRequest.m_SystemPromptOverride.length() },
-            { "tool_catalog_chars", aRequest.m_ToolCatalogJson.length() },
-            { "conversation_messages_chars",
-              conversationMessagesChars( aRequest.m_ConversationMessages ) },
-            { "compiled_user_input_chars",
-              aRequest.m_CompiledUserMessageText.length() },
+              aRequest.m_Context.m_SystemPrompt.length() },
+            { "history_summary_chars", aRequest.m_Context.m_HistorySummary.length() },
+            { "tool_definition_chars", modelToolsChars( aRequest.m_Context.m_Tools ) },
+            { "message_chars", modelMessagesChars( aRequest.m_Context.m_Messages ) },
             { "tool_results",
-              { { "chars", toolResultsChars( aRequest.m_ToolResults ) },
-                { "counted_toward_context_limit", false } } },
-            { "immutable_input_chars",
-              aRequest.m_ImmutableProviderInputChars },
-            { "dynamic_input_chars",
-              aRequest.m_DynamicProviderInputChars },
-            { "total_input_chars",
-              aRequest.m_ContextEstimatedChars } } },
+              { { "chars", toolResultsChars( aRequest.m_ToolResults ) }, { "counted_toward_context_limit", false } } },
+            { "immutable_input_chars", aRequest.m_ImmutableProviderInputChars },
+            { "dynamic_input_chars", aRequest.m_DynamicProviderInputChars },
+            { "total_input_chars", aRequest.m_ContextEstimatedChars } } },
         { "blocks", std::move( blocks ) },
         { "omitted", std::move( omitted ) }
     };
@@ -550,29 +510,96 @@ void finalizePromptTrace( AI_PROVIDER_REQUEST& aRequest )
 } // namespace
 
 
+wxString AiBuildModelToolResultContent( const AI_TOOL_CALL_RECORD& aToolCall,
+                                        const AI_CONTEXT_VERSION&  aContextVersion )
+{
+    return modelToolResultContent( aToolCall, aContextVersion );
+}
+
+
+void AiRefreshCompiledProviderInput( AI_PROVIDER_REQUEST& aRequest )
+{
+    aRequest.m_ProviderInputBlocks.erase( std::remove_if( aRequest.m_ProviderInputBlocks.begin(),
+                                                          aRequest.m_ProviderInputBlocks.end(),
+                                                          []( const AI_PROVIDER_INPUT_BLOCK& aBlock )
+                                                          {
+                                                              return aBlock.m_Kind == wxS( "fixed_provider_input" );
+                                                          } ),
+                                          aRequest.m_ProviderInputBlocks.end() );
+
+    const size_t systemPromptChars = aRequest.m_Context.m_SystemPrompt.length();
+    const size_t toolDefinitionChars = modelToolsChars( aRequest.m_Context.m_Tools );
+    const size_t responseFormatChars = aRequest.m_Context.m_ResponseFormat.m_Name.length()
+                                       + aRequest.m_Context.m_ResponseFormat.m_SchemaJson.length();
+
+    aRequest.m_ImmutableProviderInputChars = systemPromptChars + toolDefinitionChars + responseFormatChars;
+    aRequest.m_DynamicProviderInputChars =
+            aRequest.m_Context.m_HistorySummary.length() + modelMessagesChars( aRequest.m_Context.m_Messages );
+    aRequest.m_ContextEstimatedChars = aRequest.m_ImmutableProviderInputChars + aRequest.m_DynamicProviderInputChars;
+    aRequest.m_ContextCompiled = true;
+
+    appendFixedInputTrace( aRequest, wxS( "provider.system_prompt" ), wxS( "agent_profile" ), systemPromptChars );
+    appendFixedInputTrace( aRequest, wxS( "provider.tools" ), wxS( "tool_registry_projection" ), toolDefinitionChars );
+
+    if( !aRequest.m_Context.m_HistorySummary.IsEmpty() )
+    {
+        appendFixedInputTrace( aRequest, wxS( "provider.history_summary" ), wxS( "context_transform" ),
+                               aRequest.m_Context.m_HistorySummary.length() );
+    }
+
+    finalizePromptTrace( aRequest );
+}
+
+
+AI_PROVIDER_REQUEST AiAppendProviderToolExchange( const AI_PROVIDER_REQUEST&              aRequest,
+                                                  const std::vector<AI_TOOL_CALL_RECORD>& aCompletedToolCalls )
+{
+    AI_PROVIDER_REQUEST compiled = aRequest.m_ContextCompiled ? aRequest : AiCompileProviderInput( aRequest );
+
+    if( aCompletedToolCalls.empty() )
+        return compiled;
+
+    appendModelToolResultMessages( compiled.m_Context.m_Messages, aCompletedToolCalls, compiled.m_ContextVersion );
+    compiled.m_ToolResults.insert( compiled.m_ToolResults.end(), aCompletedToolCalls.begin(),
+                                   aCompletedToolCalls.end() );
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aCompletedToolCalls )
+        appendToolResultTrace( compiled, toolCall, toolCall );
+
+    AiRefreshCompiledProviderInput( compiled );
+    return compiled;
+}
+
+
 AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest )
 {
     if( aRequest.m_ContextCompiled )
         return aRequest;
 
     AI_PROVIDER_REQUEST compiled = aRequest;
-    const size_t systemPromptChars = aRequest.m_SystemPromptOverride.length();
-    const size_t toolCatalogChars = aRequest.m_ToolCatalogJson.length();
-    const size_t immutableInputChars = systemPromptChars + toolCatalogChars;
+    const size_t systemPromptChars = aRequest.m_Context.m_SystemPrompt.length();
+    const size_t toolDefinitionChars = modelToolsChars( aRequest.m_Context.m_Tools );
+    const size_t responseFormatChars = aRequest.m_Context.m_ResponseFormat.m_Name.length()
+                                       + aRequest.m_Context.m_ResponseFormat.m_SchemaJson.length();
+    const size_t immutableInputChars = systemPromptChars + toolDefinitionChars + responseFormatChars;
 
     compiled.m_ContextCompiled = true;
     compiled.m_ImmutableProviderInputChars = immutableInputChars;
     compiled.m_DynamicProviderInputChars = 0;
     compiled.m_ContextEstimatedChars = 0;
-    compiled.m_CompiledUserMessageText.Clear();
     compiled.m_PromptTraceJson.Clear();
     compiled.m_ProviderInputBlocks.clear();
 
     appendFixedInputTrace( compiled, wxS( "provider.system_prompt" ),
                            wxS( "agent_profile" ), systemPromptChars );
-    appendFixedInputTrace( compiled, wxS( "provider.tool_catalog" ),
-                           wxS( "tool_registry_projection" ),
-                           toolCatalogChars );
+    appendFixedInputTrace( compiled, wxS( "provider.tools" ),
+                           wxS( "tool_registry_projection" ), toolDefinitionChars );
+
+    if( !compiled.m_Context.m_HistorySummary.IsEmpty() )
+    {
+        appendFixedInputTrace( compiled, wxS( "provider.history_summary" ), wxS( "context_transform" ),
+                               compiled.m_Context.m_HistorySummary.length() );
+    }
 
     compiled.m_ContextSnapshot = aRequest.m_ContextSnapshot;
 
@@ -616,12 +643,12 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
     else if( compiled.m_ContextSnapshot.HasContext() )
     {
         const wxString boardViewTool = boardViewToolName();
-        const bool boardViewToolAvailable = toolCatalogContainsFunction( compiled.m_ToolCatalogJson, boardViewTool );
+        const bool boardViewToolAvailable = modelToolsContain( compiled.m_Context.m_Tools, boardViewTool );
         const bool semanticObservationToolAvailable =
                 isNextActionRequestKind( compiled.m_RequestKind )
-                && toolCatalogContainsFunction( compiled.m_ToolCatalogJson, wxS( "observation_read" ) );
+                && modelToolsContain( compiled.m_Context.m_Tools, wxS( "observation_read" ) );
 
-        if( !compiled.m_ToolCatalogJson.IsEmpty() )
+        if( !compiled.m_Context.m_Tools.empty() )
         {
             nlohmann::json metadata = {
                 { "editor_kind", editorKindName( compiled.m_ContextSnapshot.m_EditorKind ) },
@@ -678,65 +705,21 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
 
     appendOmittedInputSummaryBlock( compiled, userContent );
 
-    compiled.m_CompiledUserMessageText = userContent;
+    AI_MODEL_MESSAGE userMessage;
+    userMessage.m_Role = wxS( "user" );
+    userMessage.m_Text = userContent;
+
+    if( compiled.m_IncludeContextSnapshotInPrompt )
+        userMessage.m_Visual = compiled.m_ContextSnapshot.m_Visual;
+
+    compiled.m_Context.m_Messages.push_back( std::move( userMessage ) );
+    appendModelToolResultMessages( compiled.m_Context.m_Messages, compiled.m_ToolResults, compiled.m_ContextVersion );
     const size_t dynamicInputChars =
-            userContent.length()
-            + conversationMessagesChars( compiled.m_ConversationMessages );
+            compiled.m_Context.m_HistorySummary.length()
+            + modelMessagesChars( compiled.m_Context.m_Messages );
     compiled.m_DynamicProviderInputChars = dynamicInputChars;
     compiled.m_ContextEstimatedChars = immutableInputChars + dynamicInputChars;
 
     finalizePromptTrace( compiled );
     return compiled;
-}
-
-
-wxString AiCompileProviderMessagesJson( const AI_PROVIDER_REQUEST& aRequest,
-                                        const wxString& aDefaultSystemPrompt )
-{
-    AI_PROVIDER_REQUEST requestForCompile = aRequest;
-
-    if( requestForCompile.m_SystemPromptOverride.IsEmpty() )
-    {
-        requestForCompile.m_SystemPromptOverride = aDefaultSystemPrompt;
-        requestForCompile.m_ContextCompiled = false;
-    }
-
-    AI_PROVIDER_REQUEST compiled =
-            requestForCompile.m_ContextCompiled
-                    ? requestForCompile
-                    : AiCompileProviderInput( requestForCompile );
-
-    const wxString& systemPrompt = compiled.m_SystemPromptOverride;
-
-    AI_VISUAL_SNAPSHOT emptyVisual;
-    const AI_VISUAL_SNAPSHOT& visual =
-            compiled.m_IncludeContextSnapshotInPrompt
-                    ? compiled.m_ContextSnapshot.m_Visual
-                    : emptyVisual;
-
-    nlohmann::json messages = nlohmann::json::array(
-            { { { "role", "system" },
-                { "content", toUtf8String( systemPrompt ) } } } );
-
-    for( const AI_PROVIDER_CONVERSATION_MESSAGE& message :
-         compiled.m_ConversationMessages )
-    {
-        if( message.m_Role.IsEmpty() || message.m_Content.IsEmpty() )
-            continue;
-
-        messages.push_back( {
-                { "role", toUtf8String( message.m_Role ) },
-                { "content", toUtf8String( message.m_Content ) } } );
-    }
-
-    messages.push_back( {
-            { "role", "user" },
-            { "content",
-              providerUserMessageContent( compiled.m_CompiledUserMessageText,
-                                          visual ) } } );
-
-    appendProviderToolResultMessages( messages, compiled.m_ToolResults,
-                                      compiled.m_ContextVersion );
-
-    return fromUtf8String( messages.dump() );
 }

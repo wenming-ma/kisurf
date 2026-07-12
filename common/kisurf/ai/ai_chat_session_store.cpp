@@ -25,16 +25,6 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
-nlohmann::json messageToJson( const AI_CHAT_SESSION_MESSAGE_RECORD& aMessage )
-{
-    return {
-        { "role", toUtf8String( aMessage.m_Role ) },
-        { "text", toUtf8String( aMessage.m_Text ) },
-        { "model_output_tokens", aMessage.m_ModelOutputTokens }
-    };
-}
-
-
 AI_TOOL_CALL_RECORD toolCallFromJson( const nlohmann::json& aToolCall )
 {
     AI_TOOL_CALL_RECORD record;
@@ -78,16 +68,46 @@ nlohmann::json toolCallToJson( const AI_TOOL_CALL_RECORD& aToolCall )
 }
 
 
-AI_CHAT_SESSION_MESSAGE_RECORD messageFromJson( const nlohmann::json& aMessage )
+nlohmann::json messageToJson( const AI_MODEL_MESSAGE& aMessage )
 {
-    AI_CHAT_SESSION_MESSAGE_RECORD record;
+    nlohmann::json toolCalls = nlohmann::json::array();
 
-    if( aMessage.is_object() )
+    for( const AI_TOOL_CALL_RECORD& toolCall : aMessage.m_ToolCalls )
+        toolCalls.push_back( toolCallToJson( toolCall ) );
+
+    nlohmann::json result = { { "role", toUtf8String( aMessage.m_Role ) },
+                              { "text", toUtf8String( aMessage.m_Text ) },
+                              { "model_output_tokens", aMessage.m_ModelOutputTokens },
+                              { "tool_calls", std::move( toolCalls ) } };
+
+    if( aMessage.m_ToolResult )
+        result["tool_result"] = toolCallToJson( *aMessage.m_ToolResult );
+
+    return result;
+}
+
+
+std::optional<AI_MODEL_MESSAGE> messageFromJson( const nlohmann::json& aMessage )
+{
+
+    if( ! aMessage.is_object() || !aMessage.contains( "role" ) || !aMessage["role"].is_string() )
     {
-        record.m_Role = fromUtf8String( aMessage.value( "role", std::string() ) );
-        record.m_Text = fromUtf8String( aMessage.value( "text", std::string() ) );
-        record.m_ModelOutputTokens = aMessage.value( "model_output_tokens", 0ull );
+        return std::nullopt;
     }
+
+    AI_MODEL_MESSAGE record;
+        record.m_Role = fromUtf8String( aMessage["role"].get<std::string>() );
+    record.m_Text = fromUtf8String( aMessage.value( "text", std::string() ) );
+        record.m_ModelOutputTokens = aMessage.value( "model_output_tokens", 0ull );
+
+    if( aMessage.contains( "tool_calls" ) && aMessage["tool_calls"].is_array() )
+    {
+        for( const nlohmann::json& toolCall : aMessage["tool_calls"] )
+            record.m_ToolCalls.push_back( toolCallFromJson( toolCall ) );
+    }
+
+    if( aMessage.contains( "tool_result" ) && aMessage["tool_result"].is_object() )
+        record.m_ToolResult = toolCallFromJson( aMessage["tool_result"] );
 
     return record;
 }
@@ -172,23 +192,15 @@ bool AI_CHAT_SESSION_STORE::WriteSession( const AI_CHAT_SESSION_RECORD& aRecord,
 
     nlohmann::json messages = nlohmann::json::array();
 
-    for( const AI_CHAT_SESSION_MESSAGE_RECORD& message : aRecord.m_Messages )
+    for( const AI_MODEL_MESSAGE& message : aRecord.m_Messages )
         messages.push_back( messageToJson( message ) );
 
-    nlohmann::json toolCalls = nlohmann::json::array();
-
-    for( const AI_TOOL_CALL_RECORD& toolCall : aRecord.m_ToolCalls )
-        toolCalls.push_back( toolCallToJson( toolCall ) );
-
-    nlohmann::json payload = {
-        { "schema", { { "name", "kisurf.ai.chat_session" }, { "version", 2 } } },
-        { "conversation_id", aRecord.m_ConversationId },
-        { "project_id", toUtf8String( aRecord.m_ProjectId ) },
-        { "document_id", toUtf8String( aRecord.m_DocumentId ) },
-        { "message_count", aRecord.m_Messages.size() },
-        { "tool_call_count", aRecord.m_ToolCalls.size() },
-        { "messages", std::move( messages ) },
-        { "tool_calls", std::move( toolCalls ) }
+    nlohmann::json payload = { { "schema", { { "name", "kisurf.ai.chat_session" }, { "version", 3 } } },
+                               { "conversation_id", aRecord.m_ConversationId },
+                               { "project_id", toUtf8String( aRecord.m_ProjectId ) },
+                               { "document_id", toUtf8String( aRecord.m_DocumentId ) },
+                               { "message_count", aRecord.m_Messages.size() },
+        { "messages", std::move( messages ) }
     };
 
     const wxString path = SessionPath( aRecord.m_ConversationId );
@@ -252,7 +264,8 @@ AI_CHAT_SESSION_RECORD AI_CHAT_SESSION_STORE::LoadSession(
     if( !payload.contains( "schema" ) || !payload["schema"].is_object()
         || payload["schema"].value( "name", std::string() )
                    != "kisurf.ai.chat_session"
-        || payload["schema"].value( "version", 0 ) != 2 )
+        || payload["schema"].value( "version", 0 ) != 3 || !payload.contains( "messages" )
+        || !payload["messages"].is_array() )
     {
         aError = wxString::Format( wxS( "Unsupported chat session schema: %s" ), path );
         return record;
@@ -261,21 +274,17 @@ AI_CHAT_SESSION_RECORD AI_CHAT_SESSION_STORE::LoadSession(
     record.m_ConversationId = payload.value( "conversation_id", 0ull );
     record.m_ProjectId = fromUtf8String( payload.value( "project_id", std::string() ) );
     record.m_DocumentId = fromUtf8String( payload.value( "document_id", std::string() ) );
-
-    auto messagesIt = payload.find( "messages" );
-
-    if( messagesIt != payload.end() && messagesIt->is_array() )
+        for( const nlohmann::json& messageJson : payload["messages"] )
     {
-        for( const nlohmann::json& message : *messagesIt )
-            record.m_Messages.push_back( messageFromJson( message ) );
-    }
+        std::optional<AI_MODEL_MESSAGE> message = messageFromJson( messageJson );
 
-    auto toolCallsIt = payload.find( "tool_calls" );
+        if( !message )
+        {
+            aError = wxString::Format( wxS( "Invalid chat session message: %s" ), path );
+            return AI_CHAT_SESSION_RECORD();
+        }
 
-    if( toolCallsIt != payload.end() && toolCallsIt->is_array() )
-    {
-        for( const nlohmann::json& toolCall : *toolCallsIt )
-            record.m_ToolCalls.push_back( toolCallFromJson( toolCall ) );
+        record.m_Messages.push_back( std::move( * message ) );
     }
 
     aError.clear();

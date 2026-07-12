@@ -1,6 +1,8 @@
 #include <boost/test/unit_test.hpp>
 #include <kisurf/ai/ai_agent_session_runtime.h>
 
+#include "ai_test_provider_context.h"
+
 BOOST_AUTO_TEST_SUITE( AiAgentSessionRuntime )
 
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeOwnsConversationIdAndMessages )
@@ -130,13 +132,16 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeKeepsSeparateCompleteToolCallAndResultMe
 
     BOOST_REQUIRE_EQUAL( runtime.Messages().size(), 2 );
     BOOST_CHECK_EQUAL( runtime.Messages().front().m_Role,
-                       wxString( wxS( "tool_call" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
-            wxS( "\"tool_name\":\"kisurf_run_script\"" ) ) );
-    BOOST_CHECK( runtime.Messages().front().m_Text.Contains(
-            wxS( "\"script\":\"session.move_items(...)\"" ) ) );
+                       wxString( wxS( "assistant" ) ) );
+    BOOST_REQUIRE_EQUAL( runtime.Messages().front().m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( runtime.Messages().front().m_ToolCalls.front().m_ToolName,
+                       wxString( wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( runtime.Messages().front().m_ToolCalls.front().m_ArgumentsJson.Contains(
+            wxS( "session.move_items(...)" ) ) );
     BOOST_CHECK_EQUAL( runtime.Messages().back().m_Role,
-                       wxString( wxS( "tool_result" ) ) );
+                       wxString( wxS( "tool" ) ) );
+    BOOST_REQUIRE( runtime.Messages().back().m_ToolResult.has_value() );
+    BOOST_CHECK_EQUAL( runtime.Messages().back().m_ToolResult->m_ToolCallId, wxString( wxS( "call-large" ) ) );
     BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
             wxS( "\"status\":\"success\"" ) ) );
     BOOST_CHECK( runtime.Messages().back().m_Text.Contains(
@@ -191,11 +196,11 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionExcludesToolResult
     runtime.RecordToolCallMessages( toolCall );
     runtime.RecordAssistantMessage( wxS( "small recent answer" ), 20 );
 
-    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages =
-            runtime.BuildProviderConversationMessages( 80 );
+    std::vector<AI_MODEL_MESSAGE> messages =
+            runtime.BuildModelMessages( 80 );
 
     BOOST_REQUIRE_EQUAL( messages.size(), 4 );
-    BOOST_CHECK_EQUAL( messages.back().m_Content,
+    BOOST_CHECK_EQUAL( messages.back().m_Text,
                        wxString( wxS( "small recent answer" ) ) );
 }
 
@@ -209,11 +214,11 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeConversationProjectionKeepsContiguousRec
     runtime.RecordUserMessage( wxString( 'x', 1000 ) );
     runtime.RecordAssistantMessage( wxS( "recent answer" ), 10 );
 
-    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> messages =
-            runtime.BuildProviderConversationMessages( 20 );
+    std::vector<AI_MODEL_MESSAGE> messages =
+            runtime.BuildModelMessages( 20 );
 
     BOOST_REQUIRE_EQUAL( messages.size(), 2 );
-    BOOST_CHECK_EQUAL( messages.back().m_Content,
+    BOOST_CHECK_EQUAL( messages.back().m_Text,
                        wxString( wxS( "recent answer" ) ) );
 }
 

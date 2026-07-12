@@ -1228,10 +1228,10 @@ std::vector<AI_MODEL_TOOL_PROJECTION> AI_TOOL_REGISTRY::ProjectTools(
 }
 
 
-wxString AI_TOOL_REGISTRY::ProjectToolCatalogJson(
+std::vector<AI_MODEL_TOOL_DEFINITION> AI_TOOL_REGISTRY::ProjectModelTools(
         AI_AGENT_PROFILE_KIND aProfile ) const
 {
-    nlohmann::json tools = nlohmann::json::array();
+    std::vector<AI_MODEL_TOOL_DEFINITION> tools;
 
     for( const AI_MODEL_TOOL_PROJECTION& projection : ProjectTools( aProfile ) )
     {
@@ -1260,17 +1260,16 @@ wxString AI_TOOL_REGISTRY::ProjectToolCatalogJson(
         if( parameters.is_discarded() || !parameters.is_object() )
             parameters = { { "type", "object" } };
 
-        nlohmann::json function = {
-            { "name", toUtf8String( projection.m_Name ) },
-            { "description", toUtf8String( description ) },
-            { "parameters", std::move( parameters ) }
-        };
-
-        tools.push_back( { { "type", "function" },
-                           { "function", std::move( function ) } } );
+        AI_MODEL_TOOL_DEFINITION tool;
+        tool.m_Name = projection.m_Name;
+        tool.m_Description = std::move( description );
+        tool.m_ParametersSchemaJson = wxString::FromUTF8( parameters.dump().c_str() );
+        tools.push_back( std::move( tool ) );
     }
 
-    return wxString::FromUTF8( tools.dump().c_str() );
+    return
+
+        tools;
 }
 
 

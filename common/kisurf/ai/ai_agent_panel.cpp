@@ -352,18 +352,6 @@ void finalizeStreamingTimelineItems(
 }
 
 
-nlohmann::json timelineConversationPayload( const wxString& aText )
-{
-    const int payloadStart = aText.Find( '\n' );
-
-    if( payloadStart == wxNOT_FOUND )
-        return nlohmann::json();
-
-    return nlohmann::json::parse(
-            toUtf8String( aText.Mid( payloadStart + 1 ) ), nullptr, false );
-}
-
-
 AI_AGENT_TIMELINE_ITEM* timelineToolItem(
         std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
         uint64_t aRequestId, const wxString& aToolCallId )
@@ -1035,8 +1023,8 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsFromMessages(
 
     for( const AI_AGENT_MESSAGE& message : aMessages )
     {
-        if( message.m_Role == wxS( "user" )
-            || message.m_Role == wxS( "assistant" ) )
+        if( ( message.m_Role == wxS( "user" )
+            || message.m_Role == wxS( "assistant" ) ) && !message.m_Text.IsEmpty( ) )
         {
             AI_AGENT_TIMELINE_ITEM item;
             item.m_Id = wxString::Format( wxS( "history-%llu" ),
@@ -1048,58 +1036,41 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsFromMessages(
             item.m_Title = timelineKindLabel( item.m_Kind );
             item.m_Text = message.m_Text;
             items.push_back( std::move( item ) );
-            continue;
         }
 
-        if( message.m_Role != wxS( "tool_call" )
-            && message.m_Role != wxS( "tool_result" ) )
-        {
-            continue;
-        }
-
-        nlohmann::json payload = timelineConversationPayload( message.m_Text );
-
-        if( payload.is_discarded() || !payload.is_object() )
-            continue;
-
-        const uint64_t requestId =
-                payload.contains( "request_id" )
-                        && payload["request_id"].is_number_unsigned()
-                        ? payload["request_id"].get<uint64_t>()
-                        : 0;
-        const wxString toolCallId =
-                payload.contains( "tool_call_id" )
-                        && payload["tool_call_id"].is_string()
-                        ? fromUtf8String( payload["tool_call_id"].get<std::string>() )
-                        : wxString();
-        const wxString toolName =
-                payload.contains( "tool_name" ) && payload["tool_name"].is_string()
-                        ? fromUtf8String( payload["tool_name"].get<std::string>() )
-                        : wxString( wxS( "Unknown tool" ) );
-
-        AI_AGENT_TIMELINE_ITEM* item = timelineToolItem(
-                items, requestId, toolCallId );
-
-        if( !item )
+        for( const AI_TOOL_CALL_RECORD& toolCall : message.m_ToolCalls )
         {
             AI_AGENT_TIMELINE_ITEM toolItem;
             toolItem.m_Id = wxString::Format(
                     wxS( "history-tool-%llu" ),
                     static_cast<unsigned long long>( ++ordinal ) );
-            toolItem.m_RequestId = requestId;
+            toolItem.m_RequestId = toolCall.m_RequestId;
             toolItem.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::Tool;
             toolItem.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Running;
-            toolItem.m_Title = toolName;
-            toolItem.m_ToolCallId = toolCallId;
+            toolItem.m_Title = toolCall.m_ToolName.IsEmpty() ? wxString( wxS( "Unknown tool" ) ) : toolCall.m_ToolName;
+            toolItem.m_ToolCallId = toolCall.m_ToolCallId;
+            items.push_back( std::move( toolItem ) );
+        }
+
+        if( message.m_Role == wxS( "tool" ) && message.m_ToolResult )
+        {
+            const AI_TOOL_CALL_RECORD& result = *message.m_ToolResult;
+            AI_AGENT_TIMELINE_ITEM*    item = timelineToolItem( items, result.m_RequestId, result.m_ToolCallId );
+
+            if( !item )
+            {
+                AI_AGENT_TIMELINE_ITEM toolItem;
+                toolItem.m_Id =
+                        wxString::Format( wxS( "history-tool-%llu" ), static_cast<unsigned long long>( ++ordinal ) );
+                toolItem.m_RequestId = result.m_RequestId;
+                toolItem.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::Tool;
+                toolItem.m_Title = result.m_ToolName.IsEmpty() ? wxString( wxS( "Unknown tool" ) ) : result.m_ToolName;
+                toolItem.m_ToolCallId = result.m_ToolCallId;
             items.push_back( std::move( toolItem ) );
             item = &items.back();
         }
-
-        if( message.m_Role == wxS( "tool_result" ) )
-        {
-            const bool succeeded =
-                    payload.value( "allowed", false )
-                    && payload.value( "executed", false );
+            const bool succeeded = result.m_Allowed
+                    && result.m_Executed;
             item->m_Status = succeeded ? AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded
                                        : AI_AGENT_TIMELINE_ITEM_STATUS::Failed;
         }

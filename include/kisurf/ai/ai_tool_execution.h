@@ -190,7 +190,7 @@ public:
     KICOMMON_API const AI_TOOL_BASE* Find( const wxString& aName ) const;
     KICOMMON_API std::vector<AI_MODEL_TOOL_PROJECTION> ProjectTools(
             AI_AGENT_PROFILE_KIND aProfile ) const;
-    KICOMMON_API wxString ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND aProfile ) const;
+    KICOMMON_API std::vector<AI_MODEL_TOOL_DEFINITION> ProjectModelTools( AI_AGENT_PROFILE_KIND aProfile ) const;
 
 private:
     std::vector<std::unique_ptr<AI_TOOL_BASE>> m_Tools;

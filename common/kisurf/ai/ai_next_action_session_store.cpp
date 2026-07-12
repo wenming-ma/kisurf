@@ -115,27 +115,80 @@ AI_NEXT_ACTION_SESSION_STEP_RECORD stepFromJson( const nlohmann::json& aStep )
 }
 
 
+AI_TOOL_CALL_RECORD toolCallFromJson( const nlohmann::json& aToolCall )
+{
+    AI_TOOL_CALL_RECORD record;
+
+    if( !aToolCall.is_object() )
+        return record;
+
+    record.m_RequestId = aToolCall.value( "request_id", 0ull );
+    record.m_ToolCallId = fromUtf8String( aToolCall.value( "tool_call_id", std::string() ) );
+    record.m_ToolName = fromUtf8String( aToolCall.value( "tool_name", std::string() ) );
+    record.m_ArgumentsJson = fromUtf8String( aToolCall.value( "arguments_json", std::string() ) );
+    record.m_ResultJson = fromUtf8String( aToolCall.value( "result_json", std::string() ) );
+    record.m_Allowed = aToolCall.value( "allowed", false );
+    record.m_Executed = aToolCall.value( "executed", false );
+    record.m_ErrorCode = fromUtf8String( aToolCall.value( "error_code", std::string() ) );
+    record.m_Message = fromUtf8String( aToolCall.value( "message", std::string() ) );
+    return record;
+}
+
+
+nlohmann::json toolCallToJson( const AI_TOOL_CALL_RECORD& aToolCall )
+{
+    return { { "request_id", aToolCall.m_RequestId },
+             { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) },
+             { "tool_name", toUtf8String( aToolCall.m_ToolName ) },
+             { "arguments_json", toUtf8String( aToolCall.m_ArgumentsJson ) },
+             { "result_json", toUtf8String( aToolCall.m_ResultJson ) },
+             { "allowed", aToolCall.m_Allowed },
+             { "executed", aToolCall.m_Executed },
+             { "error_code", toUtf8String( aToolCall.m_ErrorCode ) },
+             { "message", toUtf8String( aToolCall.m_Message ) } };
+}
+
+
 nlohmann::json messageToJson( const AI_AGENT_MESSAGE& aMessage )
 {
-    return { { "role", toUtf8String( aMessage.m_Role ) },
+    nlohmann::json toolCalls = nlohmann::json::array();
+
+    for( const AI_TOOL_CALL_RECORD& toolCall : aMessage.m_ToolCalls )
+        toolCalls.push_back( toolCallToJson( toolCall ) );
+
+    nlohmann::json result = { { "role", toUtf8String( aMessage.m_Role ) },
              { "text", toUtf8String( aMessage.m_Text ) },
-             { "model_output_tokens", aMessage.m_ModelOutputTokens } };
+             { "model_output_tokens", aMessage.m_ModelOutputTokens },
+                              { "tool_calls", std::move( toolCalls ) } };
+
+    if( aMessage.m_ToolResult )
+        result["tool_result"] = toolCallToJson( *aMessage.m_ToolResult );
+
+    return result;
 }
 
 
 std::optional<AI_AGENT_MESSAGE> messageFromJson( const nlohmann::json& aMessage )
 {
     if( !aMessage.is_object() || !aMessage.contains( "role" )
-        || !aMessage["role"].is_string() || !aMessage.contains( "text" )
-        || !aMessage["text"].is_string() )
+        || !aMessage["role"].is_string() )
     {
         return std::nullopt;
     }
 
     AI_AGENT_MESSAGE message;
     message.m_Role = fromUtf8String( aMessage["role"].get<std::string>() );
-    message.m_Text = fromUtf8String( aMessage["text"].get<std::string>() );
+    message.m_Text = fromUtf8String( aMessage.value( "text", std::string() ) );
     message.m_ModelOutputTokens = aMessage.value( "model_output_tokens", 0ull );
+
+    if( aMessage.contains( "tool_calls" ) && aMessage["tool_calls"].is_array() )
+    {
+        for( const nlohmann::json& toolCall : aMessage["tool_calls"] )
+    message.m_ToolCalls.push_back( toolCallFromJson( toolCall ) );
+    }
+
+    if( aMessage.contains( "tool_result" ) && aMessage["tool_result"].is_object() )
+        message.m_ToolResult = toolCallFromJson( aMessage["tool_result"] );
     return message;
 }
 }
@@ -217,7 +270,7 @@ bool AI_NEXT_ACTION_SESSION_STORE::WriteSession(
     nlohmann::json payload = {
         { "schema",
           { { "name", "kisurf.ai.next_action_session" },
-            { "version", 3 } } },
+            { "version", 4 } } },
         { "conversation_id", aRecord.m_ConversationId },
         { "session_type", toUtf8String( aRecord.m_SessionType ) },
         { "project_id", toUtf8String( aRecord.m_ProjectId ) },
@@ -291,7 +344,7 @@ AI_NEXT_ACTION_SESSION_RECORD AI_NEXT_ACTION_SESSION_STORE::LoadSession(
     if( !payload.contains( "schema" ) || !payload["schema"].is_object()
         || payload["schema"].value( "name", std::string() )
                    != "kisurf.ai.next_action_session"
-        || payload["schema"].value( "version", 0 ) != 3
+        || payload["schema"].value( "version", 0 ) != 4
         || !payload.contains( "messages" )
         || !payload["messages"].is_array() )
     {

@@ -15,6 +15,8 @@
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_tool_result_materializer.h>
 
+#include "ai_test_provider_context.h"
+
 #include <algorithm>
 #include <vector>
 #include <wx/arrstr.h>
@@ -977,8 +979,8 @@ BOOST_AUTO_TEST_CASE( RegistryBuildsProviderToolCatalogFromProjection )
     BOOST_CHECK( projections.front().m_ObservabilityMetadataJson.Contains(
             wxS( "records_execution_id" ) ) );
 
-    wxString catalogJson =
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat );
+    wxString catalogJson = AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat );
     nlohmann::json catalog = nlohmann::json::parse( catalogJson.ToStdString() );
 
     BOOST_REQUIRE( catalog.is_array() );
@@ -2018,7 +2020,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesEnvelopeDetailsCon
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     const nlohmann::json* queryTool = nullptr;
 
@@ -2058,7 +2061,8 @@ BOOST_AUTO_TEST_CASE( BuiltInToolProjectionUsesEnvelopeResultSchema )
     RegisterMemorySearchTool( registry, nullptr, nullptr );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     auto descriptionFor =
             [&]( const std::string& aName ) -> std::string
@@ -2214,7 +2218,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
     BOOST_CHECK_LT( catalog.dump().size(), 65536 );
 
     const nlohmann::json* runScript = nullptr;
@@ -2399,7 +2404,8 @@ BOOST_AUTO_TEST_CASE( ChatRunScriptProjectionUsesSharedParameterContract )
     RegisterChatSessionRuntimeTools( registry, handler );
 
     const nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     const nlohmann::json* runScript = nullptr;
 
@@ -2440,7 +2446,8 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     const nlohmann::json* queryItems = nullptr;
 
@@ -2610,7 +2617,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesJournalInternals )
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     for( const nlohmann::json& tool : catalog )
     {
@@ -2642,7 +2650,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesPreviewAcceptAndShado
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     for( const nlohmann::json& tool : catalog )
     {
@@ -2678,7 +2687,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesRuntimeManagedSession
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     for( const nlohmann::json& tool : catalog )
     {
@@ -2718,7 +2728,8 @@ BOOST_AUTO_TEST_CASE( ChatScriptProjectionIncludesAtomicSdkContract )
     RegisterChatSessionRuntimeTools( registry, handler );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
 
     const nlohmann::json* scriptTool = nullptr;
 
@@ -2812,7 +2823,8 @@ BOOST_AUTO_TEST_CASE( MemorySearchToolReturnsDurableAndLocalTextResults )
     RegisterMemorySearchTool( registry, &memoryStore, &index );
 
     nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
     BOOST_REQUIRE_EQUAL( catalog.size(), 1 );
     BOOST_CHECK_EQUAL( catalog.front()["function"].value( "name", std::string() ),
                        "kisurf_search_memory" );

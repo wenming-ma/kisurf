@@ -16,6 +16,8 @@
 #include <kisurf/ai/ai_tool_result_materializer.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
+#include "ai_test_provider_context.h"
+
 #include <json_common.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
@@ -69,7 +71,7 @@ wxString projectedNextActionToolCatalogJson()
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY             registry;
     RegisterNextActionRuntimeTools( registry, nextActionTools );
-    return registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
+    return AiTestProjectToolCatalogJson( registry, AI_AGENT_PROFILE_KIND::NextAction );
 }
 
 
@@ -221,7 +223,7 @@ bool requestHasPreviewGateFeedbackReason( const AI_PROVIDER_REQUEST& aRequest,
 bool providerMessagesContainToolName( const AI_PROVIDER_REQUEST& aRequest,
                                       const std::string& aToolName )
 {
-    const wxString messagesJson = AiCompileProviderMessagesJson(
+    const wxString messagesJson = AiTestOpenAiMessagesJson(
             aRequest, wxS( "Default system prompt." ) );
     const nlohmann::json messages = nlohmann::json::parse(
             messagesJson.ToStdString(), nullptr, false );
@@ -5479,15 +5481,16 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsCanExecuteThroughUnifiedExecutor )
     BOOST_CHECK( registry.Find(
                          wxS( "routing_generate_segment_candidates" ) )
                  == nullptr );
-    BOOST_CHECK( registry.ProjectToolCatalogJson(
+    BOOST_CHECK( AiTestProjectToolCatalogJson( registry,
                          AI_AGENT_PROFILE_KIND::NextAction )
                          .Contains( wxS( "observation_read" ) ) );
-    BOOST_CHECK( !registry.ProjectToolCatalogJson(
+    BOOST_CHECK( !AiTestProjectToolCatalogJson(registry,
                           AI_AGENT_PROFILE_KIND::NextAction )
                           .Contains( wxS( "routing_generate_segment_candidates" ) ) );
 
     const nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
     std::string observationDescription;
 
     for( const nlohmann::json& tool : catalog )
@@ -5557,7 +5560,8 @@ BOOST_AUTO_TEST_CASE( NextActionProviderCatalogDescriptionsHideRuntimeMetadata )
     RegisterNextActionRuntimeTools( registry, nextActionTools );
 
     const nlohmann::json catalog = nlohmann::json::parse(
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
+            AiTestProjectToolCatalogJson(
+            registry, AI_AGENT_PROFILE_KIND::NextAction ).ToStdString() );
 
     BOOST_REQUIRE( catalog.is_array() );
 
@@ -5606,15 +5610,16 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
     BOOST_CHECK_EQUAL( static_cast<int>( request.m_RequestKind ),
                        static_cast<int>(
                                AI_PROVIDER_REQUEST_KIND::NextActionDecision ) );
-    BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+    const wxString toolCatalog = AiTestOpenAiToolsJson( request.m_Context.m_Tools );
+    BOOST_CHECK( toolCatalog.Contains(
             wxS( "observation_read" ) ) );
-    BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+    BOOST_CHECK( toolCatalog.Contains(
             wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
+    BOOST_CHECK( !toolCatalog.Contains(
             wxS( "script_run_bounded_plan" ) ) );
-    BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
+    BOOST_CHECK( !toolCatalog.Contains(
             wxS( "observation.read" ) ) );
-    BOOST_CHECK( !request.m_ToolCatalogJson.Contains(
+    BOOST_CHECK( !toolCatalog.Contains(
             wxS( "script.run_bounded_plan" ) ) );
 
     BOOST_CHECK( !request.m_UserText.Contains(
@@ -5647,15 +5652,15 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionProviderReceivesCompiledInput )
     const AI_PROVIDER_REQUEST& request = provider->m_Requests.front();
     BOOST_CHECK( request.m_ContextCompiled );
     BOOST_CHECK_EQUAL( request.m_ContextOutputTokenLimit, 160000 );
-    BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"callable_tool_names\"" ) ) );
-    BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"observation_read\"" ) ) );
-    BOOST_CHECK( request.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"kisurf_run_script\"" ) ) );
-    BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
             wxS( "\"internal_tool_catalog\"" ) ) );
-    BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
             wxS( "\"observation.read\"" ) ) );
 }
 
@@ -7488,7 +7493,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
     BOOST_CHECK_GE( provider->m_Requests.at( 0 ).m_MaxToolRounds, 3 );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_DisableDefaultTools );
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_Context.m_Tools.empty( ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( ".generate_" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
@@ -7497,33 +7502,27 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
             wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "atomic.run_operation" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "context_access" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "minimal_prompt_tools_on_demand" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "context_access" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "minimal_prompt_tools_on_demand" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"workspace_observation_tool\":\"observation_read\"" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "\"parameterized_observation\":false" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_ToolCatalogJson.Contains(
-            wxS( "\"name\":\"observation_read\"" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "\"parameterized_observation\":false" ) ) );
+    BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_Requests.at( 0 ).m_Context.m_Tools )
+                         .Contains( wxS( "\"name\":\"observation_read\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"context_snapshot\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"visual\":{\"source\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "via:100,50" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "dependency_fingerprint" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "publication_policy" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "\"publish_is_callable_tool\":false" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "dependency_fingerprint" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "publication_policy" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "\"publish_is_callable_tool\":false" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"name\":\"publish.preview\"" ) ) );
-    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_ToolCatalogJson.Contains(
-            wxS( "publish.preview" ) ) );
-    BOOST_CHECK( !provider->m_Requests.at( 1 ).m_ToolCatalogJson.Contains(
+    BOOST_CHECK( !AiTestOpenAiToolsJson(provider->m_Requests.at( 0 ).m_Context.m_Tools )
+                          .Contains( wxS( "publish.preview" ) ) );
+    BOOST_CHECK( !AiTestOpenAiToolsJson( provider->m_Requests.at( 1 ).m_Context.m_Tools ).Contains(
             wxS( "publish.preview" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
             wxS( "validate_hidden_attempt" ) ) );
@@ -11257,34 +11256,37 @@ BOOST_AUTO_TEST_CASE( RuntimeCarriesMessageListAcrossActiveNextActionEvents )
             } );
 
     BOOST_CHECK( recentStepsBlock == secondDecision.m_ProviderInputBlocks.end() );
-    BOOST_CHECK( firstDecision.m_ConversationMessages.empty() );
-    BOOST_REQUIRE( !secondDecision.m_ConversationMessages.empty() );
+    BOOST_REQUIRE_EQUAL( firstDecision.m_Context.m_Messages.size(), 1 );
+    BOOST_CHECK_EQUAL( firstDecision.m_Context.m_Messages.front().m_Role, wxString( wxS( "user" ) ) );
+    BOOST_CHECK( firstDecision.m_Context.m_Messages.front().m_Text.Contains( firstDecision.m_UserText ) );
+    BOOST_CHECK( !firstDecision.m_Context.m_Messages.front().m_Text.Contains( wxS( "first_step" )) );
+    BOOST_REQUIRE( !secondDecision.m_Context.m_Messages.empty() );
 
     const auto firstStepMessage = std::find_if(
-            secondDecision.m_ConversationMessages.begin(),
-            secondDecision.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            secondDecision.m_Context.m_Messages.begin(),
+            secondDecision.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "first_step" ) );
+                return aMessage.m_Text.Contains( wxS( "first_step" ) );
             } );
     const auto firstReviewMessage = std::find_if(
-            secondDecision.m_ConversationMessages.begin(),
-            secondDecision.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            secondDecision.m_Context.m_Messages.begin(),
+            secondDecision.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "acceptable" ) );
+                return aMessage.m_Text.Contains( wxS( "acceptable" ) );
             } );
     const auto secondStepMessage = std::find_if(
-            secondDecision.m_ConversationMessages.begin(),
-            secondDecision.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            secondDecision.m_Context.m_Messages.begin(),
+            secondDecision.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "second_step" ) );
+                return aMessage.m_Text.Contains( wxS( "second_step" ) );
             } );
 
-    BOOST_CHECK( firstStepMessage != secondDecision.m_ConversationMessages.end() );
-    BOOST_CHECK( firstReviewMessage != secondDecision.m_ConversationMessages.end() );
-    BOOST_CHECK( secondStepMessage == secondDecision.m_ConversationMessages.end() );
+    BOOST_CHECK( firstStepMessage != secondDecision.m_Context.m_Messages.end() );
+    BOOST_CHECK( firstReviewMessage != secondDecision.m_Context.m_Messages.end() );
+    BOOST_CHECK( secondStepMessage == secondDecision.m_Context.m_Messages.end() );
 }
 
 
@@ -11404,7 +11406,9 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesNextActionSessionJsonPerActiveActionState )
     BOOST_CHECK( !routingContent.Contains( wxS( "placement_first" ) ) );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 5 );
     const AI_PROVIDER_REQUEST& routingDecision = provider->m_Requests.at( 4 );
-    BOOST_CHECK( routingDecision.m_ConversationMessages.empty() );
+    BOOST_REQUIRE_EQUAL( routingDecision.m_Context.m_Messages.size(), 1 );
+    BOOST_CHECK( routingDecision.m_Context.m_Messages.front().m_Text.Contains( routingDecision.m_UserText ) );
+    BOOST_CHECK( !routingDecision.m_Context.m_Messages.front().m_Text.Contains( wxS( "placement_first" )) );
 
     wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
 }

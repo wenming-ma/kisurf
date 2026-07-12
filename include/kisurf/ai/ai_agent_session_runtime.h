@@ -8,12 +8,7 @@
 #include <vector>
 #include <wx/string.h>
 
-struct KICOMMON_API AI_AGENT_MESSAGE
-{
-    wxString m_Role;
-    wxString m_Text;
-    size_t   m_ModelOutputTokens = 0;
-};
+using AI_AGENT_MESSAGE = AI_MODEL_MESSAGE;
 
 struct KICOMMON_API AI_CHAT_TRANSCRIPT_ARCHIVE
 {
@@ -43,18 +38,17 @@ public:
     size_t ContextOutputTokenLimit() const;
     bool ShouldCompactMessages() const;
     AI_PROVIDER_INPUT_BLOCK BuildRecentTurnsBlock( size_t aOutputTokenLimit ) const;
-    std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> BuildProviderConversationMessages(
+    std::vector<AI_MODEL_MESSAGE>        BuildModelMessages(
             size_t aOutputTokenLimit ) const;
     static AI_PROVIDER_INPUT_BLOCK BuildRecentTurnsBlock(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             size_t aOutputTokenLimit );
-    static AI_PROVIDER_INPUT_BLOCK BuildCompactionNoticeBlock(
+    static wxString                      BuildHistorySummary(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
-            const std::vector<AI_PROVIDER_CONVERSATION_MESSAGE>& aProjectedMessages,
+            const std::vector<AI_MODEL_MESSAGE>& aProjectedMessages,
             size_t aOutputTokenLimit,
-            const wxString& aContextLabel,
-            const wxString& aBlockNamespace );
-    static std::vector<AI_PROVIDER_CONVERSATION_MESSAGE> BuildProviderConversationMessages(
+            const wxString& aContextLabel );
+    static std::vector<AI_MODEL_MESSAGE> BuildModelMessages(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
             size_t aOutputTokenLimit );
     static wxString TranscriptSummary(

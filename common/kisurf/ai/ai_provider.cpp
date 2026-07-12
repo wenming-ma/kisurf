@@ -1,5 +1,7 @@
 #include <kisurf/ai/ai_provider.h>
 
+#include <kisurf/ai/ai_openai_compat_adapter.h>
+
 #include <kisurf/ai/ai_provider_input_compiler.h>
 
 #include <curl/curl.h>
@@ -949,8 +951,8 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
 
     AI_PROVIDER_REQUEST requestForCompile = aRequest;
 
-    if( requestForCompile.m_SystemPromptOverride.IsEmpty() )
-        requestForCompile.m_SystemPromptOverride = AiChatAgentSystemPrompt();
+    if( requestForCompile.m_Context.m_SystemPrompt.IsEmpty() )
+        requestForCompile.m_Context.m_SystemPrompt = AiChatAgentSystemPrompt();
 
     requestForCompile.m_ContextOutputTokenLimit =
             m_Settings.ContextOutputTokenLimit();
@@ -975,69 +977,10 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
     auto buildBody =
             [&]( const AI_PROVIDER_REQUEST& compiledRequestForBody )
             {
-    wxString userContent = compiledRequestForBody.m_CompiledUserMessageText;
-
-    nlohmann::json body;
-    body["model"] = toUtf8String( m_Settings.m_Model );
-    body["temperature"] = 0.2;
-    const wxString systemPrompt =
-            compiledRequestForBody.m_SystemPromptOverride.IsEmpty()
-                    ? AiChatAgentSystemPrompt()
-                    : compiledRequestForBody.m_SystemPromptOverride;
-
-    nlohmann::json messages = nlohmann::json::parse(
-            toUtf8String( AiCompileProviderMessagesJson( compiledRequestForBody,
-                                                         systemPrompt ) ),
-            nullptr, false );
-
-    body["messages"] = messages.is_array() ? std::move( messages ) : nlohmann::json::array();
-
-    if( !compiledRequestForBody.m_ResponseFormatJson.IsEmpty() )
-    {
-        nlohmann::json responseFormat = nlohmann::json::parse(
-                toUtf8String( compiledRequestForBody.m_ResponseFormatJson ), nullptr, false );
-
-        if( responseFormat.is_object() )
-            body["response_format"] = std::move( responseFormat );
-    }
-
-    if( !compiledRequestForBody.m_ToolCatalogJson.IsEmpty() )
-    {
-        nlohmann::json toolCatalog = nlohmann::json::parse(
-                toUtf8String( compiledRequestForBody.m_ToolCatalogJson ), nullptr, false );
-
-        if( toolCatalog.is_array() )
-        {
-            body["tools"] = std::move( toolCatalog );
-        }
-        else if( toolCatalog.is_object() && toolCatalog.contains( "tools" )
-                 && toolCatalog["tools"].is_array() )
-        {
-            body["tools"] = std::move( toolCatalog["tools"] );
-        }
-        else
-        {
-            body["tools"] = nlohmann::json::array();
-        }
-    }
-    else if( compiledRequestForBody.m_DisableDefaultTools )
-    {
-        body["tools"] = nlohmann::json::array();
-    }
-
-    body["parallel_tool_calls"] = false;
-
-    if( body.contains( "tools" ) && body["tools"].is_array()
-        && !body["tools"].empty() )
-    {
-        body["tool_choice"] =
-                compiledRequestForBody.m_RequireToolCall ? "required" : "auto";
-    }
-
-    if( useStreaming )
-        body["stream"] = true;
-
-    return body;
+        return nlohmann::json::parse(
+                toUtf8String( AI_OPENAI_COMPAT_CONTEXT_ADAPTER::BuildRequestBody(
+                        compiledRequestForBody.m_Context, m_Settings.m_Model,
+                        useStreaming ) ) );
             };
 
     AI_HTTP_RESPONSE httpResponse;

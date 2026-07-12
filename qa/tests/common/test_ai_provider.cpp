@@ -4,6 +4,8 @@
 #include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_provider.h>
 
+#include "ai_test_provider_context.h"
+
 #include <wx/utils.h>
 
 #include <algorithm>
@@ -567,6 +569,64 @@ size_t countSubstring( const std::string& aText, const std::string& aNeedle )
 BOOST_AUTO_TEST_SUITE( AiNativeProvider )
 
 
+BOOST_AUTO_TEST_CASE( OpenAiAdapterMapsCanonicalContextAtWireBoundary )
+{
+    AI_PROVIDER_CONTEXT context;
+    context.m_SystemPrompt = wxS( "Canonical system prompt." );
+    context.m_HistorySummary = wxS( "Earlier placement constraints." );
+    context.m_Messages.push_back( { wxS( "user" ), wxS( "Route the selected net." ) } );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolCallId = wxS( "call-context-1" );
+    call.m_ToolName = wxS( "kisurf_query_items" );
+    call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"track\"}}" );
+
+    AI_MODEL_MESSAGE assistant;
+    assistant.m_Role = wxS( "assistant" );
+    assistant.m_ToolCalls.push_back( call );
+    context.m_Messages.push_back( assistant );
+
+    call.m_ResultJson = wxS( "{\"total_count\":2}" );
+    call.m_Allowed = true;
+    call.m_Executed = true;
+    AI_MODEL_MESSAGE toolResult;
+    toolResult.m_Role = wxS( "tool" );
+    toolResult.m_Text = AiBuildModelToolResultContent( call );
+    toolResult.m_ToolResult = call;
+    context.m_Messages.push_back( toolResult );
+
+    AI_MODEL_MESSAGE image;
+    image.m_Role = wxS( "user" );
+    image.m_Text = wxS( "Current board view." );
+    image.m_Visual.m_MimeType = wxS( "image/png" );
+    image.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+    context.m_Messages.push_back( image );
+
+    context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxS( "[{\"type\":\"function\",\"function\":{"
+                                                              "\"name\":\"kisurf_query_items\","
+                                                              "\"description\":\"Query board items.\","
+                                                              "\"parameters\":{\"type\":\"object\"}}}]" ) );
+    context.m_ToolChoice = AI_MODEL_TOOL_CHOICE::Required;
+    context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
+
+    const nlohmann::json body = nlohmann::json::parse(
+            AI_OPENAI_COMPAT_CONTEXT_ADAPTER::BuildRequestBody( context, wxS( "test-model" ), false ).ToStdString() );
+
+    BOOST_REQUIRE_EQUAL( body["messages"].size(), 6 );
+    BOOST_CHECK_EQUAL( body["messages"].at( 0 )["role"].get<std::string>(), "system" );
+    BOOST_CHECK( body["messages"].at( 1 )["content"].get<std::string>().find( "Earlier placement constraints" )
+                 != std::string::npos );
+    BOOST_CHECK_EQUAL( body["messages"].at( 3 )["tool_calls"].at( 0 )["id"].get<std::string>(), "call-context-1" );
+    BOOST_CHECK_EQUAL( body["messages"].at( 4 )["tool_call_id"].get<std::string>(), "call-context-1" );
+    BOOST_CHECK_EQUAL( body["messages"].at( 5 )["content"].at( 1 )["type"].get<std::string>(), "image_url" );
+    BOOST_REQUIRE_EQUAL( body["tools"].size(), 1 );
+    BOOST_CHECK_EQUAL( body["tools"].at( 0 )["function"]["name"].get<std::string>(), "kisurf_query_items" );
+    BOOST_CHECK_EQUAL( body["tool_choice"].get<std::string>(), "required" );
+    BOOST_CHECK_EQUAL( body["response_format"]["type"].get<std::string>(), "json_object" );
+    BOOST_CHECK_EQUAL( context.m_Messages.size(), 4 );
+}
+
+
 BOOST_AUTO_TEST_CASE( StubProviderReturnsDeterministicChatResponse )
 {
     AI_STUB_PROVIDER provider;
@@ -814,10 +874,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderBuildsChatCompletionRequest )
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_SelectedObjects.push_back(
             AI_OBJECT_REF( KIID(), PCB_PAD_T, wxS( "U1.1" ) ) );
-    request.m_ToolCatalogJson = wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
                                      "\"description\":\"Read workspace view.\","
                                      "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                                     "\"additionalProperties\":false}}}]" );
+                                     "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -925,12 +985,12 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderHonorsRequiredToolCallRequest )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 17;
     request.m_UserText = wxS( "删除所有布线" );
-    request.m_RequireToolCall = true;
-    request.m_ToolCatalogJson =
+    request.m_Context.m_ToolChoice = AI_MODEL_TOOL_CHOICE::Required;
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_query_items\","
                  "\"description\":\"Query current-board items.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+                 "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1526,11 +1586,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesSameContextRuleForNextAction )
     request.m_RequestId = 74;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::NextActionDecision;
     request.m_UserText = wxS( "next action decision with bounded episode input" );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"observation_read\","
                  "\"description\":\"Read observation facts.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+                 "\"additionalProperties\":false}}}]" ) );
 
     for( int i = 0; i < 40; ++i )
     {
@@ -1604,10 +1664,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotSendDefaultVisualSnapshotAsImageUrlCo
     request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
     request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
     request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
-    request.m_ToolCatalogJson = wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
                                      "\"description\":\"Read workspace view.\","
                                      "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                                     "\"additionalProperties\":false}}}]" );
+                                     "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1658,10 +1718,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSendsVisualSnapshotWhenContextInlineIsExplic
     request.m_ContextSnapshot.m_Visual.m_WidthPx = 4;
     request.m_ContextSnapshot.m_Visual.m_HeightPx = 2;
     request.m_ContextSnapshot.m_Visual.m_ByteSize = 8;
-    request.m_ToolCatalogJson = wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_get_board_view\","
                                      "\"description\":\"Read workspace view.\","
                                      "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                                     "\"additionalProperties\":false}}}]" );
+                                     "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -1724,11 +1784,11 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotInjectOrBudgetRecentActivity )
 
     BOOST_CHECK( compiled.m_ContextCompiled );
     BOOST_CHECK( !compiled.m_ProviderInputHasOmissions );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-39" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "activity-00" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "activity-39" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "activity-00" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "recent_activity" ) ) );
 }
 
@@ -1737,15 +1797,15 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCountsCompleteModelInput )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 810;
-    request.m_SystemPromptOverride = wxS( "System policy." );
+    request.m_Context.m_SystemPrompt = wxS( "System policy." );
     request.m_UserText = wxS( "continue routing" );
-    request.m_ConversationMessages.push_back(
+    request.m_Context.m_Messages.push_back(
             { wxS( "user" ), wxS( "prior constraint" ) } );
-    request.m_ConversationMessages.push_back(
+    request.m_Context.m_Messages.push_back(
             { wxS( "assistant" ), wxS( "constraint acknowledged" ) } );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"route_check\","
-                 "\"description\":\"Check routing.\",\"parameters\":{\"type\":\"object\"}}}]" );
+                 "\"description\":\"Check routing.\",\"parameters\":{\"type\":\"object\"}}}]" ) );
 
     AI_TOOL_CALL_RECORD toolResult;
     toolResult.m_ToolCallId = wxS( "call-complete-input" );
@@ -1763,31 +1823,23 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCountsCompleteModelInput )
     BOOST_REQUIRE( trace.contains( "input_breakdown" ) );
     const nlohmann::json& breakdown = trace["input_breakdown"];
     BOOST_CHECK_EQUAL( breakdown["system_prompt_chars"].get<size_t>(),
-                       request.m_SystemPromptOverride.length() );
-    BOOST_CHECK_EQUAL( breakdown["tool_catalog_chars"].get<size_t>(),
-                       request.m_ToolCatalogJson.length() );
-    BOOST_CHECK_EQUAL( breakdown["conversation_messages_chars"].get<size_t>(),
-                       wxString( wxS( "user" ) ).length()
-                               + wxString( wxS( "prior constraint" ) ).length()
-                               + wxString( wxS( "assistant" ) ).length()
-                               + wxString( wxS( "constraint acknowledged" ) ).length() );
-    BOOST_CHECK_EQUAL( breakdown["compiled_user_input_chars"].get<size_t>(),
-                       compiled.m_CompiledUserMessageText.length() );
+                       request.m_Context.m_SystemPrompt.length() );
+    BOOST_CHECK_EQUAL( breakdown["tool_definition_chars"].get<size_t>(),
+                       AiTestModelToolsChars( request.m_Context.m_Tools ) );
+    BOOST_CHECK_GT( breakdown["message_chars"].get<size_t>(), AiTestCompiledCurrentUserText( compiled ).length() );
     BOOST_REQUIRE( breakdown["tool_results"].is_object() );
     BOOST_CHECK_GT( breakdown["tool_results"]["chars"].get<size_t>(),
-                    compiled.m_ToolResults.front().m_ResultJson.length() );
-    BOOST_CHECK( !breakdown["tool_results"]["counted_toward_context_limit"]
-                          .get<bool>() );
+                       compiled.m_ToolResults.front().m_ResultJson.length() );
+    BOOST_CHECK( ! breakdown["tool_results"]["counted_toward_context_limit"].get<bool>() );
     BOOST_CHECK_EQUAL( breakdown["total_input_chars"].get<size_t>(),
-                       compiled.m_ContextEstimatedChars );
-    BOOST_CHECK_EQUAL(
-            breakdown["immutable_input_chars"].get<size_t>(),
+                    compiled.m_ContextEstimatedChars );
+    BOOST_CHECK_EQUAL(breakdown["immutable_input_chars"].get<size_t>(),
             breakdown["system_prompt_chars"].get<size_t>()
-                    + breakdown["tool_catalog_chars"].get<size_t>() );
-    BOOST_CHECK_EQUAL(
-            breakdown["dynamic_input_chars"].get<size_t>(),
-            breakdown["conversation_messages_chars"].get<size_t>()
-                    + breakdown["compiled_user_input_chars"].get<size_t>() );
+                               +
+            breakdown["tool_definition_chars"].get<size_t>() );
+    BOOST_CHECK_EQUAL( breakdown["dynamic_input_chars"].get<size_t>(),
+            breakdown["history_summary_chars"].get<size_t>() +
+            breakdown["message_chars"].get<size_t>() );
 }
 
 
@@ -1795,14 +1847,14 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotShrinkTextUsingToolOrVisualBud
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 811;
-    request.m_SystemPromptOverride.Append( wxS( 's' ), 240 );
+    request.m_Context.m_SystemPrompt.Append( wxS( 's' ), 240 );
     request.m_UserText = wxS( "keep the current request" );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"bounded_tool\","
                  "\"description\":\"" )
             + wxString( 260, wxS( 'd' ) )
-            + wxS( "\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]" );
-    request.m_ConversationMessages.push_back(
+            + wxS( "\",\"parameters\":{\"type\":\"object\",\"properties\":{}}}}]" ) );
+    request.m_Context.m_Messages.push_back(
             { wxS( "assistant" ), wxString( 700, wxS( 'c' ) ) } );
 
     AI_PROVIDER_INPUT_BLOCK largeBlock;
@@ -1816,14 +1868,14 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotShrinkTextUsingToolOrVisualBud
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( !compiled.m_ProviderInputHasOmissions );
-    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Tools.size(), request.m_Context.m_Tools.size() );
+    BOOST_CHECK( AiTestCompiledCurrentUserText( compiled ).Contains(
             wxS( "DYNAMIC_TAIL_MUST_BE_REMOVED" ) ) );
-    BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 1 );
-    BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Role,
-                       request.m_ConversationMessages.front().m_Role );
-    BOOST_CHECK_EQUAL( compiled.m_ConversationMessages.front().m_Content,
-                       request.m_ConversationMessages.front().m_Content );
+    BOOST_REQUIRE_EQUAL( compiled.m_Context.m_Messages.size(), 2 );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Messages.front().m_Role,
+                       request.m_Context.m_Messages.front().m_Role );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Messages.front().m_Text, request.m_Context.m_Messages.front().m_Text );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Messages.back().m_Role, wxString( wxS( "user" ) ) );
 }
 
 
@@ -1831,22 +1883,22 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerLeavesSessionProjectedMessagesUntouch
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 813;
-    request.m_SystemPromptOverride = wxString( 100, wxS( 's' ) );
-    request.m_ToolCatalogJson = wxString( 100, wxS( 't' ) );
+    request.m_Context.m_SystemPrompt = wxString( 100, wxS( 's' ) );
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxString( 100, wxS( 't' ) ) );
     request.m_UserText = wxS( "x" );
-    request.m_ConversationMessages.push_back(
+    request.m_Context.m_Messages.push_back(
             { wxS( "assistant" ), wxS( "OLD_MESSAGE_MUST_NOT_SURVIVE" ) } );
-    request.m_ConversationMessages.push_back(
+    request.m_Context.m_Messages.push_back(
             { wxS( "user" ),
               wxS( "NEWEST_MESSAGE_MUST_SURVIVE:" )
                       + wxString( 700, wxS( 'n' ) ) } );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_REQUIRE_EQUAL( compiled.m_ConversationMessages.size(), 2 );
-    BOOST_CHECK( compiled.m_ConversationMessages.back().m_Content.StartsWith(
+    BOOST_REQUIRE_EQUAL( compiled.m_Context.m_Messages.size(), 3 );
+    BOOST_CHECK( compiled.m_Context.m_Messages.at( 1 ).m_Text.StartsWith(
             wxS( "NEWEST_MESSAGE_MUST_SURVIVE:" ) ) );
-    BOOST_CHECK( compiled.m_ConversationMessages.front().m_Content.Contains(
+    BOOST_CHECK( compiled.m_Context.m_Messages.front().m_Text.Contains(
             wxS( "OLD_MESSAGE_MUST_NOT_SURVIVE" ) ) );
 }
 
@@ -1872,12 +1924,12 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotApplyASeparateFixedInputBudget )
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 812;
-    request.m_SystemPromptOverride = wxString( 500, wxS( 's' ) );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_SystemPrompt = wxString( 500, wxS( 's' ) );
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"fixed_tool\","
                  "\"description\":\"" )
             + wxString( 500, wxS( 't' ) )
-            + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" );
+            + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" ) );
     request.m_UserText = wxS( "send the current request" );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
@@ -1912,7 +1964,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsDefaultContextOmissionsOutOfUs
         request.m_ContextSnapshot.m_RecentActivity.push_back( activity );
     }
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -1956,7 +2008,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerSummarizesCallerOmittedInputBlocks 
     omitted.m_OriginalChars = 4096;
     request.m_ProviderInputBlocks.push_back( omitted );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -1981,15 +2033,15 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsProviderContractsOutOfUserMess
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 89;
     request.m_UserText = wxS( "review next action contract" );
-    request.m_ResponseFormatJson =
+    request.m_Context.m_ResponseFormat = AiTestResponseFormatFromOpenAiJson(
             wxS( "{\"type\":\"json_schema\",\"json_schema\":{\"name\":\"next_action\","
                  "\"schema\":{\"type\":\"object\",\"properties\":{\"action\":{\"type\":\"string\"}},"
-                 "\"required\":[\"action\"]}}}" );
-    request.m_ToolCatalogJson =
+                 "\"required\":[\"action\"]}}}" ) );
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_test_tool\","
-                 "\"description\":\"Test tool\",\"parameters\":{\"type\":\"object\"}}}]" );
+                 "\"description\":\"Test tool\",\"parameters\":{\"type\":\"object\"}}}]" ) );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -2010,12 +2062,14 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsProviderContractsOutOfUserMess
     BOOST_CHECK( userContent.find( "kisurf_test_tool" ) == std::string::npos );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    BOOST_CHECK_EQUAL( compiled.m_ResponseFormatJson, request.m_ResponseFormatJson );
-    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
+    BOOST_CHECK( compiled.m_Context.m_ResponseFormat.m_Kind == request.m_Context.m_ResponseFormat.m_Kind );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_ResponseFormat.m_SchemaJson,
+                       request.m_Context.m_ResponseFormat.m_SchemaJson );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Tools.size(), request.m_Context.m_Tools.size() );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "provider.response_format" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "provider.tool_catalog" ) ) );
+            wxS( "provider.tools" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "response_schema" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "kisurf_test_tool" ) ) );
@@ -2027,17 +2081,16 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotAdvertiseUnavailableObservatio
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 890;
     request.m_UserText = wxS( "finalize without tools" );
-    request.m_DisableDefaultTools = true;
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Summary = wxS( "UNAVAILABLE_CONTEXT_NEEDLE" );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "UNAVAILABLE_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "board_view_tool" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains( wxS( "board_view_tool" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "Editor context is available on demand through tools" ) ) );
 }
 
@@ -2049,17 +2102,17 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotNameMissingObservationTool )
     request.m_UserText = wxS( "continue with unrelated tool catalog" );
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Summary = wxS( "UNRELATED_CONTEXT_NEEDLE" );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_test_tool\","
-                 "\"description\":\"Test tool\",\"parameters\":{\"type\":\"object\"}}}]" );
+                 "\"description\":\"Test tool\",\"parameters\":{\"type\":\"object\"}}}]" ) );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "UNRELATED_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "board_view_tool" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains( wxS( "board_view_tool" ) ) );
+    BOOST_CHECK( AiTestCompiledCurrentUserText( compiled ).Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
 }
 
@@ -2072,9 +2125,9 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotRecompactSessionProvidedHistor
     request.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_ContextSnapshot.m_Summary =
             wxS( "FIXED_CONTEXT_NEEDLE active PCB board summary" );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"FIXED_TOOL_NEEDLE\","
-                 "\"description\":\"fixed callable tool\",\"parameters\":{\"type\":\"object\"}}}]" );
+                 "\"description\":\"fixed callable tool\",\"parameters\":{\"type\":\"object\"}}}]" ) );
 
     AI_PROVIDER_INPUT_BLOCK chatHistory;
     chatHistory.m_Id = wxS( "chat.recent_turns" );
@@ -2090,18 +2143,15 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotRecompactSessionProvidedHistor
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText( compiled ).Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "FIXED_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "FIXED_TOOL_NEEDLE" ) ) );
-    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "chat.recent_turns" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "FIXED_CONTEXT_NEEDLE" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "FIXED_TOOL_NEEDLE" ) ) );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Tools.size(), request.m_Context.m_Tools.size() );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "chat.recent_turns" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "truncated_budget" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "OLD_CHAT_TAIL_SHOULD_BE_TRUNCATED" ) ) );
 }
 
@@ -2110,12 +2160,12 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsConversationMessagesSeparate )
 {
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "continue routing" );
-    request.m_ConversationMessages.push_back(
+    request.m_Context.m_Messages.push_back(
             { wxS( "user" ), wxS( "prior placement constraint" ) } );
-    request.m_ConversationMessages.push_back(
+    request.m_Context.m_Messages.push_back(
             { wxS( "assistant" ), wxS( "acknowledged" ) } );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -2175,9 +2225,9 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeToolCatalogOutOfUserMessa
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 90;
     request.m_UserText = wxS( "review compact tool catalog" );
-    request.m_ToolCatalogJson = wxString::FromUTF8( tools.dump().c_str() );
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxString::FromUTF8( tools.dump().c_str()) );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -2201,8 +2251,8 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeToolCatalogOutOfUserMessa
                  == std::string::npos );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    BOOST_CHECK_EQUAL( compiled.m_ToolCatalogJson, request.m_ToolCatalogJson );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "provider.tool_catalog" ) ) );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_Tools.size(), request.m_Context.m_Tools.size() );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "provider.tools" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains( wxS( "summarized_tool_catalog" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "RAW_VERBOSE_TOOL_DESCRIPTION_NEEDLE_31" ) ) );
@@ -2244,10 +2294,11 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeResponseSchemaOutOfUserMe
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 91;
     request.m_UserText = wxS( "review compact response schema" );
-    request.m_ResponseFormatJson =
-            wxString::FromUTF8( responseFormat.dump().c_str() );
+    request.m_Context.m_ResponseFormat =
+            AiTestResponseFormatFromOpenAiJson(
+            wxString::FromUTF8( responseFormat.dump().c_str()) );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -2271,7 +2322,9 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerKeepsLargeResponseSchemaOutOfUserMe
                  == std::string::npos );
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
-    BOOST_CHECK_EQUAL( compiled.m_ResponseFormatJson, request.m_ResponseFormatJson );
+    BOOST_CHECK( compiled.m_Context.m_ResponseFormat.m_Kind == request.m_Context.m_ResponseFormat.m_Kind );
+    BOOST_CHECK_EQUAL( compiled.m_Context.m_ResponseFormat.m_SchemaJson,
+                       request.m_Context.m_ResponseFormat.m_SchemaJson );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "provider.response_format" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
@@ -2662,15 +2715,12 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerRequiresMemoryToolInsteadOfAutomaticI
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_ContextCompiled );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "Retrieved local memory" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "USB differential pair clearance" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "memory.rule.usb-clearance" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "USB differential pair clearance" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "memory.rule.usb-clearance" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "retrieved_memory" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "memory_requires_tool_call" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "memory_requires_tool_call" ) ) );
 }
 
 
@@ -2694,14 +2744,13 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerOmitsVisualObservationSidecarByDefaul
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_ContextCompiled );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
-            wxS( "Visual observation artifact" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "handle-U3" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "Visual observation artifact" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "handle-U3" ) ) );
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "visual_observation_artifact" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
-    BOOST_CHECK( !compiled.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "kisurf_get_board_view" ) ) );
 }
 
 
@@ -2726,13 +2775,14 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerIncludesVisualObservationSidecarWhenC
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_ContextCompiled );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "Visual observation artifact" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains( wxS( "frame-1" ) ) );
-    BOOST_CHECK( compiled.m_CompiledUserMessageText.Contains( wxS( "handle-U3" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText(compiled ).Contains( wxS( "frame-1" ) ) );
+    BOOST_CHECK( AiTestCompiledCurrentUserText( compiled ).Contains( wxS( "handle-U3" ) ) );
+    BOOST_CHECK(compiled.m_PromptTraceJson.Contains(
             wxS( "visual_observation_artifact" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "frame-1" ) ) );
+    BOOST_CHECK(compiled.m_PromptTraceJson.Contains(
+            wxS( "frame-1" ) ) );
 }
 
 
@@ -2740,7 +2790,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerBuildsStandardMessageFlow )
 {
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 85;
-    request.m_SystemPromptOverride = wxS( "System override." );
+    request.m_Context.m_SystemPrompt = wxS( "System override." );
     request.m_UserText = wxS( "review this attempt" );
     request.m_IncludeContextSnapshotInPrompt = true;
     request.m_ContextSnapshot.m_Visual.m_Source = wxS( "canvas.preview_after" );
@@ -2764,8 +2814,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerBuildsStandardMessageFlow )
     toolResult.m_Executed = true;
     request.m_ToolResults.push_back( toolResult );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
-            request, wxS( "Default system prompt." ) );
+    wxString       messagesJson = AiTestOpenAiMessagesJson( request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
     BOOST_REQUIRE( messages.is_array() );
@@ -2774,23 +2823,17 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerBuildsStandardMessageFlow )
     BOOST_CHECK_EQUAL( messages.at( 0 )["content"].get<std::string>(), "System override." );
     BOOST_CHECK_EQUAL( messages.at( 1 )["role"].get<std::string>(), "user" );
     BOOST_REQUIRE( messages.at( 1 )["content"].is_array() );
-    BOOST_CHECK_EQUAL( messages.at( 1 )["content"].at( 0 )["type"].get<std::string>(),
-                       "text" );
-    BOOST_CHECK( messages.at( 1 )["content"].at( 0 )["text"].get<std::string>().find(
-                         "Visual observation artifact" )
+    BOOST_CHECK_EQUAL( messages.at( 1 )["content"].at( 0 )["type"].get<std::string>(), "text" );
+    BOOST_CHECK( messages.at( 1 )["content"].at( 0 )["text"].get<std::string>().find( "Visual observation artifact" )
                  != std::string::npos );
-    BOOST_CHECK( messages.at( 1 )["content"].at( 0 )["text"].get<std::string>().find(
-                         "handle-track" )
+    BOOST_CHECK( messages.at( 1 )["content"].at( 0 )["text"].get<std::string>().find( "handle-track" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( messages.at( 1 )["content"].at( 1 )["type"].get<std::string>(),
-                       "image_url" );
+    BOOST_CHECK_EQUAL( messages.at( 1 )["content"].at( 1 )["type"].get<std::string>(), "image_url" );
     BOOST_CHECK_EQUAL( messages.at( 2 )["role"].get<std::string>(), "assistant" );
     BOOST_CHECK( messages.at( 2 ).contains( "tool_calls" ) );
     BOOST_CHECK_EQUAL( messages.at( 3 )["role"].get<std::string>(), "tool" );
     BOOST_CHECK_EQUAL( messages.at( 3 )["tool_call_id"].get<std::string>(), "call-1" );
-    BOOST_CHECK( messages.at( 3 )["content"].get<std::string>().find(
-                         "validation_passed" )
-                 != std::string::npos );
+    BOOST_CHECK( messages.at( 3 )["content"].get<std::string>().find( "validation_passed" ) != std::string::npos );
 }
 
 
@@ -2814,14 +2857,12 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerAddsToolResultBoardStateProvenance 
 
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "board_state_version" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "board_state_version" ) ) );
     BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
             wxS( "\"document_revision\":42" ) ) );
-    BOOST_CHECK( compiled.m_PromptTraceJson.Contains(
-            wxS( "call-provenance" ) ) );
+    BOOST_CHECK( compiled.m_PromptTraceJson.Contains( wxS( "call-provenance" ) ) );
 
-    wxString messagesJson = AiCompileProviderMessagesJson(
+    wxString messagesJson = AiTestOpenAiMessagesJson(
             request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
@@ -2861,7 +2902,7 @@ BOOST_AUTO_TEST_CASE( ProviderMessageCompilerAttachesBoardViewToolImage )
     toolResult.m_Visual.m_ByteSize = 48;
     request.m_ToolResults.push_back( toolResult );
 
-    wxString       messagesJson = AiCompileProviderMessagesJson( request, wxS( "Default system prompt." ) );
+    wxString       messagesJson = AiTestOpenAiMessagesJson( request, wxS( "Default system prompt." ) );
     nlohmann::json messages = nlohmann::json::parse( messagesJson.ToStdString() );
 
     BOOST_REQUIRE_EQUAL( messages.size(), 5 );
@@ -2906,8 +2947,7 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerAlwaysPreservesExplicitBoardViewPixel
     BOOST_CHECK( !compiled.m_PromptTraceJson.Contains(
             wxS( "visual_payload_budget" ) ) );
 
-    nlohmann::json messages = nlohmann::json::parse(
-            AiCompileProviderMessagesJson( compiled, wxS( "system" ) ).ToStdString() );
+    nlohmann::json messages = nlohmann::json::parse( AiTestOpenAiMessagesJson( compiled, wxS( "system" ) ).ToStdString() );
     BOOST_REQUIRE_EQUAL( messages.size(), 5 );
     BOOST_CHECK_EQUAL(
             messages.back()["content"].at( 1 )["image_url"]["url"].get<std::string>().size(),
@@ -2932,8 +2972,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotInventDefaultKiSurfTools )
 
                 BOOST_CHECK( !body.contains( "tools" ) );
                 BOOST_CHECK( !body.contains( "tool_choice" ) );
-                BOOST_REQUIRE( body.contains( "parallel_tool_calls" ) );
-                BOOST_CHECK( !body["parallel_tool_calls"].get<bool>() );
+                BOOST_CHECK( !body.contains("parallel_tool_calls") );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body = wxS( "{\"choices\":[{\"message\":{\"content\":\"ready\"}}]}" );
@@ -2993,11 +3032,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesRequestSpecificToolCatalog )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 24;
     request.m_UserText = wxS( "next action decision" );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_next_action_observe\","
                  "\"description\":\"Observe a bounded semantic event.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+                 "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -3035,11 +3074,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRequestsAutomaticToolChoiceWhenToolsAreAvail
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 2401;
     request.m_UserText = wxS( "create a via preview" );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_run_script\","
                  "\"description\":\"Run a script.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+                 "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -3077,12 +3116,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderKeepsRequestToolCatalogWhenDefaultToolsDisab
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 25;
     request.m_UserText = wxS( "next action review" );
-    request.m_DisableDefaultTools = true;
-    request.m_ToolCatalogJson =
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"kisurf_run_script\","
                  "\"description\":\"Run a bounded Next Action script plan.\","
                  "\"parameters\":{\"type\":\"object\",\"properties\":{},"
-                 "\"additionalProperties\":false}}}]" );
+                 "\"additionalProperties\":false}}}]" ) );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
@@ -3143,11 +3181,9 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 26;
     request.m_UserText = wxS( "next action decision" );
-    request.m_DisableDefaultTools = true;
-    request.m_ToolCatalogJson =
-            registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
-    BOOST_CHECK_LE(
-            request.m_ToolCatalogJson.length()
+    request.m_Context.m_Tools =
+            registry.ProjectModelTools( AI_AGENT_PROFILE_KIND::NextAction );
+    BOOST_CHECK_LE( AiTestOpenAiToolsJson( request.m_Context.m_Tools ).length()
                     + AiChatAgentSystemPrompt().length(),
             settings.ContextOutputTokenLimit() );
 

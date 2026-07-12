@@ -16,6 +16,8 @@
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_tool_result_materializer.h>
 
+#include "ai_test_provider_context.h"
+
 #include <algorithm>
 #include <memory>
 #include <deque>
@@ -1963,11 +1965,10 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesRegistryToolProjection )
             wxS( "use the projected tool" ), AI_EDITOR_KIND::Pcb,
             AI_CONTEXT_SNAPSHOT() );
 
-    BOOST_CHECK( state.m_Request.m_DisableDefaultTools );
-    BOOST_CHECK( !state.m_Request.m_ToolCatalogJson.IsEmpty() );
+    BOOST_CHECK( !state.m_Request.m_Context.m_Tools.empty() );
 
     nlohmann::json catalog =
-            nlohmann::json::parse( state.m_Request.m_ToolCatalogJson.ToStdString() );
+            nlohmann::json::parse( AiTestOpenAiToolsJson( state.m_Request.m_Context.m_Tools ).ToStdString() );
     BOOST_REQUIRE( catalog.is_array() );
     BOOST_REQUIRE_EQUAL( catalog.size(), 1 );
     BOOST_CHECK_EQUAL( catalog[0]["function"]["name"].get<std::string>(),
@@ -1996,7 +1997,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
             AI_CONTEXT_SNAPSHOT() );
 
     nlohmann::json catalog =
-            nlohmann::json::parse( state.m_Request.m_ToolCatalogJson.ToStdString() );
+            nlohmann::json::parse( AiTestOpenAiToolsJson( state.m_Request.m_Context.m_Tools ).ToStdString() );
 
     const nlohmann::json* runScript = nullptr;
 
@@ -2043,19 +2044,19 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestRequiresToolForConcreteBoardWork )
     AI_CHAT_REQUEST_STATE deleteState = model.PrepareUserTextRequest(
             wxS( "删除所有的布线" ), AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK( deleteState.m_Request.m_RequireToolCall );
+    BOOST_CHECK( deleteState.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Required );
 
     AI_CHAT_REQUEST_STATE countState = model.PrepareUserTextRequest(
             wxS( "当前板子有多少过孔" ), AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK( countState.m_Request.m_RequireToolCall );
+    BOOST_CHECK( countState.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Required );
 
     AI_CHAT_REQUEST_STATE arrangeFootprintsState =
             model.PrepareUserTextRequest(
                     wxS( "将所有的封装按照大小从小到大的顺序排列" ),
                     AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK( arrangeFootprintsState.m_Request.m_RequireToolCall );
+    BOOST_CHECK( arrangeFootprintsState.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Required );
 }
 
 
@@ -2070,7 +2071,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotRequireToolForCapabilityChat )
     AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
             wxS( "你能干啥呢" ), AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK( !state.m_Request.m_RequireToolCall );
+    BOOST_CHECK(state.m_Request.m_Context.m_ToolChoice != AI_MODEL_TOOL_CHOICE::Required );
 }
 
 
@@ -2091,12 +2092,12 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotDuplicateCurrentUserInProviderMe
     BOOST_CHECK_EQUAL( model.Messages().back().m_Role, wxString( wxS( "user" ) ) );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Text, wxString( wxS( "current task" ) ) );
 
-    BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 2 );
-    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Role,
+    BOOST_REQUIRE_EQUAL( state.m_Request.m_Context.m_Messages.size(), 2 );
+    BOOST_CHECK_EQUAL( state.m_Request.m_Context.m_Messages.at( 0 ).m_Role,
                        wxString( wxS( "user" ) ) );
-    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Content,
+    BOOST_CHECK_EQUAL( state.m_Request.m_Context.m_Messages.at( 0 ).m_Text,
                        wxString( wxS( "prior constraint" ) ) );
-    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 1 ).m_Role,
+    BOOST_CHECK_EQUAL( state.m_Request.m_Context.m_Messages.at( 1 ).m_Role,
                        wxString( wxS( "assistant" ) ) );
 
     for( const AI_PROVIDER_INPUT_BLOCK& block : state.m_Request.m_ProviderInputBlocks )
@@ -2126,7 +2127,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReusesImmediatelyRecordedUserMessage )
     BOOST_CHECK_EQUAL( model.Messages().front().m_Text,
                        wxString( wxS( "delete all selected tracks" ) ) );
 
-    BOOST_CHECK( state.m_Request.m_ConversationMessages.empty() );
+    BOOST_CHECK( state.m_Request.m_Context.m_Messages.empty() );
 
     for( const AI_PROVIDER_INPUT_BLOCK& block :
          state.m_Request.m_ProviderInputBlocks )
@@ -2150,8 +2151,8 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelOutputTokenLimit )
 
     BOOST_CHECK_EQUAL( state.m_Request.m_ContextOutputTokenLimit, 80000 );
 
-    BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 2 );
-    BOOST_CHECK_EQUAL( state.m_Request.m_ConversationMessages.at( 0 ).m_Content,
+    BOOST_REQUIRE_EQUAL( state.m_Request.m_Context.m_Messages.size(), 2 );
+    BOOST_CHECK_EQUAL( state.m_Request.m_Context.m_Messages.at( 0 ).m_Text,
                        wxString( wxS( "remember this placement constraint" ) ) );
 }
 
@@ -2174,27 +2175,27 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget 
             AI_EDITOR_KIND::Pcb, snapshot );
 
     BOOST_CHECK_EQUAL( state.m_Request.m_ContextOutputTokenLimit, 80000 );
-    BOOST_REQUIRE_EQUAL( state.m_Request.m_ConversationMessages.size(), 4 );
+    BOOST_REQUIRE_EQUAL( state.m_Request.m_Context.m_Messages.size(), 4 );
     BOOST_CHECK( std::any_of(
-            state.m_Request.m_ConversationMessages.begin(),
-            state.m_Request.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            state.m_Request.m_Context.m_Messages.begin(),
+            state.m_Request.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "FIRST_CONTEXT_NEEDLE" ) );
+                return aMessage.m_Text.Contains( wxS( "FIRST_CONTEXT_NEEDLE" ) );
             } ) );
     BOOST_CHECK( std::any_of(
-            state.m_Request.m_ConversationMessages.begin(),
-            state.m_Request.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            state.m_Request.m_Context.m_Messages.begin(),
+            state.m_Request.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "SECOND_CONTEXT_NEEDLE" ) );
+                return aMessage.m_Text.Contains( wxS( "SECOND_CONTEXT_NEEDLE" ) );
             } ) );
     BOOST_CHECK( std::none_of(
-            state.m_Request.m_ConversationMessages.begin(),
-            state.m_Request.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            state.m_Request.m_Context.m_Messages.begin(),
+            state.m_Request.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "THIRD_CONTEXT_NEEDLE" ) );
+                return aMessage.m_Text.Contains( wxS( "THIRD_CONTEXT_NEEDLE" ) );
             } ) );
     BOOST_CHECK( std::none_of(
             state.m_Request.m_ProviderInputBlocks.begin(),
@@ -2225,28 +2226,16 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReportsOmittedHistoryWhenContextBudgetR
             wxS( "continue from compacted context" ), AI_EDITOR_KIND::Pcb,
             snapshot );
 
-    const auto blockIt = std::find_if(
-            state.m_Request.m_ProviderInputBlocks.begin(),
-            state.m_Request.m_ProviderInputBlocks.end(),
-            []( const AI_PROVIDER_INPUT_BLOCK& aBlock )
-            {
-                return aBlock.m_Id == wxS( "chat.context_compaction" );
-            } );
-
-    BOOST_REQUIRE( blockIt != state.m_Request.m_ProviderInputBlocks.end() );
-    BOOST_CHECK( blockIt->m_Text.Contains( wxS( "older chat messages were omitted" ) ) );
-    BOOST_CHECK( blockIt->m_Text.Contains( wxS( "EARLIEST_CONTEXT_NEEDLE" ) ) );
-    BOOST_CHECK( blockIt->m_MetadataJson.Contains(
-            wxS( "\"omitted_message_count\":" ) ) );
-    BOOST_CHECK( blockIt->m_MetadataJson.Contains(
-            wxS( "\"compression_policy\":\"message_list_budget_notice\"" ) ) );
+    BOOST_CHECK( state.m_Request.m_Context.m_HistorySummary.Contains( wxS( "older chat messages were omitted" ) ) );
+    BOOST_CHECK( state.m_Request.m_Context.m_HistorySummary.Contains( wxS( "EARLIEST_CONTEXT_NEEDLE" ) ) );
+    BOOST_CHECK( state.m_Request.m_Context.m_HistorySummary.Contains( wxS( "Omitted message count:" ) ) );
 
     BOOST_CHECK( std::none_of(
-            state.m_Request.m_ConversationMessages.begin(),
-            state.m_Request.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            state.m_Request.m_Context.m_Messages.begin(),
+            state.m_Request.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "EARLIEST_CONTEXT_NEEDLE" ) );
             } ) );
 }
@@ -2295,12 +2284,14 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestStreamsRuntimeProgressEvents )
     model.FinishPreparedChatRequest( std::move( state ), response );
     BOOST_REQUIRE_EQUAL( model.Messages().size(), 4 );
     BOOST_CHECK_EQUAL( model.Messages().at( 1 ).m_Role,
-                       wxString( wxS( "tool_call" ) ) );
-    BOOST_CHECK( model.Messages().at( 1 ).m_Text.Contains(
+                       wxString( wxS( "assistant" ) ) );
+    BOOST_REQUIRE_EQUAL( model.Messages().at( 1 ).m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( model.Messages().at( 1 ).m_ToolCalls.front().m_ToolCallId, wxString(
             wxS( "call_panel" ) ) );
     BOOST_CHECK_EQUAL( model.Messages().at( 2 ).m_Role,
-                       wxString( wxS( "tool_result" ) ) );
-    BOOST_CHECK( model.Messages().at( 2 ).m_Text.Contains(
+                       wxString( wxS( "tool" ) ) );
+    BOOST_REQUIRE( model.Messages().at( 2 ).m_ToolResult.has_value() );
+    BOOST_CHECK_EQUAL( model.Messages().at( 2 ).m_ToolResult->m_ToolCallId, wxString(
             wxS( "call_panel" ) ) );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Text,
                        wxString( wxS( "Tool result received." ) ) );
@@ -2333,9 +2324,9 @@ BOOST_AUTO_TEST_CASE( StartNewChatCreatesModelConversationBoundary )
 
     BOOST_CHECK_EQUAL( provider->m_LastRequest.m_ConversationId,
                        model.ActiveChatSessionId() );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains(
             wxS( "old raw transcript" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains(
             wxS( "OLD_ACTIVITY_NEEDLE" ) ) );
 }
 
@@ -2502,11 +2493,11 @@ BOOST_AUTO_TEST_CASE( SendUserTextIncludesCurrentSessionConversationMessages )
     model.SendUserText( wxS( "what did I just tell you?" ), AI_EDITOR_KIND::Pcb );
 
     BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "USB_DP needs 0.20mm clearance" ) );
             } ) );
 
@@ -2514,11 +2505,11 @@ BOOST_AUTO_TEST_CASE( SendUserTextIncludesCurrentSessionConversationMessages )
     model.SendUserText( wxS( "new unrelated task" ), AI_EDITOR_KIND::Pcb );
 
     BOOST_CHECK( std::none_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "USB_DP needs 0.20mm clearance" ) );
             } ) );
 }
@@ -2750,6 +2741,23 @@ BOOST_AUTO_TEST_CASE( ChatSessionStoreWritesToolCallsInCurrentSessionJsonFile )
 
     model.SendUserText( wxS( "run the visible tool workflow" ), AI_EDITOR_KIND::Pcb );
 
+    const std::vector<AI_AGENT_MESSAGE>& messages = model.Messages();
+    BOOST_REQUIRE_EQUAL( messages.size(), 6 );
+    BOOST_CHECK_EQUAL( messages.at( 0 ).m_Role, wxString( wxS( "user" ) ) );
+    BOOST_REQUIRE_EQUAL( messages.at( 1 ).m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( messages.at( 1 ).m_ToolCalls.front().m_ToolCallId,
+                       wxString( wxS( "call_panel_1" ) ) );
+    BOOST_REQUIRE( messages.at( 2 ).m_ToolResult );
+    BOOST_CHECK_EQUAL( messages.at( 2 ).m_ToolResult->m_ToolCallId,
+                       wxString( wxS( "call_panel_1" ) ) );
+    BOOST_REQUIRE_EQUAL( messages.at( 3 ).m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( messages.at( 3 ).m_ToolCalls.front().m_ToolCallId,
+                       wxString( wxS( "call_panel_2" ) ) );
+    BOOST_REQUIRE( messages.at( 4 ).m_ToolResult );
+    BOOST_CHECK_EQUAL( messages.at( 4 ).m_ToolResult->m_ToolCallId,
+                       wxString( wxS( "call_panel_2" ) ) );
+    BOOST_CHECK_EQUAL( messages.at( 5 ).m_Role, wxString( wxS( "assistant" ) ) );
+
     wxFFile file( store.SessionPath( model.ActiveChatSessionId() ), wxS( "rb" ) );
     BOOST_REQUIRE( file.IsOpened() );
 
@@ -2778,7 +2786,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextPersistsToolResultsAsConversationMessages )
 
     model.SendUserText( wxS( "what tools did you just use?" ), AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( !capturingProvider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(capturingProvider->m_LastRequest ).Contains(
             wxS( "Previous chat tool calls" ) ) );
 
     for( const AI_PROVIDER_INPUT_BLOCK& block :
@@ -2791,16 +2799,32 @@ BOOST_AUTO_TEST_CASE( SendUserTextPersistsToolResultsAsConversationMessages )
             [&]( const wxString& aNeedle )
             {
                 return std::any_of(
-                        capturingProvider->m_LastRequest.m_ConversationMessages.begin(),
-                        capturingProvider->m_LastRequest.m_ConversationMessages.end(),
-                        [&]( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+                        capturingProvider->m_LastRequest.m_Context.m_Messages.begin(),
+                        capturingProvider->m_LastRequest.m_Context.m_Messages.end(),
+                        [&]( const AI_MODEL_MESSAGE& aMessage )
                         {
-                            return aMessage.m_Content.Contains( aNeedle );
-                        } );
-            };
+                                if( aMessage.m_Text.Contains( aNeedle ) )
+                            return true;
 
-    BOOST_CHECK( hasConversationNeedle( wxS( "tool_call" ) ) );
-    BOOST_CHECK( hasConversationNeedle( wxS( "tool_result" ) ) );
+                                for( const AI_TOOL_CALL_RECORD& call : aMessage.m_ToolCalls )
+                                {
+                                    if( call.m_ToolCallId.Contains( aNeedle ) || call.m_ToolName.Contains( aNeedle )
+                                        || call.m_ArgumentsJson.Contains( aNeedle ) )
+                                    {
+                                        return true;
+                                    }
+                                }
+
+                                if( !aMessage.m_ToolResult )
+                                    return false;
+
+                                const AI_TOOL_CALL_RECORD& result = *aMessage.m_ToolResult;
+                                return result.m_ToolCallId.Contains( aNeedle ) || result.m_ToolName.Contains( aNeedle )
+                                       || result.m_ResultJson.Contains( aNeedle )
+                                       || result.m_ErrorCode.Contains( aNeedle )
+                                       || result.m_Message.Contains( aNeedle );
+                            } );
+    };
     BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_1" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "call_panel_2" ) ) );
     BOOST_CHECK( hasConversationNeedle( wxS( "test.panel_tool" ) ) );
@@ -2840,19 +2864,19 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsRecentChatTurnsWhenModelOutputExceedsLimi
                         AI_EDITOR_KIND::Pcb );
 
     BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "RECENT_CONTEXT_NEEDLE" ) );
             } ) );
     BOOST_CHECK( std::none_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "EARLIEST_CONTEXT_NEEDLE" ) );
             } ) );
 }
@@ -2888,38 +2912,37 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsOversizedUserTurnsBelowModelOutputLimit )
                         AI_EDITOR_KIND::Pcb );
 
     BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains( wxS( "LONG_CONTEXT_HEAD" ) )
-                       && aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains( wxS( "LONG_CONTEXT_HEAD" ) )
+                       && aMessage.m_Text.Contains(
                                wxS( "LONG_CONTEXT_TAIL_SHOULD_NOT_BE_SENT" ) );
             } ) );
     BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "short recent turn 0" ) );
             } ) );
     BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_LastRequest.m_Context.m_Messages.begin(),
+            provider->m_LastRequest.m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "short recent turn 1" ) );
             } ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "[truncated chat turn]" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest ).Contains( wxS( "[truncated chat turn]" ) ) );
 }
 
 
 BOOST_AUTO_TEST_CASE( SendUserTextKeepsPriorTurnsBelowModelOutputLimit )
 {
-    auto* provider = new CAPTURING_AI_PROVIDER();
+    auto*                provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
 
     wxString withinBudget;
@@ -2930,22 +2953,18 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsPriorTurnsBelowModelOutputLimit )
     model.SendUserText( wxS( "RECENT_CONTEXT_NEEDLE" ), AI_EDITOR_KIND::Pcb );
     model.SendUserText( wxS( "current request" ), AI_EDITOR_KIND::Pcb );
 
-    BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
-            {
-                return aMessage.m_Content.Contains(
-                        wxS( "LONG_CONTEXT_TAIL_WITHIN_CHAT_BUDGET" ) );
-            } ) );
-    BOOST_CHECK( std::any_of(
-            provider->m_LastRequest.m_ConversationMessages.begin(),
-            provider->m_LastRequest.m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
-            {
-                return aMessage.m_Content.Contains(
-                        wxS( "RECENT_CONTEXT_NEEDLE" ) );
-            } ) );
+    BOOST_CHECK( std::any_of( provider->m_LastRequest.m_Context.m_Messages.begin(),
+                              provider->m_LastRequest.m_Context.m_Messages.end(),
+                              []( const AI_MODEL_MESSAGE& aMessage )
+                              {
+                                  return aMessage.m_Text.Contains( wxS( "LONG_CONTEXT_TAIL_WITHIN_CHAT_BUDGET" ) );
+                              } ) );
+    BOOST_CHECK( std::any_of( provider->m_LastRequest.m_Context.m_Messages.begin(),
+                              provider->m_LastRequest.m_Context.m_Messages.end(),
+                              []( const AI_MODEL_MESSAGE& aMessage )
+                              {
+                                  return aMessage.m_Text.Contains( wxS( "RECENT_CONTEXT_NEEDLE" ) );
+                              } ) );
 }
 
 
@@ -2971,11 +2990,9 @@ BOOST_AUTO_TEST_CASE( ReloadDefaultProvidersPreservesPanelModelState )
 
     BOOST_REQUIRE_EQUAL( model.Messages().size(), 2 );
     BOOST_REQUIRE_EQUAL( model.ActivityRecords().size(), 1 );
-    BOOST_CHECK_EQUAL( model.ActivityRecords().front().m_ActionName,
-                       wxString( wxS( "common.Interactive.selected" ) ) );
+    BOOST_CHECK_EQUAL( model.ActivityRecords().front().m_ActionName, wxString( wxS( "common.Interactive.selected" ) ) );
     BOOST_CHECK( model.ActiveWorkspaceContext() == AI_AGENT_WORKSPACE_CONTEXT_KIND::Routing );
-    BOOST_CHECK_EQUAL( model.ActiveWorkspaceContextState().m_StateJson,
-                       wxString( wxS( "{\"net\":\"GND\"}" ) ) );
+    BOOST_CHECK_EQUAL( model.ActiveWorkspaceContextState().m_StateJson, wxString( wxS( "{\"net\":\"GND\"}" ) ) );
 }
 
 
@@ -2983,8 +3000,7 @@ BOOST_AUTO_TEST_CASE( PanelModelUsesDefaultPromptTraceStorePath )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
-    BOOST_CHECK_EQUAL( model.PromptTraceStorePath(),
-                       AI_PROMPT_TRACE_STORE::DefaultPath() );
+    BOOST_CHECK_EQUAL( model.PromptTraceStorePath(), AI_PROMPT_TRACE_STORE::DefaultPath() );
 }
 
 
@@ -3000,8 +3016,7 @@ BOOST_AUTO_TEST_CASE( PanelModelUsesDefaultArtifactStorePath )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
-    BOOST_CHECK_EQUAL( model.ArtifactStorePath(),
-                       AI_ARTIFACT_STORE::DefaultManifestPath() );
+    BOOST_CHECK_EQUAL( model.ArtifactStorePath(), AI_ARTIFACT_STORE::DefaultManifestPath() );
 }
 
 
@@ -3039,7 +3054,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectDurableMemoryByDefault )
     lowTrust.m_Sequence = 12;
     BOOST_REQUIRE( memoryStore.Append( lowTrust, error ) );
 
-    auto* provider = new CAPTURING_AI_PROVIDER();
+    auto*                provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     model.SetMemoryStore( &memoryStore );
     AI_TOOL_REGISTRY registry;
@@ -3054,16 +3069,14 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectDurableMemoryByDefault )
     model.SendUserText( wxS( "route USB pair" ), AI_EDITOR_KIND::Pcb, snapshot );
 
     BOOST_CHECK( provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "USB differential pair clearance" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest )
+                          .Contains( wxS( "USB differential pair clearance" ) ) );
     BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
             wxS( "rule-usb" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_ToolCatalogJson.Contains(
-            wxS( "kisurf_search_memory" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "WRONG_DOCUMENT_NEEDLE" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "LOW_TRUST_NEEDLE" ) ) );
+    BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_LastRequest.m_Context.m_Tools )
+                         .Contains( wxS( "kisurf_search_memory" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest ).Contains( wxS( "WRONG_DOCUMENT_NEEDLE" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest ).Contains( wxS( "LOW_TRUST_NEEDLE" ) ) );
 
     if( wxFileExists( path ) )
         wxRemoveFile( path );
@@ -3080,9 +3093,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectLocalTextMemoryByDefault )
     matching.m_DocumentId = wxS( "board-1" );
     matching.m_AgentKind = wxS( "shared" );
     matching.m_Type = wxS( "project_research" );
-    matching.m_Text =
-            wxS( "LOCAL_TEXT_RETRIEVAL_NEEDLE USB routing should keep DP/DM "
-                 "parallel through the connector escape." );
+    matching.m_Text = wxS( "LOCAL_TEXT_RETRIEVAL_NEEDLE USB routing should keep DP/DM "
+                           "parallel through the connector escape." );
     matching.m_Source = wxS( "local_file" );
     matching.m_ProvenanceJson = wxS( "{\"kind\":\"local_text_file\"}" );
     matching.m_AcceptanceState = wxS( "accepted" );
@@ -3099,11 +3111,9 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectLocalTextMemoryByDefault )
 
     AI_LOCAL_TEXT_MEMORY_RECORD boardContextOnly = matching;
     boardContextOnly.m_Id = wxS( "local-file:board-context-only" );
-    boardContextOnly.m_Text =
-            wxS( "LOCAL_TEXT_BOARD_CONTEXT_ONLY_NEEDLE board_context_query_bait" );
+    boardContextOnly.m_Text = wxS( "LOCAL_TEXT_BOARD_CONTEXT_ONLY_NEEDLE board_context_query_bait" );
     boardContextOnly.m_Sequence = 32;
     index.AddRecord( boardContextOnly );
-
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
     model.SetLocalTextMemoryIndex( &index );
@@ -3117,33 +3127,34 @@ BOOST_AUTO_TEST_CASE( SendUserTextDoesNotInjectLocalTextMemoryByDefault )
     snapshot.m_DocumentId = wxS( "board-1" );
     snapshot.m_Summary = wxS( "board_context_query_bait" );
 
-    model.SendUserText( wxS( "route USB DP DM escape" ), AI_EDITOR_KIND::Pcb,
-                        snapshot );
+    model.SendUserText( wxS( "route USB DP DM escape" ), AI_EDITOR_KIND::Pcb, snapshot );
 
-    BOOST_CHECK( provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "LOCAL_TEXT_RETRIEVAL_NEEDLE" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
-            wxS( "local-file:usb-routing" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_ToolCatalogJson.Contains(
-            wxS( "kisurf_search_memory" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "LOCAL_TEXT_WRONG_DOCUMENT_NEEDLE" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "LOCAL_TEXT_BOARD_CONTEXT_ONLY_NEEDLE" ) ) );
+    BOOST_CHECK(
+            provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(
+            provider->m_LastRequest ).Contains(
+                        wxS( "LOCAL_TEXT_RETRIEVAL_NEEDLE" ) ) );
+    BOOST_CHECK( !
+            provider->m_LastRequest.m_PromptTraceJson.Contains( wxS( "local-file:usb-routing" ) ) );
+    BOOST_CHECK( AiTestOpenAiToolsJson(
+            provider->m_LastRequest.m_Context.m_Tools ).Contains(
+                        wxS( "kisurf_search_memory" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest )
+                          .Contains( wxS( "LOCAL_TEXT_WRONG_DOCUMENT_NEEDLE" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest )
+                          .Contains( wxS( "LOCAL_TEXT_BOARD_CONTEXT_ONLY_NEEDLE" ) ) );
 }
 
 
 BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsSearchMemoryToolButNotProviderContext )
 {
-    wxString root = wxFileName::CreateTempFileName( wxS( "kisurf_panel_research" ) );
+                       wxString root = wxFileName::CreateTempFileName( wxS( "kisurf_panel_research" ) );
     wxRemoveFile( root );
     BOOST_REQUIRE( wxFileName::Mkdir( root ) );
 
     wxFileName researchFile( root, wxS( "routing-notes.md" ) );
-    writePanelTextFile( researchFile.GetFullPath(),
-                        wxS( "PANEL_RESEARCH_FOLDER_NEEDLE route USB pair with "
-                             "matched 45 degree breakout." ) );
+    writePanelTextFile( researchFile.GetFullPath(), wxS( "PANEL_RESEARCH_FOLDER_NEEDLE route USB pair with "
+                                                         "matched 45 degree breakout." ) );
 
     auto* provider = new CAPTURING_AI_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3152,26 +3163,21 @@ BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsSearchMemoryToolButNotProviderConte
     model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
 
     wxString error;
-    BOOST_REQUIRE( model.LoadLocalTextResearchDirectory(
-            root,
-            wxS( "project-a" ),
-            wxS( "board-1" ),
-            error ) );
+    BOOST_REQUIRE( model.LoadLocalTextResearchDirectory( root, wxS( "project-a" ), wxS( "board-1" ), error ) );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     snapshot.m_ProjectId = wxS( "project-a" );
     snapshot.m_DocumentId = wxS( "board-1" );
 
-    model.SendUserText( wxS( "route USB breakout" ), AI_EDITOR_KIND::Pcb,
-                        snapshot );
+    model.SendUserText( wxS( "route USB breakout" ), AI_EDITOR_KIND::Pcb, snapshot );
 
     BOOST_CHECK( provider->m_LastRequest.m_RetrievedMemoryBlocks.empty() );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
-            wxS( "PANEL_RESEARCH_FOLDER_NEEDLE" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest )
+                          .Contains( wxS( "PANEL_RESEARCH_FOLDER_NEEDLE" )) );
     BOOST_CHECK( !provider->m_LastRequest.m_PromptTraceJson.Contains(
             wxS( "research_folder" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_ToolCatalogJson.Contains(
+    BOOST_CHECK( AiTestOpenAiToolsJson(provider->m_LastRequest.m_Context.m_Tools ).Contains(
             wxS( "kisurf_search_memory" ) ) );
 
     wxFileName::Rmdir( root, wxPATH_RMDIR_RECURSIVE );
@@ -4122,13 +4128,13 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeDoesNotInjectDurableMemoryByDefault )
     for( const AI_PROVIDER_REQUEST& request : nextActionProvider->m_Requests )
     {
         BOOST_CHECK( request.m_RetrievedMemoryBlocks.empty() );
-        BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+        BOOST_CHECK( AiTestOpenAiToolsJson( request.m_Context.m_Tools ).Contains(
                 wxS( "kisurf_search_memory" ) ) );
-        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+        BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
                 wxS( "NEXT_ACTION_MEMORY_NEEDLE" ) ) );
-        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+        BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
                 wxS( "NEXT_ACTION_WRONG_DOCUMENT_NEEDLE" ) ) );
-        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+        BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
                 wxS( "NEXT_ACTION_LOW_TRUST_NEEDLE" ) ) );
     }
 
@@ -4207,13 +4213,13 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeDoesNotInjectLocalTextMemoryByDefault )
     for( const AI_PROVIDER_REQUEST& request : nextActionProvider->m_Requests )
     {
         BOOST_CHECK( request.m_RetrievedMemoryBlocks.empty() );
-        BOOST_CHECK( request.m_ToolCatalogJson.Contains(
+        BOOST_CHECK( AiTestOpenAiToolsJson( request.m_Context.m_Tools ).Contains(
                 wxS( "kisurf_search_memory" ) ) );
-        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+        BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
                 wxS( "NEXT_ACTION_LOCAL_TEXT_NEEDLE" ) ) );
-        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+        BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
                 wxS( "NEXT_ACTION_LOCAL_WRONG_DOCUMENT_NEEDLE" ) ) );
-        BOOST_CHECK( !request.m_CompiledUserMessageText.Contains(
+        BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
                 wxS( "NEXT_ACTION_LOCAL_BOARD_CONTEXT_ONLY_NEEDLE" ) ) );
     }
 }
@@ -5179,11 +5185,11 @@ BOOST_AUTO_TEST_CASE( SendUserTextContinuationKeepsCurrentChatConversationMessag
     BOOST_CHECK_EQUAL( provider->m_Requests.at( 2 ).m_ToolResults.size(), 1 );
 
     BOOST_CHECK( std::any_of(
-            provider->m_Requests.at( 2 ).m_ConversationMessages.begin(),
-            provider->m_Requests.at( 2 ).m_ConversationMessages.end(),
-            []( const AI_PROVIDER_CONVERSATION_MESSAGE& aMessage )
+            provider->m_Requests.at( 2 ).m_Context.m_Messages.begin(),
+            provider->m_Requests.at( 2 ).m_Context.m_Messages.end(),
+            []( const AI_MODEL_MESSAGE& aMessage )
             {
-                return aMessage.m_Content.Contains(
+                return aMessage.m_Text.Contains(
                         wxS( "remember that preferred color is blue" ) );
             } ) );
 }

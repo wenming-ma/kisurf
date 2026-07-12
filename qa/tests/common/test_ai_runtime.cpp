@@ -8,6 +8,8 @@
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_tool_result_materializer.h>
 
+#include "ai_test_provider_context.h"
+
 #include <condition_variable>
 #include <algorithm>
 #include <fstream>
@@ -423,6 +425,7 @@ public:
     {
         ++m_CallCount;
         m_LastRequest = aRequest;
+        m_Requests.push_back( aRequest );
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
@@ -453,6 +456,7 @@ public:
 
     int                 m_CallCount = 0;
     AI_PROVIDER_REQUEST m_LastRequest;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
 };
 
 
@@ -469,7 +473,7 @@ public:
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Budget Finalization Provider" );
 
-        if( aRequest.m_DisableDefaultTools )
+        if( aRequest.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::None )
         {
             response.m_Body = wxS( "Final answer from available tool results." );
             return response;
@@ -877,7 +881,7 @@ public:
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Duplicate Mutation Retry Provider" );
 
-        if( aRequest.m_DisableDefaultTools )
+        if( aRequest.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::None )
         {
             response.m_Body = wxS( "Final answer from duplicate failure." );
             return response;
@@ -1778,7 +1782,7 @@ BOOST_AUTO_TEST_CASE( RuntimeInjectsChatSystemPromptBeforeProviderCompilation )
 
     BOOST_REQUIRE_EQUAL( provider->m_CallCount, 1 );
     BOOST_CHECK( provider->m_LastRequest.m_ContextCompiled );
-    BOOST_CHECK( provider->m_LastRequest.m_SystemPromptOverride.Contains(
+    BOOST_CHECK( provider->m_LastRequest.m_Context.m_SystemPrompt.Contains(
             wxS( "KiSurf's native KiCad assistant" ) ) );
     BOOST_CHECK( provider->m_LastRequest.m_PromptTraceJson.Contains(
             wxS( "system_prompt_chars" ) ) );
@@ -1793,12 +1797,12 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotApplySeparateImmutableInputBudget )
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 777;
-    request.m_SystemPromptOverride = wxString( 350, wxS( 's' ) );
-    request.m_ToolCatalogJson =
+    request.m_Context.m_SystemPrompt = wxString( 350, wxS( 's' ) );
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog(
             wxS( "[{\"type\":\"function\",\"function\":{\"name\":\"fixed_tool\","
                  "\"description\":\"" )
             + wxString( 350, wxS( 't' ) )
-            + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" );
+            + wxS( "\",\"parameters\":{\"type\":\"object\"}}}]" ) );
     request.m_UserText = wxS( "sent" );
 
     AI_AGENT_CORE_CONTEXT context;
@@ -2571,7 +2575,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInventToolTurnWhenProviderReturnsText )
     BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
-    BOOST_CHECK( !provider->m_Requests.front().m_RequireToolCall );
+    BOOST_CHECK(provider->m_Requests.front().m_Context.m_ToolChoice != AI_MODEL_TOOL_CHOICE::Required );
     BOOST_CHECK_EQUAL(
             response.m_Body,
             wxString( wxS( "I checked the board and found no tracks or vias." ) ) );
@@ -3070,7 +3074,7 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsProviderStreamingWhenToolsAreAvailable )
     AI_PROVIDER_REQUEST request;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "use a tool" );
-    request.m_ToolCatalogJson = wxS( "[]" );
+    request.m_Context.m_Tools = AiTestModelToolsFromOpenAiCatalog( wxS( "[]" ) );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3135,8 +3139,9 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesOneOutputTokenLimitAcrossRequestKinds )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::NextActionDecision;
     request.m_UserText = wxS( "bounded runtime provider input" );
     request.m_ContextOutputTokenLimit = 50000;
-    request.m_ToolCatalogJson =
-            singleFunctionToolCatalogJson( "observation_read" );
+    request.m_Context.m_Tools =
+            AiTestModelToolsFromOpenAiCatalog(
+            singleFunctionToolCatalogJson( "observation_read" ) );
 
     for( int i = 0; i < 40; ++i )
     {
@@ -3165,13 +3170,13 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesOneOutputTokenLimitAcrossRequestKinds )
     BOOST_REQUIRE_EQUAL( provider->m_CallCount, 1 );
     BOOST_CHECK( provider->m_LastRequest.m_ContextCompiled );
     BOOST_CHECK_EQUAL( provider->m_LastRequest.m_ContextOutputTokenLimit, 50000 );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains(
             wxS( "activity-00" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains(
             wxS( "activity-39" ) ) );
-    BOOST_CHECK( provider->m_LastRequest.m_CompiledUserMessageText.Contains(
+    BOOST_CHECK( AiTestCompiledCurrentUserText( provider->m_LastRequest ).Contains(
             wxS( "observation_read" ) ) );
-    BOOST_CHECK( !provider->m_LastRequest.m_CompiledUserMessageText.Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains( wxS( "kisurf_get_board_view" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK( !provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(
             wxS( "compressed_tool_result" ) ) );
@@ -3302,7 +3307,8 @@ BOOST_AUTO_TEST_CASE( RuntimeCancelPredicateStopsAfterCompletedToolRound )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "run a cancellable tool loop" );
-    request.m_ToolCatalogJson = singleFunctionToolCatalogJson( "test.runtime_tool" );
+    request.m_Context.m_Tools =
+            AiTestModelToolsFromOpenAiCatalog( singleFunctionToolCatalogJson( "test.runtime_tool" ) );
     request.m_MaxToolRounds = 4;
 
     bool cancel = false;
@@ -3337,9 +3343,9 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallEvenWhenCatalogContain
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "hello" );
     request.m_MaxToolRounds = 2;
-    request.m_DisableDefaultTools = true;
-    request.m_ToolCatalogJson =
-            singleFunctionToolCatalogJson( "kisurf_run_script" );
+    request.m_Context.m_Tools =
+            AiTestModelToolsFromOpenAiCatalog(
+            singleFunctionToolCatalogJson( "kisurf_run_script" ) );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3363,7 +3369,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallWithoutCatalog )
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "hello" );
     request.m_MaxToolRounds = 2;
-    request.m_DisableDefaultTools = true;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3386,9 +3391,9 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteColonTextualToolCallFallback )
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "hello" );
     request.m_MaxToolRounds = 2;
-    request.m_DisableDefaultTools = true;
-    request.m_ToolCatalogJson =
-            singleFunctionToolCatalogJson( "kisurf_run_script" );
+    request.m_Context.m_Tools =
+            AiTestModelToolsFromOpenAiCatalog(
+            singleFunctionToolCatalogJson( "kisurf_run_script" ) );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3454,11 +3459,12 @@ BOOST_AUTO_TEST_CASE( RuntimeForcesFinalAnswerWhenToolBudgetIsExhausted )
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 3 );
-    BOOST_CHECK( !provider->m_Requests.at( 1 ).m_DisableDefaultTools );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_DisableDefaultTools );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_ToolCatalogJson.IsEmpty() );
+    BOOST_CHECK( provider->m_Requests.at( 1 ).m_Context.m_ToolChoice != AI_MODEL_TOOL_CHOICE::None );
+    BOOST_CHECK( provider->m_Requests.at( 2 ).m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::None );
+    BOOST_CHECK( provider->m_Requests.at( 2 ).m_Context.m_Tools.empty() );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 2 ).m_ToolResults.size(), 1 );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_CompiledUserMessageText.Contains(
+    BOOST_REQUIRE( !provider->m_Requests.at( 2 ).m_Context.m_Messages.empty() );
+    BOOST_CHECK( provider->m_Requests.at( 2 ).m_Context.m_Messages.back().m_Text.Contains(
             wxS( "Tool round budget was exhausted" ) ) );
 }
 
@@ -3505,8 +3511,9 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsLargeToolResultContinuationOutsideOutputTokenL
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use a verbose tool and continue" );
     request.m_ContextOutputTokenLimit = 12000;
-    request.m_ToolCatalogJson = singleFunctionToolCatalogJson(
-            "test.runtime_tool" );
+    request.m_Context.m_Tools =
+            AiTestModelToolsFromOpenAiCatalog( singleFunctionToolCatalogJson(
+            "test.runtime_tool" ) );
 
     runtime.Submit( request );
 
@@ -3904,6 +3911,18 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesUntilMaxToolRounds )
     BOOST_CHECK_EQUAL( response.m_ToolCalls.at( 1 ).m_ToolCallId,
                        wxString( wxS( "call_round_2" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 2 );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 3 );
+    const std::vector<AI_MODEL_MESSAGE>& messages = provider->m_Requests.back().m_Context.m_Messages;
+    BOOST_REQUIRE_EQUAL( messages.size(), 5 );
+    BOOST_CHECK_EQUAL( messages.at( 0 ).m_Role, wxString( wxS( "user" ) ) );
+    BOOST_REQUIRE_EQUAL( messages.at( 1 ).m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( messages.at( 1 ).m_ToolCalls.front().m_ToolCallId, wxString( wxS( "call_round_1" ) ) );
+    BOOST_REQUIRE( messages.at( 2 ).m_ToolResult.has_value() );
+    BOOST_CHECK_EQUAL( messages.at( 2 ).m_ToolResult->m_ToolCallId, wxString( wxS( "call_round_1" ) ) );
+    BOOST_REQUIRE_EQUAL( messages.at( 3 ).m_ToolCalls.size(), 1 );
+    BOOST_CHECK_EQUAL( messages.at( 3 ).m_ToolCalls.front().m_ToolCallId, wxString( wxS( "call_round_2" ) ) );
+    BOOST_REQUIRE( messages.at( 4 ).m_ToolResult.has_value() );
+    BOOST_CHECK_EQUAL( messages.at( 4 ).m_ToolResult->m_ToolCallId, wxString( wxS( "call_round_2" ) ) );
     BOOST_REQUIRE_EQUAL( runtime.TraceRecords().size(), 1 );
     BOOST_REQUIRE_EQUAL( runtime.TraceRecords().front().m_Response.m_ToolCalls.size(), 2 );
 }

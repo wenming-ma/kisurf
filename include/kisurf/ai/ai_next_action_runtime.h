@@ -639,7 +639,7 @@ private:
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
             const std::function<bool()>& aCancelCheck );
-    wxString callableToolCatalogJson() const;
+    std::vector<AI_MODEL_TOOL_DEFINITION> callableModelTools() const;
     AI_NEXT_ACTION_ATTEMPT_RECORD buildAttempt(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,

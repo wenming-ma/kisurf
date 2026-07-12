@@ -137,6 +137,7 @@ set( KICOMMON_SRCS
     kisurf/ai/ai_model_config.cpp
     kisurf/ai/ai_model_settings_dialog_base.cpp
     kisurf/ai/ai_observability_log.cpp
+    kisurf/ai/ai_openai_compat_adapter.cpp
     kisurf/ai/ai_panel_state_wx_adapter.cpp
     kisurf/ai/ai_context_index.cpp
     kisurf/ai/ai_provider_input_compiler.cpp

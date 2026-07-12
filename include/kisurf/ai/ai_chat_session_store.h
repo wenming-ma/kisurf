@@ -9,21 +9,12 @@
 #include <wx/string.h>
 
 
-struct KICOMMON_API AI_CHAT_SESSION_MESSAGE_RECORD
-{
-    wxString m_Role;
-    wxString m_Text;
-    size_t   m_ModelOutputTokens = 0;
-};
-
-
 struct KICOMMON_API AI_CHAT_SESSION_RECORD
 {
     uint64_t m_ConversationId = 0;
     wxString m_ProjectId;
     wxString m_DocumentId;
-    std::vector<AI_CHAT_SESSION_MESSAGE_RECORD> m_Messages;
-    std::vector<AI_TOOL_CALL_RECORD>            m_ToolCalls;
+    std::vector<AI_MODEL_MESSAGE> m_Messages;
 };
 
 

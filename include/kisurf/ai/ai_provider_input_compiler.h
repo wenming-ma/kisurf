@@ -6,6 +6,11 @@
 KICOMMON_API AI_PROVIDER_REQUEST AiCompileProviderInput(
         const AI_PROVIDER_REQUEST& aRequest );
 
-KICOMMON_API wxString AiCompileProviderMessagesJson(
+KICOMMON_API wxString AiBuildModelToolResultContent( const AI_TOOL_CALL_RECORD& aToolCall,
+                                                     const AI_CONTEXT_VERSION& aContextVersion = AI_CONTEXT_VERSION() );
+
+KICOMMON_API void AiRefreshCompiledProviderInput( AI_PROVIDER_REQUEST& aRequest );
+
+KICOMMON_API AI_PROVIDER_REQUEST AiAppendProviderToolExchange(
         const AI_PROVIDER_REQUEST& aRequest,
-        const wxString& aDefaultSystemPrompt );
+        const std::vector<AI_TOOL_CALL_RECORD>& aCompletedToolCalls );

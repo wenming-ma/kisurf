@@ -60,6 +60,11 @@ There are no separate Chat/Next Action, tool-result, visual, activity, or memory
 context budgets. Current tool continuations and session history retain complete
 tool results; audit artifact storage is independent and never replaces the
 model-visible result.
+The canonical provider context is one provider-neutral structure containing
+system prompt, a dedicated history summary, typed messages, typed tools,
+response format, and tool choice. OpenAI-compatible JSON is produced only by
+the OpenAI adapter at the network boundary. New providers add adapters rather
+than provider branches inside Agent Core or Session Runtime.
 
 It has also absorbed the core conclusions from
 `In-Process Tool Architecture for an AI-Native KiCad Editor.md`: KiSurf should
@@ -111,11 +116,12 @@ Next Action preview publish / accept / dismiss are runtime-gated UI/workflow
 commands by default, not ordinary model-facing mutation tools.
 Tool results remain factual: they report status, errors, handles, validation,
 diagnostics, and execution ids, but do not encode retry policy.
-For Chat profile, one user request owns one live-board transaction. Every
-mutation-capable `AI_TOOL_EXECUTOR` execution and script call in that agent run
-joins the same transaction, which produces at most one KiCad undo record.
-Read-only requests still receive execution ids and factual result envelopes,
-but do not create empty KiCad undo commits.
+For Chat profile, each tool call executes directly against the live board and
+returns its own execution id and factual result. KiSurf does not force every
+user request into a synthetic shared transaction. A concrete tool may use
+KiCad's native commit mechanism when that is natural for the operation; the
+framework does not manufacture an extra undo record. The Chat Agent can call
+the explicit `kisurf_undo` tool to undo the current editor stack entry.
 
 Agent Core does not infer required tools, destructive intent, board facts, or
 answer correctness from user or assistant wording. It processes typed provider

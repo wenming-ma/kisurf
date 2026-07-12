@@ -107,8 +107,7 @@ BOOST_AUTO_TEST_CASE( ProviderDoesNotInventDirectUseToolSurface )
                 BOOST_CHECK( !body.contains( "tools" ) );
                 BOOST_CHECK( !body.contains( "tool_choice" ) );
 
-                BOOST_REQUIRE( body.contains( "parallel_tool_calls" ) );
-                BOOST_CHECK( !body["parallel_tool_calls"].get<bool>() );
+                BOOST_CHECK( !body.contains( "parallel_tool_calls" ) );
 
                 aResponse.m_StatusCode = 200;
                 aResponse.m_Body =

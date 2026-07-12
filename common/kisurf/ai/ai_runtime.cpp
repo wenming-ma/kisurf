@@ -201,39 +201,38 @@ AI_PROVIDER_INPUT_BLOCK terminalToolFailureFinalizationBlock(
 
 
 AI_PROVIDER_REQUEST finalAnswerRequestAfterToolBudget(
-        const AI_PROVIDER_REQUEST& aOriginalRequest,
-        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
+        const AI_PROVIDER_REQUEST& aConversationRequest,
         size_t aToolRounds )
 {
-    AI_PROVIDER_REQUEST request = aOriginalRequest;
-    request.m_ToolResults = aHandledToolCalls;
-    request.m_ToolCatalogJson.Clear();
-    request.m_DisableDefaultTools = true;
-    request.m_ContextCompiled = false;
-    request.m_CompiledUserMessageText.Clear();
+    AI_PROVIDER_REQUEST request = aConversationRequest;
+    request.m_Context.m_Tools.clear();
+    request.m_Context.m_ToolChoice = AI_MODEL_TOOL_CHOICE::None;
     request.m_PromptTraceJson.Clear();
-    request.m_ProviderInputBlocks.clear();
-    request.m_ProviderInputBlocks.push_back(
-            toolBudgetFinalizationBlock( aToolRounds, aHandledToolCalls.size() ) );
+    AI_PROVIDER_INPUT_BLOCK block =
+            toolBudgetFinalizationBlock( aToolRounds, request.m_ToolResults.size() );
+    block.m_OriginalChars = block.m_Text.length();
+    block.m_SentChars = block.m_Text.length();
+    request.m_ProviderInputBlocks.push_back( block );
+    request.m_Context.m_Messages.push_back( { wxS( "user" ), block.m_Text } );
+    AiRefreshCompiledProviderInput( request );
     return request;
 }
 
 
 AI_PROVIDER_REQUEST finalAnswerRequestAfterTerminalToolFailure(
-        const AI_PROVIDER_REQUEST& aOriginalRequest,
-        const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
+        const AI_PROVIDER_REQUEST& aConversationRequest,
         const AI_TOOL_CALL_RECORD& aFailure )
 {
-    AI_PROVIDER_REQUEST request = aOriginalRequest;
-    request.m_ToolResults = aHandledToolCalls;
-    request.m_ToolCatalogJson.Clear();
-    request.m_DisableDefaultTools = true;
-    request.m_ContextCompiled = false;
-    request.m_CompiledUserMessageText.Clear();
+    AI_PROVIDER_REQUEST request = aConversationRequest;
+    request.m_Context.m_Tools.clear();
+    request.m_Context.m_ToolChoice = AI_MODEL_TOOL_CHOICE::None;
     request.m_PromptTraceJson.Clear();
-    request.m_ProviderInputBlocks.clear();
-    request.m_ProviderInputBlocks.push_back(
-            terminalToolFailureFinalizationBlock( aFailure ) );
+    AI_PROVIDER_INPUT_BLOCK block = terminalToolFailureFinalizationBlock( aFailure );
+    block.m_OriginalChars = block.m_Text.length();
+    block.m_SentChars = block.m_Text.length();
+    request.m_ProviderInputBlocks.push_back( block );
+    request.m_Context.m_Messages.push_back( { wxS( "user" ), block.m_Text } );
+    AiRefreshCompiledProviderInput( request );
     return request;
 }
 
@@ -779,8 +778,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                                                      ? aContext.m_ProfilePolicy
                                                      : &defaultProfilePolicy;
 
-    if( aRequest.m_SystemPromptOverride.IsEmpty() )
-        aRequest.m_SystemPromptOverride = profilePolicy->SystemPrompt();
+    if( aRequest.m_Context.m_SystemPrompt.IsEmpty() )
+        aRequest.m_Context.m_SystemPrompt = profilePolicy->SystemPrompt();
 
     const wxString agentKind = aContext.m_AgentKind.IsEmpty()
                                        ? wxString( wxS( "agent" ) )
@@ -930,6 +929,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     }
 
     std::vector<AI_TOOL_CALL_RECORD> handledToolCalls = aRequest.m_ToolResults;
+    std::vector<std::vector<AI_TOOL_CALL_RECORD>> completedToolCallRounds;
     size_t                           toolRounds = 0;
     std::optional<AI_TOOL_CALL_RECORD> terminalToolFailure;
 
@@ -1009,6 +1009,11 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             completedRoundToolCalls.push_back( std::move( toolCall ) );
         }
 
+        providerRequest = AiAppendProviderToolExchange( providerRequest, completedRoundToolCalls );
+
+        if( !completedRoundToolCalls.empty() )
+            completedToolCallRounds.push_back( completedRoundToolCalls );
+
         handledToolCalls.insert( handledToolCalls.end(),
                                  std::make_move_iterator(
                                          completedRoundToolCalls.begin() ),
@@ -1033,13 +1038,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             break;
         }
 
-        AI_PROVIDER_REQUEST continuationRequest = aRequest;
-        continuationRequest.m_ToolResults = handledToolCalls;
-        continuationRequest.m_ContextCompiled = false;
-        continuationRequest.m_CompiledUserMessageText.Clear();
-        continuationRequest.m_PromptTraceJson.Clear();
-
-        providerRequest = AiCompileProviderInput( continuationRequest );
+        AI_PROVIDER_REQUEST continuationRequest = providerRequest;
         const AI_PROVIDER_REQUEST& continuationProviderRequest =
                 providerInputForCall( providerRequest, continuationRequest );
 
@@ -1072,10 +1071,9 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     if( !requestCancelled && terminalToolFailure )
     {
         AI_PROVIDER_REQUEST finalRequest =
-                finalAnswerRequestAfterTerminalToolFailure(
-                        aRequest, handledToolCalls, *terminalToolFailure );
+                finalAnswerRequestAfterTerminalToolFailure( providerRequest, *terminalToolFailure );
 
-        providerRequest = AiCompileProviderInput( finalRequest );
+        providerRequest = finalRequest;
         const AI_PROVIDER_REQUEST& terminalFailureProviderRequest =
                 providerInputForCall( providerRequest, finalRequest );
 
@@ -1119,6 +1117,9 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             aContext.m_OnToolRoundBudgetExceeded(
                     unhandledToolCalls, handledToolCalls, toolRounds, aRequest );
 
+            if( !unhandledToolCalls.empty() )
+                completedToolCallRounds.push_back( unhandledToolCalls );
+
             handledToolCalls.insert(
                     handledToolCalls.end(),
                     std::make_move_iterator( unhandledToolCalls.begin() ),
@@ -1129,10 +1130,10 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         else
         {
             AI_PROVIDER_REQUEST finalRequest =
-                    finalAnswerRequestAfterToolBudget( aRequest, handledToolCalls,
+                    finalAnswerRequestAfterToolBudget( providerRequest,
                                                        toolRounds );
 
-            providerRequest = AiCompileProviderInput( finalRequest );
+            providerRequest = finalRequest;
             const AI_PROVIDER_REQUEST& budgetProviderRequest =
                     providerInputForCall( providerRequest, finalRequest );
 
@@ -1176,6 +1177,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
 
     if( !handledToolCalls.empty() )
         response.m_ToolCalls = std::move( handledToolCalls );
+
+    response.m_CompletedToolCallRounds = std::move( completedToolCallRounds );
 
     AI_TRACE_RECORD record;
     record.m_RequestId = aRequest.m_RequestId;

@@ -284,11 +284,15 @@ KiSurf 不应把当前 board、截图、历史细节、activity timeline 周期�
 ```text
 AI_PROVIDER_CONTEXT =
   system prompt
+  + history summary
   + transformed message list
   + current tools projection
+  + response format / tool choice
 ```
 
-上下文主干是 `AI_AGENT_MESSAGE_LIST`。每次执行把 user、assistant、tool call、tool result append 到 messages。`AI_CONTEXT_TRANSFORM` 只在累计模型输出 token 达到阈值时过滤和压缩 message list，并保留已经选定的 session summary。Tool result 和类型化图像不计入这个阈值，也不因为独立预算而截断。durable memory / local text memory 不默认作为 provider input block 注入；模型需要时通过工具查询。
+上下文主干是 `AI_AGENT_MESSAGE_LIST`。每次执行把 user、assistant、typed tool call、typed tool result append 到 messages。`history summary` 是独立字段，不能伪装成当前 user message。`AI_CONTEXT_TRANSFORM` 只在累计模型输出 token 达到阈值时过滤和压缩 message list。Tool result 和类型化图像不计入这个阈值，也不因为独立预算而截断。durable memory / local text memory 不默认作为 provider input block 注入；模型需要时通过工具查询。
+
+KiSurf 内部只维护 provider-neutral `AI_PROVIDER_CONTEXT`。OpenAI-compatible adapter 只在网络边界把 canonical system、summary、typed messages、typed tools、response format 和 tool choice 映射为 OpenAI wire JSON。Agent Core、Session Runtime、Context Transform 和 Tool Registry 不构造 OpenAI / Anthropic / Gemini 请求 JSON。当前只实现 OpenAI-compatible adapter；新增 provider 只新增 adapter，不复制 Agent Loop。
 
 其他信息通过工具按需获取：
 
@@ -469,7 +473,7 @@ Chat 脚本工具也遵守同一 observation 原则。`kisurf_run_script` 不给
 - Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、人类可见 runtime workflow、以及高频跨任务复用的 stable capability。普通组合动作进入 script、recipe、internal helper 或 candidate generator，不能继续扩张成一次性 model-facing tool。
 - `kisurf_run_script` 是 canonical script wrapper tool。Chat Agent 和 Next Action Agent 共用同一个 script backend、Python capability facade、atomic operation registry、operation lowering 和 result envelope；差异只来自 profile policy。
 - 模型不管理 Next Action hidden session、checkpoint、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只投影必要的只读引用工具，例如 inspect execution。
-- Chat profile 下，每个 tool call 独立返回结果和 execution id，但同一用户消息内参与 live mutation 的调用共享一个 request editing boundary，只形成一次 KiCad Undo。边界由 Runtime / Executor / editor adapter 协调，Agent Core 不感知；脚本部分失败仍必须返回准确事实。
+- Chat profile 下，每个 tool call 独立执行并返回结果和 execution id。框架不为一条用户消息强制创建共享 commit；具体工具自然使用 KiCad 原生 commit 时产生对应 Undo，不使用时框架也不补造。Chat Agent 需要回撤时调用显式 `kisurf_undo`；脚本部分失败仍必须返回准确事实。
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
 - Tool result 必须由 executor 包装成统一 `AI_TOOL_RESULT_ENVELOPE`。成功、失败、blocked、invalid、conflict、partial、no_change、changed handles、validation facts、diagnostics、execution id / attempt id 都是事实；工具内部不得绕过 envelope 形成第二套模型可见结果协议。

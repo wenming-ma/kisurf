@@ -430,30 +430,23 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     request.m_UserText = aText;
     request.m_MaxToolRounds = 12;
     if( m_ToolRegistry )
-    {
-        request.m_ToolCatalogJson =
-                m_ToolRegistry->ProjectToolCatalogJson( m_ToolRegistryProfile );
-        request.m_DisableDefaultTools = true;
-    }
+        request.m_Context.m_Tools =
+                m_ToolRegistry->ProjectModelTools( m_ToolRegistryProfile );
+        request.m_Context.m_ToolChoice = chatRequestShouldStartWithToolCall( aText, aEditorKind )
+                                             ? AI_MODEL_TOOL_CHOICE::Required
+                                             : AI_MODEL_TOOL_CHOICE::Auto;
 
-    request.m_RequireToolCall =
-            chatRequestShouldStartWithToolCall( aText, aEditorKind );
+    request.m_Context.m_Messages =
+            AI_AGENT_SESSION_RUNTIME::BuildModelMessages( priorMessages,
 
-    request.m_ConversationMessages =
-            AI_AGENT_SESSION_RUNTIME::BuildProviderConversationMessages(
-                    priorMessages, request.m_ContextOutputTokenLimit );
+    request.m_ContextOutputTokenLimit );
 
     if( m_ChatSessionRuntime.ShouldCompactMessages() )
     {
-        AI_PROVIDER_INPUT_BLOCK compactionNotice =
-                AI_AGENT_SESSION_RUNTIME::BuildCompactionNoticeBlock(
-                        priorMessages, request.m_ConversationMessages,
-                        request.m_ContextOutputTokenLimit,
-                        wxS( "Chat" ), wxS( "chat" ) );
-
-        if( !compactionNotice.m_Text.IsEmpty() )
-            request.m_ProviderInputBlocks.push_back(
-                    std::move( compactionNotice ) );
+        request.m_Context.m_HistorySummary =
+            AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
+                    priorMessages, request.m_Context.m_Messages, request.m_ContextOutputTokenLimit,
+                        wxS( "Chat" ) );
     }
 
     AI_NEXT_ACTION_CONTEXT_VERSION ownershipContext;
@@ -535,7 +528,19 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
 
     preserveLiveToolCompletionForProviderFailure( aResponse );
 
-    m_ChatSessionRuntime.RecordToolCallMessages( aResponse.m_ToolCalls );
+    if( aResponse.m_CompletedToolCallRounds.empty() )
+    {
+        m_ChatSessionRuntime.RecordToolCallMessages( aResponse.m_ToolCalls );
+    }
+    else
+    {
+        for( const std::vector<AI_TOOL_CALL_RECORD>& round :
+             aResponse.m_CompletedToolCallRounds )
+        {
+            m_ChatSessionRuntime.RecordToolCallMessages( round );
+        }
+    }
+
     m_ChatSessionRuntime.RecordAssistantMessage( aResponse.m_Body,
                                                   aResponse.m_OutputTokens );
     persistActiveChatSession();
@@ -771,28 +776,7 @@ void AI_AGENT_PANEL_MODEL::persistActiveChatSession()
     record.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     record.m_ProjectId = m_LastChatProjectId;
     record.m_DocumentId = m_LastChatDocumentId;
-    record.m_Messages.reserve( messages.size() );
-
-    for( const AI_AGENT_MESSAGE& message : messages )
-    {
-        AI_CHAT_SESSION_MESSAGE_RECORD stored;
-        stored.m_Role = message.m_Role;
-        stored.m_Text = message.m_Text;
-        stored.m_ModelOutputTokens = message.m_ModelOutputTokens;
-        record.m_Messages.push_back( std::move( stored ) );
-    }
-
-    for( const AI_TRACE_RECORD& trace : m_Runtime.TraceRecords() )
-    {
-        if( trace.m_Request.m_ConversationId
-            != m_ChatSessionRuntime.ActiveConversationId() )
-        {
-            continue;
-        }
-
-        for( const AI_TOOL_CALL_RECORD& toolCall : trace.m_Response.m_ToolCalls )
-            record.m_ToolCalls.push_back( toolCall );
-    }
+    record.m_Messages = messages;
 
     wxString error;
     m_ChatSessionStore->WriteSession( record, error );
