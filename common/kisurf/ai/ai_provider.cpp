@@ -18,6 +18,36 @@ namespace
 {
 constexpr long AI_PROVIDER_HTTP_TOTAL_TIMEOUT_SECONDS = 90;
 
+
+AI_HTTP_TRANSPORT_ERROR curlTransportError( int aCurlResult )
+{
+    switch( aCurlResult )
+    {
+    case CURLE_OPERATION_TIMEDOUT:
+        return AI_HTTP_TRANSPORT_ERROR::Timeout;
+
+    case CURLE_COULDNT_RESOLVE_PROXY:
+    case CURLE_COULDNT_RESOLVE_HOST:
+        return AI_HTTP_TRANSPORT_ERROR::NameResolution;
+
+    case CURLE_COULDNT_CONNECT:
+        return AI_HTTP_TRANSPORT_ERROR::Connection;
+
+    case CURLE_SEND_ERROR:
+        return AI_HTTP_TRANSPORT_ERROR::Send;
+
+    case CURLE_PARTIAL_FILE:
+    case CURLE_RECV_ERROR:
+        return AI_HTTP_TRANSPORT_ERROR::Receive;
+
+    case CURLE_GOT_NOTHING:
+        return AI_HTTP_TRANSPORT_ERROR::EmptyResponse;
+
+    default:
+        return AI_HTTP_TRANSPORT_ERROR::Other;
+    }
+}
+
 wxString normalizedUrl( const wxString& aUrl )
 {
     wxString url = aUrl;
@@ -127,6 +157,7 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
             return false;
         }
 
+        aResponse.m_TransportError = curlTransportError( result );
         aError = wxString::FromUTF8( curl.GetErrorText( result ).c_str() );
         return false;
     }
@@ -266,6 +297,56 @@ wxString providerRetryReason( int aStatusCode, const wxString& aBody )
 bool providerFailureAllowsTransientRetry( int aStatusCode )
 {
     return aStatusCode == 502 || aStatusCode == 503 || aStatusCode == 504;
+}
+
+
+bool providerTransportFailureAllowsTransientRetry( AI_HTTP_TRANSPORT_ERROR aError )
+{
+    switch( aError )
+    {
+    case AI_HTTP_TRANSPORT_ERROR::Timeout:
+    case AI_HTTP_TRANSPORT_ERROR::NameResolution:
+    case AI_HTTP_TRANSPORT_ERROR::Connection:
+    case AI_HTTP_TRANSPORT_ERROR::Send:
+    case AI_HTTP_TRANSPORT_ERROR::Receive:
+    case AI_HTTP_TRANSPORT_ERROR::EmptyResponse:
+        return true;
+
+    case AI_HTTP_TRANSPORT_ERROR::None:
+    case AI_HTTP_TRANSPORT_ERROR::Other:
+    default:
+        return false;
+    }
+}
+
+
+wxString providerTransportRetryReason( AI_HTTP_TRANSPORT_ERROR aError )
+{
+    switch( aError )
+    {
+    case AI_HTTP_TRANSPORT_ERROR::Timeout:
+        return wxS( "transient_transport_timeout" );
+
+    case AI_HTTP_TRANSPORT_ERROR::NameResolution:
+        return wxS( "transient_transport_name_resolution" );
+
+    case AI_HTTP_TRANSPORT_ERROR::Connection:
+        return wxS( "transient_transport_connection" );
+
+    case AI_HTTP_TRANSPORT_ERROR::Send:
+        return wxS( "transient_transport_send" );
+
+    case AI_HTTP_TRANSPORT_ERROR::Receive:
+        return wxS( "transient_transport_receive" );
+
+    case AI_HTTP_TRANSPORT_ERROR::EmptyResponse:
+        return wxS( "transient_transport_empty_response" );
+
+    case AI_HTTP_TRANSPORT_ERROR::None:
+    case AI_HTTP_TRANSPORT_ERROR::Other:
+    default:
+        return wxS( "transport_failure" );
+    }
 }
 
 
@@ -420,6 +501,7 @@ struct OPENAI_STREAM_STATE
     wxString                               m_Content;
     std::vector<OPENAI_STREAM_TOOL_CALL_PART> m_ToolCalls;
     bool                                   m_SawEvent = false;
+    bool                                   m_EmittedModelOutput = false;
     bool                                   m_Done = false;
     size_t                                 m_OutputTokens = 0;
     wxString                               m_Error;
@@ -641,6 +723,7 @@ void processOpenAiStreamData( OPENAI_STREAM_STATE& aState,
 
         if( !reasoning.IsEmpty() )
         {
+            aState.m_EmittedModelOutput = true;
             aState.m_Reasoning << reasoning;
             emitProviderDelta( aSink, aRequestId,
                                AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta,
@@ -651,6 +734,10 @@ void processOpenAiStreamData( OPENAI_STREAM_STATE& aState,
         {
             wxString text = wxString::FromUTF8(
                     delta["content"].get_ref<const std::string&>().c_str() );
+
+            if( !text.IsEmpty() )
+                aState.m_EmittedModelOutput = true;
+
             aState.m_Content << text;
             emitProviderDelta( aSink, aRequestId,
                                AI_PROVIDER_STREAM_EVENT_KIND::TextDelta, text );
@@ -1021,14 +1108,47 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
         }
 
         error.Clear();
+        httpResponse = AI_HTTP_RESPONSE();
 
         if( !m_Handler || !m_Handler( request, httpResponse, error ) )
         {
             wxString detail =
                     error.IsEmpty() ? wxString( wxS( "request failed" ) ) : error;
+            const wxString transportReason =
+                    providerTransportRetryReason( httpResponse.m_TransportError );
 
-            return providerError( compiledRequest,
-                                  wxString( wxS( "AI provider network error: " ) ) + detail );
+            const bool canRetry =
+                    providerAttempt == 0 && !streamState.m_EmittedModelOutput
+                    && providerTransportFailureAllowsTransientRetry(
+                            httpResponse.m_TransportError );
+
+            if( canRetry )
+            {
+                retryHistory.push_back( {
+                        { "attempt", providerAttempt + 1 },
+                        { "status_code", 0 },
+                        { "reason", toUtf8String( transportReason ) },
+                        { "action", "same_request_transient_retry" },
+                        { "request_body_chars", request.m_Body.length() }
+                } );
+                continue;
+            }
+
+            retryHistory.push_back( {
+                    { "attempt", providerAttempt + 1 },
+                    { "status_code", 0 },
+                    { "reason", toUtf8String( transportReason ) },
+                    { "action", "return_transport_error" },
+                    { "request_body_chars", request.m_Body.length() },
+                    { "saw_stream_event", streamState.m_SawEvent },
+                    { "model_output_started", streamState.m_EmittedModelOutput }
+            } );
+
+            return attachProviderTrace(
+                    providerError( compiledRequest,
+                                   wxString( wxS( "AI provider network error: " ) )
+                                           + detail ),
+                    retryHistory );
         }
 
         gotHttpResponse = true;

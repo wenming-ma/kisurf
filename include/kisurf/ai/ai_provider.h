@@ -20,6 +20,18 @@ struct KICOMMON_API AI_HTTP_HEADER
 using AI_HTTP_STREAM_HANDLER = std::function<void( const std::string& )>;
 using AI_HTTP_CANCEL_CHECK = std::function<bool()>;
 
+enum class AI_HTTP_TRANSPORT_ERROR
+{
+    None,
+    Timeout,
+    NameResolution,
+    Connection,
+    Send,
+    Receive,
+    EmptyResponse,
+    Other
+};
+
 struct KICOMMON_API AI_HTTP_REQUEST
 {
     wxString                    m_Method;
@@ -34,8 +46,9 @@ struct KICOMMON_API AI_HTTP_REQUEST
 
 struct KICOMMON_API AI_HTTP_RESPONSE
 {
-    int      m_StatusCode = 0;
-    wxString m_Body;
+    int                     m_StatusCode = 0;
+    wxString                m_Body;
+    AI_HTTP_TRANSPORT_ERROR m_TransportError = AI_HTTP_TRANSPORT_ERROR::None;
 };
 
 using AI_HTTP_HANDLER = std::function<bool( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE&, wxString& )>;

@@ -1492,6 +1492,159 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransient502WithoutChangingContext )
 }
 
 
+BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransientTransportTimeoutBeforeAnyStreamOutput )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    int                   callCount = 0;
+    std::vector<wxString> requestBodies;
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            [&]( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,
+                 wxString& aError )
+            {
+                ++callCount;
+                requestBodies.push_back( aRequest.m_Body );
+
+                if( callCount == 1 )
+                {
+                    aResponse.m_TransportError = AI_HTTP_TRANSPORT_ERROR::Timeout;
+                    aError = wxS( "Timeout was reached" );
+                    return false;
+                }
+
+                aResponse.m_StatusCode = 200;
+                aResponse.m_Body =
+                        wxS( "{\"choices\":[{\"message\":{\"content\":\"transport retry ok\"}}]}" );
+                return true;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 721;
+    request.m_UserText = wxS( "finish after a transient transport timeout" );
+
+    AI_PROVIDER_RESPONSE response = provider.Generate( request );
+
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "transport retry ok" ) ) );
+    BOOST_REQUIRE_EQUAL( callCount, 2 );
+    BOOST_REQUIRE_EQUAL( requestBodies.size(), 2 );
+    BOOST_CHECK_EQUAL( requestBodies.at( 1 ), requestBodies.at( 0 ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "transient_transport_timeout" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "same_request_transient_retry" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotRetryTransportFailureAfterStreamOutput )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    int      callCount = 0;
+    wxString streamedText;
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            [&]( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,
+                 wxString& aError )
+            {
+                ++callCount;
+                BOOST_REQUIRE( static_cast<bool>( aRequest.m_StreamHandler ) );
+                aRequest.m_StreamHandler(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"partial\"}}]}\n\n" );
+                aResponse.m_TransportError = AI_HTTP_TRANSPORT_ERROR::Timeout;
+                aError = wxS( "Timeout was reached" );
+                return false;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 722;
+    request.m_UserText = wxS( "do not duplicate partial stream output" );
+
+    AI_PROVIDER_RESPONSE response = provider.Generate(
+            request,
+            [&]( const AI_PROVIDER_STREAM_EVENT& aEvent )
+            {
+                if( aEvent.m_Kind == AI_PROVIDER_STREAM_EVENT_KIND::TextDelta )
+                    streamedText += aEvent.m_TextDelta;
+            } );
+
+    BOOST_CHECK_EQUAL( callCount, 1 );
+    BOOST_CHECK_EQUAL( streamedText, wxString( wxS( "partial" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "Timeout was reached" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "transient_transport_timeout" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "return_transport_error" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "\"model_output_started\":true" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesAfterMetadataOnlyStreamEvent )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    int      callCount = 0;
+    wxString streamedText;
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            [&]( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,
+                 wxString& aError )
+            {
+                ++callCount;
+                BOOST_REQUIRE( static_cast<bool>( aRequest.m_StreamHandler ) );
+
+                if( callCount == 1 )
+                {
+                    aRequest.m_StreamHandler(
+                            "data: {\"choices\":[],\"usage\":{\"completion_tokens\":0}}\n\n" );
+                    aResponse.m_TransportError = AI_HTTP_TRANSPORT_ERROR::Timeout;
+                    aError = wxS( "Timeout was reached" );
+                    return false;
+                }
+
+                aRequest.m_StreamHandler(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"after retry\"}}]}\n\n" );
+                aRequest.m_StreamHandler( "data: [DONE]\n\n" );
+                aResponse.m_StatusCode = 200;
+                return true;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 723;
+    request.m_UserText = wxS( "retry after metadata-only stream event" );
+
+    AI_PROVIDER_RESPONSE response = provider.Generate(
+            request,
+            [&]( const AI_PROVIDER_STREAM_EVENT& aEvent )
+            {
+                if( aEvent.m_Kind == AI_PROVIDER_STREAM_EVENT_KIND::TextDelta )
+                    streamedText += aEvent.m_TextDelta;
+            } );
+
+    BOOST_CHECK_EQUAL( callCount, 2 );
+    BOOST_CHECK_EQUAL( streamedText, wxString( wxS( "after retry" ) ) );
+    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "after retry" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "transient_transport_timeout" ) ) );
+    BOOST_CHECK( response.m_ProviderTraceJson.Contains(
+            wxS( "same_request_transient_retry" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( OpenAiProviderSendsLargeToolResultWithoutSeparatePreflightBudget )
 {
     AI_PROVIDER_SETTINGS settings;
