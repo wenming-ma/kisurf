@@ -111,10 +111,17 @@ Next Action preview publish / accept / dismiss are runtime-gated UI/workflow
 commands by default, not ordinary model-facing mutation tools.
 Tool results remain factual: they report status, errors, handles, validation,
 diagnostics, and execution ids, but do not encode retry policy.
-For Chat profile, each mutation-capable `AI_TOOL_EXECUTOR` execution is the
-undo boundary, including one script execution that lowers to many atomic
-operations. Read-only tool executions still receive execution ids and factual
-result envelopes, but do not create empty KiCad undo commits.
+For Chat profile, one user request owns one live-board transaction. Every
+mutation-capable `AI_TOOL_EXECUTOR` execution and script call in that agent run
+joins the same transaction, which produces at most one KiCad undo record.
+Read-only requests still receive execution ids and factual result envelopes,
+but do not create empty KiCad undo commits.
+
+Agent Core does not infer required tools, destructive intent, board facts, or
+answer correctness from user or assistant wording. It processes typed provider
+content and structured tool calls only. Tool execution is governed by registry
+projection, schemas, target binding, editor state, and factual result envelopes;
+normal assistant text is never replaced by a keyword-based runtime answer.
 The current observation contract is also bounded by default: model-facing board
 item queries such as `kisurf_query_items` return compact counts plus a bounded
 item slice, with explicit truncation metadata and offset-based paging instead

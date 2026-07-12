@@ -475,7 +475,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineReasoningCollapsesAndCanBeExpanded )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelTimelineShowsProviderRoundLatencyWithoutFakeReasoning )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineHidesCompletedRoundWithoutReasoning )
 {
     AI_RUNTIME_STREAM_EVENT started;
     started.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted;
@@ -485,8 +485,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineShowsProviderRoundLatencyWithoutFakeReas
     std::vector<AI_AGENT_TIMELINE_ITEM> items =
             AiAgentTimelineItemsAfterEvent( {}, started );
     BOOST_REQUIRE_EQUAL( items.size(), 1 );
-    BOOST_CHECK_EQUAL( items[0].m_Title, wxString( wxS( "Thinking 2" ) ) );
+    BOOST_CHECK_EQUAL( items[0].m_Title, wxString( wxS( "Thinking" ) ) );
     BOOST_CHECK( items[0].m_Text.IsEmpty() );
+    BOOST_CHECK( AiAgentTimelineHtml( items ).Contains( wxS( "Thinking" ) ) );
 
     AI_RUNTIME_STREAM_EVENT firstOutput = started;
     firstOutput.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderFirstOutput;
@@ -507,10 +508,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineShowsProviderRoundLatencyWithoutFakeReas
     BOOST_CHECK_EQUAL( items[0].m_ProviderRetryCount, 1 );
 
     wxString html = AiAgentTimelineHtml( items );
-    BOOST_CHECK( html.Contains( wxS( "Thinking 2" ) ) );
-    BOOST_CHECK( html.Contains( wxS( "45.7 s" ) ) );
-    BOOST_CHECK( html.Contains( wxS( "first output 42.1 s" ) ) );
-    BOOST_CHECK( html.Contains( wxS( "1 provider retry" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "Thinking" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "45.7 s" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "first output 42.1 s" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "1 provider retry" ) ) );
     BOOST_CHECK( !html.Contains( wxS( "Show" ) ) );
 }
 

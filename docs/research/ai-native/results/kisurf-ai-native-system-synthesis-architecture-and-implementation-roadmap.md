@@ -124,7 +124,9 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 这层必须贴合 KiCad 原生编辑器语义：`BOARD_COMMIT` / commit model 是 AI live edit 的 undo grouping 边界，编辑器 busy-state / command-acceptance gate 是工具能否执行的入口条件。Chat、Next Action、脚本和候选生成都不能绕过这个运行时边界直接修改 raw board object。
 
-每一次 Agent action 都应运行在 runtime 创建的 execution context 中。Chat execution context 默认绑定 live board；一次产生状态变化的 executor execution 形成一个 KiCad undoable commit；脚本执行本身也是一个工具，因此脚本内部多条 atomic operation 也只形成一个用户可理解的 undo step。只读工具不创建 `BOARD_COMMIT`，但仍返回 execution id 和事实性 result envelope。Next Action execution context 默认绑定 hidden / speculative target，内部可以多轮尝试、观察、验证和回滚；render 只产生 internal artifact，publish 是 runtime promotion，Accept 经 lease / token / fingerprint / validation gate 后 replay 或 promote 到 live board。
+每一次 Agent action 都应运行在 runtime 创建的 execution context 中。Chat execution context 默认绑定 live board；一条用户消息开始时打开 request transaction，该 agent run 中所有 mutation tool 和脚本执行共同加入它，结束时最多形成一个用户可理解的 KiCad undo step。只读请求不创建 `BOARD_COMMIT`，但工具仍返回 execution id 和事实性 result envelope。Next Action execution context 默认绑定 hidden / speculative target，内部可以多轮尝试、观察、验证和回滚；render 只产生 internal artifact，publish 是 runtime promotion，Accept 经 lease / token / fingerprint / validation gate 后 replay 或 promote 到 live board。
+
+Agent Core 不对用户原句或 assistant 正文做领域语义拦截。它不能通过“删除 / remove / clear”等关键词决定 `DeleteItems` 是否允许，也不能根据“没有 / no / zero”等词猜测模型回答是否与 board tool result 矛盾。是否需要查询、删除、重新布线或继续调用工具由模型决定；Runtime 只校验结构化 tool call、能力投影、参数、目标、编辑器状态和事务权限，并把工具事实原样送回下一轮。
 
 Atomic capability 和 wrapper capability 只是工具颗粒度分类。Wrapper 只有在提供 control flow、human-facing workflow 或 cross-operation reuse 时才应存在；少量 atomic capability 的普通组合应优先用 script / recipe / internal helper 表达，而不是继续增加一次性 model-facing 工具。
 
@@ -193,7 +195,7 @@ Executor 是唯一工具执行入口。Agent Core 解析 provider tool call 后�
 
 现有 atomic operations、脚本执行、候选生成、观测、验证、渲染都应迁移到这套 registry/executor 模型下。
 
-Atomic operation 的粒度应是语义上有意义、可逆、可观察的 editor capability，而不是字段级 setter。脚本执行是 wrapper tool，但必须通过 capability facade lower 成同一套 atomic operation / operation log；Chat profile 下形成 live-board undoable commit，Next Action profile 下进入 hidden attempt / journal / preview gate。
+Atomic operation 的粒度应是语义上有意义、可逆、可观察的 editor capability，而不是字段级 setter。脚本执行是 wrapper tool，但必须通过 capability facade lower 成同一套 atomic operation / operation log；Chat profile 下加入当前 request-level live-board undo transaction，Next Action profile 下进入 hidden attempt / journal / preview gate。
 
 Atomic capability 应基于 stable handle 或明确 scope，能返回 created / modified / removed / blocked / no_change / validation facts 等固定结果语义。字段级修改可以作为 typed patch object 的一部分存在，但不应成为大量独立 model-facing micro tools。
 
@@ -205,7 +207,7 @@ Wrapper capability 也不能成为无限增长的组合工具集合。只有当�
 
 因此后续评审新工具时，问题顺序应是：它是否能通过 C++ registry 投影，是否能由统一 executor 执行，是否有明确 execution context，是否能进入 commit / rollback / journal boundary，是否返回事实性 `AI_TOOL_RESULT_ENVELOPE`。只有这些都成立后，再讨论它是 atomic capability 还是 wrapper capability。
 
-最终 Tool 模块规范还包含一个明确替换方向：Chat Agent 和 Next Action Agent 不应维护两套脚本执行框架。目标架构中，脚本执行收敛为同一个 `AI_SCRIPT_EXECUTION_SERVICE` 和同一个 model-facing wrapper tool，例如 `kisurf_run_script(script, language, options)`。Chat profile 把该工具绑定到 live board，一次产生状态变化的脚本工具执行形成一个 KiCad undoable commit；只读脚本仍返回 execution id 和事实结果，但不创建空 undo。Next Action profile 把同一个工具绑定到 hidden attempt，脚本 lowered operations 进入 hidden journal，经过 render / validate / review / preview gate 后才可能 Accept 到 live board。当前 Chat 与 Next Action 的 provider-visible script wrapper 名称都已使用 canonical `kisurf_run_script`；`AI_SCRIPT_EXECUTION_SERVICE` 已承担共享参数 contract / validation / extraction、Python script request binding、Python worker invocation、worker result target validation、budget enforcement 和 result payload assembly；Next Action 内部仍通过 bounded operation lowering 写入 hidden journal，后续按最新规范替换内部实现时不保留旧工具名或旧参数兼容分支。
+最终 Tool 模块规范还包含一个明确替换方向：Chat Agent 和 Next Action Agent 不应维护两套脚本执行框架。目标架构中，脚本执行收敛为同一个 `AI_SCRIPT_EXECUTION_SERVICE` 和同一个 model-facing wrapper tool，例如 `kisurf_run_script(script, language, options)`。Chat profile 把该工具绑定到 live board，脚本变化加入当前 user-request transaction；同一 agent run 中多个 mutation tool 和脚本最终最多形成一个 KiCad undoable commit。只读脚本仍返回 execution id 和事实结果，但不创建空 undo。Next Action profile 把同一个工具绑定到 hidden attempt，脚本 lowered operations 进入 hidden journal，经过 render / validate / review / preview gate 后才可能 Accept 到 live board。当前 Chat 与 Next Action 的 provider-visible script wrapper 名称都已使用 canonical `kisurf_run_script`；`AI_SCRIPT_EXECUTION_SERVICE` 已承担共享参数 contract / validation / extraction、Python script request binding、Python worker invocation、worker result target validation、budget enforcement 和 result payload assembly；Next Action 内部仍通过 bounded operation lowering 写入 hidden journal，后续按最新规范替换内部实现时不保留旧工具名或旧参数兼容分支。
 
 板上图像能力只定义一份：`kisurf_get_board_view({})` 是 Chat 与 Next Action 共用的唯一 board-image tool，只原样捕获当前可见 canvas。`kisurf_set_board_layer_visibility` 独立控制 named board layers，`kisurf_navigate_board_view` 独立控制 zoom / fit / center；二者修改共享 KIGFX view 后保持结果，但不负责截图。runtime profile 自动把截图目标绑定到 Chat live board 或 Next Action active hidden attempt。成功图像通过 typed image sidecar 进入多模态 provider message，JSON 只包含当前视图与 provenance 元数据。它不是实时推流，也不在每轮上下文中自动截图。
 
@@ -466,7 +468,7 @@ Chat 脚本工具也遵守同一 observation 原则。`kisurf_run_script` 不给
 - Wrapper capability 只允许三类长期稳定入口：脚本/control-flow、人类可见 runtime workflow、以及高频跨任务复用的 stable capability。普通组合动作进入 script、recipe、internal helper 或 candidate generator，不能继续扩张成一次性 model-facing tool。
 - `kisurf_run_script` 是 canonical script wrapper tool。Chat Agent 和 Next Action Agent 共用同一个 script backend、Python capability facade、atomic operation registry、operation lowering 和 result envelope；差异只来自 profile policy。
 - 模型不管理 open session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只投影必要的引用型工具，例如 inspect / revert execution。
-- Chat profile 下，一次产生状态变化的 tool execution，包括一次脚本执行，是一个 KiCad undoable commit；只读工具不创建空 undo。
+- Chat profile 下，一条用户消息触发的完整 agent run 是一个 KiCad undoable boundary；其中多个 tool execution 和脚本执行共同加入一个 request transaction，只读请求不创建空 undo。
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
 - Tool result 必须由 executor 包装成统一 `AI_TOOL_RESULT_ENVELOPE`。成功、失败、blocked、invalid、conflict、partial、no_change、changed handles、validation facts、diagnostics、execution id / attempt id 都是事实；工具内部不得绕过 envelope 形成第二套模型可见结果协议。

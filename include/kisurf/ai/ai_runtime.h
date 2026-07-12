@@ -32,32 +32,6 @@ public:
     virtual ~AI_AGENT_PROFILE_POLICY() = default;
 
     virtual wxString SystemPrompt() const;
-    virtual bool NeedsToolFollowUp( const AI_PROVIDER_REQUEST& aRequest,
-                                 const AI_PROVIDER_RESPONSE& aResponse ) const;
-    virtual AI_PROVIDER_RESPONSE MissingToolResponse(
-            const AI_PROVIDER_REQUEST& aRequest,
-            const AI_PROVIDER_RESPONSE& aResponse ) const;
-    virtual bool NeedsPostToolSummary(
-            const AI_PROVIDER_REQUEST& aRequest,
-            const AI_PROVIDER_RESPONSE& aResponse,
-            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const;
-    virtual AI_PROVIDER_REQUEST MakePostToolSummaryRequest(
-            const AI_PROVIDER_REQUEST& aRequest,
-            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const;
-    virtual bool NeedsPostToolVerification(
-            const AI_PROVIDER_RESPONSE& aResponse,
-            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const;
-    virtual AI_PROVIDER_REQUEST MakePostToolVerificationRequest(
-            const AI_PROVIDER_REQUEST& aRequest,
-            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const;
-    virtual std::optional<AI_PROVIDER_REQUEST> MakeGroundingRepairRequest(
-            const AI_PROVIDER_REQUEST& aRequest,
-            const AI_PROVIDER_RESPONSE& aResponse,
-            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const;
-    virtual AI_PROVIDER_RESPONSE GuardFinalAnswer(
-            const AI_PROVIDER_REQUEST& aRequest,
-            AI_PROVIDER_RESPONSE aResponse,
-            const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls ) const;
 };
 
 enum class AI_RUNTIME_STREAM_EVENT_KIND

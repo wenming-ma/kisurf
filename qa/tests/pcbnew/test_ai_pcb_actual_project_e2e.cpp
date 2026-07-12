@@ -1447,7 +1447,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCreateViaUsesMillimeterShortcut
 }
 
 
-BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedToCreateVia )
+BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveDeleteDoesNotRequireLiteralDeleteIntent )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
             demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
@@ -1462,7 +1462,7 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedTo
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_PROVIDER_REQUEST request = liveToolRequestWithText(
-            wxS( "Create one GND via at 180mm, 90mm." ) );
+            wxS( "重新布置当前板上的过孔。" ) );
     const size_t initialViaCount = boardVias( *board ).size();
     BOOST_REQUIRE_EQUAL( initialViaCount, 6 );
 
@@ -1470,11 +1470,10 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveBlocksDeleteViasWhenUserAskedTo
             request, liveScriptOperationCall( { { "kind", "pcb.delete_items" },
                                                 { "arguments", { { "filter", { { "type", "via" } } } } } } ) );
 
-    BOOST_CHECK( !deleteResult.m_Allowed );
-    BOOST_CHECK( !deleteResult.m_Executed );
-    BOOST_CHECK_EQUAL( deleteResult.m_ErrorCode,
-                       wxString( wxS( "destructive_intent_required" ) ) );
-    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount );
+    BOOST_REQUIRE_MESSAGE( deleteResult.m_Allowed,
+                           deleteResult.m_ResultJson.ToStdString() );
+    BOOST_CHECK( deleteResult.m_Executed );
+    BOOST_CHECK( boardVias( *board ).empty() );
 }
 
 

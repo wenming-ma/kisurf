@@ -1150,59 +1150,6 @@ public:
 };
 
 
-class BOARD_EDIT_GUESS_THEN_TOOL_PROVIDER : public AI_PROVIDER
-{
-public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_CallCount;
-        m_Requests.push_back( aRequest );
-
-        AI_PROVIDER_RESPONSE response;
-        response.m_RequestId = aRequest.m_RequestId;
-        response.m_Kind = AI_SUGGESTION_KIND::Chat;
-        response.m_Title = wxS( "Board Edit Provider" );
-
-        if( !aRequest.m_ToolResults.empty() )
-        {
-            response.m_Body = wxS( "Tool result received." );
-            return response;
-        }
-
-        bool forcedToolFollowUp = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
-        {
-            if( block.m_Id == wxS( "runtime.tool_required.followup" ) )
-            {
-                forcedToolFollowUp = true;
-                break;
-            }
-        }
-
-        if( forcedToolFollowUp )
-        {
-            response.m_Body = wxS( "Tool call requested after runtime follow-up." );
-
-            AI_TOOL_CALL_RECORD call;
-            call.m_RequestId = aRequest.m_RequestId;
-            call.m_ToolCallId = wxS( "call_query_tracks" );
-            call.m_ToolName = wxS( "kisurf_query_items" );
-            call.m_ArgumentsJson = wxS( "{\"filter\":{\"type\":\"routing\"}}" );
-            response.m_ToolCalls.push_back( call );
-            return response;
-        }
-
-        response.m_Body =
-                wxS( "I checked the board and found no tracks or vias." );
-        return response;
-    }
-
-    int                              m_CallCount = 0;
-    std::vector<AI_PROVIDER_REQUEST> m_Requests;
-};
-
-
 class BOARD_EDIT_ALWAYS_GUESS_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -1225,7 +1172,7 @@ public:
 };
 
 
-class BOARD_EDIT_QUERY_THEN_CONTRADICT_PROVIDER : public AI_PROVIDER
+class BOARD_EDIT_QUERY_THEN_TEXT_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1237,25 +1184,6 @@ public:
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Board Edit Provider" );
-
-        bool groundingCorrection = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
-        {
-            if( block.m_Id == wxS( "runtime.tool_grounding_conflict.followup" ) )
-            {
-                groundingCorrection = true;
-                break;
-            }
-        }
-
-        if( groundingCorrection )
-        {
-            response.m_Body =
-                    wxS( "工具结果显示当前板子上有 376 个 routing items，"
-                         "其中包含 track/via 类布线对象。请按这个事实继续处理。" );
-            return response;
-        }
 
         if( !aRequest.m_ToolResults.empty() )
         {
@@ -1307,7 +1235,7 @@ public:
 };
 
 
-class BOARD_EDIT_WRONG_FILTER_THEN_VERIFY_PROVIDER : public AI_PROVIDER
+class BOARD_EDIT_WRONG_FILTER_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1319,49 +1247,6 @@ public:
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Board Edit Provider" );
-
-        bool absenceVerification = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
-        {
-            if( block.m_Id == wxS( "runtime.routing_absence_verify.followup" ) )
-            {
-                absenceVerification = true;
-                break;
-            }
-        }
-
-        if( absenceVerification )
-        {
-            response.m_Body = wxS( "Verifying routing absence with summary." );
-
-            AI_TOOL_CALL_RECORD call;
-            call.m_RequestId = aRequest.m_RequestId;
-            call.m_ToolCallId = wxS( "call_summary_after_zero" );
-            call.m_ToolName = wxS( "kisurf_query_board_summary" );
-            call.m_ArgumentsJson = wxS( "{}" );
-            response.m_ToolCalls.push_back( call );
-            return response;
-        }
-
-        bool sawSummary = false;
-
-        for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
-        {
-            if( toolResult.m_ToolName == wxS( "kisurf_query_board_summary" ) )
-            {
-                sawSummary = true;
-                break;
-            }
-        }
-
-        if( sawSummary )
-        {
-            response.m_Body =
-                    wxS( "工具复核显示当前板子上有 376 个 routing items，"
-                         "必须继续按 routing 对象存在来处理。" );
-            return response;
-        }
 
         if( !aRequest.m_ToolResults.empty() )
         {
@@ -1503,30 +1388,6 @@ public:
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Board Count Provider" );
 
-        bool summaryRequired = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
-        {
-            if( block.m_Id == wxS( "runtime.board_count_summary.followup" ) )
-            {
-                summaryRequired = true;
-                break;
-            }
-        }
-
-        if( summaryRequired )
-        {
-            response.m_Body = wxS( "Querying board summary." );
-
-            AI_TOOL_CALL_RECORD call;
-            call.m_RequestId = aRequest.m_RequestId;
-            call.m_ToolCallId = wxS( "call_count_summary" );
-            call.m_ToolName = wxS( "kisurf_query_board_summary" );
-            call.m_ArgumentsJson = wxS( "{}" );
-            response.m_ToolCalls.push_back( call );
-            return response;
-        }
-
         bool sawSummary = false;
 
         for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
@@ -1561,6 +1422,19 @@ public:
 
         if( !aRequest.m_ToolResults.empty() )
         {
+            if( m_ReturnZeroAfterSummary || m_ReturnFuzzyAfterSummary )
+            {
+                response.m_Body = wxS( "Querying board summary." );
+
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "call_count_summary" );
+                call.m_ToolName = wxS( "kisurf_query_board_summary" );
+                call.m_ArgumentsJson = wxS( "{}" );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+
             response.m_Body =
                     wxS( "The board has 376 routing items." );
             return response;
@@ -1621,7 +1495,7 @@ public:
 };
 
 
-class BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER : public AI_PROVIDER
+class BOARD_MUTATION_QUERY_ONLY_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1633,50 +1507,6 @@ public:
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Board Mutation Provider" );
-
-        bool mutationRequired = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
-        {
-            if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
-            {
-                mutationRequired = true;
-                break;
-            }
-        }
-
-        bool sawMutation = false;
-
-        for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
-        {
-            if( toolResult.m_ToolName == wxS( "kisurf_run_script" )
-                && toolResult.m_Executed )
-            {
-                sawMutation = true;
-                break;
-            }
-        }
-
-        if( sawMutation )
-        {
-            response.m_Body = wxS( "Deleted the routing items." );
-            return response;
-        }
-
-        if( mutationRequired )
-        {
-            response.m_Body = wxS( "Deleting routing items." );
-
-            AI_TOOL_CALL_RECORD call;
-            call.m_RequestId = aRequest.m_RequestId;
-            call.m_ToolCallId = wxS( "call_delete_routing" );
-            call.m_ToolName = wxS( "kisurf_run_script" );
-            call.m_ArgumentsJson =
-                    wxS( "{\"script\":\"session.delete_items("
-                         "filter={'type': 'routing'})\"}" );
-            response.m_ToolCalls.push_back( call );
-            return response;
-        }
 
         if( !aRequest.m_ToolResults.empty() )
         {
@@ -1714,17 +1544,6 @@ public:
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Custom Live Mutation Provider" );
 
-        bool mutationRequired = false;
-
-        for( const AI_PROVIDER_INPUT_BLOCK& block : aRequest.m_ProviderInputBlocks )
-        {
-            if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
-            {
-                mutationRequired = true;
-                break;
-            }
-        }
-
         bool sawLiveMutation = false;
 
         for( const AI_TOOL_CALL_RECORD& toolResult : aRequest.m_ToolResults )
@@ -1750,7 +1569,7 @@ public:
             return response;
         }
 
-        if( mutationRequired )
+        if( !aRequest.m_ToolResults.empty() )
         {
             response.m_Body = wxS( "Applying custom live mutation." );
 
@@ -1760,13 +1579,6 @@ public:
             call.m_ToolName = wxS( "test.custom_live_mutation" );
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
-            return response;
-        }
-
-        if( !aRequest.m_ToolResults.empty() )
-        {
-            response.m_Body =
-                    wxS( "I inspected the board but have not changed it yet." );
             return response;
         }
 
@@ -1987,7 +1799,7 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotApplySeparateImmutableInputBudget )
 }
 
 
-BOOST_AUTO_TEST_CASE( SharedAgentCoreDelegatesChatGroundingPolicy )
+BOOST_AUTO_TEST_CASE( SharedAgentCoreUsesProfileOnlyForSystemPrompt )
 {
     const std::string source = readAiRuntimeSource();
     const std::string runtimeHeader = readRepoRelativeFile(
@@ -2013,19 +1825,15 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDelegatesChatGroundingPolicy )
                  != std::string::npos );
     BOOST_CHECK( coreBody.find( "AI_AGENT_PROFILE_POLICY* profilePolicy" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "AI_CHAT_PROFILE_POLICY chatPolicy" ),
-                       std::string::npos );
-    BOOST_CHECK( coreBody.find( "profilePolicy->NeedsToolFollowUp" )
+    BOOST_CHECK( coreBody.find( "profilePolicy->SystemPrompt()" )
                  != std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "chatRequestNeedsAtLeastOneToolCall" ),
+    BOOST_CHECK_EQUAL( runtimeHeader.find( "NeedsToolFollowUp" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "boardCountAnswerNeedsSummary" ),
+    BOOST_CHECK_EQUAL( runtimeHeader.find( "GuardFinalAnswer" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "routingAbsenceNeedsVerification" ),
+    BOOST_CHECK_EQUAL( coreBody.find( "responseClaimsNoRoutingItems" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "toolGroundingConflictDetected" ),
-                       std::string::npos );
-    BOOST_CHECK_EQUAL( coreBody.find( "guardPostToolBoardStateAnswer" ),
+    BOOST_CHECK_EQUAL( coreBody.find( "destructive_intent_required" ),
                        std::string::npos );
 }
 
@@ -2133,24 +1941,22 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreDoesNotImplementToolSpecificFallbacks )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatRuntimeFollowUpBlocksAvoidRetryStrategyTerminology )
+BOOST_AUTO_TEST_CASE( ChatRuntimeHasNoSemanticResponseInterceptors )
 {
     const std::string source = readAiRuntimeSource();
-    const std::string followUpRegion = runtimeSourceFunctionBody(
-            source,
-            "AI_PROVIDER_INPUT_BLOCK toolRequiredFollowUpBlock()",
-            "AI_PROVIDER_RESPONSE requiredToolCallMissingResponse(" );
 
-    BOOST_CHECK_EQUAL( followUpRegion.find( ".retry" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "RetryBlock" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "Retry" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "retry" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "fallback" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "You must" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "must now" ), std::string::npos );
-    BOOST_CHECK_EQUAL( followUpRegion.find( "Produce a corrected" ), std::string::npos );
-    BOOST_CHECK( followUpRegion.find( "runtime_followup_fact" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "runtime.tool_required.followup" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "runtime.mutation_required.followup" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "runtime.routing_absence_verify.followup" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "runtime.tool_grounding_conflict.followup" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "responseClaimsNoRoutingItems" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "KiSurf 已拦截该回答" ),
+                       std::string::npos );
 }
 
 
@@ -2773,56 +2579,34 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRunsFollowUpWhenChatBoardEditSkipsRequiredTools )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotInventToolTurnWhenProviderReturnsText )
 {
-    auto* provider = new BOARD_EDIT_GUESS_THEN_TOOL_PROVIDER();
+    auto* provider = new BOARD_EDIT_ALWAYS_GUESS_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
-    FAKE_TOOL_CALL_HANDLER handler;
+    ROUTING_ITEMS_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
     tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "检查所有的布线" );
-    request.m_MaxToolRounds = 2;
+    request.m_UserText = wxS( "检查当前板子上的布线" );
+    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
-
-    bool sawFollowUpFact = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 1 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "runtime.tool_required.followup" ) )
-        {
-            sawFollowUpFact = true;
-            BOOST_CHECK_EQUAL( block.m_Kind,
-                               wxString( wxS( "runtime_followup_fact" ) ) );
-            BOOST_CHECK( block.m_Text.Contains(
-                    wxS( "require_tool_call=true" ) ) );
-            BOOST_CHECK( !block.m_Text.Lower().Contains( wxS( "retry" ) ) );
-            BOOST_CHECK( !block.m_Text.Contains( wxS( "You must" ) ) );
-        }
-    }
-
-    BOOST_CHECK( sawFollowUpFact );
-    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_RequireToolCall );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequireToolCall );
-    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_query_items" ) ) );
-    BOOST_CHECK_EQUAL( handler.m_LastToolName,
-                       wxString( wxS( "kisurf_query_items" ) ) );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
-    BOOST_CHECK( !provider->m_Requests.at( 2 ).m_RequireToolCall );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 0 );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
+    BOOST_CHECK( !provider->m_Requests.front().m_RequireToolCall );
+    BOOST_CHECK_EQUAL(
+            response.m_Body,
+            wxString( wxS( "I checked the board and found no tracks or vias." ) ) );
+    BOOST_CHECK( response.m_ToolCalls.empty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksConcreteBoardAnswerWhenRequiredToolIsMissing )
+BOOST_AUTO_TEST_CASE( RuntimeReturnsProviderTextWithoutCannedMissingToolAnswer )
 {
     auto* provider = new BOARD_EDIT_ALWAYS_GUESS_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2830,25 +2614,22 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksConcreteBoardAnswerWhenRequiredToolIsMissing 
     AI_PROVIDER_REQUEST request;
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
-    request.m_UserText = wxS( "检查当前是否没有布线" );
+    request.m_UserText = wxS( "当前板子有多少布线？" );
     request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequireToolCall );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Required tool call missing" ) ) );
-    BOOST_CHECK( response.m_Body.Contains(
-            wxS( "provider did not return a required KiSurf tool call" ) ) );
-    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "no tracks" ) ) );
+                       wxString( wxS( "Board Edit Provider" ) ) );
+    BOOST_CHECK_EQUAL(
+            response.m_Body,
+            wxString( wxS( "I checked the board and found no tracks or vias." ) ) );
     BOOST_CHECK( response.m_ToolCalls.empty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRequiresToolBeforeAnsweringChineseFootprintArrangementRequest )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotInferToolRequirementFromChineseRequestText )
 {
     auto* provider = new BOARD_EDIT_ALWAYS_GUESS_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2861,21 +2642,19 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresToolBeforeAnsweringChineseFootprintArrangem
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequireToolCall );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Required tool call missing" ) ) );
-    BOOST_CHECK( response.m_Body.Contains(
-            wxS( "provider did not return a required KiSurf tool call" ) ) );
-    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
+                       wxString( wxS( "Board Edit Provider" ) ) );
+    BOOST_CHECK_EQUAL(
+            response.m_Body,
+            wxString( wxS( "I checked the board and found no tracks or vias." ) ) );
     BOOST_CHECK( response.m_ToolCalls.empty() );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksPostToolBoardStateContradiction )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotRewritePostToolAssistantText )
 {
-    auto* provider = new BOARD_EDIT_QUERY_THEN_CONTRADICT_PROVIDER();
+    auto* provider = new BOARD_EDIT_QUERY_THEN_TEXT_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ROUTING_ITEMS_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
@@ -2889,37 +2668,20 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPostToolBoardStateContradiction )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
     BOOST_CHECK_EQUAL( response.m_Title,
                        wxString( wxS( "Board Edit Provider" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "376" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
-
-    bool sawGroundingCorrection = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "runtime.tool_grounding_conflict.followup" ) )
-        {
-            sawGroundingCorrection = true;
-            BOOST_CHECK( block.m_Text.Contains( wxS( "tool result" ) ) );
-            BOOST_CHECK( block.m_Text.Contains( wxS( "376" ) ) );
-        }
-    }
-
-    BOOST_CHECK( sawGroundingCorrection );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_query_items" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRequiresSummaryBeforeAcceptingZeroRoutingClaim )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectBoardSummaryAfterNarrowQuery )
 {
-    auto* provider = new BOARD_EDIT_WRONG_FILTER_THEN_VERIFY_PROVIDER();
+    auto* provider = new BOARD_EDIT_WRONG_FILTER_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     ZERO_THEN_SUMMARY_ROUTING_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
@@ -2933,34 +2695,16 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresSummaryBeforeAcceptingZeroRoutingClaim )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 4 );
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "376" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
-    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_query_items" ) ) );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
-                       wxString( wxS( "kisurf_query_board_summary" ) ) );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
-
-    bool sawAbsenceVerification = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "runtime.routing_absence_verify.followup" ) )
-        {
-            sawAbsenceVerification = true;
-            BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_query_board_summary" ) ) );
-        }
-    }
-
-    BOOST_CHECK( sawAbsenceVerification );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksRoutingAbsenceClaimAfterFailedRoutingQuery )
+BOOST_AUTO_TEST_CASE( RuntimeKeepsFailedToolResultWithoutReplacingAssistantText )
 {
     auto* provider = new BOARD_EDIT_FAILED_QUERY_THEN_ABSENCE_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2976,25 +2720,20 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksRoutingAbsenceClaimAfterFailedRoutingQuery )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_GE( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Tool-grounding conflict" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "tool result" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "malformed_arguments" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
-    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
+                       wxString( wxS( "Board Edit Provider" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_query_items" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ErrorCode,
                        wxString( wxS( "malformed_arguments" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationRequest )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectMutationAfterQueryOnlyResponse )
 {
-    auto* provider = new BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER();
+    auto* provider = new BOARD_MUTATION_QUERY_ONLY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     QUERY_THEN_MUTATION_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
@@ -3008,38 +2747,21 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolAfterQueryOnlyForMutationReques
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
-    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 1 );
-    BOOST_CHECK_EQUAL( response.m_Body,
-                       wxString( wxS( "Deleted the routing items." ) ) );
-    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 0 );
+    BOOST_CHECK_EQUAL(
+            response.m_Body,
+            wxString( wxS( "I found 376 routing items, but I have not changed the board." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_query_items" ) ) );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
-                       wxString( wxS( "kisurf_run_script" ) ) );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequireToolCall );
-
-    bool sawMutationRequired = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
-        {
-            sawMutationRequired = true;
-            BOOST_CHECK( block.m_Text.Contains( wxS( "mutation" ) ) );
-            BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_run_script" ) ) );
-        }
-    }
-
-    BOOST_CHECK( sawMutationRequired );
 }
 
 
 BOOST_AUTO_TEST_CASE( RuntimeDoesNotRequireMutationWhenRequestExplicitlyForbidsIt )
 {
-    auto* provider = new BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER();
+    auto* provider = new BOARD_MUTATION_QUERY_ONLY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     QUERY_THEN_MUTATION_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
@@ -3074,7 +2796,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotRequireMutationWhenRequestExplicitlyForbidsI
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRecognizesLiveMutationByToolEnvelopeNotToolName )
+BOOST_AUTO_TEST_CASE( RuntimeExecutesModelChosenLiveMutationTool )
 {
     auto* provider = new CUSTOM_LIVE_MUTATION_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3104,7 +2826,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRecognizesLiveMutationByToolEnvelopeNotToolName )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 4 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
     BOOST_CHECK_EQUAL( mutationToolPtr->m_CallCount, 1 );
     BOOST_CHECK_EQUAL( response.m_Body,
                        wxString( wxS( "Custom live mutation applied." ) ) );
@@ -3121,9 +2843,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRecognizesLiveMutationByToolEnvelopeNotToolName )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolForChineseFootprintArrangementRequest )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectMutationForChineseArrangementRequest )
 {
-    auto* provider = new BOARD_MUTATION_QUERY_ONLY_THEN_MUTATE_PROVIDER();
+    auto* provider = new BOARD_MUTATION_QUERY_ONLY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     QUERY_THEN_MUTATION_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
@@ -3137,32 +2859,17 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresMutationToolForChineseFootprintArrangementR
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
-    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 1 );
-    BOOST_CHECK_EQUAL( response.m_Body,
-                       wxString( wxS( "Deleted the routing items." ) ) );
-    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_query_items" ) ) );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
-                       wxString( wxS( "kisurf_run_script" ) ) );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_RequireToolCall );
-
-    bool sawMutationRequired = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "runtime.mutation_required.followup" ) )
-            sawMutationRequired = true;
-    }
-
-    BOOST_CHECK( sawMutationRequired );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( handler.m_MutationCallCount, 0 );
+    BOOST_CHECK_EQUAL(
+            response.m_Body,
+            wxString( wxS( "I found 376 routing items, but I have not changed the board." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackAfterFailedMutationTool )
+BOOST_AUTO_TEST_CASE( RuntimePreservesProviderResponseAfterFailedMutationTool )
 {
     auto* provider = new MUTATION_FAILURE_THEN_MANUAL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3178,25 +2885,20 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackAfterFailedMutationTool )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
-    BOOST_REQUIRE_GE( provider->m_CallCount, 2 );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 1 ).m_ToolResults.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Required mutation tool missing" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "factual tool result" ) ) );
-    BOOST_CHECK( response.m_Body.Contains(
-            wxS( "No successful mutation-capable KiSurf tool execution" ) ) );
-    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
-    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "model must call" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
+                       wxString( wxS( "Mutation Failure Manual Provider" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_run_script" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackWhenEnvelopeTopLevelFails )
+BOOST_AUTO_TEST_CASE( RuntimePreservesProviderResponseAfterEnvelopeFailure )
 {
     auto* provider = new MUTATION_FAILURE_THEN_MANUAL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3212,18 +2914,16 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksManualUiFallbackWhenEnvelopeTopLevelFails )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Required mutation tool missing" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "factual tool result" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
+                       wxString( wxS( "Mutation Failure Manual Provider" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "KiCad array dialog" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_run_script" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRequiresBoardSummaryForTrackViaCountQuestions )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectSummaryToolFromQuestionText )
 {
     auto* provider = new BOARD_COUNT_QUERY_ITEMS_THEN_SUMMARY_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3240,34 +2940,16 @@ BOOST_AUTO_TEST_CASE( RuntimeRequiresBoardSummaryForTrackViaCountQuestions )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 4 );
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "370" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "6" ) ) );
-    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "376" ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
                        wxString( wxS( "kisurf_query_items" ) ) );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
-                       wxString( wxS( "kisurf_query_board_summary" ) ) );
-    BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
-
-    bool sawSummaryFollowUp = false;
-
-    for( const AI_PROVIDER_INPUT_BLOCK& block :
-         provider->m_Requests.at( 2 ).m_ProviderInputBlocks )
-    {
-        if( block.m_Id == wxS( "runtime.board_count_summary.followup" ) )
-        {
-            sawSummaryFollowUp = true;
-            BOOST_CHECK( block.m_Text.Contains( wxS( "kisurf_query_board_summary" ) ) );
-        }
-    }
-
-    BOOST_CHECK( sawSummaryFollowUp );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeGroundsFuzzyTrackViaCountAnswerInSummaryFields )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotRewriteModelAnswerAfterExplicitSummaryTool )
 {
     auto* provider = new BOARD_COUNT_QUERY_ITEMS_THEN_SUMMARY_PROVIDER();
     provider->m_ReturnFuzzyAfterSummary = true;
@@ -3285,23 +2967,19 @@ BOOST_AUTO_TEST_CASE( RuntimeGroundsFuzzyTrackViaCountAnswerInSummaryFields )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 4 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Tool-grounded board summary" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "Track Segments: 370" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "Vias: 6" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "376 routing" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "模型最终回答" ) ) );
+                       wxString( wxS( "Board Count Provider" ) ) );
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "The board has 376 routing items." ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_query_items" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
                        wxString( wxS( "kisurf_query_board_summary" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeGroundsContradictoryTrackViaCountAnswerInSummaryFields )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotReplaceContradictoryModelAnswer )
 {
     auto* provider = new BOARD_COUNT_QUERY_ITEMS_THEN_SUMMARY_PROVIDER();
     provider->m_ReturnZeroAfterSummary = true;
@@ -3319,17 +2997,12 @@ BOOST_AUTO_TEST_CASE( RuntimeGroundsContradictoryTrackViaCountAnswerInSummaryFie
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 4 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
     BOOST_CHECK_EQUAL( handler.m_CallCount, 2 );
     BOOST_CHECK_EQUAL( response.m_Title,
-                       wxString( wxS( "Tool-grounded board summary" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "Track Segments: 370" ) ) );
-    BOOST_CHECK( response.m_Body.Contains( wxS( "Vias: 6" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains( wxS( "模型最终回答" ) ) );
+                       wxString( wxS( "Board Count Provider" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "未发现任何布线" ) ) );
     BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
-    BOOST_CHECK_EQUAL( response.m_ToolCalls.front().m_ToolName,
-                       wxString( wxS( "kisurf_query_items" ) ) );
     BOOST_CHECK_EQUAL( response.m_ToolCalls.back().m_ToolName,
                        wxString( wxS( "kisurf_query_board_summary" ) ) );
 }

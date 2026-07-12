@@ -4637,7 +4637,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsCanResolveFilterWithoutQueryRound
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent )
+BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsDoesNotRequireLiteralDeleteIntent )
 {
     AI_PYTHON_SCRIPT_RESULT workerResult = scriptResult( {
             { AI_SESSION_OPERATION_KIND::DeleteItems,
@@ -4649,40 +4649,28 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveDeleteItemsRequiresExplicitUserDeleteIntent 
     handler.SetDirectLiveApplyAfterMutation( true );
 
     AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
-            requestWithUserText( wxS( "Create one GND via at 180mm, 90mm." ) ),
+            requestWithUserText( wxS( "重新布线 Top 层的所有布线。" ) ),
             toolCall( wxS( "kisurf_run_script" ),
                       wxS( "{\"script\":\"session.delete_items("
                            "filter={'type': 'via'})\"}" ) ) );
 
-    BOOST_CHECK( !result.m_Allowed );
-    BOOST_CHECK( !result.m_Executed );
-    BOOST_CHECK_EQUAL( result.m_ErrorCode,
-                       wxString( wxS( "destructive_intent_required" ) ) );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed,
+                           result.m_ResultJson.ToStdString() );
+    BOOST_CHECK( result.m_Executed );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
+    BOOST_REQUIRE_EQUAL( adapter.m_OperationKinds.size(), 1 );
+    BOOST_CHECK( adapter.m_OperationKinds.front()
+                 == AI_SESSION_OPERATION_KIND::DeleteItems );
 
     nlohmann::json payload =
             resultPayload( result );
-    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(),
-                       "script_failed" );
-    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
+    BOOST_CHECK( payload["board_mutated"].get<bool>() );
     BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 1 );
-    const nlohmann::json& operationFailure = payload["operation_results"][0];
-    BOOST_CHECK_EQUAL( operationFailure["error_code"].get<std::string>(),
-                       "destructive_intent_required" );
-    BOOST_REQUIRE( operationFailure["payload"].is_object() );
-    const nlohmann::json& failurePayload = operationFailure["payload"];
-    BOOST_CHECK_EQUAL( failurePayload["status"].get<std::string>(),
-                       "destructive_intent_required" );
-    BOOST_CHECK_EQUAL( failurePayload["blocked_kind"].get<std::string>(),
+    BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),
                        "pcb.delete_items" );
-    BOOST_REQUIRE( failurePayload["attempted_arguments"].is_object() );
-    BOOST_CHECK( failurePayload["attempted_arguments"].contains( "filter" ) );
-    BOOST_CHECK_EQUAL( failurePayload["required_user_intent"].get<std::string>(),
-                       "delete_remove_clear" );
-    BOOST_CHECK( !payload.contains( "retryable" ) );
-    BOOST_CHECK( !payload.contains( "retry_hint" ) );
-    BOOST_CHECK( resultEnvelope( result )["message"].get<std::string>().find(
-                         "did not ask to delete" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( payload["current_board_apply"]["status"].get<std::string>(),
+                       "applied" );
 }
 
 

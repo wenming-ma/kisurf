@@ -1009,9 +1009,7 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
                 aItems, aEvent.m_RequestId,
                 AI_AGENT_TIMELINE_ITEM_KIND::Reasoning, wxString() );
         item->m_ProviderRound = aEvent.m_ProviderRound;
-        item->m_Title = wxString::Format(
-                wxS( "Thinking %llu" ),
-                static_cast<unsigned long long>( aEvent.m_ProviderRound ) );
+        item->m_Title = wxS( "Thinking" );
         break;
     }
 
@@ -1317,6 +1315,13 @@ wxString AiAgentTimelineHtml(
 
     for( const AI_AGENT_TIMELINE_ITEM& item : aItems )
     {
+        if( item.m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning
+            && item.m_Text.IsEmpty()
+            && item.m_Status != AI_AGENT_TIMELINE_ITEM_STATUS::Streaming )
+        {
+            continue;
+        }
+
         const wxString label = timelineKindLabel( item.m_Kind );
         const wxString color = timelineBandColor( item.m_Kind );
 

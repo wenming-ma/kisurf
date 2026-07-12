@@ -2014,85 +2014,6 @@ bool noArgumentSessionTool( const wxString& aToolName )
 }
 
 
-bool textContainsAny( const wxString& aText,
-                      std::initializer_list<const wxChar*> aNeedles )
-{
-    wxString text = aText.Lower();
-
-    for( const wxChar* needle : aNeedles )
-    {
-        if( text.Find( needle ) != wxNOT_FOUND )
-            return true;
-    }
-
-    return false;
-}
-
-
-bool chatDirectUserTextAllowsDestructiveOperation( const wxString& aUserText )
-{
-    if( aUserText.IsEmpty() )
-        return false;
-
-    if( textContainsAny(
-                aUserText,
-                { wxS( "不要删除" ), wxS( "别删除" ), wxS( "不要移除" ),
-                  wxS( "do not delete" ), wxS( "don't delete" ),
-                  wxS( "without deleting" ), wxS( "without removing" ) } ) )
-    {
-        return false;
-    }
-
-    return textContainsAny(
-            aUserText,
-            { wxS( "删除" ), wxS( "删掉" ), wxS( "删去" ), wxS( "移除" ),
-              wxS( "清除" ), wxS( "清空" ), wxS( "擦除" ), wxS( "去掉" ),
-              wxS( "delete" ), wxS( "remove" ), wxS( "clear" ),
-              wxS( "erase" ), wxS( "purge" ), wxS( "drop" ) } );
-}
-
-
-bool chatDirectOperationNeedsDestructiveIntent( AI_SESSION_OPERATION_KIND aKind )
-{
-    return aKind == AI_SESSION_OPERATION_KIND::DeleteItems;
-}
-
-
-std::optional<AI_TOOL_INVOCATION_RESULT> blockedChatDirectDestructiveOperation(
-        const AI_PROVIDER_REQUEST& aRequest,
-        const AI_TOOL_CALL_RECORD& aToolCall,
-        AI_SESSION_OPERATION_KIND aKind,
-        const nlohmann::json& aOperationArguments )
-{
-    if( !chatDirectOperationNeedsDestructiveIntent( aKind ) )
-        return std::nullopt;
-
-    if( aRequest.m_UserText.IsEmpty()
-        || chatDirectUserTextAllowsDestructiveOperation( aRequest.m_UserText ) )
-    {
-        return std::nullopt;
-    }
-
-    const wxString kindName = AiSessionOperationKindId( aKind );
-    const wxString message = wxString::Format(
-            wxS( "Current user request did not ask to delete, remove, or clear "
-                 "items; refused %s before touching the current board." ),
-            kindName );
-
-    return deniedChatDirectResult(
-            aRequest, aToolCall, wxS( "destructive_intent_required" ), message,
-            { { "status", "destructive_intent_required" },
-              { "blocked_kind", toUtf8String( kindName ) },
-              { "attempted_arguments", aOperationArguments },
-              { "required_user_intent", "delete_remove_clear" },
-              { "board_mutated", false },
-              { "current_board_apply",
-                { { "status", "blocked" },
-                  { "error_code", "destructive_intent_required" },
-                  { "message", toUtf8String( message ) } } } } );
-}
-
-
 std::optional<wxString> chatDirectCanonicalOperationArgumentError(
         AI_SESSION_OPERATION_KIND aKind, const nlohmann::json& aArgs )
 {
@@ -5344,17 +5265,6 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                       { "message", toUtf8String( *argumentError ) },
                                       { "attempted_arguments", operationArguments },
                                       { "board_mutated", false } } );
-                            break;
-                        }
-
-                        if( auto blocked = blockedChatDirectDestructiveOperation(
-                                    aRequest, aToolCall, operation.m_Kind,
-                                    operationArguments ) )
-                        {
-                            operationErrorCode = blocked->m_ErrorCode;
-                            operationMessage = blocked->m_Message;
-                            operationResults.push_back(
-                                    parseObjectJson( blocked->m_ResultJson ) );
                             break;
                         }
 
