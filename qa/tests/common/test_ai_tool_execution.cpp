@@ -247,11 +247,13 @@ public:
 class FAKE_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
 {
 public:
-    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                         const AI_TOOL_BASE& aTool, wxString& aError ) override
+    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
+                       wxString& aError ) override
     {
-        m_Events.push_back( wxS( "begin:" ) + aTool.Name() );
-        m_LastBeginExecutionId = aContext.m_ExecutionId;
+        m_Events.push_back( wxString::Format( wxS( "begin:%llu" ),
+                                             static_cast<unsigned long long>(
+                                                     aRequest.m_RequestId ) ) );
+        m_LastBeginRequestId = aRequest.m_RequestId;
 
         if( !m_BeginSucceeds )
         {
@@ -262,11 +264,20 @@ public:
         return true;
     }
 
-    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                          const AI_TOOL_BASE& aTool, wxString& aError ) override
+    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                  const AI_TOOL_BASE& aTool ) override
     {
-        m_Events.push_back( wxS( "commit:" ) + aTool.Name() );
-        m_LastCommitExecutionId = aContext.m_ExecutionId;
+        m_Events.push_back( wxS( "mutation:" ) + aTool.Name() );
+        m_MutationExecutionIds.push_back( aContext.m_ExecutionId );
+    }
+
+    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
+                        wxString& aError ) override
+    {
+        m_Events.push_back( wxString::Format( wxS( "commit:%llu" ),
+                                             static_cast<unsigned long long>(
+                                                     aRequest.m_RequestId ) ) );
+        m_LastCommitRequestId = aRequest.m_RequestId;
 
         if( !m_CommitSucceeds )
         {
@@ -277,18 +288,20 @@ public:
         return true;
     }
 
-    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                            const AI_TOOL_BASE& aTool ) override
+    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override
     {
-        m_Events.push_back( wxS( "rollback:" ) + aTool.Name() );
-        m_LastRollbackExecutionId = aContext.m_ExecutionId;
+        m_Events.push_back( wxString::Format( wxS( "rollback:%llu" ),
+                                             static_cast<unsigned long long>(
+                                                     aRequest.m_RequestId ) ) );
+        m_LastRollbackRequestId = aRequest.m_RequestId;
     }
 
     bool                  m_BeginSucceeds = true;
     bool                  m_CommitSucceeds = true;
-    uint64_t              m_LastBeginExecutionId = 0;
-    uint64_t              m_LastCommitExecutionId = 0;
-    uint64_t              m_LastRollbackExecutionId = 0;
+    uint64_t              m_LastBeginRequestId = 0;
+    uint64_t              m_LastCommitRequestId = 0;
+    uint64_t              m_LastRollbackRequestId = 0;
+    std::vector<uint64_t> m_MutationExecutionIds;
     std::vector<wxString> m_Events;
 };
 
@@ -1710,14 +1723,23 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatLiveMutationInExecutionBoundary )
     call.m_ToolName = wxS( "pcb.create_via" );
     call.m_ArgumentsJson = wxS( "{}" );
 
+    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    wxString finishError;
+    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
+                           finishError.ToStdString() );
 
     BOOST_CHECK( result.m_Executed );
-    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
-    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:pcb.create_via" ) ) );
-    BOOST_CHECK_EQUAL( boundary.m_Events[1], wxString( wxS( "commit:pcb.create_via" ) ) );
-    BOOST_CHECK_EQUAL( boundary.m_LastBeginExecutionId, tool->m_LastExecutionId );
-    BOOST_CHECK_EQUAL( boundary.m_LastCommitExecutionId, tool->m_LastExecutionId );
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 3 );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:46" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1],
+                       wxString( wxS( "mutation:pcb.create_via" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[2], wxString( wxS( "commit:46" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_LastBeginRequestId, request.m_RequestId );
+    BOOST_CHECK_EQUAL( boundary.m_LastCommitRequestId, request.m_RequestId );
+    BOOST_REQUIRE_EQUAL( boundary.m_MutationExecutionIds.size(), 1 );
+    BOOST_CHECK_EQUAL( boundary.m_MutationExecutionIds.front(),
+                       tool->m_LastExecutionId );
 
     nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK( envelope["ok"].get<bool>() );
@@ -1725,6 +1747,58 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatLiveMutationInExecutionBoundary )
     BOOST_CHECK( envelope["state_changed"].get<bool>() );
     BOOST_CHECK( envelope["board_changed"].get<bool>() );
     BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(), tool->m_LastExecutionId );
+}
+
+
+BOOST_AUTO_TEST_CASE( RegistryExecutorCommitsMultipleMutationsAsOneUserRequest )
+{
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_REGISTRY registry;
+    auto first = std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "pcb.create_via" ), wxS( "Create a via." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"created\":[\"via-1\"]}" ) );
+    auto second = std::make_unique<FAKE_REGISTERED_TOOL>(
+            wxS( "pcb.move_items" ), wxS( "Move items." ),
+            AI_TOOL_EFFECT_CLASS::LiveMutation,
+            wxS( "{\"moved\":[\"via-1\"]}" ) );
+    first->m_StateChanged = true;
+    second->m_StateChanged = true;
+    registry.Register( std::move( first ) );
+    registry.Register( std::move( second ) );
+
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    FAKE_EXECUTION_BOUNDARY boundary;
+    executor.SetExecutionBoundary( &boundary );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 461;
+    executor.BeginRequest( request );
+
+    AI_TOOL_CALL_RECORD create;
+    create.m_ToolCallId = wxS( "call_create" );
+    create.m_ToolName = wxS( "pcb.create_via" );
+    create.m_ArgumentsJson = wxS( "{}" );
+    BOOST_CHECK( executor.HandleToolCall( request, create ).m_Executed );
+
+    AI_TOOL_CALL_RECORD move;
+    move.m_ToolCallId = wxS( "call_move" );
+    move.m_ToolName = wxS( "pcb.move_items" );
+    move.m_ArgumentsJson = wxS( "{}" );
+    BOOST_CHECK( executor.HandleToolCall( request, move ).m_Executed );
+
+    wxString finishError;
+    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
+                           finishError.ToStdString() );
+
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 4 );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:461" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1],
+                       wxString( wxS( "mutation:pcb.create_via" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[2],
+                       wxString( wxS( "mutation:pcb.move_items" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[3], wxString( wxS( "commit:461" ) ) );
+    BOOST_REQUIRE_EQUAL( boundary.m_MutationExecutionIds.size(), 2 );
 }
 
 
@@ -1802,14 +1876,19 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorReportsSuccessfulLiveMutationNoChangeAsNoS
     call.m_ToolName = wxS( "pcb.delete_items" );
     call.m_ArgumentsJson = wxS( "{}" );
 
+    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    wxString finishError;
+    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
+                           finishError.ToStdString() );
 
     BOOST_CHECK( result.m_Executed );
     BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
     BOOST_CHECK_EQUAL( boundary.m_Events[0],
-                       wxString( wxS( "begin:pcb.delete_items" ) ) );
+                       wxString( wxS( "begin:481" ) ) );
     BOOST_CHECK_EQUAL( boundary.m_Events[1],
-                       wxString( wxS( "rollback:pcb.delete_items" ) ) );
+                       wxString( wxS( "rollback:481" ) ) );
+    BOOST_CHECK( boundary.m_MutationExecutionIds.empty() );
 
     nlohmann::json envelope =
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
@@ -1851,17 +1930,22 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunScriptInSingleExecutionBoundar
             wxS( "{\"script\":\"session.create_via(...);"
                  " session.create_via(...); session.create_via(...)\"}" );
 
+    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    wxString finishError;
+    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
+                           finishError.ToStdString() );
 
     BOOST_CHECK( result.m_Executed );
     BOOST_REQUIRE_EQUAL( sessionTarget.m_CallCount, 1 );
-    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
+    BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 3 );
     BOOST_CHECK_EQUAL( boundary.m_Events[0],
-                       wxString( wxS( "begin:kisurf_run_script" ) ) );
+                       wxString( wxS( "begin:48" ) ) );
     BOOST_CHECK_EQUAL( boundary.m_Events[1],
-                       wxString( wxS( "commit:kisurf_run_script" ) ) );
-    BOOST_CHECK_EQUAL( boundary.m_LastBeginExecutionId,
-                       boundary.m_LastCommitExecutionId );
+                       wxString( wxS( "mutation:kisurf_run_script" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[2],
+                       wxString( wxS( "commit:48" ) ) );
+    BOOST_REQUIRE_EQUAL( boundary.m_MutationExecutionIds.size(), 1 );
 
     nlohmann::json envelope =
             nlohmann::json::parse( result.m_ResultJson.ToStdString() );
@@ -1869,7 +1953,7 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsChatRunScriptInSingleExecutionBoundar
     BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
                        "live_mutation" );
     BOOST_CHECK_EQUAL( envelope["execution_id"].get<uint64_t>(),
-                       boundary.m_LastCommitExecutionId );
+                       boundary.m_MutationExecutionIds.front() );
     BOOST_CHECK_EQUAL( envelope["payload"]["applied_operation_count"].get<int>(),
                        3 );
 }
@@ -1899,13 +1983,18 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorRollsBackChatLiveMutationBoundaryOnFailure
     call.m_ToolName = wxS( "pcb.move_items" );
     call.m_ArgumentsJson = wxS( "{}" );
 
+    executor.BeginRequest( request );
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call );
+    wxString finishError;
+    BOOST_REQUIRE_MESSAGE( executor.FinishRequest( request, finishError ),
+                           finishError.ToStdString() );
 
     BOOST_CHECK( !result.m_Executed );
     BOOST_REQUIRE_EQUAL( boundary.m_Events.size(), 2 );
-    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:pcb.move_items" ) ) );
-    BOOST_CHECK_EQUAL( boundary.m_Events[1], wxString( wxS( "rollback:pcb.move_items" ) ) );
-    BOOST_CHECK_EQUAL( boundary.m_LastRollbackExecutionId, tool->m_LastExecutionId );
+    BOOST_CHECK_EQUAL( boundary.m_Events[0], wxString( wxS( "begin:47" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_Events[1], wxString( wxS( "rollback:47" ) ) );
+    BOOST_CHECK_EQUAL( boundary.m_LastRollbackRequestId, request.m_RequestId );
+    BOOST_CHECK( boundary.m_MutationExecutionIds.empty() );
 
     nlohmann::json envelope = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
     BOOST_CHECK( !envelope["ok"].get<bool>() );
@@ -2739,7 +2828,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionHidesRuntimeManagedSession
             BOOST_CHECK_EQUAL( modelProjection.find( "Policy requirements" ),
                                std::string::npos );
             BOOST_CHECK_EQUAL( modelProjection.find(
-                                       "one_undo_commit_per_tool_execution" ),
+                                       "one_undo_commit_per_user_request" ),
                                std::string::npos );
             BOOST_CHECK_EQUAL( modelProjection.find( "Observability metadata" ),
                                std::string::npos );

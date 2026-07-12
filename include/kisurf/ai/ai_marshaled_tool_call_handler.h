@@ -42,12 +42,13 @@ public:
             DISPATCH_TO_TARGET_THREAD aDispatchToTargetThread,
             IS_TARGET_THREAD aIsTargetThread );
 
-    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                         const AI_TOOL_BASE& aTool, wxString& aError ) override;
-    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                          const AI_TOOL_BASE& aTool, wxString& aError ) override;
-    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                            const AI_TOOL_BASE& aTool ) override;
+    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
+                       wxString& aError ) override;
+    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                  const AI_TOOL_BASE& aTool ) override;
+    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
+                        wxString& aError ) override;
+    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override;
 
 private:
     AI_TOOL_EXECUTION_BOUNDARY& m_Target;

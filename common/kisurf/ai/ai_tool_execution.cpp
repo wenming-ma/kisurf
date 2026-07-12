@@ -669,6 +669,19 @@ bool validateToolArguments( const AI_TOOL_BASE& aTool,
 }
 
 
+wxString requestRollbackPayload( const wxString& aPayloadJson )
+{
+    nlohmann::json payload = nlohmann::json::parse(
+            toUtf8String( aPayloadJson ), nullptr, false );
+
+    if( payload.is_discarded() || !payload.is_object() )
+        payload = nlohmann::json::object();
+
+    payload["request_transaction_rolled_back"] = true;
+    return fromUtf8String( payload.dump() );
+}
+
+
 } // namespace
 
 
@@ -1445,6 +1458,92 @@ void AI_TOOL_EXECUTOR::SetExecutionBoundary( AI_TOOL_EXECUTION_BOUNDARY* aBounda
 }
 
 
+void AI_TOOL_EXECUTOR::BeginRequest( const AI_PROVIDER_REQUEST& aRequest )
+{
+    if( m_ActiveRequestId == aRequest.m_RequestId )
+        return;
+
+    if( m_RequestBoundaryOpen && m_ExecutionBoundary )
+    {
+        AI_PROVIDER_REQUEST previous;
+        previous.m_RequestId = m_ActiveRequestId;
+        m_ExecutionBoundary->RollbackRequest( previous );
+    }
+
+    m_ActiveRequestId = aRequest.m_RequestId;
+    m_RequestBoundaryOpen = false;
+    m_RequestHasMutation = false;
+}
+
+
+bool AI_TOOL_EXECUTOR::FinishRequest( const AI_PROVIDER_REQUEST& aRequest,
+                                      wxString& aError )
+{
+    if( m_ActiveRequestId != aRequest.m_RequestId )
+        return true;
+
+    bool ok = true;
+
+    if( m_RequestBoundaryOpen && m_ExecutionBoundary && m_RequestHasMutation )
+    {
+        ok = m_ExecutionBoundary->CommitRequest( aRequest, aError );
+
+        if( !ok )
+            m_ExecutionBoundary->RollbackRequest( aRequest );
+    }
+    else if( m_RequestBoundaryOpen && m_ExecutionBoundary )
+    {
+        m_ExecutionBoundary->RollbackRequest( aRequest );
+    }
+
+    m_ActiveRequestId = 0;
+    m_RequestBoundaryOpen = false;
+    m_RequestHasMutation = false;
+    return ok;
+}
+
+
+void AI_TOOL_EXECUTOR::AbortRequest( const AI_PROVIDER_REQUEST& aRequest )
+{
+    if( m_ActiveRequestId != aRequest.m_RequestId )
+        return;
+
+    rollbackRequestBoundary( aRequest );
+    m_ActiveRequestId = 0;
+}
+
+
+bool AI_TOOL_EXECUTOR::ensureRequestBoundary(
+        const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
+{
+    if( !m_ExecutionBoundary )
+        return true;
+
+    if( m_ActiveRequestId != aRequest.m_RequestId )
+        BeginRequest( aRequest );
+
+    if( m_RequestBoundaryOpen )
+        return true;
+
+    if( !m_ExecutionBoundary->BeginRequest( aRequest, aError ) )
+        return false;
+
+    m_RequestBoundaryOpen = true;
+    return true;
+}
+
+
+void AI_TOOL_EXECUTOR::rollbackRequestBoundary(
+        const AI_PROVIDER_REQUEST& aRequest )
+{
+    if( m_RequestBoundaryOpen && m_ExecutionBoundary )
+        m_ExecutionBoundary->RollbackRequest( aRequest );
+
+    m_RequestBoundaryOpen = false;
+    m_RequestHasMutation = false;
+}
+
+
 AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         const AI_PROVIDER_REQUEST& aRequest,
         const AI_TOOL_CALL_RECORD& aToolCall,
@@ -1602,16 +1701,15 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
     context.m_ExecutionId = executionId;
     context.m_ProfileContext = aProfileContext;
 
-    const bool useExecutionBoundary =
+    const bool useRequestBoundary =
             m_ExecutionBoundary && m_Profile == AI_AGENT_PROFILE_KIND::Chat
             && tool->EffectClass() == AI_TOOL_EFFECT_CLASS::LiveMutation;
-    bool executionBoundaryOpened = false;
 
-    if( useExecutionBoundary )
+    if( useRequestBoundary )
     {
         wxString boundaryError;
 
-        if( !m_ExecutionBoundary->BeginExecution( context, *tool, boundaryError ) )
+        if( !ensureRequestBoundary( aRequest, boundaryError ) )
         {
             result.m_Allowed = false;
             result.m_Executed = false;
@@ -1634,38 +1732,27 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
             recordResult( AI_ACTIVITY_KIND::ToolResult, result );
             return result;
         }
-
-        executionBoundaryOpened = true;
     }
 
     try
     {
         AI_TOOL_EXECUTION_OUTPUT output = tool->Execute( context, arguments );
 
-        if( executionBoundaryOpened )
+        if( useRequestBoundary )
         {
             if( output.m_Succeeded && output.m_StateChanged )
             {
-                wxString commitError;
-
-                if( !m_ExecutionBoundary->CommitExecution( context, *tool, commitError ) )
-                {
-                    m_ExecutionBoundary->RollbackExecution( context, *tool );
-
-                    output.m_Succeeded = false;
-                    output.m_Allowed = false;
-                    output.m_Status = wxS( "failed" );
-                    output.m_ErrorCode = wxS( "execution_commit_failed" );
-                    output.m_Message =
-                            commitError.IsEmpty()
-                                    ? wxString( wxS( "Execution boundary commit failed." ) )
-                                    : commitError;
-                    output.m_StateChanged = false;
-                }
+                m_ExecutionBoundary->RecordMutationExecution( context, *tool );
+                m_RequestHasMutation = true;
             }
-            else
+            else if( !output.m_Succeeded )
             {
-                m_ExecutionBoundary->RollbackExecution( context, *tool );
+                rollbackRequestBoundary( aRequest );
+                output.m_PayloadJson = requestRollbackPayload(
+                        output.m_ModelVisibleResultJson.IsEmpty()
+                                ? output.m_PayloadJson
+                                : output.m_ModelVisibleResultJson );
+                output.m_ModelVisibleResultJson.Clear();
                 output.m_StateChanged = false;
             }
         }
@@ -1695,8 +1782,8 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
     }
     catch( const std::exception& e )
     {
-        if( executionBoundaryOpened )
-            m_ExecutionBoundary->RollbackExecution( context, *tool );
+        if( useRequestBoundary )
+            rollbackRequestBoundary( aRequest );
 
         result.m_Allowed = true;
         result.m_Executed = false;
@@ -1705,7 +1792,9 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         result.m_ResultJson = modelVisibleEnvelopeJson(
                 aToolCall.m_ToolName, wxS( "failed" ), false, tool->EffectClass(),
                 context.m_ExecutionId, result.m_Message, result.m_ErrorCode,
-                wxString(), false );
+                useRequestBoundary ? requestRollbackPayload( wxString() )
+                                   : wxString(),
+                false );
     }
 
     recordResult( AI_ACTIVITY_KIND::ToolResult, result );

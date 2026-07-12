@@ -1150,7 +1150,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_CHECK( !runScript->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\"" ) ) );
     BOOST_CHECK( runScript->m_TargetRequirementsJson.Contains( wxS( "current_board" ) ) );
     BOOST_CHECK( runScript->m_PolicyRequirementsJson.Contains(
-            wxS( "one_undo_commit_per_tool_execution" ) ) );
+            wxS( "one_undo_commit_per_user_request" ) ) );
     BOOST_CHECK( runScript->m_ObservabilityMetadataJson.Contains(
             wxS( "records_execution_id" ) ) );
 
@@ -1164,7 +1164,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_CHECK( !query->m_CapabilityFlagsJson.Contains( wxS( "\"kind\"" ) ) );
     BOOST_CHECK( query->m_CapabilityFlagsJson.Contains( wxS( "\"role\":\"observation\"" ) ) );
     BOOST_CHECK( !query->m_PolicyRequirementsJson.Contains(
-            wxS( "one_undo_commit_per_tool_execution" ) ) );
+            wxS( "one_undo_commit_per_user_request" ) ) );
 
     const AI_MODEL_TOOL_PROJECTION* validation =
             findTool( wxS( "kisurf_run_validation" ) );
@@ -1178,7 +1178,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_CHECK( validation->m_PolicyRequirementsJson.Contains(
             wxS( "\"state_policy\":\"read_only\"" ) ) );
     BOOST_CHECK( !validation->m_PolicyRequirementsJson.Contains(
-            wxS( "one_undo_commit_per_tool_execution" ) ) );
+            wxS( "one_undo_commit_per_user_request" ) ) );
     BOOST_CHECK( !validation->m_PolicyRequirementsJson.Contains(
             wxS( "preview_policy\":\"no_chat_preview_accept_gate" ) ) );
     BOOST_CHECK( !validation->m_CapabilityFlagsJson.Contains(

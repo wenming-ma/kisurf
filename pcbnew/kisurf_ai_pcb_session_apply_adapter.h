@@ -16,6 +16,7 @@
 #include <map>
 #include <functional>
 #include <memory>
+#include <set>
 #include <utility>
 
 class BOARD_COMMIT;
@@ -49,12 +50,13 @@ public:
     AI_CURRENT_BOARD_TOOL_RESULT QueryCurrentBoardNets() override;
     AI_CURRENT_BOARD_TOOL_RESULT RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson ) override;
-    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                         const AI_TOOL_BASE& aTool, wxString& aError ) override;
-    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                          const AI_TOOL_BASE& aTool, wxString& aError ) override;
-    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                            const AI_TOOL_BASE& aTool ) override;
+    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
+                       wxString& aError ) override;
+    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                  const AI_TOOL_BASE& aTool ) override;
+    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
+                        wxString& aError ) override;
+    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override;
     AI_EXECUTION_REVERT_RESULT RevertExecution( uint64_t aExecutionId ) override;
     void SetApiCommandAcceptanceGate(
             std::function<bool( wxString& aError )> aGate );
@@ -68,7 +70,7 @@ private:
             const AI_SESSION_OPERATION_RECORD& aOperation );
     bool beginCurrentBoardToolTransaction( wxString& aError );
     bool commitCurrentBoardToolTransaction( wxString& aError,
-                                            uint64_t aExecutionId = 0 );
+                                            uint64_t aRequestId = 0 );
     void abortCurrentBoardToolTransaction();
     bool canOpenLiveBoardTransaction( wxString& aError ) const;
     void stageModify( BOARD_ITEM* aItem );
@@ -82,7 +84,10 @@ private:
     std::map<HANDLE_KEY, BOARD_ITEM*> m_ItemsByHandle;
     bool                              m_DirectBoardApply = false;
     bool                              m_DirectBoardMutated = false;
-    bool                              m_CurrentBoardToolBoundaryOpen = false;
-    bool                              m_AcceptTransactionUsesExecutionBoundary = false;
+    bool                              m_RequestTransactionOpen = false;
+    bool                              m_AcceptTransactionUsesRequestBoundary = false;
+    uint64_t                          m_ActiveRequestId = 0;
+    std::set<uint64_t>                m_ActiveRequestExecutionIds;
+    std::map<uint64_t, uint64_t>      m_CommittedExecutionRequestIds;
     std::function<bool( wxString& )>  m_ApiCommandAcceptanceGate;
 };

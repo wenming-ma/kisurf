@@ -139,14 +139,14 @@ class KICOMMON_API AI_TOOL_EXECUTION_BOUNDARY
 public:
     virtual ~AI_TOOL_EXECUTION_BOUNDARY() = default;
 
-    virtual bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                 const AI_TOOL_BASE& aTool,
-                                 wxString& aError ) = 0;
-    virtual bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                  const AI_TOOL_BASE& aTool,
-                                  wxString& aError ) = 0;
-    virtual void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                                    const AI_TOOL_BASE& aTool ) = 0;
+    virtual bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
+                               wxString& aError ) = 0;
+    virtual void RecordMutationExecution(
+            const AI_TOOL_EXECUTION_CONTEXT& aContext,
+            const AI_TOOL_BASE& aTool ) = 0;
+    virtual bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
+                                wxString& aError ) = 0;
+    virtual void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) = 0;
 };
 
 
@@ -248,8 +248,15 @@ public:
             const AI_TOOL_CALL_RECORD& aToolCall,
             const void* aProfileContext = nullptr );
     void SetExecutionBoundary( AI_TOOL_EXECUTION_BOUNDARY* aBoundary );
+    void BeginRequest( const AI_PROVIDER_REQUEST& aRequest );
+    bool FinishRequest( const AI_PROVIDER_REQUEST& aRequest,
+                        wxString& aError );
+    void AbortRequest( const AI_PROVIDER_REQUEST& aRequest );
 
 private:
+    bool ensureRequestBoundary( const AI_PROVIDER_REQUEST& aRequest,
+                                wxString& aError );
+    void rollbackRequestBoundary( const AI_PROVIDER_REQUEST& aRequest );
     void recordToolCallRequest( const AI_PROVIDER_REQUEST& aRequest,
                                 const AI_TOOL_CALL_RECORD& aToolCall );
     void recordResult( AI_ACTIVITY_KIND aKind, const AI_TOOL_INVOCATION_RESULT& aResult );
@@ -259,4 +266,7 @@ private:
     AI_TOOL_EXECUTION_BOUNDARY* m_ExecutionBoundary = nullptr;
     AI_ACTIVITY_LOG&            m_ActivityLog;
     uint64_t                    m_NextExecutionId = 1;
+    uint64_t                    m_ActiveRequestId = 0;
+    bool                        m_RequestBoundaryOpen = false;
+    bool                        m_RequestHasMutation = false;
 };

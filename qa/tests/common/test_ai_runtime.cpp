@@ -508,33 +508,46 @@ public:
 class FAKE_TOOL_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
 {
 public:
-    bool BeginExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                         const AI_TOOL_BASE& aTool, wxString& aError ) override
+    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
+                       wxString& aError ) override
     {
         wxUnusedVar( aError );
-        m_Events.push_back( wxS( "begin:" ) + aTool.Name() );
-        m_LastExecutionId = aContext.m_ExecutionId;
+        m_Events.push_back( wxString::Format( wxS( "begin:%llu" ),
+                                             static_cast<unsigned long long>(
+                                                     aRequest.m_RequestId ) ) );
+        m_LastRequestId = aRequest.m_RequestId;
         return true;
     }
 
-    bool CommitExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                          const AI_TOOL_BASE& aTool, wxString& aError ) override
+    void RecordMutationExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
+                                  const AI_TOOL_BASE& aTool ) override
+    {
+        m_Events.push_back( wxS( "mutation:" ) + aTool.Name() );
+        m_LastExecutionId = aContext.m_ExecutionId;
+    }
+
+    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
+                        wxString& aError ) override
     {
         wxUnusedVar( aError );
-        m_Events.push_back( wxS( "commit:" ) + aTool.Name() );
-        m_LastExecutionId = aContext.m_ExecutionId;
+        m_Events.push_back( wxString::Format( wxS( "commit:%llu" ),
+                                             static_cast<unsigned long long>(
+                                                     aRequest.m_RequestId ) ) );
+        m_LastRequestId = aRequest.m_RequestId;
         return true;
     }
 
-    void RollbackExecution( const AI_TOOL_EXECUTION_CONTEXT& aContext,
-                            const AI_TOOL_BASE& aTool ) override
+    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override
     {
-        m_Events.push_back( wxS( "rollback:" ) + aTool.Name() );
-        m_LastExecutionId = aContext.m_ExecutionId;
+        m_Events.push_back( wxString::Format( wxS( "rollback:%llu" ),
+                                             static_cast<unsigned long long>(
+                                                     aRequest.m_RequestId ) ) );
+        m_LastRequestId = aRequest.m_RequestId;
     }
 
     std::vector<wxString> m_Events;
     uint64_t              m_LastExecutionId = 0;
+    uint64_t              m_LastRequestId = 0;
 };
 
 
@@ -2329,6 +2342,8 @@ BOOST_AUTO_TEST_CASE( MarshalledToolExecutionBoundaryQueuesAndWaitsOffTargetThre
 
     AI_TOOL_EXECUTION_CONTEXT context;
     context.m_ExecutionId = 123;
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 77;
 
     auto runQueuedBool =
             [&]( const std::function<bool()>& aCall ) -> bool
@@ -2358,23 +2373,47 @@ BOOST_AUTO_TEST_CASE( MarshalledToolExecutionBoundaryQueuesAndWaitsOffTargetThre
 
     wxString beginError;
     BOOST_CHECK( runQueuedBool(
-            [&]() { return boundary.BeginExecution( context, tool, beginError ); } ) );
+            [&]() { return boundary.BeginRequest( request, beginError ); } ) );
     BOOST_REQUIRE_EQUAL( target.m_Events.size(), 1 );
     BOOST_CHECK_EQUAL( target.m_Events.front(),
-                       wxString( wxS( "begin:kisurf_run_script" ) ) );
+                       wxString( wxS( "begin:77" ) ) );
+
+    std::thread mutationWorker(
+            [&]()
+            {
+                boundary.RecordMutationExecution( context, tool );
+            } );
+
+    std::function<void()> mutationTask;
+
+    {
+        std::unique_lock<std::mutex> lock( mutex );
+        BOOST_REQUIRE( queued.wait_for(
+                lock, std::chrono::seconds( 5 ),
+                [&]() { return !tasks.empty(); } ) );
+        mutationTask = std::move( tasks.front() );
+        tasks.clear();
+    }
+
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 1 );
+    mutationTask();
+    mutationWorker.join();
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 2 );
+    BOOST_CHECK_EQUAL( target.m_Events.back(),
+                       wxString( wxS( "mutation:kisurf_run_script" ) ) );
     BOOST_CHECK_EQUAL( target.m_LastExecutionId, 123 );
 
     wxString commitError;
     BOOST_CHECK( runQueuedBool(
-            [&]() { return boundary.CommitExecution( context, tool, commitError ); } ) );
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 2 );
+            [&]() { return boundary.CommitRequest( request, commitError ); } ) );
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 3 );
     BOOST_CHECK_EQUAL( target.m_Events.back(),
-                       wxString( wxS( "commit:kisurf_run_script" ) ) );
+                       wxString( wxS( "commit:77" ) ) );
 
     std::thread rollbackWorker(
             [&]()
             {
-                boundary.RollbackExecution( context, tool );
+                boundary.RollbackRequest( request );
             } );
 
     std::function<void()> rollbackTask;
@@ -2388,14 +2427,14 @@ BOOST_AUTO_TEST_CASE( MarshalledToolExecutionBoundaryQueuesAndWaitsOffTargetThre
         tasks.clear();
     }
 
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 2 );
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 3 );
 
     rollbackTask();
     rollbackWorker.join();
 
-    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 3 );
+    BOOST_REQUIRE_EQUAL( target.m_Events.size(), 4 );
     BOOST_CHECK_EQUAL( target.m_Events.back(),
-                       wxString( wxS( "rollback:kisurf_run_script" ) ) );
+                       wxString( wxS( "rollback:77" ) ) );
 }
 
 

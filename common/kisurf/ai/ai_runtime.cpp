@@ -2134,6 +2134,22 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     startedEvent.m_Message = wxS( "Request started." );
     emitRuntimeEvent( eventSink, startedEvent );
 
+    if( executor )
+        executor->BeginRequest( aRequest );
+
+    struct REQUEST_EXECUTION_GUARD
+    {
+        AI_TOOL_EXECUTOR*          m_Executor = nullptr;
+        const AI_PROVIDER_REQUEST* m_Request = nullptr;
+        bool                       m_Finished = false;
+
+        ~REQUEST_EXECUTION_GUARD()
+        {
+            if( m_Executor && m_Request && !m_Finished )
+                m_Executor->AbortRequest( *m_Request );
+        }
+    } requestExecutionGuard{ executor, &aRequest, false };
+
     archiveVisualObservationForProviderInput( artifactStore, aRequest, agentKind );
 
     AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInput( aRequest );
@@ -2541,6 +2557,22 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     {
         response = profilePolicy->GuardFinalAnswer( aRequest, std::move( response ),
                                                     handledToolCalls );
+    }
+
+    if( executor )
+    {
+        wxString transactionError;
+
+        if( !executor->FinishRequest( aRequest, transactionError ) )
+        {
+            response.m_Title = wxS( "AI request transaction failed" );
+            response.m_Body = transactionError.IsEmpty()
+                                      ? wxString( wxS( "The editor could not commit the AI request transaction. No AI changes were committed." ) )
+                                      : wxString( wxS( "The editor could not commit the AI request transaction: " ) )
+                                                + transactionError;
+        }
+
+        requestExecutionGuard.m_Finished = true;
     }
 
     response.m_OutputTokens = totalOutputTokens;

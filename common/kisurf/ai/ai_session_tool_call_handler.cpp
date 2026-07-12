@@ -3978,7 +3978,7 @@ nlohmann::json sessionToolPolicyRequirementsJson(
 
     return {
         { "mutation_target", "current_board" },
-        { "undo_policy", "one_undo_commit_per_tool_execution" }
+        { "undo_policy", "one_undo_commit_per_user_request" }
     };
 }
 
