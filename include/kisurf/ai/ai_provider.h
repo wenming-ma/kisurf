@@ -18,6 +18,7 @@ struct KICOMMON_API AI_HTTP_HEADER
 };
 
 using AI_HTTP_STREAM_HANDLER = std::function<void( const std::string& )>;
+using AI_HTTP_CANCEL_CHECK = std::function<bool()>;
 
 struct KICOMMON_API AI_HTTP_REQUEST
 {
@@ -26,6 +27,7 @@ struct KICOMMON_API AI_HTTP_REQUEST
     std::vector<AI_HTTP_HEADER> m_Headers;
     wxString                    m_Body;
     AI_HTTP_STREAM_HANDLER      m_StreamHandler;
+    AI_HTTP_CANCEL_CHECK        m_CancelCheck;
 
     wxString HeaderValue( const wxString& aName ) const;
 };

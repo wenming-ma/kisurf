@@ -51,7 +51,7 @@ AI_PROVIDER
 - 接收外部 runtime 已经编译好的 Agent Profile / config；
 - 接收或构造 `AI_PROVIDER_CONTEXT`；
 - 调用 provider；
-- 接收 assistant text / tool calls；
+- 接收 typed assistant content blocks，包括 reasoning、normal text 和 tool calls；
 - 把 tool call 交给 `AI_TOOL_EXECUTOR`；
 - 把 `AI_TOOL_RESULT_ENVELOPE` append 成 tool result message；
 - 判断是否继续下一轮 tool-call loop；
@@ -67,6 +67,18 @@ Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或
 当前实现状态补充：Next Action 的 provider/tool-call loop 已迁移到共享 `AI_AGENT_CORE`。`AI_NEXT_ACTION_RUNTIME::generateWithToolLoop()` 不再自己调用 `m_Provider->Generate()` 维护本地工具循环，而是构建 `AI_TOOL_REGISTRY + AI_TOOL_EXECUTOR + AI_AGENT_CORE_CONTEXT` 后调用 `AI_AGENT_CORE::Run()`。Next Action 的差异通过 Core context 注入：`m_AgentKind=next_action` 保证 visual / recovery artifact provenance 正确，`m_RuntimeName=AI_NEXT_ACTION_RUNTIME` 提供独立 runtime identity；`m_AfterToolResult` 负责 validation crop/report、审计归档和 attempt validation facts 写回；`m_AfterToolRound` 负责 attempt provenance 同步；已有的 max-tool-round stop condition 保持不变。Chat 与 Next Action 不再拥有独立的 tool-result、activity、memory 或 visual context budget；当前工具结果原样进入同一轮 provider continuation，类型化图像原样进入多模态消息。Core 本身仍不知道 hidden attempt、preview、validation 或 KiCad 对象细节。
 
 当前实现状态补充：共享 Core 只接受 provider 返回的结构化 tool call，不再把 assistant 普通文本中的 `call tool(...)` 或 `call:tool{...}` 解析成工具调用。Core 不针对任何具体工具做参数形状归一化；参数格式错误统一交给 `AI_TOOL_EXECUTOR` 的 schema validation 和工具 contract 返回 `invalid_arguments` / factual envelope。这样 Core 不承担 provider 兼容解析或单个工具的参数修正职责。
+
+### 2.1.1 Provider Event And Timeline Contract
+
+KiSurf 的 provider loop 和用户界面使用同一套有类型的事件语义，但 UI timeline 不是 provider message list 的直接转储。实现借鉴 Pi 的 message lifecycle：同一个 assistant turn 从 start 到 update 再到 end 始终更新同一个有稳定身份的记录，不能在 `ProviderResponse` 和 request finalization 时重复追加相同正文。
+
+- provider stream 必须区分 reasoning delta 和 normal text delta；不能把所有流式文本都标成 thinking；
+- reasoning、normal text 和 tool call 是同一 assistant turn 中按实际顺序出现的独立 content block；
+- tool call start 创建一个 timeline item，tool call end 只更新该 item 的状态，不能再追加一份完整 tool result；
+- model-facing tool result envelope 仍完整 append 到 message list，供下一轮 provider turn 使用；UI 默认只显示 tool name 和 running / success / failed 状态，不显示 arguments、JSON result、图片 Data URI 或其他大 payload；
+- reasoning block 在生成期间展开，完成后默认折叠，用户可以显式展开或再次折叠；normal assistant text 始终作为普通输出展示；
+- request finalization 只结束未完成 block、折叠 reasoning 并完成事务，不复制最后一个 provider response；
+- Chat timeline 使用独立的 display state / reducer，不把折叠状态、临时 streaming 状态或 UI item id 写入 `AI_AGENT_MESSAGE_LIST`。
 
 当前实现规范：AI tool surface 不做旧接口兼容。模型只按当前 registry projection / JSON schema 调用工具；当工具参数形态调整时，旧字段、旧快捷写法和 handler-local 参数归一化应直接删除，而不是继续保留兼容分支。统一 executor / handler 只负责按当前 schema 校验、绑定目标、执行工具，并把错误标准化成事实性的 `AI_TOOL_RESULT_ENVELOPE`。具体例子：`kisurf_query_items` 的当前规范只接受顶层 `filter` 对象；`type`、`net`、`layer`、`max_items`、`offset` 等过滤字段必须放在 `filter` 内，旧的顶层快捷字段返回 `malformed_arguments` / schema validation failure。
 
@@ -127,7 +139,7 @@ Agent-facing tool projection
 
 Agent-facing tool projection 只给模型必要信息。Execution runtime / policy plane 负责 live vs speculative context、busy-state arbitration、undo grouping、rollback、preview lease、accept ownership、execution id、attempt id 和 profile filtering。Atomic operation kernel 提供稳定 handle 上的 typed query / mutation / validation / rendering。Native KiCad editor services 包括 board/schematic model、TOOL_MANAGER、KIGFX view、DRC/ERC/connectivity、undo/redo 和 preview infrastructure。这里的 runtime / policy plane 不是第三类 model-facing tool；它是所有工具执行时必须穿过的进程内状态边界。
 
-因此，KiSurf 对模型仍然只暴露两类 capability：atomic capability 和 wrapper capability。Execution runtime / policy plane 不作为模型可选工具出现，也不由模型显式开关 session、checkpoint、undo commit 或 busy-state arbitration。模型只选择工具和解释 tool result；runtime 自动创建 execution context、绑定 live/speculative target、打开或拒绝 KiCad transaction、记录 execution id / attempt id、标准化失败语义，并在 Chat profile 下把一次工具执行收束成一次 undoable edit boundary。
+因此，KiSurf 对模型仍然只暴露两类 capability：atomic capability 和 wrapper capability。Execution runtime / policy plane 不作为模型可选工具出现，也不由模型显式开关 session、checkpoint、undo commit 或 busy-state arbitration。模型只选择工具和解释 tool result；runtime 自动创建 execution context、绑定 live/speculative target、打开或拒绝 KiCad transaction、记录 execution id / attempt id、标准化失败语义，并在 Chat profile 下把一条用户消息触发的完整 agent run 收束成一次 undoable edit boundary。
 
 最终 Tool 模块规范以 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 线程末尾讨论为准：
 
@@ -137,7 +149,7 @@ Agent-facing tool projection 只给模型必要信息。Execution runtime / poli
 - 两个 Agent 的差异来自 Agent Profile / workflow policy：Chat 绑定 live board 并直接形成 undoable commit，Next Action 绑定 hidden attempt 并通过 preview / accept gate；
 - 模型不负责 open/close session、checkpoint、undo commit、hidden attempt、preview lease 或 accept ownership；这些都由 runtime 管理；
 - 每次 provider tool call 只能通过 `AI_TOOL_EXECUTOR` 执行，新增工具不能修改 Agent Core，也不能恢复 handler chain / dispatcher fallback；
-- `kisurf_run_script` 是脚本执行的 canonical wrapper tool；脚本内部可以 lower 多个 atomic operation，但从外部看仍是一次工具调用和一次 execution boundary；
+- `kisurf_run_script` 是脚本执行的 canonical wrapper tool；脚本内部可以 lower 多个 atomic operation，但 Undo boundary 由外层用户请求拥有，不由该工具单独提交；
 - 工具失败只返回事实性 envelope，不在 tool description 或 failure payload 写 retry、retryable、retry_hint、correction 或 fallback strategy；
 - 不保留旧 schema / 旧工具名 / 旧参数快捷写法的兼容分支，schema 变更时按当前 registry projection 直接替换。
 
@@ -199,7 +211,7 @@ Tool 模块必须始终区分三种视图，不能混写：
 - event logging；
 - 生成 model-visible result envelope。
 
-`AI_TOOL_EXECUTOR` 的执行边界就是 KiSurf AI 的状态边界。Chat profile 下，一次产生状态变化的 executor execution 默认对应一个 live-board undoable commit；只读 execution 不创建 `BOARD_COMMIT`，但仍生成 execution id、日志和事实性 result envelope。Next Action profile 下，mutation execution 默认进入 hidden attempt / speculative context，只有 runtime gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
+`AI_TOOL_EXECUTOR` 的执行边界就是 KiSurf AI 的工具调用边界，但不是 Chat Undo 的提交边界。Chat profile 在一条用户消息开始时打开 request transaction，同一 agent run 中任意数量的 mutation tool / script execution 都加入该 transaction，run 完成、停止或失败收尾时最多提交一个 live-board undo record；只读请求不创建空 `BOARD_COMMIT`。每个 tool execution 仍生成独立 execution id、日志和事实性 result envelope。Next Action profile 下，mutation execution 默认进入 hidden attempt / speculative context，只有 runtime gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
 
 当前实现状态补充：executor 不只检查工具是否注册以及是否支持当前 profile，还会检查该工具是否实际出现在当前 profile 的 model projection 中。注册但未投影的 runtime helper 会返回事实性的 `tool_not_projected_for_profile` / `no_state_change`，不会进入工具实现；返回的 valid tool facts 也只列当前模型真正可调用的投影。Next Action 已直接删除 `placement_create_via`、`placement_move_items`、`placement_set_footprint_orientation`、`routing_create_segment`、`routing_create_polyline`、`surface_apply_patch` 六个重复 model-facing wrapper，也删除了单原子顶层入口；对应能力统一由 `kisurf_run_script` 调用 `session.*` SDK 方法，再 lowering 为 typed atomic operations。`routing_create_bus_segments` 因为封装了稳定的多 lane lowering 语义，继续作为克制保留的 reusable wrapper。候选事实只给出 `suggested_atomic_arguments`（SDK method + arguments），不能产生已经删除的顶层工具名。
 
@@ -213,7 +225,7 @@ Tool 模块必须始终区分三种视图，不能混写：
 - **C++ registry projection**：完整 runtime definition 留在 C++ registry，provider 只拿最小 tool projection，不能看到 handler、permission implementation、raw pointer、undo/journal/publish/accept internals；
 - **stable target**：对象定位必须通过 stable handle、明确 scope、typed filter 或 surface id，不能要求模型传 raw `BOARD*`、`BOARD_ITEM*`、`SCH_ITEM*` 或 unrestricted Python object；
 - **runtime-owned execution context**：Chat live mutation、Next Action hidden mutation、script execution、candidate application、render、validation 都必须由 runtime 绑定 execution context，普通工具不能自行 open session、publish preview 或 accept replay；
-- **undo / rollback boundary**：Chat profile 下每次产生状态变化的 `AI_TOOL_EXECUTOR` execution 是一个 KiCad undoable boundary；脚本执行本身也是一次 tool execution，因此脚本内部多条 atomic operation 对用户仍表现为一个 undo step；只读 execution 只记录 execution id / result envelope，不制造空 undo；Next Action mutation 进入 hidden attempt journal，Accept 后才形成 live undoable commit；
+- **undo / rollback boundary**：Chat profile 下一条用户消息触发的完整 agent run 是一个 KiCad undoable boundary；其中可以包含多个 mutation tool 和多次脚本执行，用户仍只看到一个 undo step；只读 request 只记录 execution id / result envelope，不制造空 undo；Next Action mutation 进入 hidden attempt journal，Accept 后才形成 live undoable commit；
 - **busy-state arbitration**：是否能执行由 editor integration / execution boundary 统一判断，尤其是 active tool、modal dialog、blocked undo、long-running operation、interactive routing / move / zone-fill 等状态；
 - **factual result envelope**：成功、失败、blocked、partial、conflict、validation issue、clamp、no-change 都必须通过 `AI_TOOL_RESULT_ENVELOPE` 返回事实，不把 retry / correction / fallback 策略写进工具描述或工具失败结果；
 - **on-demand observation**：board state、visual frame、DRC、activity、panel state、memory search 都是 scoped / bounded 工具结果，不是每轮 provider input 的默认大包。
@@ -228,9 +240,10 @@ Chat execution context：
 
 - 默认绑定 live board；
 - 成功 mutation 进入当前真实编辑器状态；
-- 一次产生状态变化的 `AI_TOOL_EXECUTOR` execution 对应一个 KiCad undoable commit；
+- 一条用户消息在 request start 时建立唯一 live transaction，该 run 中所有成功 mutation 共用该 transaction；
+- request end / stop / provider failure 统一关闭 transaction，有变化时只形成一个 KiCad undoable commit；
 - 只读 execution 不创建空 `BOARD_COMMIT`，但仍返回 execution id 和可审计 result envelope；
-- 脚本执行本身也是一次 tool execution，因此脚本内部多条 atomic operation 对用户表现为一个 undo step；
+- 每次工具或脚本调用仍有独立 execution id，但不单独 Push Undo；
 - 失败、blocked、invalid argument 必须返回 no-state-change 或 partial facts，不能伪装成功。
 
 Next Action execution context：
@@ -315,14 +328,16 @@ Atomic operation 只定义一份。不同 Agent 看到的是同一份 registry �
 
 工具返回语义必须事实化：`success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict`、`failed`、affected handles、operation count、validation facts、diagnostics、execution id / attempt id。工具描述和失败结果不写 retry / retryable / retry_hint / fallback strategy；是否重试、如何调整参数、是否改用其他工具，是 Agent prompt / policy / model 的职责，不是工具 contract 的职责。
 
-Observation 必须按需调用。Board state、visual frame、activity timeline、DRC、panel state、memory search 都是 scoped tool result，不是每轮 provider input 的默认大包。板上视觉能力固定收敛为一个参数化工具 `kisurf_get_board_view`，通过 scope / region / center / zoom / layer / item-type / overlay / output-size 参数得到不同图像，不为 Chat、Next Action、live board、hidden attempt 或不同视图再增加平行工具。
+Observation 必须按需调用。Board state、visual frame、activity timeline、DRC、panel state、memory search 都是 scoped tool result，不是每轮 provider input 的默认大包。板上图像能力只保留一个纯观察工具 `kisurf_get_board_view({})`：它原样捕获当前可见 canvas，不改变 scope、center、zoom、layers、item filters 或 overlays，也不为 Chat、Next Action、live board、hidden attempt 增加平行图像工具。
+
+视图控制按单一职责拆成 `kisurf_set_board_layer_visibility` 与 `kisurf_navigate_board_view`。前者只对 named board layers 执行 show / hide / only，后者只执行 zoom、fit、center 等 viewport navigation；两者直接更新用户当前正在看的共享 KIGFX view，并且工具完成后不自动恢复。模型要观察变化后的结果，必须再调用 `kisurf_get_board_view`。Next Action 可以维护 hidden board mutation state，但不能维护一套独立 viewport / layer truth。
 
 ### 2.3.4 Native Editor Evidence Normalized Into Rules
 
 `In-Process Tool Architecture for an AI-Native KiCad Editor.md` 的核心价值不是给 KiSurf 增加另一套抽象名词，而是把 KiCad / CAD editor 已经存在的机制转成硬性实现规则：
 
 - KiCad 的 `TOOL_ACTION` / `TOOL_MANAGER` 说明 editor capability 可以被命名、调度和绑定到当前编辑状态；但这些 action 不是直接给模型调用的 tool catalog。模型 catalog 必须来自 `AI_TOOL_REGISTRY` 的投影。
-- KiCad 的 `COMMIT` / `BOARD_COMMIT` 说明 live edit 的自然边界是“多次对象变更形成一个 undoable action”。因此 Chat 中一次产生状态变化的 provider tool execution，包括一次产生状态变化的脚本执行，默认就是一个 undo commit；不能把脚本内部每个 atomic op 都拆成用户可见 undo。只读工具执行仍记录 execution id 和事实结果，但不制造空 undo。
+- KiCad 的 `COMMIT` / `BOARD_COMMIT` 说明 live edit 的自然边界是“多次对象变更形成一个 undoable action”。因此 Chat 中一条用户消息触发的完整 agent run 默认就是一个 undo commit；其中多个工具、多个脚本和脚本内部多个 atomic op 都不能拆成多个用户可见 undo。只读请求仍记录 execution id 和事实结果，但不制造空 undo。
 - `PCB_EDIT_FRAME::CanAcceptApiCommands()` 这类 command-acceptance gate 说明 busy/modal/blocked editor state 是 runtime policy，不是某个工具临时判断。工具执行入口必须先过 editor integration gate。
 - KiCad IPC / Python API 的 stable-id、typed payload、query/update/delete schema 可以作为模型工具 schema 的参考；但 IPC transport、raw SWIG Python binding、`pcbnew.GetBoard()` 和旧 action-plugin 直接对象访问不能成为 KiSurf Agent 的主执行面。
 - CAD 类 preview/transaction 经验统一指向同一个结论：Next Action 的 hidden attempt 必须先在 speculative state 中尝试、观察和验证；用户 Accept 时由 runtime 选择 promote、replay+revalidate 或 invalidate，模型不能把 preview publish / accept 当成普通 mutation side effect。
@@ -338,8 +353,8 @@ Chat profile：
 - user-driven；
 - 默认 live board target；
 - 工具直接作用于真实 board；
-- 每次产生状态变化的 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；只读工具仍返回 execution id 和事实性 result envelope，但不制造空 undo；
-- 脚本执行本身也是一个工具，因此一次产生状态变化的脚本执行对应一个 undo commit；
+- 每条用户消息对应一个 request-level KiCad transaction；该 run 中全部工具和脚本 mutation 只形成一个可 undo commit；只读请求不制造空 undo；
+- 工具和脚本仍分别返回 execution id，但 execution id 不是 Undo grouping key；
 - 不需要 Show / Accept / Reject；
 - 用户回退使用 KiCad Undo 或显式 rollback/undo 工具。
 - 对“删除 / 创建 / 移动 / 修改 / 放置 / 绘制 / 排列 / 排序 / 对齐”等 live-board mutation 请求，query-only 工具调用不能作为完成条件。Chat policy 必须在工具回合中要求执行 `kisurf_run_script` 或明确保留的 mutation wrapper；如果 provider 在已观察板子后仍不给 mutation tool，runtime 返回 `Required mutation tool missing`，不能把纯文字结论放行。
@@ -349,6 +364,12 @@ Next Action profile：
 - event-driven；
 - 默认 hidden attempt / shadow target；
 - 工具可以多轮尝试、观察、验证、回滚；
+- raw editor event 热路径只记录轻量语义事件并重启调度，不构建完整 board index、视觉帧或 observation packet；
+- debounce 到期且上下文仍稳定时才在主线程采样一次 editor snapshot，再把 immutable snapshot 交给后台 runtime；
+- 新的用户语义事件必须使正在运行的 episode generation 失效；后台 loop 在 provider turn、tool call、hidden attempt、render、validate 和 publish gate 之间检查 cancellation，过期 episode 不能继续占用主线程 editor service 或发布 preview；
+- hidden reasoning / attempt 不持有 live document write ownership，只有最终 Accept replay 才申请 live write ownership；
+- worker 线程不能直接读取 wxWindow、BOARD 或 KIGFX 对象；所有 native editor sampler / render / validation 调用必须经过明确的主线程 bridge，并保持短时、可取消、按需；
+- 后台工作永远让位于用户输入、当前交互工具和 Chat 请求，不能因为 Next Action 开启而降低正常编辑可用性；
 - 只有 review/gate 通过后才 publish preview；
 - preview 在编辑器画布或原生工作界面上显示；
 - Accept 校验 lease/token/base hash/context version/validation state；
@@ -429,7 +450,7 @@ Session Runtime 管理运行生命周期，模型不显式管理 session。
 - Agent Core 与具体工具实现无关。Core 只维护 system prompt、message list、provider turn、tool-call loop、tool result append、cancel/stop condition；解析到 tool call 后只调用 `AI_TOOL_EXECUTOR`。
 - `AI_TOOL_EXECUTOR` 是唯一执行入口。一次 provider tool call 固定经过 lookup、schema validation、profile/policy check、target binding、execution context binding、C++ `Execute()`、result normalization 和 logging。
 - 脚本执行是 wrapper tool，canonical model-facing name 是 `kisurf_run_script`。Chat Agent 和 Next Action Agent 必须共享同一个 script backend、Python capability facade、atomic operation registry 和 result envelope；差异只来自 profile policy。
-- Chat profile 下，mutation-capable tool execution 直接作用于 live board；一次工具执行就是一个 KiCad undoable boundary。一次脚本执行即使 lowering 成多条 atomic operation，也仍然只对应一个用户可理解的 undo step。
+- Chat profile 下，mutation-capable tool execution 直接作用于 live board；一条用户消息触发的完整 agent run 是一个 KiCad undoable boundary。该 run 中任意数量的工具、脚本及其 atomic operation 只对应一个用户可理解的 undo step。
 - Next Action profile 下，同一个脚本和 atomic capability 绑定 hidden/speculative attempt；修改先进入 attempt journal，经 render / validate / review / preview gate 后才可能发布 preview，Accept 后再 replay/promote 到 live board 并形成一个 undoable commit。
 - 模型不管理 open session、checkpoint、commit 或 hidden attempt。Runtime 自动创建 execution context、绑定 board/editor/surface、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record；模型只能通过 inspect / revert / observation 等工具引用这些事实。
 - 工具成功或失败只返回事实。Result envelope 说明 status、error code、invalid field、blocked reason、changed state、handles、validation facts、diagnostics、execution id / attempt id；不写 retry、fallback 或“应该改用某工具”的策略。
@@ -548,7 +569,7 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 
 当前实现状态补充：Next Action internal tool catalog 已从旧的 `layer=integrated/script` 语义收敛到 `capability_kind=atomic|wrapper`。脚本、edit、candidate 这类差异通过 `wrapper_subtype` / namespace / role 表达，不再作为第三个并列工具层暴露；publication policy 仍然是 runtime gate 记录，不带普通工具 metadata。
 
-当前实现状态补充：Chat runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括唯一的通用 mutation 工具 `kisurf_run_script`，以及 current-board query / validation tools。`session.create_via`、`session.move_items` 等原子能力只属于 Python SDK 和 C++ typed-operation 内核，不再各自投影为顶层模型工具。registry projection 保留统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_script` 被标注为 script wrapper，query tools 被标注为 observation/read-only；live mutation 工具明确 `one_undo_commit_per_tool_execution`，但该 policy 由 executor / editor boundary 执行，不要求模型管理 session 或 commit，也不作为 raw policy metadata 暴露到 provider function catalog。
+当前实现状态补充：Chat runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括唯一的通用 mutation 工具 `kisurf_run_script`，以及 current-board query / validation tools。`session.create_via`、`session.move_items` 等原子能力只属于 Python SDK 和 C++ typed-operation 内核，不再各自投影为顶层模型工具。registry projection 保留统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_script` 被标注为 script wrapper，query tools 被标注为 observation/read-only；Chat live mutation 明确 `one_undo_commit_per_user_request`，该 policy 由 request runtime / editor boundary 执行，不要求模型管理 session 或 commit，也不作为 raw policy metadata 暴露到 provider function catalog。
 
 ### 5.6 Tool Contract Implementation Checklist
 
@@ -572,9 +593,9 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 
 4. `AI_TOOL_EXECUTOR` 是唯一执行入口
    - Provider tool call 进入 executor 后，固定走 lookup、schema validation、profile/policy check、target binding、execution context binding、`Execute()`、result normalization、logging。
-   - Chat profile 的 live mutation 由 executor 包成一个 KiCad undoable commit。
+   - Chat profile 的 executor 只执行和记录各个 tool call；外层 request runtime 把该用户消息中的全部 live mutation 包成一个 KiCad undoable commit。
    - Next Action profile 的 mutation 由 executor 绑定到 hidden attempt / speculative context，进入 journal/checkpoint/validation/render/review 流程。
-   - Script execution 本身也是一次 tool execution；Chat 中一次产生状态变化的脚本执行对应一个 undo commit，Next Action 中一次脚本执行对应 hidden attempt 内的一批 journaled changes。
+   - Script execution 本身也是一次 tool execution；Chat 中它加入当前 user-request transaction，Next Action 中它对应 hidden attempt 内的一批 journaled changes。
 
 5. Runtime 管 session、execution 和 rollback，不让模型管底层生命周期
    - 模型不显式 open/close KiSurf session，不手写 begin checkpoint / commit / rollback plumbing。
@@ -819,20 +840,22 @@ AI_PROVIDER_CONTEXT =
 
 它们作为工具能力提供。模型需要时主动调用工具，工具结果再作为 tool result append 到 message list。
 
-当前实现状态：Chat 与 Next Action 共用同一个 C++ `AI_BOARD_VIEW_TOOL` 和同一个 provider-facing 名称 `kisurf_get_board_view`。它只在模型主动调用时捕获一张实际编辑器图像，参数可选择 `current_view` / `board` / `selection` / `region`，并控制 center、zoom、visible/hidden layers、include/exclude item types、overlays 和最大边长。工具结果中的 `AI_VISUAL_SNAPSHOT` 是 typed image sidecar；provider message compiler 把它追加为多模态 image message，JSON payload 只保留图像元数据和 effective view，不重复嵌入 base64。
+当前实现状态：Chat 与 Next Action 共用同一个 C++ `AI_BOARD_VIEW_TOOL` 和 provider-facing 名称 `kisurf_get_board_view`。它的参数 contract 是严格空对象 `{}`，只在模型主动调用时原样捕获当前实际 canvas。工具结果中的 `AI_VISUAL_SNAPSHOT` 是 typed image sidecar；provider message compiler 把它追加为多模态 image message，JSON payload 只保留图像元数据和当前 center / scale，不重复嵌入 base64。
 
 执行目标由 Agent Profile/runtime 绑定，模型不传 `live` / `shadow` / `hidden`：Chat 捕获当前 live board；Next Action 有 active hidden attempt 时先把该 attempt materialize 到 native preview scene，再捕获实际画布并清理临时 scene。相同工具因此能用于 Chat 的工作区观察，也能用于 Next Action 的 `act -> observe -> validate -> review` 内循环，而不会形成两个视觉协议。
 
-Next Action 的 `observation_read` 仍只提供本轮 semantic event、active tool、selection、viewport fingerprint 等结构化触发事实；它不是第二个图像接口。旧 workspace-view、visual-reference resolver 和 model-facing hidden-render 工具已经直接删除，不保留别名或兼容入口。需要 grounding 时，图像 sidecar 与结构化 board query/handle facts 共同提供证据，pixel-only 信息仍不能作为 mutation truth。
+图层和 viewport 的改变分别由 `AI_BOARD_LAYER_VISIBILITY_TOOL` / `kisurf_set_board_layer_visibility` 与 `AI_BOARD_VIEWPORT_NAVIGATION_TOOL` / `kisurf_navigate_board_view` 承担。它们不返回图片，也不被计作 board mutation / undo；成功后改变会持续保留在用户与 Agent 共用的 KIGFX view 中。截图工具不再包含任何旧控制参数，也不保留兼容解析。
 
-Provider input compiler 的 on-demand context hint 必须由当前 tool projection 推导：catalog 含 `kisurf_get_board_view` 时才提示模型按需调用；没有投影的工具不能出现在提示中。工具参数错误统一按 `kisurf_get_board_view` 的 schema 返回事实性 failure envelope，不暴露旧工具名。
+Next Action 的首轮 provider input 只内联有界的 semantic-event envelope：work state、触发原因、dependency / viewport / cursor fingerprints、active tool 与 attempt policy。placement / routing / structured-surface work-state packet 不得内联；模型需要时必须显式调用 `observation_read`，由该工具在调用时从本轮绑定的 context snapshot 生成有界结构化事实。该结果限制数组数量、嵌套深度、超长字符串和总序列化体积；超限时返回 `observation_truncated`、`omitted_sections` 与对应的 board-query / visual tool 指引，而不是把大对象原样送进下一轮。`observation_read` 不是第二个图像接口，也不能改变画布。旧 workspace-view、visual-reference resolver 和 model-facing hidden-render 工具已经直接删除，不保留别名或兼容入口。需要 grounding 时，图像 sidecar 与结构化 board query/handle facts 共同提供证据，pixel-only 信息仍不能作为 mutation truth。
+
+Provider input compiler 的 on-demand context hint 必须由当前 tool projection 推导：catalog 含 `kisurf_get_board_view` 时才提示模型按需调用；需要不同画面时先调用已投影的图层或 viewport 控制工具，再显式截图。没有投影的工具不能出现在提示中。工具参数错误按各自 schema 返回事实性 failure envelope，不暴露旧参数或旧工具名。
 
 Observation 工具必须是 scoped、filterable、bounded 的，不应变成“实时大包”。最小 observation surface 应覆盖：
 
 - structural query：board / schematic / surface 的概要、nets、layers、rules、selection；
 - scoped geometry query：按 handle、region、net、layer、item type 查询 bbox、邻近对象、连接关系；
 - targeted validation：按 scope 运行 DRC/ERC subset、clearance、connectivity、surface validation；
-- render snapshot：通过 `kisurf_get_board_view` 按 region、layers、selection、zoom、item filters 与 overlays 捕获；preview/hidden/live target 由 runtime profile 绑定；
+- render snapshot：通过 `kisurf_get_board_view({})` 捕获当前 canvas；需要 region / selection / zoom 时先调用 viewport navigation，需要 board layers 时先调用 layer visibility；preview/hidden/live target 由 runtime profile 绑定；
 - delta inspection：比较一次 execution / attempt 前后的 created / modified / removed / validation changes。
 
 视觉图像只是 observation tool 的一种 artifact。它必须带 provenance、scope、state version 和可解析 sidecar；pixel coordinate 只能作为证据，不能直接成为最终 mutation truth。
@@ -860,9 +883,9 @@ Chat Agent 是用户主动指挥的执行型 Agent。
 
 - 默认 target 是 live board；
 - 修改直接作用于真实 board；
-- 每次产生状态变化的 `AI_TOOL_EXECUTOR` 执行形成一个可 undo 的 KiCad commit；
+- 每条用户消息触发的完整 agent run 最多形成一个可 undo 的 KiCad commit；
 - read-only 工具不创建空 undo commit；
-- 脚本执行也是一次 tool execution，因此一次产生状态变化的脚本执行对应一个 undo commit；
+- 脚本执行加入当前 request transaction，不自行提交 Undo；
 - 不使用 ShadowBoard 作为默认执行目标；
 - 不需要 Show / Accept / Reject；
 - 如果执行失败，tool result 返回结构化失败事实；
@@ -871,7 +894,7 @@ Chat Agent 是用户主动指挥的执行型 Agent。
 
 Chat Agent 不被动接收完整 board state、截图或 activity timeline。它需要这些信息时，通过工具按需获取。
 
-Chat UI 使用一条统一事件时间线，不再拆成 `Chat` / `Log` 页签。用户输入、运行状态或可展示的思考过程、每次 tool call、每次 tool result、provider/runtime 错误以及最终 assistant 输出都各自形成独立条目，并保持发生顺序。工具参数和结果使用可扫描的结构化展示；`New Chat` 同时清空显示时间线并开启新的模型会话。显示时间线与 `AI_AGENT_MESSAGE_LIST` 是两个边界：前者可以展示运行事件，后者只按 context policy 投影模型真正需要的消息，不能因为 UI 需要可观察性而把全部活动日志自动塞回 provider context。
+Chat UI 使用一条统一事件时间线，不再拆成 `Chat` / `Log` 页签。用户输入、reasoning block、normal assistant text、每次 tool call 和最终 assistant 输出按发生顺序形成独立条目。tool result 完整内容只进入模型 message list，UI 仅更新对应 tool item 的 running / success / failed 状态并显示工具名，不显示参数、JSON payload 或返回图像。reasoning 完成后默认折叠；`New Chat` 同时清空显示时间线并开启新的模型会话。显示时间线与 `AI_AGENT_MESSAGE_LIST` 是两个边界：前者可以展示运行事件，后者只按 context policy 投影模型真正需要的消息，不能因为 UI 需要可观察性而把全部活动日志自动塞回 provider context。
 
 ## 10. Next Action Agent Profile
 
@@ -932,8 +955,8 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 这个判断属于 execution runtime，不属于某个工具的自定义失败逻辑。
 
 4. **Commit / undo grouping**
-   - 验证 Chat profile 下每次产生状态变化的 `AI_TOOL_EXECUTOR` execution 如何包成一个 KiCad undoable commit。
-   - 脚本执行也是一次工具执行，因此一次脚本调用内部可以 lower 成多条 atomic operation，但最终应形成一个用户可理解的 undo step。
+   - 验证 Chat profile 下一条用户消息的 request start / request end 如何包住多个 `AI_TOOL_EXECUTOR` execution，并且最多形成一个 KiCad undoable commit。
+   - 一次或多次脚本调用内部都可以 lower 成多条 atomic operation，但整条用户请求最终仍只形成一个用户可理解的 undo step。
    - Next Action Accept replay 也必须形成一个 undoable live commit，不能按内部 atomic operation 拆成一串用户可见 undo。
 
 5. **Script capability facade**
@@ -963,9 +986,9 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 3. **Unified executor**
    - 建立 `AI_TOOL_EXECUTOR`。
    - 集中处理 lookup、validation、policy、target binding、execution、failure normalization、event logging。
-   - Chat profile 下每次产生状态变化的 executor 执行对应一个 undo commit；脚本执行按一次工具执行计。
+   - Chat profile 下由 request runtime 在整条用户消息外层建立一个 undo transaction；executor execution 和脚本调用只加入该 transaction，不自行 Push。
    - 接入 KiCad 原生 busy-state / command-acceptance gate，避免 active modal tool、dialog、blocked undo、long-running operation 期间错误执行。
-   - 当前已加入 `AI_TOOL_EXECUTION_BOUNDARY` 注入点，并用单元测试锁定 Chat `LiveMutation` registry tool 的 begin / commit / rollback 语义。PCB current-board adapter 已实现该 boundary，并由 `AI_AGENT_PANEL::ConfigureActionToolCalls()` 传入 `AI_TOOL_EXECUTOR`。Chat 的 `kisurf_run_script` 由 Python worker lowering 成任意数量的 typed atomic operations，direct-live runtime 使用 `current_board_operation_loop` 将这些 operations 逐条交给 current-board adapter，在同一次 executor boundary 内直接作用于真实 board，最终形成一个 `BOARD_COMMIT` undo step；它不 seed shadow board，也不通过 `AI_ACCEPT_APPLIER::ApplyDirectLive()` replay hidden-session journal。adapter 内部 begin / commit 仅保留给非 executor 直接调用路径，不能再作为 model-facing tool execution 的主事务边界。
+   - `AI_TOOL_EXECUTION_BOUNDARY` 的目标语义是 request-level begin / finish / abort。PCB current-board adapter 由 `AI_AGENT_PANEL::ConfigureActionToolCalls()` 接入 Chat runtime；`kisurf_run_script` 由 Python worker lowering 成任意数量的 typed atomic operations，`current_board_operation_loop` 将这些 operations 逐条交给 current-board adapter 并直接作用于真实 board。多个 tool execution 共用同一个 request transaction，在 agent run 收尾时统一 Push 一个 `BOARD_COMMIT`；它不 seed shadow board，也不通过 hidden-session accept 流程管理 Chat Undo。
    - `kisurf_run_script` 的 model-facing registry projection 必须包含 Python SDK contract：脚本入口对象是 `session`，常用方法包括 `session.create_via(...)`、`session.create_track_segment(...)`、`session.create_track_polyline(...)`、`session.move_items(...)`、`session.delete_items(...)`、`session.query_items(...)`、`session.query_board_summary()` 等；Chat 投影的 execution target 是 `current_board`。这必须进入 `AI_TOOL_REGISTRY::ProjectToolCatalogJson()` 生成的 provider function catalog；模型只看到 SDK facade 和参数 schema，不看到 Python worker、raw board pointer、handler-local catalog 或 commit implementation。当前 Chat `kisurf_run_script` 的 provider schema 已在 `$defs.script_runtime_contract` 中声明 `backend=current_board_operation_loop`、`execution_target=current_board`、`raw_board_access=false`、`synchronous_prefetched_facts=true`、`live_cxx_query_rpc=false`、`same_tool_query_prefetch=true`、model-facing 预取入口只接受 `queries[]`，并包含完整 `atomic_operation_entries`。Chat direct `kisurf_run_script` 的顶层参数已支持 `queries[]`，runtime 会在 Python worker 执行前预取 current-board facts；Python SDK 产出的 typed atomic operations 会逐条交给 current-board adapter，在同一个 executor boundary 内直接作用于真实板子，并只在 tool result 中返回紧凑 `prefetched_queries` 摘要。Provider schema 同时在 `$defs.python_sdk_contract` 中暴露 `entry_object=session`、`execution_target=current_board`、常用 SDK method 列表和 method details；其中 `move_items` 明确支持 ordered `target_positions`，`delete_items` 明确支持 `handles` 与 typed `filter`，例如 `session.delete_items(filter={'type':'routing'})`，用于“删除所有布线”这类全局批量 mutation。
    - 当前 executor 已在 registry dispatch 前执行 parameter schema validation。以 `kisurf_run_script` 为例，缺少 `script` 时不会进入 Python/session handler，而是直接返回 `invalid_arguments`、`no_state_change`、diagnostics 和 factual message。`AcceptsRawArguments()` 的内部 raw-payload 工具可跳过这道 schema gate，但普通 model-facing 工具不能绕过它。`kisurf_run_script` 的 provider schema 通过 `python_sdk_contract` 发布可用 `session.*` 方法、atomic operation entries 和参数约束，让模型能构造脚本，而不是依赖内部 handler 知识。
    - Chat 与 Next Action 的 provider function catalog 都只投影同一个 model-facing `kisurf_run_script`。它通过共享 `script_runtime_contract`、`python_sdk_contract` 和 `atomic_operation_entries` 告诉模型怎样调用 `session.*` SDK；atomic kind 和 per-kind contract 只维护在 `KISURF_AI_SCRIPT_TOOL_CONTRACT` 这一份 C++ source 中，不再额外投影一个“执行单个原子操作”的顶层工具。`AI_SCRIPT_EXECUTION_SERVICE` 统一负责参数 validation / extraction、Python request binding、worker invocation、目标校验、operation budget 和 result payload；`AI_SCRIPT_OPERATION_RUNTIME` 统一负责 Next Action hidden attempt 的 checkpoint、step、atomic execution、journal 与失败 rollback。两种 profile 只绑定不同运行目标：Chat 将 worker 产生的 typed operations 直接交给 current-board adapter，并由一个 executor boundary 形成一次可撤销提交；Next Action 将同一批 operations 应用到 active hidden attempt，只有发布并接受后才 replay 到 live board。后续扩展原子能力时只增加 SDK method / typed operation / contract，不恢复第二个 model-facing mutation 入口。
@@ -988,7 +1011,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 当前 `AI_AGENT_SESSION_RUNTIME` 只累计 assistant/model 生成的输出 token；provider usage 优先，缺失时使用估算值。User text、system prompt、tool catalog、tool execution result 和类型化图像不计入这一阈值。达到阈值前不做 message compaction；达到阈值后只投影最近的完整消息后缀并注入 compaction notice。当前 provider/tool-call continuation 保留完整 tool result 和完整视觉 sidecar，session history 也保存完整参数与结果。`AI_PROVIDER_INPUT_COMPILER` 不做固定输入预检拒绝、工具结果压缩或视觉像素省略。超过固定审计阈值的结果可以独立写入 artifact store，但模型仍收到完整结果。
    - Board/visual/activity/panel 信息都不自动注入。结构化事实由对应 bounded query 按需获取；板上图像只由 `kisurf_get_board_view` 在模型调用时捕获一次，避免定时截图或每轮把工作区状态重新塞入 message list。
    - 当前 `kisurf_query_items` 已按 bounded observation 原则收敛：current-board adapter 和 session/shadow query 默认最多返回 200 个 item，模型可通过 `filter.max_items` 显式控制返回量，硬上限 1000，并可通过 0-based `filter.offset` 翻页。工具结果会同时返回 `total_count`、`returned_count`、`truncated`、`max_items`、`offset`；如果 `truncated=true`，模型应通过更具体的 `filter` 或 `filter.offset + filter.max_items` 后续查询继续获取所需对象，而不是依赖一次全量 board dump。真实项目 E2E 必须把默认 bounded query 和显式大页查询分开验证：默认查询验证 `total_count / truncated` 语义，只有显式 `filter.max_items` 足够覆盖目标集合时，才允许用返回 handles 做全量枚举式 mutation。
-   - 当前 provider input compiler 的 context-access hint 从实际 catalog 投影：Chat 与 Next Action 都可按需使用 `kisurf_get_board_view` 获取图像；Next Action 另用 `observation_read` 获取 semantic-event facts。Next Action decision input 只给 callable tool names，不再把 internal dotted catalog 塞入 user text。
+   - 当前 provider input compiler 的 context-access hint 从实际 catalog 投影：Chat 与 Next Action 都可按需使用 `kisurf_get_board_view` 获取图像；Next Action 另用 `observation_read` 获取本轮有界 work-state facts。Next Action decision / review input 只内联有界 semantic-event envelope 和 callable tool names，不携带 visible-object details、board summary、panel schema 或 `work_state_packet`；模型主动调用后的 observation tool result 也必须保持有界，详细对象、规则和画面继续通过相应专用工具取得。
 
 7. **Current handler migration plan**
    - 把现有 `AI_TOOL_CALL_HANDLER` / `AI_SESSION_TOOL_CALL_HANDLER` 当成迁移来源。

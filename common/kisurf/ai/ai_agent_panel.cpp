@@ -11,6 +11,8 @@
 
 #include <json_common.h>
 
+#include <chrono>
+#include <future>
 #include <optional>
 #include <string>
 #include <thread>
@@ -32,6 +34,15 @@ namespace
 constexpr int CHAT_START_DEFER_MS = 50;
 
 
+bool isRawPointerActivity( const AI_ACTIVITY_RECORD& aActivity )
+{
+    const wxString action = aActivity.m_ActionName.Lower();
+    return action.Contains( wxS( "mouse.move" ) )
+           || action.Contains( wxS( "cursor.move" ) )
+           || action.Contains( wxS( "pointer.move" ) );
+}
+
+
 void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER& aHandler,
                                AI_ACTIVITY_LOG& aActivityLog, AI_EXECUTION_REVERT_SERVICE* aRevertService,
                                AI_BOARD_VIEW_SERVICE*        aBoardViewService,
@@ -39,6 +50,16 @@ void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER
                                AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker )
 {
     aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( aBoardViewService ) );
+
+    if( auto* viewControl =
+                dynamic_cast<AI_BOARD_VIEW_CONTROL_SERVICE*>( aBoardViewService ) )
+    {
+        aRegistry.Register( std::make_unique<AI_BOARD_LAYER_VISIBILITY_TOOL>(
+                viewControl ) );
+        aRegistry.Register( std::make_unique<AI_BOARD_VIEWPORT_NAVIGATION_TOOL>(
+                viewControl ) );
+    }
+
     aRegistry.Register( std::make_unique<AI_EXECUTION_INSPECT_TOOL>( aActivityLog ) );
 
     if( aRevertService )
@@ -1558,6 +1579,18 @@ bool activeToolStateNeedsNextActionTick( AI_TOOL_STATE_KIND aKind )
 }
 
 
+bool snapshotHasSelectedFootprint( const AI_CONTEXT_SNAPSHOT& aSnapshot )
+{
+    return std::any_of(
+            aSnapshot.m_SelectedObjects.begin(),
+            aSnapshot.m_SelectedObjects.end(),
+            []( const AI_OBJECT_REF& aObject )
+            {
+                return aObject.m_Type == PCB_FOOTPRINT_T;
+            } );
+}
+
+
 bool panelStateHasFocusSignal( const AI_PANEL_STATE_RECORD& aPanel )
 {
     return !aPanel.m_FocusedControlId.IsEmpty()
@@ -1649,6 +1682,12 @@ bool AiAgentSnapshotNeedsNextActionTick( const AI_CONTEXT_SNAPSHOT& aSnapshot )
     if( activeToolStateNeedsNextActionTick( aSnapshot.m_ToolState.m_Kind ) )
         return true;
 
+    if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::Selecting
+        && snapshotHasSelectedFootprint( aSnapshot ) )
+    {
+        return true;
+    }
+
     return snapshotHasFocusedPanel( aSnapshot )
            && AiDynamicContextKind( aSnapshot ) == wxS( "panel" );
 }
@@ -1698,13 +1737,10 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
         m_Model( std::make_shared<AI_AGENT_PANEL_MODEL>( MakeDefaultAiProvider() ) ),
         m_NextActionUpdateState( std::make_shared<NEXT_ACTION_UPDATE_STATE>() ),
         m_ChatSendState( std::make_shared<CHAT_SEND_STATE>() ),
-        m_ChatStartTimer( this ),
-        m_NextActionSemanticTimer( this )
+        m_ChatStartTimer( this )
 {
     Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnChatStartTimer, this,
           m_ChatStartTimer.GetId() );
-    Bind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionSemanticTimer, this,
-          m_NextActionSemanticTimer.GetId() );
 
     m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 
@@ -1722,7 +1758,10 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
 AI_AGENT_PANEL::~AI_AGENT_PANEL()
 {
     if( m_NextActionUpdateState )
+    {
         m_NextActionUpdateState->m_Alive.store( false );
+        m_NextActionUpdateState->m_Generation.fetch_add( 1 );
+    }
 
     if( m_ChatSendState )
         m_ChatSendState->m_Alive.store( false );
@@ -1730,13 +1769,8 @@ AI_AGENT_PANEL::~AI_AGENT_PANEL()
     if( m_ChatStartTimer.IsRunning() )
         m_ChatStartTimer.Stop();
 
-    if( m_NextActionSemanticTimer.IsRunning() )
-        m_NextActionSemanticTimer.Stop();
-
     Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnChatStartTimer, this,
             m_ChatStartTimer.GetId() );
-    Unbind( wxEVT_TIMER, &AI_AGENT_PANEL::OnNextActionSemanticTimer, this,
-            m_NextActionSemanticTimer.GetId() );
 }
 
 
@@ -1792,6 +1826,13 @@ void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
     if( m_ChatSendState )
         m_ChatSendState->m_Generation.fetch_add( 1 );
 
+    if( m_NextActionUpdateState && nextActionSuggestionUpdateInFlight() )
+        m_NextActionUpdateState->m_Generation.fetch_add( 1 );
+
+    m_NextActionSemanticTickPending = false;
+    m_NextActionDispatchQueued = false;
+    m_DeferredNextActionReason.clear();
+
     if( m_SessionToolCallHandler )
         m_SessionToolCallHandler->CancelActiveSession( wxS( "chat.stop" ) );
 
@@ -1827,19 +1868,6 @@ void AI_AGENT_PANEL::OnChatStartTimer( wxTimerEvent& aEvent )
     m_DeferredChatGeneration = 0;
 
     prepareAndRunPendingChatRequest( text, generation );
-}
-
-
-void AI_AGENT_PANEL::OnNextActionSemanticTimer( wxTimerEvent& aEvent )
-{
-    aEvent.Skip( false );
-    wxString reason = m_DeferredNextActionReason;
-    m_DeferredNextActionReason.clear();
-
-    if( reason.IsEmpty() )
-        reason = wxS( "agent.next_action.semantic_timer" );
-
-    HandleNextActionSemanticEvent( reason );
 }
 
 
@@ -2079,7 +2107,7 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                                           nextActionValidationService );
     m_Model->ConfigureNextActionPythonWorker(
             AI_PYTHON_LOCAL_WORKER::CreateDefault() );
-    m_Model->ConfigureNextActionCurrentContextSampler(
+    auto sampleCurrentContext =
             [this]()
             {
                 AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
@@ -2091,6 +2119,52 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
 
                 return AiNextActionContextVersionFromSnapshot(
                         snapshot, latestActivitySequence );
+            };
+    std::shared_ptr<NEXT_ACTION_UPDATE_STATE> nextActionLife =
+            m_NextActionUpdateState;
+    m_Model->ConfigureNextActionCurrentContextSampler(
+            [this, nextActionLife,
+             sampleCurrentContext = std::move( sampleCurrentContext )]()
+            {
+                if( !nextActionLife || !nextActionLife->m_Alive.load() )
+                    return AI_NEXT_ACTION_CONTEXT_VERSION();
+
+                if( wxThread::IsMain() )
+                    return sampleCurrentContext();
+
+                auto promise = std::make_shared<
+                        std::promise<AI_NEXT_ACTION_CONTEXT_VERSION>>();
+                std::future<AI_NEXT_ACTION_CONTEXT_VERSION> future =
+                        promise->get_future();
+
+                CallAfter(
+                        [nextActionLife, promise, sampleCurrentContext]()
+                        {
+                            if( !nextActionLife->m_Alive.load() )
+                            {
+                                promise->set_value(
+                                        AI_NEXT_ACTION_CONTEXT_VERSION() );
+                                return;
+                            }
+
+                            try
+                            {
+                                promise->set_value( sampleCurrentContext() );
+                            }
+                            catch( ... )
+                            {
+                                promise->set_exception(
+                                        std::current_exception() );
+                            }
+                        } );
+
+                if( future.wait_for( std::chrono::seconds( 2 ) )
+                    != std::future_status::ready )
+                {
+                    return AI_NEXT_ACTION_CONTEXT_VERSION();
+                }
+
+                return future.get();
             } );
     m_ToolExecutor.reset();
     m_ToolRegistry.reset();
@@ -2175,11 +2249,16 @@ void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )
     if( m_NextActionAgentToggle && m_NextActionAgentToggle->GetValue() != aEnabled )
         m_NextActionAgentToggle->SetValue( aEnabled );
 
-    if( !aEnabled && m_NextActionSemanticTimer.IsRunning() )
-        m_NextActionSemanticTimer.Stop();
+    if( !aEnabled )
+    {
+        if( m_NextActionUpdateState )
+            m_NextActionUpdateState->m_Generation.fetch_add( 1 );
 
-    if( aEnabled )
-        scheduleNextActionSemanticTick( wxS( "agent.next_action.enabled" ) );
+        m_NextActionSemanticTickPending = false;
+        m_NextActionDispatchQueued = false;
+        m_DeferredNextActionReason.clear();
+        m_Model->ExpireActiveSuggestions();
+    }
 
     updateComposerStatus();
 }
@@ -2489,10 +2568,7 @@ bool AI_AGENT_PANEL::AcceptLatestSuggestion()
     bool handled = m_AcceptSuggestionHandler( *m_Model, *suggestionId,
                                               contextVersion );
     if( handled )
-    {
         m_LastNextActionTickFingerprint.Clear();
-        scheduleNextActionSemanticTick( wxS( "agent.next_action.accepted" ) );
-    }
 
     RefreshSuggestions();
     updateComposerStatus();
@@ -2512,10 +2588,7 @@ bool AI_AGENT_PANEL::RejectLatestSuggestion()
                          : m_Model->RejectSuggestion( *suggestionId );
 
     if( handled )
-    {
         m_LastNextActionTickFingerprint.Clear();
-        scheduleNextActionSemanticTick( wxS( "agent.next_action.rejected" ) );
-    }
 
     RefreshSuggestions();
     updateComposerStatus();
@@ -2571,9 +2644,16 @@ bool AI_AGENT_PANEL::HandlePreviewPointer( bool aFocusInsideAgentPanel )
 
 bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
 {
-    if( !NextActionAgentEnabled() || !m_ContextProvider
-        || nextActionSuggestionUpdateInFlight() )
+    if( !NextActionAgentEnabled() || !m_ContextProvider )
+        return false;
+
+    if( nextActionSuggestionUpdateInFlight() )
     {
+        if( m_NextActionUpdateState )
+            m_NextActionUpdateState->m_Generation.fetch_add( 1 );
+
+        m_DeferredNextActionReason = aReason;
+        m_NextActionSemanticTickPending = true;
         return false;
     }
 
@@ -2744,23 +2824,11 @@ void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )
 {
     AI_ACTIVITY_RECORD activity = m_Model->RecordActivity( std::move( aRecord ) );
 
-    if( m_ContextProvider )
+    if( m_ContextProvider && NextActionAgentEnabled()
+        && !isRawPointerActivity( activity ) )
     {
-        AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-        saveWorkspaceContextStateFromContext( snapshot, activity );
-
-        AI_NEXT_ACTION_CONTEXT_VERSION currentContext =
-                AiNextActionContextVersionFromSnapshot( snapshot,
-                                                        activity.m_Sequence );
-        m_Model->ExpireSuggestions( currentContext );
-
-        if( AiAgentSnapshotNeedsNextActionTick( snapshot )
-            && AiAgentShouldQueueNextActionTick(
-                    snapshot, m_LastNextActionTickFingerprint ) )
-        {
-            scheduleNextActionSemanticTick( wxS( "activity" ) );
-        }
-
+        m_Model->ExpireActiveSuggestions();
+        QueueNextActionSemanticEvent( wxS( "activity" ) );
         RefreshSuggestions();
     }
 
@@ -2810,6 +2878,7 @@ void AI_AGENT_PANEL::queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
 
     std::shared_ptr<NEXT_ACTION_UPDATE_STATE> state = m_NextActionUpdateState;
     const uint64_t generation = state->m_Generation.fetch_add( 1 ) + 1;
+    m_NextActionSemanticTickPending = false;
 
     AI_AGENT_NEXT_ACTION_UPDATE_VIEW view;
     view.m_NextActionAgentEnabled = NextActionAgentEnabled();
@@ -2838,7 +2907,13 @@ void AI_AGENT_PANEL::queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
                 std::optional<AI_SUGGESTION_RECORD> suggestion;
 
                 suggestion = model->UpdateNextActionSuggestionsIfEnabled(
-                        std::move( snapshot ), std::move( activity ), reason );
+                        std::move( snapshot ), std::move( activity ), reason,
+                        [state, generation]()
+                        {
+                            return !state->m_Alive.load()
+                                   || generation
+                                              != state->m_Generation.load();
+                        } );
 
                 if( !state->m_Alive.load() || !wxTheApp )
                 {
@@ -2847,19 +2922,27 @@ void AI_AGENT_PANEL::queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
                 }
 
                 wxTheApp->CallAfter(
-                        [state, panel, generation,
+                        [state, panel, model, generation,
                          suggestion = std::move( suggestion )]() mutable
                         {
                             state->m_InFlight.store( false );
 
-                            if( !state->m_Alive.load()
-                                || generation != state->m_Generation.load() )
-                            {
+                            if( !state->m_Alive.load() )
                                 return;
+
+                            const bool stale =
+                                    generation != state->m_Generation.load();
+
+                            if( stale && suggestion && suggestion->m_Id != 0 )
+                                model->ExpireSuggestion( suggestion->m_Id );
+
+                            if( !stale )
+                            {
+                                panel->finishNextActionSuggestionUpdate(
+                                        generation, std::move( suggestion ) );
                             }
 
-                            panel->finishNextActionSuggestionUpdate(
-                                    generation, std::move( suggestion ) );
+                            panel->resumeDeferredNextActionSemanticEvent();
                         } );
             } )
             .detach();
@@ -2868,27 +2951,71 @@ void AI_AGENT_PANEL::queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnaps
 }
 
 
-void AI_AGENT_PANEL::scheduleNextActionSemanticTick( const wxString& aReason )
+void AI_AGENT_PANEL::QueueNextActionSemanticEvent( const wxString& aReason )
 {
-    if( !NextActionAgentEnabled() || !m_ContextProvider
-        || nextActionSuggestionUpdateInFlight()
-        || m_Model->LatestActiveSuggestionId().has_value() )
-    {
+    if( !NextActionAgentEnabled() || !m_ContextProvider )
         return;
-    }
-
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-
-    if( !AiAgentSnapshotNeedsNextActionTick( snapshot )
-        || !AiAgentShouldQueueNextActionTick(
-                snapshot, m_LastNextActionTickFingerprint ) )
-    {
-        return;
-    }
 
     m_DeferredNextActionReason = aReason;
-    m_NextActionSemanticTimer.StartOnce( 200 );
+
+    if( nextActionSuggestionUpdateInFlight() )
+    {
+        if( m_NextActionUpdateState )
+            m_NextActionUpdateState->m_Generation.fetch_add( 1 );
+
+        m_NextActionSemanticTickPending = true;
+        updateComposerStatus();
+        return;
+    }
+
+    if( m_Model->LatestActiveSuggestionId().has_value() )
+        return;
+
+    m_NextActionSemanticTickPending = false;
+    if( m_NextActionDispatchQueued )
+        return;
+
+    m_NextActionDispatchQueued = true;
+    std::shared_ptr<NEXT_ACTION_UPDATE_STATE> state = m_NextActionUpdateState;
+    CallAfter(
+            [this, state]()
+            {
+                if( !state || !state->m_Alive.load()
+                    || !m_NextActionDispatchQueued )
+                {
+                    return;
+                }
+
+                m_NextActionDispatchQueued = false;
+                wxString reason = m_DeferredNextActionReason;
+                m_DeferredNextActionReason.clear();
+
+                if( reason.IsEmpty() )
+                    reason = wxS( "semantic_event" );
+
+                HandleNextActionSemanticEvent( reason );
+            } );
     updateComposerStatus();
+}
+
+
+void AI_AGENT_PANEL::resumeDeferredNextActionSemanticEvent()
+{
+    if( !m_NextActionSemanticTickPending )
+    {
+        updateComposerStatus();
+        return;
+    }
+
+    const wxString reason = m_DeferredNextActionReason.IsEmpty()
+                                    ? wxString( wxS( "activity" ) )
+                                    : m_DeferredNextActionReason;
+    m_NextActionSemanticTickPending = false;
+
+    if( NextActionAgentEnabled() )
+        QueueNextActionSemanticEvent( reason );
+    else
+        updateComposerStatus();
 }
 
 

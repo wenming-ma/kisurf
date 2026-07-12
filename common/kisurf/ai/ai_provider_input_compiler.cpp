@@ -440,8 +440,10 @@ wxString boardViewToolName()
 wxString boardViewToolInstruction()
 {
     return wxS( "Call kisurf_get_board_view only when a current board image is "
-                "needed. Choose its scope, layers, zoom, item filters, overlays, "
-                "and output size through its parameters. " );
+                "needed. It captures the current editor canvas without changing "
+                "the view and takes no parameters. Use the dedicated board-layer "
+                "visibility and viewport-navigation tools before capture when the "
+                "live view must change. " );
 }
 
 

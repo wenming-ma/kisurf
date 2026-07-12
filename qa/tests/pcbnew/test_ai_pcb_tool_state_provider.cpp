@@ -101,7 +101,7 @@ BOOST_AUTO_TEST_CASE( PcbEditFrameDoesNotPollNextActionFromIdle )
 }
 
 
-BOOST_AUTO_TEST_CASE( BoardSetupSemanticEventsTriggerNextActionSemanticEvent )
+BOOST_AUTO_TEST_CASE( BoardSetupTriggersOnlyOnCommittedCellBoundaries )
 {
     const std::string frameSource = readPcbEditFrameSource();
     const std::string notifyBody = sourceSlice(
@@ -110,7 +110,7 @@ BOOST_AUTO_TEST_CASE( BoardSetupSemanticEventsTriggerNextActionSemanticEvent )
             "void PCB_EDIT_FRAME::FocusSearch()" );
 
     BOOST_CHECK( notifyBody.find( "CallAfter" ) != std::string::npos );
-    BOOST_CHECK( notifyBody.find( "HandleNextActionSemanticEvent" ) != std::string::npos );
+    BOOST_CHECK( notifyBody.find( "QueueNextActionSemanticEvent" ) != std::string::npos );
     BOOST_CHECK( notifyBody.find( "PulseNextActionAgent" ) == std::string::npos );
 
     const std::string dialogSource = readBoardSetupDialogSource();
@@ -123,14 +123,16 @@ BOOST_AUTO_TEST_CASE( BoardSetupSemanticEventsTriggerNextActionSemanticEvent )
             "void DIALOG_BOARD_SETUP::onPageChanged",
             "void DIALOG_BOARD_SETUP::onAuxiliaryAction" );
 
-    BOOST_CHECK( installBody.find( "wxEVT_SET_FOCUS" ) != std::string::npos );
+    BOOST_CHECK( installBody.find( "wxEVT_SET_FOCUS" ) == std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_SELECT_CELL" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_CELL_CHANGED" ) != std::string::npos );
-    BOOST_CHECK( installBody.find( "wxEVT_GRID_EDITOR_SHOWN" ) != std::string::npos );
+    BOOST_CHECK( installBody.find( "wxEVT_GRID_EDITOR_SHOWN" ) == std::string::npos );
+    BOOST_CHECK( installBody.find( "GetGridCursorRow" ) != std::string::npos );
+    BOOST_CHECK( installBody.find( "GetGridCursorCol" ) != std::string::npos );
     BOOST_CHECK( pageChangedBody.find( "installAiSemanticEventHandlers" )
                  != std::string::npos );
     BOOST_CHECK( pageChangedBody.find( "board_setup.page_changed" )
-                 != std::string::npos );
+                 == std::string::npos );
 }
 
 

@@ -408,19 +408,22 @@ void DIALOG_BOARD_SETUP::installAiSemanticEventHandlers( wxWindow& aRoot )
     {
         m_aiSemanticObservedWindows.push_back( &aRoot );
 
-        aRoot.Bind( wxEVT_SET_FOCUS,
-                [this]( wxFocusEvent& aEvent )
-                {
-                    notifyAiSemanticStateChanged( wxS( "board_setup.focus" ) );
-                    aEvent.Skip();
-                } );
-
         if( wxGrid* grid = dynamic_cast<wxGrid*>( &aRoot ) )
         {
             grid->Bind( wxEVT_GRID_SELECT_CELL,
-                    [this]( wxGridEvent& aEvent )
+                    [this, grid]( wxGridEvent& aEvent )
                     {
-                        notifyAiSemanticStateChanged( wxS( "board_setup.grid_select" ) );
+                        const int previousRow = grid->GetGridCursorRow();
+                        const int previousColumn = grid->GetGridCursorCol();
+
+                        if( previousRow >= 0 && previousColumn >= 0
+                            && ( previousRow != aEvent.GetRow()
+                                 || previousColumn != aEvent.GetCol() ) )
+                        {
+                            notifyAiSemanticStateChanged(
+                                    wxS( "board_setup.grid_cell_left" ) );
+                        }
+
                         aEvent.Skip();
                     } );
 
@@ -428,13 +431,6 @@ void DIALOG_BOARD_SETUP::installAiSemanticEventHandlers( wxWindow& aRoot )
                     [this]( wxGridEvent& aEvent )
                     {
                         notifyAiSemanticStateChanged( wxS( "board_setup.grid_changed" ) );
-                        aEvent.Skip();
-                    } );
-
-            grid->Bind( wxEVT_GRID_EDITOR_SHOWN,
-                    [this]( wxGridEvent& aEvent )
-                    {
-                        notifyAiSemanticStateChanged( wxS( "board_setup.grid_edit" ) );
                         aEvent.Skip();
                     } );
         }
@@ -592,7 +588,6 @@ void DIALOG_BOARD_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
     if( wxWindow* selectedPage = m_treebook->ResolvePage( page ) )
         installAiSemanticEventHandlers( *selectedPage );
 
-    notifyAiSemanticStateChanged( wxS( "board_setup.page_changed" ) );
 }
 
 

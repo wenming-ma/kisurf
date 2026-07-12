@@ -398,75 +398,72 @@ AI_TOOL_INVOCATION_RESULT semanticUiActionResultFromArgs(
 
 wxString boardViewParametersSchemaJson()
 {
-    const nlohmann::json pointSchema = { { "type", "object" },
-                                         { "additionalProperties", false },
-                                         { "properties",
-                                           { { "x", { { "type", "number" } } }, { "y", { { "type", "number" } } } } },
-                                         { "required", nlohmann::json::array( { "x", "y" } ) } };
+    return fromJson( { { "type", "object" },
+                       { "properties", nlohmann::json::object() },
+                       { "additionalProperties", false } } );
+}
 
-    const nlohmann::json regionSchema = { { "type", "object" },
-                                          { "additionalProperties", false },
-                                          { "properties",
-                                            { { "x", { { "type", "number" } } },
-                                              { "y", { { "type", "number" } } },
-                                              { "width", { { "type", "number" }, { "exclusiveMinimum", 0 } } },
-                                              { "height", { { "type", "number" }, { "exclusiveMinimum", 0 } } } } },
-                                          { "required", nlohmann::json::array( { "x", "y", "width", "height" } ) } };
 
-    nlohmann::json centerSchema = pointSchema;
-    centerSchema["description"] = "Optional world-coordinate center override.";
+wxString boardLayerVisibilityParametersSchemaJson()
+{
+    return fromJson( {
+        { "type", "object" },
+        { "additionalProperties", false },
+        { "required", nlohmann::json::array( { "mode", "layers" } ) },
+        { "properties",
+          { { "mode",
+              { { "type", "string" },
+                { "enum", nlohmann::json::array( { "show", "hide", "only" } ) },
+                { "description", "show and hide update named layers; only replaces the visible board-layer set." } } },
+            { "layers",
+              { { "type", "array" },
+                { "minItems", 1 },
+                { "maxItems", 64 },
+                { "uniqueItems", true },
+                { "items", { { "type", "string" }, { "minLength", 1 } } },
+                { "description", "KiCad board-layer names such as F.Cu, B.Cu, or Edge.Cuts." } } } } }
+    } );
+}
 
-    nlohmann::json schema = {
+
+wxString boardViewportNavigationParametersSchemaJson()
+{
+    const nlohmann::json pointSchema = {
         { "type", "object" },
         { "additionalProperties", false },
         { "properties",
-          { { "scope",
-              { { "type", "string" },
-                { "enum", nlohmann::json::array( { "current_view", "board", "selection", "region" } ) },
-                { "description", "Choose the area to frame. region requires region; selection uses the current editor "
-                                 "selection." } } },
-            { "region", regionSchema },
-            { "center", centerSchema },
-            { "zoom",
-              { { "type", "number" },
-                { "minimum", 0.05 },
-                { "maximum", 20.0 },
-                { "description", "Zoom multiplier applied after scope framing; 1 keeps the framed scale." } } },
-            { "visible_layers",
-              { { "type", "array" },
-                { "maxItems", 64 },
-                { "items", { { "type", "string" }, { "minLength", 1 } } },
-                { "description", "If present, show only these named board layers before capture." } } },
-            { "hidden_layers",
-              { { "type", "array" },
-                { "maxItems", 64 },
-                { "items", { { "type", "string" }, { "minLength", 1 } } },
-                { "description", "Named board layers to hide before capture." } } },
-            { "include_item_types",
-              { { "type", "array" },
-                { "uniqueItems", true },
-                { "items",
-                  { { "type", "string" },
-                    { "enum", nlohmann::json::array( { "tracks", "vias", "pads", "zones", "footprints" } ) } } },
-                { "description", "If present, show only these supported PCB item categories." } } },
-            { "exclude_item_types",
-              { { "type", "array" },
-                { "uniqueItems", true },
-                { "items",
-                  { { "type", "string" },
-                    { "enum", nlohmann::json::array( { "tracks", "vias", "pads", "zones", "footprints" } ) } } },
-                { "description", "Supported PCB item categories to hide." } } },
-            { "include_overlays",
-              { { "type", "boolean" },
-                { "description", "Include current selection, cursor, ratsnest, and editor overlays." } } },
-            { "max_edge_pixels",
-              { { "type", "integer" },
-                { "minimum", 256 },
-                { "maximum", 2048 },
-                { "description", "Maximum width or height of the returned image." } } } } }
+          { { "x", { { "type", "number" } } },
+            { "y", { { "type", "number" } } } } },
+        { "required", nlohmann::json::array( { "x", "y" } ) }
+    };
+    const nlohmann::json regionSchema = {
+        { "type", "object" },
+        { "additionalProperties", false },
+        { "properties",
+          { { "x", { { "type", "number" } } },
+            { "y", { { "type", "number" } } },
+            { "width", { { "type", "number" }, { "exclusiveMinimum", 0 } } },
+            { "height", { { "type", "number" }, { "exclusiveMinimum", 0 } } } } },
+        { "required", nlohmann::json::array( { "x", "y", "width", "height" } ) }
     };
 
-    return fromJson( schema );
+    return fromJson( {
+        { "type", "object" },
+        { "additionalProperties", false },
+        { "required", nlohmann::json::array( { "operation" } ) },
+        { "properties",
+          { { "operation",
+              { { "type", "string" },
+                { "enum", nlohmann::json::array( { "zoom_in", "zoom_out", "fit_board",
+                                                    "fit_selection", "fit_region", "center_on" } ) } } },
+            { "factor",
+              { { "type", "number" },
+                { "exclusiveMinimum", 1.0 },
+                { "maximum", 20.0 },
+                { "description", "Optional zoom multiplier for zoom_in or zoom_out; defaults to 1.5." } } },
+            { "center", pointSchema },
+            { "region", regionSchema } } }
+    } );
 }
 
 
@@ -506,12 +503,11 @@ wxString AI_BOARD_VIEW_TOOL::Name() const
 
 wxString AI_BOARD_VIEW_TOOL::Description() const
 {
-    return wxS( "Capture one current editor image on demand. Choose the area, "
-                "center, zoom, board-layer visibility, supported PCB item "
-                "categories, overlays, and output size. In Chat this captures "
-                "the live board; in Next Action it includes the active hidden "
-                "attempt when one exists. The runtime selects that target, not "
-                "the model." );
+    return wxS( "Capture exactly the board canvas currently visible in the editor. "
+                "This tool does not change layers, zoom, center, filters, or overlays. "
+                "Use the dedicated layer-visibility or viewport-navigation tool first "
+                "when a different live view is needed. In Next Action, the runtime "
+                "also renders the active hidden attempt into this current viewport." );
 }
 
 
@@ -529,7 +525,7 @@ wxString AI_BOARD_VIEW_TOOL::ResultSchemaJson() const
           { { "status", { { "type", "string" } } },
             { "image", { { "type", "object" }, { "description", "Metadata for the attached model image." } } },
             { "effective_view",
-              { { "type", "object" }, { "description", "Area, layers, filters, and scale used." } } } } }
+              { { "type", "object" }, { "description", "The current editor center and scale that were captured." } } } } }
     };
 
     return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
@@ -568,7 +564,7 @@ AI_TOOL_EXECUTION_OUTPUT AI_BOARD_VIEW_TOOL::Execute( const AI_TOOL_EXECUTION_CO
 
     const AI_EXECUTION_SESSION* hiddenSession = m_SessionResolver ? m_SessionResolver( aContext ) : nullptr;
     AI_BOARD_VIEW_RESULT        result =
-            m_Service->CaptureBoardView( aContext.m_Request, fromJson( aArguments ), hiddenSession );
+            m_Service->CaptureBoardView( aContext.m_Request, hiddenSession );
 
     output.m_Allowed = result.m_Ok;
     output.m_Succeeded = result.m_Ok;
@@ -577,6 +573,171 @@ AI_TOOL_EXECUTION_OUTPUT AI_BOARD_VIEW_TOOL::Execute( const AI_TOOL_EXECUTION_CO
     output.m_Message = result.m_Message;
     output.m_PayloadJson = result.m_ResultJson;
     output.m_Visual = std::move( result.m_Visual );
+    return output;
+}
+
+
+AI_BOARD_LAYER_VISIBILITY_TOOL::AI_BOARD_LAYER_VISIBILITY_TOOL(
+        AI_BOARD_VIEW_CONTROL_SERVICE* aService ) :
+        m_Service( aService )
+{
+}
+
+
+wxString AI_BOARD_LAYER_VISIBILITY_TOOL::Name() const
+{
+    return wxS( "kisurf_set_board_layer_visibility" );
+}
+
+
+wxString AI_BOARD_LAYER_VISIBILITY_TOOL::Description() const
+{
+    return wxS( "Change which named PCB board layers are visible in the current editor. "
+                "The change is applied to the user's live canvas and remains active. "
+                "This tool does not capture an image or change the viewport." );
+}
+
+
+wxString AI_BOARD_LAYER_VISIBILITY_TOOL::ParametersSchemaJson() const
+{
+    return boardLayerVisibilityParametersSchemaJson();
+}
+
+
+wxString AI_BOARD_LAYER_VISIBILITY_TOOL::ResultSchemaJson() const
+{
+    return AiToolResultEnvelopeSchemaJson( {
+        { "type", "object" },
+        { "properties",
+          { { "status", { { "type", "string" } } },
+            { "visible_layers",
+              { { "type", "array" }, { "items", { { "type", "string" } } } } } } }
+    } );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_BOARD_LAYER_VISIBILITY_TOOL::EffectClass() const
+{
+    return AI_TOOL_EFFECT_CLASS::EditorViewMutation;
+}
+
+
+bool AI_BOARD_LAYER_VISIBILITY_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return aProfile == AI_AGENT_PROFILE_KIND::Chat
+           || aProfile == AI_AGENT_PROFILE_KIND::NextAction;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_BOARD_LAYER_VISIBILITY_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT&, const nlohmann::json& aArguments )
+{
+    AI_TOOL_EXECUTION_OUTPUT output;
+
+    if( !m_Service )
+    {
+        output.m_Allowed = false;
+        output.m_Status = wxS( "unavailable" );
+        output.m_ErrorCode = wxS( "board_view_control_service_unavailable" );
+        output.m_Message = wxS( "The active editor does not provide board-layer visibility control." );
+        output.m_PayloadJson = fromJson( { { "status", "board_view_control_service_unavailable" } } );
+        return output;
+    }
+
+    AI_BOARD_VIEW_CONTROL_RESULT result =
+            m_Service->SetLayerVisibility( fromJson( aArguments ) );
+    output.m_Allowed = result.m_Ok;
+    output.m_Succeeded = result.m_Ok;
+    output.m_Status = result.m_Ok ? wxString( wxS( "layer_visibility_updated" ) )
+                                 : wxString( wxS( "failed" ) );
+    output.m_ErrorCode = result.m_ErrorCode;
+    output.m_Message = result.m_Message;
+    output.m_PayloadJson = result.m_ResultJson;
+    output.m_StateChanged = result.m_Ok;
+    return output;
+}
+
+
+AI_BOARD_VIEWPORT_NAVIGATION_TOOL::AI_BOARD_VIEWPORT_NAVIGATION_TOOL(
+        AI_BOARD_VIEW_CONTROL_SERVICE* aService ) :
+        m_Service( aService )
+{
+}
+
+
+wxString AI_BOARD_VIEWPORT_NAVIGATION_TOOL::Name() const
+{
+    return wxS( "kisurf_navigate_board_view" );
+}
+
+
+wxString AI_BOARD_VIEWPORT_NAVIGATION_TOOL::Description() const
+{
+    return wxS( "Navigate the user's current PCB viewport by zooming, fitting, or "
+                "centering. The new viewport remains visible in the editor. This "
+                "tool does not change layer visibility or capture an image." );
+}
+
+
+wxString AI_BOARD_VIEWPORT_NAVIGATION_TOOL::ParametersSchemaJson() const
+{
+    return boardViewportNavigationParametersSchemaJson();
+}
+
+
+wxString AI_BOARD_VIEWPORT_NAVIGATION_TOOL::ResultSchemaJson() const
+{
+    return AiToolResultEnvelopeSchemaJson( {
+        { "type", "object" },
+        { "properties",
+          { { "status", { { "type", "string" } } },
+            { "operation", { { "type", "string" } } },
+            { "center", { { "type", "object" } } },
+            { "scale", { { "type", "number" } } } } }
+    } );
+}
+
+
+AI_TOOL_EFFECT_CLASS AI_BOARD_VIEWPORT_NAVIGATION_TOOL::EffectClass() const
+{
+    return AI_TOOL_EFFECT_CLASS::EditorViewMutation;
+}
+
+
+bool AI_BOARD_VIEWPORT_NAVIGATION_TOOL::SupportsProfile(
+        AI_AGENT_PROFILE_KIND aProfile ) const
+{
+    return aProfile == AI_AGENT_PROFILE_KIND::Chat
+           || aProfile == AI_AGENT_PROFILE_KIND::NextAction;
+}
+
+
+AI_TOOL_EXECUTION_OUTPUT AI_BOARD_VIEWPORT_NAVIGATION_TOOL::Execute(
+        const AI_TOOL_EXECUTION_CONTEXT& aContext,
+        const nlohmann::json& aArguments )
+{
+    AI_TOOL_EXECUTION_OUTPUT output;
+
+    if( !m_Service )
+    {
+        output.m_Allowed = false;
+        output.m_Status = wxS( "unavailable" );
+        output.m_ErrorCode = wxS( "board_view_control_service_unavailable" );
+        output.m_Message = wxS( "The active editor does not provide board viewport navigation." );
+        output.m_PayloadJson = fromJson( { { "status", "board_view_control_service_unavailable" } } );
+        return output;
+    }
+
+    AI_BOARD_VIEW_CONTROL_RESULT result =
+            m_Service->NavigateBoardView( aContext.m_Request, fromJson( aArguments ) );
+    output.m_Allowed = result.m_Ok;
+    output.m_Succeeded = result.m_Ok;
+    output.m_Status = result.m_Ok ? wxString( wxS( "board_view_navigated" ) )
+                                 : wxString( wxS( "failed" ) );
+    output.m_ErrorCode = result.m_ErrorCode;
+    output.m_Message = result.m_Message;
+    output.m_PayloadJson = result.m_ResultJson;
+    output.m_StateChanged = result.m_Ok;
     return output;
 }
 

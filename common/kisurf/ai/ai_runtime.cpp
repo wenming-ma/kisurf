@@ -2194,6 +2194,9 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             {
                 using CLOCK = std::chrono::steady_clock;
 
+                AI_PROVIDER_REQUEST cancellableRequest = aProviderRequest;
+                cancellableRequest.m_CancelCheck = aContext.m_CancelCheck;
+
                 const size_t currentRound = ++providerRound;
                 const auto   startedAt = CLOCK::now();
 
@@ -2210,7 +2213,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 AI_PROVIDER_STREAM_EVENT_SINK providerSink =
                         providerStreamSinkForRequest(
                                 eventSink, aRequest.m_RequestId,
-                                aProviderRequest, currentRound );
+                                cancellableRequest, currentRound );
 
                 if( providerSink )
                 {
@@ -2247,7 +2250,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 }
 
                 AI_PROVIDER_RESPONSE providerResponse =
-                        aProvider.Generate( aProviderRequest,
+                        aProvider.Generate( cancellableRequest,
                                             std::move( providerSink ) );
                 const auto elapsed = std::chrono::duration_cast<
                         std::chrono::milliseconds>( CLOCK::now() - startedAt );

@@ -96,6 +96,19 @@ AI_BOARD_VIEW_RESULT boardViewFailureResult( const wxString& aCode, const wxStri
 }
 
 
+AI_BOARD_VIEW_CONTROL_RESULT boardViewControlFailureResult(
+        const wxString& aCode, const wxString& aMessage )
+{
+    AI_BOARD_VIEW_CONTROL_RESULT result;
+    result.m_ErrorCode = aCode;
+    result.m_Message = aMessage;
+    result.m_ResultJson =
+            wxString::Format( wxS( "{\"status\":\"failed\",\"error_code\":\"%s\",\"message\":\"%s\"}" ),
+                              aCode, aMessage );
+    return result;
+}
+
+
 AI_SESSION_VALIDATION_RESULT validationFailureResult( const wxString& aCode,
                                                       const wxString& aMessage )
 {
@@ -493,7 +506,6 @@ AI_SESSION_PREVIEW_RESULT AI_MARSHALLED_SESSION_PREVIEW_SERVICE::RenderPreview(
 
 AI_BOARD_VIEW_RESULT
 AI_MARSHALLED_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUEST&  aRequest,
-                                                         const wxString&             aArgumentsJson,
                                                          const AI_EXECUTION_SESSION* aHiddenSession )
 {
     AI_BOARD_VIEW_SERVICE* target = dynamic_cast<AI_BOARD_VIEW_SERVICE*>( &m_Target );
@@ -505,7 +517,7 @@ AI_MARSHALLED_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
     }
 
     if( m_IsTargetThread && m_IsTargetThread() )
-        return target->CaptureBoardView( aRequest, aArgumentsJson, aHiddenSession );
+        return target->CaptureBoardView( aRequest, aHiddenSession );
 
     if( !m_DispatchToTargetThread )
     {
@@ -516,13 +528,13 @@ AI_MARSHALLED_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
     auto state = std::make_shared<MARSHALLED_SERVICE_CALL_STATE<AI_BOARD_VIEW_RESULT>>();
 
     m_DispatchToTargetThread(
-            [target, state, &aRequest, aArgumentsJson, aHiddenSession]()
+            [target, state, &aRequest, aHiddenSession]()
             {
                 AI_BOARD_VIEW_RESULT result;
 
                 try
                 {
-                    result = target->CaptureBoardView( aRequest, aArgumentsJson, aHiddenSession );
+                    result = target->CaptureBoardView( aRequest, aHiddenSession );
                 }
                 catch( const std::exception& e )
                 {
@@ -550,6 +562,132 @@ AI_MARSHALLED_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
                              {
                                  return state->m_Done;
                              } );
+    return state->m_Result;
+}
+
+
+AI_BOARD_VIEW_CONTROL_RESULT
+AI_MARSHALLED_SESSION_PREVIEW_SERVICE::SetLayerVisibility(
+        const wxString& aArgumentsJson )
+{
+    AI_BOARD_VIEW_CONTROL_SERVICE* target =
+            dynamic_cast<AI_BOARD_VIEW_CONTROL_SERVICE*>( &m_Target );
+
+    if( !target )
+    {
+        return boardViewControlFailureResult(
+                wxS( "board_view_control_service_unavailable" ),
+                wxS( "The preview service does not implement board-view control." ) );
+    }
+
+    if( m_IsTargetThread && m_IsTargetThread() )
+        return target->SetLayerVisibility( aArgumentsJson );
+
+    if( !m_DispatchToTargetThread )
+    {
+        return boardViewControlFailureResult(
+                wxS( "marshal_unavailable" ),
+                wxS( "No target-thread dispatcher is available for board-view control." ) );
+    }
+
+    auto state = std::make_shared<
+            MARSHALLED_SERVICE_CALL_STATE<AI_BOARD_VIEW_CONTROL_RESULT>>();
+    m_DispatchToTargetThread(
+            [target, state, aArgumentsJson]()
+            {
+                AI_BOARD_VIEW_CONTROL_RESULT result;
+
+                try
+                {
+                    result = target->SetLayerVisibility( aArgumentsJson );
+                }
+                catch( const std::exception& e )
+                {
+                    result = boardViewControlFailureResult(
+                            wxS( "board_view_control_service_exception" ),
+                            wxString::FromUTF8( e.what() ) );
+                }
+                catch( ... )
+                {
+                    result = boardViewControlFailureResult(
+                            wxS( "board_view_control_service_exception" ),
+                            wxS( "Board-view control raised an unknown exception." ) );
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock( state->m_Mutex );
+                    state->m_Result = std::move( result );
+                    state->m_Done = true;
+                }
+
+                state->m_Completed.notify_one();
+            } );
+
+    std::unique_lock<std::mutex> lock( state->m_Mutex );
+    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
+    return state->m_Result;
+}
+
+
+AI_BOARD_VIEW_CONTROL_RESULT
+AI_MARSHALLED_SESSION_PREVIEW_SERVICE::NavigateBoardView(
+        const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson )
+{
+    AI_BOARD_VIEW_CONTROL_SERVICE* target =
+            dynamic_cast<AI_BOARD_VIEW_CONTROL_SERVICE*>( &m_Target );
+
+    if( !target )
+    {
+        return boardViewControlFailureResult(
+                wxS( "board_view_control_service_unavailable" ),
+                wxS( "The preview service does not implement board-view control." ) );
+    }
+
+    if( m_IsTargetThread && m_IsTargetThread() )
+        return target->NavigateBoardView( aRequest, aArgumentsJson );
+
+    if( !m_DispatchToTargetThread )
+    {
+        return boardViewControlFailureResult(
+                wxS( "marshal_unavailable" ),
+                wxS( "No target-thread dispatcher is available for board-view control." ) );
+    }
+
+    auto state = std::make_shared<
+            MARSHALLED_SERVICE_CALL_STATE<AI_BOARD_VIEW_CONTROL_RESULT>>();
+    m_DispatchToTargetThread(
+            [target, state, &aRequest, aArgumentsJson]()
+            {
+                AI_BOARD_VIEW_CONTROL_RESULT result;
+
+                try
+                {
+                    result = target->NavigateBoardView( aRequest, aArgumentsJson );
+                }
+                catch( const std::exception& e )
+                {
+                    result = boardViewControlFailureResult(
+                            wxS( "board_view_control_service_exception" ),
+                            wxString::FromUTF8( e.what() ) );
+                }
+                catch( ... )
+                {
+                    result = boardViewControlFailureResult(
+                            wxS( "board_view_control_service_exception" ),
+                            wxS( "Board-view control raised an unknown exception." ) );
+                }
+
+                {
+                    std::lock_guard<std::mutex> lock( state->m_Mutex );
+                    state->m_Result = std::move( result );
+                    state->m_Done = true;
+                }
+
+                state->m_Completed.notify_one();
+            } );
+
+    std::unique_lock<std::mutex> lock( state->m_Mutex );
+    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
     return state->m_Result;
 }
 

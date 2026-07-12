@@ -155,6 +155,8 @@ public:
     bool HandlePreviewPointer( bool aFocusInsideAgentPanel = false );
     bool HandleNextActionSemanticEvent(
             const wxString& aReason = wxS( "semantic_event" ) );
+    void QueueNextActionSemanticEvent(
+            const wxString& aReason = wxS( "semantic_event" ) );
 
 private:
     struct CHAT_SEND_STATE
@@ -172,7 +174,6 @@ private:
     void OnStop( wxCommandEvent& aEvent ) override;
     void OnTimelineLinkClicked( wxHtmlLinkEvent& aEvent ) override;
     void OnChatStartTimer( wxTimerEvent& aEvent );
-    void OnNextActionSemanticTimer( wxTimerEvent& aEvent );
 
     AI_CONTEXT_SNAPSHOT baseContextSnapshot() const;
     AI_CONTEXT_SNAPSHOT contextSnapshotWithPanelState() const;
@@ -183,11 +184,10 @@ private:
     void queueNextActionSuggestionUpdate( AI_CONTEXT_SNAPSHOT aSnapshot,
                                           AI_ACTIVITY_RECORD aActivity,
                                           wxString aReason );
-    void scheduleNextActionSemanticTick(
-            const wxString& aReason = wxS( "semantic_event" ) );
     void finishNextActionSuggestionUpdate(
             uint64_t aGeneration,
             std::optional<AI_SUGGESTION_RECORD> aSuggestion );
+    void resumeDeferredNextActionSemanticEvent();
     bool nextActionSuggestionUpdateInFlight() const;
     void renderPendingChatRequest();
     void commitStreamingTimeline();
@@ -234,9 +234,10 @@ private:
     std::shared_ptr<NEXT_ACTION_UPDATE_STATE> m_NextActionUpdateState;
     std::shared_ptr<CHAT_SEND_STATE>         m_ChatSendState;
     wxTimer                                  m_ChatStartTimer;
-    wxTimer                                  m_NextActionSemanticTimer;
     wxString                                 m_LastNextActionTickFingerprint;
     wxString                                 m_DeferredNextActionReason;
+    bool                                     m_NextActionSemanticTickPending = false;
+    bool                                     m_NextActionDispatchQueued = false;
     bool                                     m_ChatSendInFlight = false;
     std::vector<AI_AGENT_TIMELINE_ITEM>      m_TimelineHistory;
     std::vector<AI_AGENT_TIMELINE_ITEM>      m_StreamingTimelineItems;

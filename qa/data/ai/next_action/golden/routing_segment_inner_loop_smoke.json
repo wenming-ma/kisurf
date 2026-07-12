@@ -25,14 +25,11 @@
         },
         "observation_packet": {
           "structured_facts": {
-            "work_state_packet": {
-              "kind": "routing",
-              "interaction_semantics": {
-                "planning_target": {
-                  "kind": "next_landing_from_current_route_head"
-                },
-                "cursor_is_sorting_hint": true
-              }
+            "work_state": "routing",
+            "context_access": {
+              "inline_policy": "minimal_prompt_tools_on_demand",
+              "workspace_observation_tool": "observation_read",
+              "parameterized_observation": false
             }
           }
         },

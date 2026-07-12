@@ -80,7 +80,8 @@ private:
 };
 
 class KICOMMON_API AI_MARSHALLED_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE,
-                                                           public AI_BOARD_VIEW_SERVICE
+                                                           public AI_BOARD_VIEW_SERVICE,
+                                                           public AI_BOARD_VIEW_CONTROL_SERVICE
 {
 public:
     using DISPATCH_TO_TARGET_THREAD =
@@ -95,8 +96,14 @@ public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
             const AI_EXECUTION_SESSION& aSession,
             const wxString& aArgumentsJson ) override;
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override;
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override;
+    AI_BOARD_VIEW_CONTROL_RESULT SetLayerVisibility(
+            const wxString& aArgumentsJson ) override;
+    AI_BOARD_VIEW_CONTROL_RESULT NavigateBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const wxString& aArgumentsJson ) override;
     void ClearPreview( uint64_t aSessionId ) override;
 
 private:

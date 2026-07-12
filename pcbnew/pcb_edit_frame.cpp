@@ -1102,7 +1102,15 @@ void PCB_EDIT_FRAME::refreshAiPcbSessionServices()
                         {
                             return GetCanvas() ? GetCanvas()->GetView() : nullptr;
                         },
-                        [this]() { return GetCanvas(); } );
+                        [this]() { return GetCanvas(); },
+                        [this]()
+                        {
+                            if( GetAppearancePanel() )
+                                GetAppearancePanel()->OnBoardChanged();
+
+                            if( GetCanvas() && GetBoard() )
+                                GetCanvas()->SyncLayersVisibility( GetBoard() );
+                        } );
     }
 }
 
@@ -2126,7 +2134,7 @@ void PCB_EDIT_FRAME::NotifyAiPanelSemanticStateChanged( const wxString& aReason 
             [this, reason = aReason]()
             {
                 if( m_agentPanel )
-                    m_agentPanel->HandleNextActionSemanticEvent( reason );
+                    m_agentPanel->QueueNextActionSemanticEvent( reason );
             } );
 }
 

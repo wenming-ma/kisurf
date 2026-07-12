@@ -964,6 +964,33 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotCallNetworkWithoutKey )
 }
 
 
+BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotStartCancelledRequest )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            []( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE&, wxString& )
+            {
+                BOOST_FAIL( "cancelled provider request must not reach HTTP" );
+                return false;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 131;
+    request.m_UserText = wxS( "cancel me" );
+    request.m_CancelCheck = []() { return true; };
+
+    AI_PROVIDER_RESPONSE response = provider.Generate( request );
+
+    BOOST_CHECK_EQUAL( response.m_RequestId, 131 );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "cancelled" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( OpenAiDefaultHttpHandlerUsesTotalTimeout )
 {
     const std::string source = readAiProviderSource();
@@ -981,6 +1008,10 @@ BOOST_AUTO_TEST_CASE( OpenAiDefaultHttpHandlerUsesTotalTimeout )
     BOOST_REQUIRE( perform != std::string::npos );
     BOOST_CHECK_LT( connectTimeout, totalTimeout );
     BOOST_CHECK_LT( totalTimeout, perform );
+    BOOST_CHECK( httpBody.find( "CURLOPT_XFERINFOFUNCTION" )
+                 != std::string::npos );
+    BOOST_CHECK( httpBody.find( "CURLE_ABORTED_BY_CALLBACK" )
+                 != std::string::npos );
 }
 
 

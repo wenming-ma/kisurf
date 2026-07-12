@@ -64,6 +64,14 @@ size_t providerStreamWriteCallback( char* aContents, size_t aSize,
 }
 
 
+int providerTransferProgressCallback( void* aUserp, curl_off_t, curl_off_t,
+                                      curl_off_t, curl_off_t )
+{
+    const auto* cancelCheck = static_cast<const AI_HTTP_CANCEL_CHECK*>( aUserp );
+    return cancelCheck && *cancelCheck && ( *cancelCheck )() ? 1 : 0;
+}
+
+
 bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,
                          wxString& aError )
 {
@@ -94,6 +102,15 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
         curl_easy_setopt( curl.GetCurl(), CURLOPT_WRITEDATA, &streamContext );
     }
 
+    if( aRequest.m_CancelCheck )
+    {
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_NOPROGRESS, 0L );
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_XFERINFOFUNCTION,
+                          providerTransferProgressCallback );
+        curl_easy_setopt( curl.GetCurl(), CURLOPT_XFERINFODATA,
+                          &aRequest.m_CancelCheck );
+    }
+
     if( aRequest.m_Method == wxS( "POST" ) )
         curl.SetPostFields( aRequest.m_Body.ToStdString() );
 
@@ -101,6 +118,13 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
 
     if( result != CURLE_OK )
     {
+        if( result == CURLE_ABORTED_BY_CALLBACK && aRequest.m_CancelCheck
+            && aRequest.m_CancelCheck() )
+        {
+            aError = wxS( "AI provider request cancelled." );
+            return false;
+        }
+
         aError = wxString::FromUTF8( curl.GetErrorText( result ).c_str() );
         return false;
     }
@@ -971,6 +995,10 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
 
     for( size_t providerAttempt = 0; providerAttempt < 2; ++providerAttempt )
     {
+        if( compiledRequest.m_CancelCheck && compiledRequest.m_CancelCheck() )
+            return providerError( compiledRequest,
+                                  wxS( "AI provider request cancelled." ) );
+
         streamState = OPENAI_STREAM_STATE();
         nlohmann::json body = buildBody( compiledRequest );
 
@@ -978,6 +1006,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
         request.m_Method = wxS( "POST" );
         request.m_Url = joinUrl( m_Settings.m_BaseUrl, wxS( "/chat/completions" ) );
         request.m_Body = wxString::FromUTF8( body.dump().c_str() );
+        request.m_CancelCheck = compiledRequest.m_CancelCheck;
         request.m_Headers.push_back( { wxS( "Accept" ),
                                        useStreaming ? wxString( wxS( "text/event-stream" ) )
                                                     : wxString( wxS( "application/json" ) ) } );

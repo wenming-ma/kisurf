@@ -30,12 +30,15 @@ namespace KIGFX
 class VIEW;
 }
 
-class KISURF_AI_PCB_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE, public AI_BOARD_VIEW_SERVICE
+class KISURF_AI_PCB_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE,
+                                              public AI_BOARD_VIEW_SERVICE,
+                                              public AI_BOARD_VIEW_CONTROL_SERVICE
 {
 public:
     using BOARD_PROVIDER = std::function<BOARD*()>;
     using VIEW_PROVIDER = std::function<KIGFX::VIEW*()>;
     using CANVAS_PROVIDER = std::function<EDA_DRAW_PANEL_GAL*()>;
+    using VIEW_STATE_CHANGED_HANDLER = std::function<void()>;
     using PREVIEW_FRAME_CAPTURE_PROVIDER =
             std::function<AI_VISUAL_SNAPSHOT( uint64_t,
                                                const AI_EXECUTION_SESSION& )>;
@@ -45,13 +48,20 @@ public:
             EDA_DRAW_PANEL_GAL* aCanvas = nullptr );
     KISURF_AI_PCB_SESSION_PREVIEW_SERVICE(
             BOARD_PROVIDER aBoardProvider, VIEW_PROVIDER aViewProvider,
-            CANVAS_PROVIDER aCanvasProvider = CANVAS_PROVIDER() );
+            CANVAS_PROVIDER aCanvasProvider = CANVAS_PROVIDER(),
+            VIEW_STATE_CHANGED_HANDLER aViewStateChangedHandler = {} );
 
     AI_SESSION_PREVIEW_RESULT RenderPreview(
             const AI_EXECUTION_SESSION& aSession,
             const wxString& aArgumentsJson ) override;
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override;
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override;
+    AI_BOARD_VIEW_CONTROL_RESULT SetLayerVisibility(
+            const wxString& aArgumentsJson ) override;
+    AI_BOARD_VIEW_CONTROL_RESULT NavigateBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const wxString& aArgumentsJson ) override;
     void ClearPreview( uint64_t aSessionId ) override;
     void SetPreviewFrameCaptureProvider(
             PREVIEW_FRAME_CAPTURE_PROVIDER aProvider );
@@ -72,4 +82,5 @@ private:
     std::unique_ptr<AI_PREVIEW_MANAGER>            m_PreviewManager;
     uint64_t                       m_ActiveSessionId = 0;
     PREVIEW_FRAME_CAPTURE_PROVIDER m_PreviewFrameCaptureProvider;
+    VIEW_STATE_CHANGED_HANDLER     m_ViewStateChangedHandler;
 };

@@ -31,6 +31,7 @@
 
 class AI_SESSION_PREVIEW_SERVICE;
 class AI_BOARD_VIEW_SERVICE;
+class AI_BOARD_VIEW_CONTROL_SERVICE;
 class AI_SESSION_VALIDATION_SERVICE;
 class AI_PROMPT_TRACE_STORE;
 class AI_MEMORY_STORE;
@@ -498,6 +499,7 @@ public:
 
     bool HasHiddenAttemptServices() const;
     AI_BOARD_VIEW_SERVICE*    BoardViewService() const;
+    AI_BOARD_VIEW_CONTROL_SERVICE* BoardViewControlService() const;
     wxString BuildHiddenMutationResult( const AI_SUGGESTION_RECORD& aCandidate ) const;
     wxString RenderAttempt( const AI_EXECUTION_SESSION& aSession,
                             const AI_SUGGESTION_RECORD& aCandidate,
@@ -588,7 +590,9 @@ public:
     void SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aStore );
     void SetModelContextLengthTokens( size_t aContextLengthTokens );
 
-    std::optional<AI_SUGGESTION_RECORD> Update( const AI_SUGGESTION_TRIGGER& aTrigger );
+    std::optional<AI_SUGGESTION_RECORD> Update(
+            const AI_SUGGESTION_TRIGGER& aTrigger,
+            std::function<bool()> aCancelCheck = {} );
     std::optional<AI_SUGGESTION_RECORD> AddPublishedSuggestion(
             AI_SUGGESTION_RECORD aSuggestion );
     std::vector<AI_SUGGESTION_RECORD> Suggestions() const;
@@ -621,17 +625,20 @@ private:
     AI_OBSERVATION_PACKET buildObservationPacket( const AI_SEMANTIC_EVENT& aEvent );
     AI_NEXT_ACTION_LLM_DECISION runDecisionTurn(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
-            const AI_OBSERVATION_PACKET& aObservation );
+            const AI_OBSERVATION_PACKET& aObservation,
+            const std::function<bool()>& aCancelCheck );
     AI_NEXT_ACTION_REVIEW_DECISION runReviewTurn(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
             const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults = {},
-            const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks = {} );
+            const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks = {},
+            const std::function<bool()>& aCancelCheck = {} );
     AI_PROVIDER_RESPONSE generateWithToolLoop(
             AI_PROVIDER_REQUEST aRequest,
             const AI_OBSERVATION_PACKET& aObservation,
-            AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt );
+            AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
+            const std::function<bool()>& aCancelCheck );
     wxString callableToolCatalogJson() const;
     AI_NEXT_ACTION_ATTEMPT_RECORD buildAttempt(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,

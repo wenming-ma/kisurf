@@ -1486,8 +1486,9 @@ public:
 
     void ClearPreview( uint64_t ) override {}
 
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST&,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override
     {
         AI_BOARD_VIEW_RESULT result;
 
@@ -1497,7 +1498,7 @@ public:
             return result;
         }
 
-        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, wxS( "{}" ) );
         result.m_Ok = preview.m_Ok;
         result.m_ErrorCode = preview.m_ErrorCode;
         result.m_Message = preview.m_Message;
@@ -1531,8 +1532,9 @@ public:
 
     void ClearPreview( uint64_t ) override {}
 
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST&,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override
     {
         AI_BOARD_VIEW_RESULT result;
 
@@ -1542,7 +1544,7 @@ public:
             return result;
         }
 
-        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, wxS( "{}" ) );
         result.m_Ok = preview.m_Ok;
         result.m_ResultJson = wxS( "{\"status\":\"board_view_captured\",\"target\":\"hidden_attempt\"}" );
         result.m_Visual.m_Source = wxS( "test.next_action.board_view" );
@@ -4415,7 +4417,7 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimeFailureDoesNotCrashOrLeakWriteLease 
 }
 
 
-BOOST_AUTO_TEST_CASE( NextActionAgentCannotMutateWhileChatOwnsDocumentWriteLease )
+BOOST_AUTO_TEST_CASE( HiddenNextActionPlanningDoesNotAcquireLiveDocumentWriteLease )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -4444,30 +4446,25 @@ BOOST_AUTO_TEST_CASE( NextActionAgentCannotMutateWhileChatOwnsDocumentWriteLease
     BOOST_CHECK_EQUAL( *model.ActiveDocumentWriteOwnerNamespace(),
                        wxString( wxS( "chat" ) ) );
 
-    std::optional<AI_SUGGESTION_RECORD> blocked =
-            model.UpdateNextActionSuggestionsIfEnabled( context, activity,
-                                                        wxS( "activity" ) );
-
-    BOOST_CHECK( !blocked.has_value() );
-    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 0 );
-    BOOST_CHECK( model.Suggestions().empty() );
-    BOOST_CHECK( !model.TryAcquireDocumentWriteOwnership( wxS( "nextaction" ),
-                                                          ownershipContext ) );
-
-    BOOST_CHECK( model.ReleaseDocumentWriteOwnership( wxS( "chat" ),
-                                                      ownershipContext ) );
-    BOOST_CHECK( !model.ActiveDocumentWriteOwnerNamespace().has_value() );
-
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "activity" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
     BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 2 );
+    BOOST_CHECK( !model.TryAcquireDocumentWriteOwnership( wxS( "nextaction" ),
+                                                          ownershipContext ) );
+    BOOST_REQUIRE( model.ActiveDocumentWriteOwnerNamespace().has_value() );
+    BOOST_CHECK_EQUAL( *model.ActiveDocumentWriteOwnerNamespace(),
+                       wxString( wxS( "chat" ) ) );
+
+    BOOST_CHECK( model.ReleaseDocumentWriteOwnership( wxS( "chat" ),
+                                                      ownershipContext ) );
+    BOOST_CHECK( !model.ActiveDocumentWriteOwnerNamespace().has_value() );
 }
 
 
-BOOST_AUTO_TEST_CASE( UnknownDocumentWriteLeaseBlocksKnownDocumentMutation )
+BOOST_AUTO_TEST_CASE( HiddenNextActionPlanningIgnoresUnrelatedLiveWriteLease )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -4489,13 +4486,13 @@ BOOST_AUTO_TEST_CASE( UnknownDocumentWriteLeaseBlocksKnownDocumentMutation )
     BOOST_CHECK( model.TryAcquireDocumentWriteOwnership( wxS( "chat" ),
                                                          unknownContext ) );
 
-    std::optional<AI_SUGGESTION_RECORD> blocked =
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.UpdateNextActionSuggestionsIfEnabled( makeViaNextActionContext(),
                                                         makeSuggestionActivity(),
                                                         wxS( "activity" ) );
 
-    BOOST_CHECK( !blocked.has_value() );
-    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 0 );
+    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 2 );
 }
 
 

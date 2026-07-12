@@ -28,8 +28,29 @@ class KICOMMON_API AI_BOARD_VIEW_SERVICE
 public:
     virtual ~AI_BOARD_VIEW_SERVICE() = default;
 
-    virtual AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
-                                                   const AI_EXECUTION_SESSION* aHiddenSession ) = 0;
+    virtual AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_EXECUTION_SESSION* aHiddenSession ) = 0;
+};
+
+struct KICOMMON_API AI_BOARD_VIEW_CONTROL_RESULT
+{
+    bool     m_Ok = false;
+    wxString m_ErrorCode;
+    wxString m_Message;
+    wxString m_ResultJson = wxS( "{}" );
+};
+
+class KICOMMON_API AI_BOARD_VIEW_CONTROL_SERVICE
+{
+public:
+    virtual ~AI_BOARD_VIEW_CONTROL_SERVICE() = default;
+
+    virtual AI_BOARD_VIEW_CONTROL_RESULT SetLayerVisibility(
+            const wxString& aArgumentsJson ) = 0;
+    virtual AI_BOARD_VIEW_CONTROL_RESULT NavigateBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const wxString& aArgumentsJson ) = 0;
 };
 
 using AI_BOARD_VIEW_SESSION_RESOLVER = std::function<const AI_EXECUTION_SESSION*( const AI_TOOL_EXECUTION_CONTEXT& )>;
@@ -53,6 +74,48 @@ public:
 private:
     AI_BOARD_VIEW_SERVICE*         m_Service = nullptr;
     AI_BOARD_VIEW_SESSION_RESOLVER m_SessionResolver;
+};
+
+class KICOMMON_API AI_BOARD_LAYER_VISIBILITY_TOOL : public AI_TOOL_BASE
+{
+public:
+    explicit AI_BOARD_LAYER_VISIBILITY_TOOL(
+            AI_BOARD_VIEW_CONTROL_SERVICE* aService = nullptr );
+
+    wxString Name() const override;
+    wxString Description() const override;
+    wxString ParametersSchemaJson() const override;
+    wxString ResultSchemaJson() const override;
+    AI_TOOL_EFFECT_CLASS EffectClass() const override;
+    bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
+
+    AI_TOOL_EXECUTION_OUTPUT Execute(
+            const AI_TOOL_EXECUTION_CONTEXT& aContext,
+            const nlohmann::json& aArguments ) override;
+
+private:
+    AI_BOARD_VIEW_CONTROL_SERVICE* m_Service = nullptr;
+};
+
+class KICOMMON_API AI_BOARD_VIEWPORT_NAVIGATION_TOOL : public AI_TOOL_BASE
+{
+public:
+    explicit AI_BOARD_VIEWPORT_NAVIGATION_TOOL(
+            AI_BOARD_VIEW_CONTROL_SERVICE* aService = nullptr );
+
+    wxString Name() const override;
+    wxString Description() const override;
+    wxString ParametersSchemaJson() const override;
+    wxString ResultSchemaJson() const override;
+    AI_TOOL_EFFECT_CLASS EffectClass() const override;
+    bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
+
+    AI_TOOL_EXECUTION_OUTPUT Execute(
+            const AI_TOOL_EXECUTION_CONTEXT& aContext,
+            const nlohmann::json& aArguments ) override;
+
+private:
+    AI_BOARD_VIEW_CONTROL_SERVICE* m_Service = nullptr;
 };
 
 class KICOMMON_API AI_SEMANTIC_UI_ACTION_TOOL : public AI_TOOL_BASE

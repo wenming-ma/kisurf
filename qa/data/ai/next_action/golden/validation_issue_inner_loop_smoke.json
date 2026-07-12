@@ -25,14 +25,11 @@
         },
         "observation_packet": {
           "structured_facts": {
-            "work_state_packet": {
-              "kind": "placement",
-              "interaction_semantics": {
-                "planning_target": {
-                  "kind": "place_current_item"
-                },
-                "materialization": "manual_click_or_accept"
-              }
+            "work_state": "placement",
+            "context_access": {
+              "inline_policy": "minimal_prompt_tools_on_demand",
+              "workspace_observation_tool": "observation_read",
+              "parameterized_observation": false
             }
           }
         },

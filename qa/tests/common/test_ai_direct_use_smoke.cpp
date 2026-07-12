@@ -29,11 +29,11 @@ AI_TOOL_CALL_RECORD toolCall( const wxString& aToolName, const wxString& aArgume
 class DIRECT_USE_BOARD_VIEW_SERVICE : public AI_BOARD_VIEW_SERVICE
 {
 public:
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override
     {
         m_RequestId = aRequest.m_RequestId;
-        m_ArgumentsJson = aArgumentsJson;
         m_HiddenSession = aHiddenSession;
 
         AI_BOARD_VIEW_RESULT result;
@@ -41,7 +41,7 @@ public:
         result.m_Message = wxS( "Board view captured." );
         result.m_ResultJson = wxS( "{\"status\":\"board_view_captured\","
                                    "\"image\":{\"mime_type\":\"image/png\",\"width_px\":1280,\"height_px\":720},"
-                                   "\"effective_view\":{\"scope\":\"region\",\"visible_layers\":[\"F.Cu\"]}}" );
+                                   "\"effective_view\":{\"scope\":\"current_view\"}}" );
         result.m_Visual.m_Source = wxS( "pcbnew.canvas" );
         result.m_Visual.m_MimeType = wxS( "image/png" );
         result.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
@@ -52,7 +52,6 @@ public:
     }
 
     uint64_t                    m_RequestId = 0;
-    wxString                    m_ArgumentsJson;
     const AI_EXECUTION_SESSION* m_HiddenSession = nullptr;
 };
 
@@ -139,19 +138,13 @@ BOOST_AUTO_TEST_CASE( BoardViewToolReturnsDirectUseImage )
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             directUseBoardRequest(), toolCall( wxS( "kisurf_get_board_view" ),
-                                               wxS( "{\"scope\":\"region\","
-                                                    "\"region\":{\"x\":100,\"y\":200,\"width\":300,\"height\":400},"
-                                                    "\"zoom\":1.5,\"visible_layers\":[\"F.Cu\"],"
-                                                    "\"include_item_types\":[\"footprints\",\"tracks\"],"
-                                                    "\"include_overlays\":false,\"max_edge_pixels\":1280}" ) ) );
+                                                wxS( "{}" ) ) );
 
     BOOST_CHECK( result.m_Allowed );
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString() );
     BOOST_CHECK_EQUAL( service.m_RequestId, 901 );
     BOOST_CHECK( !service.m_HiddenSession );
-    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"scope\":\"region\"" ) ) );
-    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"visible_layers\":[\"F.Cu\"]" ) ) );
     BOOST_REQUIRE( result.m_Visual.HasPixels() );
     BOOST_CHECK_EQUAL( result.m_Visual.m_Source, wxString( wxS( "pcbnew.canvas" ) ) );
     BOOST_CHECK_EQUAL( result.m_Visual.m_DataUri, wxString( wxS( "data:image/png;base64,dW5pdA==" ) ) );
@@ -160,7 +153,7 @@ BOOST_AUTO_TEST_CASE( BoardViewToolReturnsDirectUseImage )
     BOOST_CHECK( payload["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( payload["tool"].get<std::string>(), "kisurf_get_board_view" );
     BOOST_CHECK_EQUAL( payload["payload"]["status"].get<std::string>(), "board_view_captured" );
-    BOOST_CHECK_EQUAL( payload["payload"]["effective_view"]["scope"].get<std::string>(), "region" );
+    BOOST_CHECK_EQUAL( payload["payload"]["effective_view"]["scope"].get<std::string>(), "current_view" );
 }
 
 

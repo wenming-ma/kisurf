@@ -1054,6 +1054,42 @@ public:
 };
 
 
+class OBSERVATION_READING_WAIT_PROVIDER : public AI_PROVIDER
+{
+public:
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    {
+        ++m_CallCount;
+        m_Requests.push_back( aRequest );
+
+        AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = aRequest.m_RequestId;
+        response.m_Title = wxS( "observation reading next action" );
+
+        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision
+            && aRequest.m_ToolResults.empty() )
+        {
+            response.m_Body = wxS( "Need the work-state observation." );
+
+            AI_TOOL_CALL_RECORD call;
+            call.m_RequestId = aRequest.m_RequestId;
+            call.m_ToolCallId = wxS( "call_observation" );
+            call.m_ToolName = wxS( "observation_read" );
+            call.m_ArgumentsJson = wxS( "{}" );
+            response.m_ToolCalls.push_back( call );
+            return response;
+        }
+
+        response.m_Body = wxS( "{\"decision_kind\":\"wait\","
+                              "\"reason_code\":\"packet_probe\"}" );
+        return response;
+    }
+
+    int                              m_CallCount = 0;
+    std::vector<AI_PROVIDER_REQUEST> m_Requests;
+};
+
+
 class TOOL_ROUND_BUDGET_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
@@ -3787,8 +3823,9 @@ public:
 
     void ClearPreview( uint64_t ) override {}
 
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST&,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override
     {
         AI_BOARD_VIEW_RESULT result;
 
@@ -3800,7 +3837,7 @@ public:
             return result;
         }
 
-        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, wxS( "{}" ) );
         result.m_Ok = preview.m_Ok;
         result.m_ErrorCode = preview.m_ErrorCode;
         result.m_Message = preview.m_Message;
@@ -3856,8 +3893,9 @@ public:
 
     void ClearPreview( uint64_t ) override {}
 
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST&, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST&,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override
     {
         AI_BOARD_VIEW_RESULT result;
 
@@ -3868,7 +3906,7 @@ public:
             return result;
         }
 
-        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, aArgumentsJson );
+        AI_SESSION_PREVIEW_RESULT preview = RenderPreview( *aHiddenSession, wxS( "{}" ) );
         result.m_Ok = preview.m_Ok;
         result.m_ResultJson =
                 preview.m_Ok ? wxString( wxS( "{\"status\":\"board_view_captured\"}" ) ) : preview.m_ResultJson;
@@ -4774,17 +4812,38 @@ BOOST_AUTO_TEST_CASE( SchedulerIgnoresAgentPanelSelfSurface )
 }
 
 
-BOOST_AUTO_TEST_CASE( SchedulerAllowsMouseMoveDuringActiveRoutingOrPlacement )
+BOOST_AUTO_TEST_CASE( SchedulerSuppressesRawPointerMotionDuringActiveWork )
 {
     AI_NEXT_ACTION_SCHEDULER scheduler;
 
-    BOOST_CHECK( scheduler.BuildSemanticEvent( makeMouseMoveTrigger() ).has_value() );
+    BOOST_CHECK( !scheduler.BuildSemanticEvent( makeMouseMoveTrigger() ).has_value() );
 
     AI_NEXT_ACTION_SCHEDULER routingScheduler;
     AI_SUGGESTION_TRIGGER routing = makeRoutingTrigger();
     routing.m_Activity.m_ActionName = wxS( "cursor.move" );
     routing.m_Reason = wxS( "active routing cursor move" );
-    BOOST_CHECK( routingScheduler.BuildSemanticEvent( routing ).has_value() );
+    BOOST_CHECK( !routingScheduler.BuildSemanticEvent( routing ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( SchedulerTreatsSelectedFootprintAsPlacementBoundary )
+{
+    AI_NEXT_ACTION_SCHEDULER scheduler;
+    AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
+    trigger.m_ContextSnapshot.m_ToolState.m_Kind =
+            AI_TOOL_STATE_KIND::Selecting;
+    trigger.m_ContextSnapshot.m_SelectedObjects.clear();
+    AI_OBJECT_REF footprint;
+    footprint.m_Type = PCB_FOOTPRINT_T;
+    trigger.m_ContextSnapshot.m_SelectedObjects.push_back( footprint );
+    trigger.m_Activity.m_ActionName =
+            wxS( "common.Interactive.selected" );
+
+    std::optional<AI_SEMANTIC_EVENT> event =
+            scheduler.BuildSemanticEvent( trigger );
+
+    BOOST_REQUIRE( event.has_value() );
+    BOOST_CHECK_EQUAL( event->m_Kind, wxString( wxS( "placement" ) ) );
 }
 
 
@@ -4801,6 +4860,20 @@ BOOST_AUTO_TEST_CASE( SchedulerDebouncesSameSemanticSlot )
     changed.m_ContextSnapshot.m_ToolState.m_ContextVersion = changed.m_ContextVersion;
 
     BOOST_CHECK( scheduler.BuildSemanticEvent( changed ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeStopsBeforeProviderWhenSemanticWorkIsCancelled )
+{
+    auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+            { wxS( "{\"decision_kind\":\"attempt\"}" ) } );
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            runtime.Update( makeViaTrigger(), []() { return true; } );
+
+    BOOST_CHECK( !suggestion.has_value() );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 0 );
 }
 
 
@@ -5729,6 +5802,51 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStateAttemptPolicy )
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeDecisionKeepsLargeWorkspaceFactsBehindObservationTool )
+{
+    auto* provider = new OBSERVATION_READING_WAIT_PROVIDER;
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+
+    AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
+    wxString sentinel = wxS( "HUGE_WORKSPACE_SENTINEL_" );
+    sentinel.Pad( 1024 * 1024, wxS( 'x' ) );
+
+    AI_OBJECT_REF largeObject = viaRef( 500, 500 );
+    largeObject.m_DetailsJson =
+            wxS( "{\"kind\":\"via\",\"sentinel\":\"" ) + sentinel
+            + wxS( "\"}" );
+    trigger.m_ContextSnapshot.m_VisibleObjects.push_back( largeObject );
+    trigger.m_ContextSnapshot.m_Summary =
+            wxS( "{\"kind\":\"pcb_board_summary\",\"sentinel\":\"" )
+            + sentinel + wxS( "\"}" );
+    wxString largeActivityMessage = wxS( "LARGE_ACTIVITY_MESSAGE_" );
+    largeActivityMessage.Pad( 1024 * 1024, wxS( 'y' ) );
+    trigger.m_Activity.m_Message = largeActivityMessage;
+
+    BOOST_CHECK( !runtime.Update( trigger ).has_value() );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 2 );
+
+    const AI_PROVIDER_REQUEST& request = provider->m_Requests.front();
+    BOOST_CHECK_LT( request.m_UserText.length(), 16384 );
+    BOOST_CHECK( !request.m_UserText.Contains(
+            wxS( "HUGE_WORKSPACE_SENTINEL_" ) ) );
+    BOOST_CHECK( !request.m_UserText.Contains(
+            wxS( "\"work_state_packet\"" ) ) );
+    BOOST_CHECK( request.m_UserText.Contains(
+            wxS( "\"workspace_observation_tool\":\"observation_read\"" ) ) );
+    BOOST_CHECK( request.m_UserText.Contains(
+            wxS( "\"message_truncated\":true" ) ) );
+
+    const AI_PROVIDER_REQUEST& toolResultRequest = provider->m_Requests.back();
+    BOOST_REQUIRE_EQUAL( toolResultRequest.m_ToolResults.size(), 1 );
+    const wxString& toolResult =
+            toolResultRequest.m_ToolResults.front().m_ResultJson;
+    BOOST_CHECK_LT( toolResult.length(), 100 * 1024 );
+    BOOST_CHECK( !toolResult.Contains( wxS( "HUGE_WORKSPACE_SENTINEL_" ) ) );
+    BOOST_CHECK( toolResult.Contains( wxS( "[omitted oversized string]" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeAbandonsUnstructuredDecisionWithoutFallbackAttempt )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -5951,9 +6069,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesCandidateQualit
 
 BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
 {
-    auto* placementProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"wait\","
-                   "\"reason_code\":\"packet_probe\"}" ) } );
+    auto* placementProvider = new OBSERVATION_READING_WAIT_PROVIDER;
     AI_NEXT_ACTION_RUNTIME placementRuntime{
             std::unique_ptr<AI_PROVIDER>( placementProvider ) };
     AI_SUGGESTION_TRIGGER placementTrigger = makeViaTrigger();
@@ -6021,20 +6137,24 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
     placementTrigger.m_ContextSnapshot.m_VisibleObjects.push_back( keepoutRef() );
 
     BOOST_CHECK( !placementRuntime.Update( placementTrigger ).has_value() );
-    BOOST_REQUIRE_EQUAL( placementProvider->m_Requests.size(), 1 );
-    BOOST_CHECK( placementProvider->m_Requests.front().m_UserText.Contains(
+    BOOST_REQUIRE_EQUAL( placementProvider->m_Requests.size(), 2 );
+    BOOST_CHECK( !placementProvider->m_Requests.front().m_UserText.Contains(
             wxS( "\"work_state_packet\"" ) ) );
-    BOOST_CHECK( placementProvider->m_Requests.front().m_UserText.Contains(
+    BOOST_CHECK( !placementProvider->m_Requests.front().m_UserText.Contains(
             wxS( "\"packet_kind\":\"placement\"" ) ) );
-    BOOST_CHECK( placementProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"placeable_kind\":\"via\"" ) ) );
-    BOOST_CHECK( placementProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"visible_object_count\":6" ) ) );
+    BOOST_REQUIRE_EQUAL(
+            placementProvider->m_Requests.back().m_ToolResults.size(), 1 );
 
-    nlohmann::json placementRequest =
-            providerRequestJson( placementProvider->m_Requests.front() );
+    nlohmann::json placementResult = toolResultPayloadJson(
+            placementProvider->m_Requests.back().m_ToolResults.front() );
     const nlohmann::json& placementPacket =
-            placementRequest["observation"]["structured_facts"]["work_state_packet"];
+            placementResult["observation"]["structured_facts"]
+                           ["work_state_packet"];
+    BOOST_CHECK_EQUAL( placementPacket["packet_kind"].get<std::string>(),
+                       "placement" );
+    BOOST_CHECK_EQUAL( placementPacket["placeable_kind"].get<std::string>(),
+                       "via" );
+    BOOST_CHECK_EQUAL( placementPacket["visible_object_count"].get<int>(), 6 );
     BOOST_REQUIRE( placementPacket.contains( "planning_target" ) );
     BOOST_CHECK_EQUAL(
             placementPacket["planning_target"]["kind"].get<std::string>(),
@@ -6437,9 +6557,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
                     ["footprint_obstacle"].dump(),
             "1" );
 
-    auto* routingProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"wait\","
-                   "\"reason_code\":\"packet_probe\"}" ) } );
+    auto* routingProvider = new OBSERVATION_READING_WAIT_PROVIDER;
     AI_NEXT_ACTION_RUNTIME routingRuntime{
             std::unique_ptr<AI_PROVIDER>( routingProvider ) };
     AI_SUGGESTION_TRIGGER routingTrigger = makeRoutingTrigger();
@@ -6521,16 +6639,20 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
             trackRef( 1000, 1000, 1200, 1000, wxS( "GND" ) ) );
 
     BOOST_CHECK( !routingRuntime.Update( routingTrigger ).has_value() );
-    BOOST_REQUIRE_EQUAL( routingProvider->m_Requests.size(), 1 );
-    BOOST_CHECK( routingProvider->m_Requests.front().m_UserText.Contains(
+    BOOST_REQUIRE_EQUAL( routingProvider->m_Requests.size(), 2 );
+    BOOST_CHECK( !routingProvider->m_Requests.front().m_UserText.Contains(
             wxS( "\"packet_kind\":\"routing\"" ) ) );
-    BOOST_CHECK( routingProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"routing_active\":true" ) ) );
+    BOOST_REQUIRE_EQUAL(
+            routingProvider->m_Requests.back().m_ToolResults.size(), 1 );
 
-    nlohmann::json routingRequest =
-            providerRequestJson( routingProvider->m_Requests.front() );
+    nlohmann::json routingResult = toolResultPayloadJson(
+            routingProvider->m_Requests.back().m_ToolResults.front() );
     const nlohmann::json& routingPacket =
-            routingRequest["observation"]["structured_facts"]["work_state_packet"];
+            routingResult["observation"]["structured_facts"]
+                         ["work_state_packet"];
+    BOOST_CHECK_EQUAL( routingPacket["packet_kind"].get<std::string>(),
+                       "routing" );
+    BOOST_CHECK( routingPacket["routing_active"].get<bool>() );
     BOOST_REQUIRE( routingPacket.contains( "planning_target" ) );
     BOOST_CHECK_EQUAL(
             routingPacket["planning_target"]["kind"].get<std::string>(),
@@ -7187,25 +7309,28 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStatePackets )
                     ["pad_obstacle"].dump(),
             "1" );
 
-    auto* autofillProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"wait\","
-                   "\"reason_code\":\"packet_probe\"}" ) } );
+    auto* autofillProvider = new OBSERVATION_READING_WAIT_PROVIDER;
     AI_NEXT_ACTION_RUNTIME autofillRuntime{
             std::unique_ptr<AI_PROVIDER>( autofillProvider ) };
 
     BOOST_CHECK( !autofillRuntime.Update( makeAutofillTrigger() ).has_value() );
-    BOOST_REQUIRE_EQUAL( autofillProvider->m_Requests.size(), 1 );
-    BOOST_CHECK( autofillProvider->m_Requests.front().m_UserText.Contains(
+    BOOST_REQUIRE_EQUAL( autofillProvider->m_Requests.size(), 2 );
+    BOOST_CHECK( !autofillProvider->m_Requests.front().m_UserText.Contains(
             wxS( "\"packet_kind\":\"structured_surface\"" ) ) );
-    BOOST_CHECK( autofillProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"surface_count\":1" ) ) );
-    BOOST_CHECK( autofillProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"focused_control_id\":\"net_class\"" ) ) );
+    BOOST_REQUIRE_EQUAL(
+            autofillProvider->m_Requests.back().m_ToolResults.size(), 1 );
 
-    nlohmann::json autofillRequest =
-            providerRequestJson( autofillProvider->m_Requests.front() );
+    nlohmann::json autofillResult = toolResultPayloadJson(
+            autofillProvider->m_Requests.back().m_ToolResults.front() );
     const nlohmann::json& packet =
-            autofillRequest["observation"]["structured_facts"]["work_state_packet"];
+            autofillResult["observation"]["structured_facts"]
+                          ["work_state_packet"];
+
+    BOOST_CHECK_EQUAL( packet["packet_kind"].get<std::string>(),
+                       "structured_surface" );
+    BOOST_CHECK_EQUAL( packet["surface_count"].get<int>(), 1 );
+    BOOST_CHECK_EQUAL( packet["focused_control_id"].get<std::string>(),
+                       "net_class" );
 
     BOOST_REQUIRE( packet.contains( "schema_version" ) );
     BOOST_REQUIRE( packet.contains( "target_scope" ) );
@@ -7385,7 +7510,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
             wxS( "\"context_snapshot\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"visual\":{\"source\"" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "via:100,50" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "dependency_fingerprint" ) ) );
@@ -7937,8 +8062,12 @@ BOOST_AUTO_TEST_CASE( RuntimeReplayTraceRecordsFullNextActionLoop )
     BOOST_REQUIRE( trace["observation_packet"].is_object() );
     BOOST_CHECK_EQUAL( trace["observation_packet"]["observation_packet_id"].get<uint64_t>(),
                        1 );
-    BOOST_CHECK( trace["observation_packet"]["structured_facts"].contains(
+    BOOST_CHECK( !trace["observation_packet"]["structured_facts"].contains(
             "work_state_packet" ) );
+    BOOST_CHECK_EQUAL(
+            trace["observation_packet"]["structured_facts"]["context_access"]
+                 ["workspace_observation_tool"].get<std::string>(),
+            "observation_read" );
     BOOST_REQUIRE( trace["llm_decision"].is_object() );
     BOOST_CHECK_EQUAL( trace["llm_decision"]["decision_kind"].get<std::string>(),
                        "attempt" );
@@ -12064,14 +12193,9 @@ BOOST_AUTO_TEST_CASE( RuntimeValidateToolPassesRequestedValidationArgs )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolPassesRequestedViewArgs )
+BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolCapturesCurrentViewportWithoutControlArgs )
 {
-    auto* provider =
-            new RENDER_TOOL_NEXT_ACTION_PROVIDER( wxS( "{\"scope\":\"region\","
-                                                       "\"region\":{\"x\":10,\"y\":20,\"width\":300,\"height\":400},"
-                                                       "\"visible_layers\":[\"F.Cu\",\"B.Cu\"],"
-                                                       "\"include_item_types\":[\"tracks\",\"vias\"],"
-                                                       "\"include_overlays\":false,\"max_edge_pixels\":1440}" ) );
+    auto* provider = new RENDER_TOOL_NEXT_ACTION_PROVIDER( wxS( "{}" ) );
 
     PASSING_SESSION_VALIDATION_SERVICE validationService;
     PASSING_SESSION_PREVIEW_SERVICE    previewService;
@@ -12088,13 +12212,7 @@ BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolPassesRequestedViewArgs )
     nlohmann::json toolRenderArgs =
             nlohmann::json::parse( previewService.m_RenderArgs.back() );
 
-    BOOST_CHECK_EQUAL( toolRenderArgs["scope"].get<std::string>(), "region" );
-    BOOST_CHECK_EQUAL( toolRenderArgs["region"]["width"].get<int>(), 300 );
-    BOOST_REQUIRE_EQUAL( toolRenderArgs["visible_layers"].size(), 2 );
-    BOOST_CHECK_EQUAL( toolRenderArgs["visible_layers"].at( 0 ).get<std::string>(), "F.Cu" );
-    BOOST_REQUIRE_EQUAL( toolRenderArgs["include_item_types"].size(), 2 );
-    BOOST_CHECK( !toolRenderArgs["include_overlays"].get<bool>() );
-    BOOST_CHECK_EQUAL( toolRenderArgs["max_edge_pixels"].get<int>(), 1440 );
+    BOOST_CHECK( toolRenderArgs.empty() );
 
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 1 );

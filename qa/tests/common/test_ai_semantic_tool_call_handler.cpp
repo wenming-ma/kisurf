@@ -53,11 +53,11 @@ AI_TOOL_CALL_RECORD toolCall( const wxString& aToolName, const wxString& aArgume
 class TEST_BOARD_VIEW_SERVICE : public AI_BOARD_VIEW_SERVICE
 {
 public:
-    AI_BOARD_VIEW_RESULT CaptureBoardView( const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson,
-                                           const AI_EXECUTION_SESSION* aHiddenSession ) override
+    AI_BOARD_VIEW_RESULT CaptureBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const AI_EXECUTION_SESSION* aHiddenSession ) override
     {
         m_RequestId = aRequest.m_RequestId;
-        m_ArgumentsJson = aArgumentsJson;
         m_HiddenSession = aHiddenSession;
 
         AI_BOARD_VIEW_RESULT result;
@@ -74,8 +74,42 @@ public:
     }
 
     uint64_t                    m_RequestId = 0;
-    wxString                    m_ArgumentsJson;
     const AI_EXECUTION_SESSION* m_HiddenSession = nullptr;
+};
+
+
+class TEST_BOARD_VIEW_CONTROL_SERVICE : public AI_BOARD_VIEW_CONTROL_SERVICE
+{
+public:
+    AI_BOARD_VIEW_CONTROL_RESULT SetLayerVisibility(
+            const wxString& aArgumentsJson ) override
+    {
+        m_LayerArguments = aArgumentsJson;
+        AI_BOARD_VIEW_CONTROL_RESULT result;
+        result.m_Ok = true;
+        result.m_Message = wxS( "layers updated" );
+        result.m_ResultJson = wxS( "{\"status\":\"layer_visibility_updated\","
+                                   "\"visible_layers\":[\"F.Cu\"]}" );
+        return result;
+    }
+
+    AI_BOARD_VIEW_CONTROL_RESULT NavigateBoardView(
+            const AI_PROVIDER_REQUEST& aRequest,
+            const wxString& aArgumentsJson ) override
+    {
+        m_RequestId = aRequest.m_RequestId;
+        m_ViewportArguments = aArgumentsJson;
+        AI_BOARD_VIEW_CONTROL_RESULT result;
+        result.m_Ok = true;
+        result.m_Message = wxS( "viewport updated" );
+        result.m_ResultJson = wxS( "{\"status\":\"board_view_navigated\","
+                                   "\"scale\":2.0}" );
+        return result;
+    }
+
+    uint64_t m_RequestId = 0;
+    wxString m_LayerArguments;
+    wxString m_ViewportArguments;
 };
 
 
@@ -216,7 +250,7 @@ BOOST_AUTO_TEST_CASE( SemanticToolFailuresExposeFactContract )
 }
 
 
-BOOST_AUTO_TEST_CASE( BoardViewToolUsesOneParameterizedImageContract )
+BOOST_AUTO_TEST_CASE( BoardViewToolCapturesCurrentCanvasWithoutControlParameters )
 {
     TEST_BOARD_VIEW_SERVICE service;
     AI_TOOL_REGISTRY        registry;
@@ -228,23 +262,14 @@ BOOST_AUTO_TEST_CASE( BoardViewToolUsesOneParameterizedImageContract )
     BOOST_CHECK( tool->SupportsProfile( AI_AGENT_PROFILE_KIND::NextAction ) );
 
     nlohmann::json        parameters = nlohmann::json::parse( tool->ParametersSchemaJson().ToStdString() );
-    const nlohmann::json& properties = parameters["properties"];
-
-    for( const char* name : { "scope", "region", "center", "zoom", "visible_layers", "hidden_layers",
-                              "include_item_types", "exclude_item_types", "include_overlays", "max_edge_pixels" } )
-    {
-        BOOST_CHECK_MESSAGE( properties.contains( name ), name );
-    }
+    BOOST_CHECK( parameters["properties"].empty() );
+    BOOST_CHECK( !parameters["additionalProperties"].get<bool>() );
 
     AI_ACTIVITY_LOG     activityLog;
     AI_TOOL_EXECUTOR    executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
     AI_PROVIDER_REQUEST request = requestWithSelection();
     AI_TOOL_CALL_RECORD call =
-            toolCall( wxS( "kisurf_get_board_view" ), wxS( "{\"scope\":\"region\","
-                                                           "\"region\":{\"x\":10,\"y\":20,\"width\":30,\"height\":40},"
-                                                           "\"zoom\":1.5,\"visible_layers\":[\"F.Cu\"],"
-                                                           "\"exclude_item_types\":[\"zones\"],"
-                                                           "\"include_overlays\":false,\"max_edge_pixels\":1024}" ) );
+            toolCall( wxS( "kisurf_get_board_view" ), wxS( "{}" ) );
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall( request, call, nullptr );
 
@@ -252,9 +277,6 @@ BOOST_AUTO_TEST_CASE( BoardViewToolUsesOneParameterizedImageContract )
     BOOST_CHECK( result.m_Executed );
     BOOST_CHECK( result.m_ErrorCode.IsEmpty() );
     BOOST_CHECK_EQUAL( service.m_RequestId, request.m_RequestId );
-    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"scope\":\"region\"" ) ) );
-    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"visible_layers\":[\"F.Cu\"]" ) ) );
-    BOOST_CHECK( service.m_ArgumentsJson.Contains( wxS( "\"exclude_item_types\":[\"zones\"]" ) ) );
     BOOST_CHECK( result.m_Visual.HasPixels() );
     BOOST_CHECK_EQUAL( result.m_Visual.m_DataUri, wxString( wxS( "data:image/png;base64,dW5pdA==" ) ) );
 
@@ -262,6 +284,45 @@ BOOST_AUTO_TEST_CASE( BoardViewToolUsesOneParameterizedImageContract )
     BOOST_CHECK( envelope["ok"].get<bool>() );
     BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(), "kisurf_get_board_view" );
     BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(), "board_view_captured" );
+
+    AI_TOOL_INVOCATION_RESULT rejected = executor.HandleToolCall(
+            request, toolCall( wxS( "kisurf_get_board_view" ),
+                               wxS( "{\"zoom\":2}" ) ), nullptr );
+    BOOST_CHECK( !rejected.m_Allowed );
+    BOOST_CHECK_EQUAL( service.m_RequestId, request.m_RequestId );
+}
+
+
+BOOST_AUTO_TEST_CASE( BoardViewControlResponsibilitiesUseDedicatedTools )
+{
+    TEST_BOARD_VIEW_CONTROL_SERVICE service;
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<AI_BOARD_LAYER_VISIBILITY_TOOL>( &service ) );
+    registry.Register( std::make_unique<AI_BOARD_VIEWPORT_NAVIGATION_TOOL>( &service ) );
+    AI_ACTIVITY_LOG activityLog;
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
+    AI_PROVIDER_REQUEST request = requestWithSelection();
+
+    AI_TOOL_INVOCATION_RESULT layers = executor.HandleToolCall(
+            request,
+            toolCall( wxS( "kisurf_set_board_layer_visibility" ),
+                      wxS( "{\"mode\":\"only\",\"layers\":[\"F.Cu\"]}" ) ) );
+    BOOST_CHECK( layers.m_Allowed );
+    BOOST_CHECK( layers.m_Executed );
+    BOOST_CHECK( service.m_LayerArguments.Contains( wxS( "\"mode\":\"only\"" ) ) );
+    BOOST_CHECK( layers.m_ResultJson.Contains(
+            wxS( "\"effect\":\"editor_view_mutation\"" ) ) );
+    BOOST_CHECK( !layers.m_ResultJson.Contains(
+            wxS( "\"board_changed\":true" ) ) );
+
+    AI_TOOL_INVOCATION_RESULT viewport = executor.HandleToolCall(
+            request,
+            toolCall( wxS( "kisurf_navigate_board_view" ),
+                      wxS( "{\"operation\":\"zoom_in\",\"factor\":2}" ) ) );
+    BOOST_CHECK( viewport.m_Allowed );
+    BOOST_CHECK( viewport.m_Executed );
+    BOOST_CHECK_EQUAL( service.m_RequestId, request.m_RequestId );
+    BOOST_CHECK( service.m_ViewportArguments.Contains( wxS( "\"operation\":\"zoom_in\"" ) ) );
 }
 
 

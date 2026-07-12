@@ -25,6 +25,7 @@ enum class AI_AGENT_PROFILE_KIND
 enum class AI_TOOL_EFFECT_CLASS
 {
     ReadOnly,
+    EditorViewMutation,
     LiveMutation,
     HiddenMutation,
     RuntimeOnlyPromotion

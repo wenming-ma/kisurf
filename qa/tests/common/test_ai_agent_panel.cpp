@@ -639,28 +639,25 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesNextActionAgentToggleSurface )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelNextActionTimerIsOneShotSemanticDebounce )
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionUsesEventLoopDispatchWithoutTimer )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string enableBody = sourceFunctionBody(
             source, "void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )",
             "bool AI_AGENT_PANEL::NextActionAgentEnabled() const" );
-    const std::string scheduleBody = sourceFunctionBody(
-            source, "void AI_AGENT_PANEL::scheduleNextActionSemanticTick(",
+    const std::string queueBody = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::QueueNextActionSemanticEvent(",
             "void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(" );
 
     BOOST_CHECK_EQUAL( source.find( "m_NextActionPulseTimer" ),
                        std::string::npos );
-    BOOST_CHECK( source.find( "m_NextActionSemanticTimer" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "m_NextActionSemanticTimer" ),
+                       std::string::npos );
     BOOST_CHECK_EQUAL( enableBody.find( "Start( 1500 )" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionSemanticTimer.Start(" ),
-                       std::string::npos );
-    BOOST_CHECK( scheduleBody.find( "m_NextActionSemanticTimer.StartOnce( 200 )" )
-                 != std::string::npos );
-    BOOST_CHECK_EQUAL( scheduleBody.find( "m_NextActionSemanticTimer.Start( 750 )" ),
-                       std::string::npos );
+    BOOST_CHECK( queueBody.find( "CallAfter" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( queueBody.find( "StartOnce" ), std::string::npos );
+    BOOST_CHECK_EQUAL( queueBody.find( "wxTimer" ), std::string::npos );
 }
 
 
@@ -719,6 +716,19 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickTargetsActiveSemanticStates )
     placing.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
     placing.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingVia;
     BOOST_CHECK( AiAgentSnapshotNeedsNextActionTick( placing ) );
+
+    AI_CONTEXT_SNAPSHOT selectedFootprint;
+    selectedFootprint.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    selectedFootprint.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    selectedFootprint.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::Selecting;
+    AI_OBJECT_REF footprint;
+    footprint.m_Type = PCB_FOOTPRINT_T;
+    selectedFootprint.m_SelectedObjects.push_back( footprint );
+    BOOST_CHECK( AiAgentSnapshotNeedsNextActionTick( selectedFootprint ) );
+
+    AI_CONTEXT_SNAPSHOT emptySelection = selectedFootprint;
+    emptySelection.m_SelectedObjects.clear();
+    BOOST_CHECK( !AiAgentSnapshotNeedsNextActionTick( emptySelection ) );
 
     AI_CONTEXT_SNAPSHOT panel;
     panel.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -1324,18 +1334,42 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticUiTreeDoesNotRequestPanelStateSnapshot )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelRecordActivityUsesSemanticNextActionTickGate )
+BOOST_AUTO_TEST_CASE( AgentPanelRecordActivityOnlyQueuesSemanticBoundaryWork )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string body = sourceFunctionBody(
             source, "void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )",
             "void AI_AGENT_PANEL::updateModeControls()" );
 
-    BOOST_CHECK( body.find( "AiAgentSnapshotNeedsNextActionTick" )
+    BOOST_CHECK_EQUAL( body.find( "contextSnapshotWithPanelState" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( body.find( "AiAgentSnapshotNeedsNextActionTick" ),
+                       std::string::npos );
+    BOOST_CHECK( body.find( "isRawPointerActivity" ) != std::string::npos );
+    BOOST_CHECK( body.find( "QueueNextActionSemanticEvent" )
                  != std::string::npos );
-    BOOST_CHECK( body.find( "AiAgentShouldQueueNextActionTick" )
+    BOOST_CHECK( body.find( "ExpireActiveSuggestions" )
                  != std::string::npos );
-    BOOST_CHECK( body.find( "m_LastNextActionTickFingerprint" )
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelSamplesContextOnlyAfterSemanticEventDispatch )
+{
+    const std::string source = readAiAgentPanelSource();
+    const std::string queueBody = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::QueueNextActionSemanticEvent(",
+            "void AI_AGENT_PANEL::resumeDeferredNextActionSemanticEvent()" );
+    const std::string eventBody = sourceFunctionBody(
+            source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
+            "void AI_AGENT_PANEL::RefreshTimeline()" );
+
+    BOOST_CHECK_EQUAL( queueBody.find( "contextSnapshotWithPanelState" ),
+                       std::string::npos );
+    BOOST_CHECK( queueBody.find( "m_Generation.fetch_add" )
+                 != std::string::npos );
+    BOOST_CHECK( queueBody.find( "m_NextActionSemanticTickPending" )
+                 != std::string::npos );
+    BOOST_CHECK( eventBody.find( "contextSnapshotWithPanelState" )
                  != std::string::npos );
 }
 
@@ -1352,20 +1386,20 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionAgentIsSemanticEventDriven )
 
     BOOST_CHECK_EQUAL( enableBody.find( "Start( 1500" ),
                        std::string::npos );
-    BOOST_CHECK_EQUAL( enableBody.find( "m_NextActionSemanticTimer.Start(" ),
+    BOOST_CHECK_EQUAL( source.find( "m_NextActionSemanticTimer" ),
                        std::string::npos );
-    BOOST_CHECK( recordBody.find( "scheduleNextActionSemanticTick" )
+    BOOST_CHECK( recordBody.find( "QueueNextActionSemanticEvent" )
                  != std::string::npos );
     BOOST_CHECK_EQUAL( recordBody.find( "queueNextActionSuggestionUpdate" ),
                        std::string::npos );
 
-    const std::string scheduleBody = sourceFunctionBody(
-            source, "void AI_AGENT_PANEL::scheduleNextActionSemanticTick(",
+    const std::string queueBody = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::QueueNextActionSemanticEvent(",
             "void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(" );
 
-    BOOST_CHECK( scheduleBody.find( "StartOnce" ) != std::string::npos );
-    BOOST_CHECK_EQUAL( scheduleBody.find( "Start( 1500" ), std::string::npos );
-    BOOST_CHECK_EQUAL( scheduleBody.find( "empty_retry" ), std::string::npos );
+    BOOST_CHECK( queueBody.find( "CallAfter" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( queueBody.find( "StartOnce" ), std::string::npos );
+    BOOST_CHECK_EQUAL( queueBody.find( "empty_retry" ), std::string::npos );
     BOOST_CHECK_EQUAL( source.find( "ShouldContinueNextActionIdlePulse" ),
                        std::string::npos );
     BOOST_CHECK_EQUAL( source.find( "PulseNextActionAgent" ),
@@ -1421,10 +1455,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelResetsNextActionTickAfterSuggestionReview )
                  != std::string::npos );
     BOOST_CHECK( rejectBody.find( "m_LastNextActionTickFingerprint.Clear()" )
                  != std::string::npos );
-    BOOST_CHECK( acceptBody.find( "scheduleNextActionSemanticTick" )
-                 != std::string::npos );
-    BOOST_CHECK( rejectBody.find( "scheduleNextActionSemanticTick" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( acceptBody.find( "QueueNextActionSemanticEvent" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( rejectBody.find( "QueueNextActionSemanticEvent" ),
+                       std::string::npos );
 }
 
 

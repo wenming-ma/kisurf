@@ -17,6 +17,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <vector>
 #include <wx/string.h>
 
@@ -383,6 +384,7 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     wxString                         m_PromptTraceJson;
     std::vector<AI_PROVIDER_INPUT_BLOCK> m_ProviderInputBlocks;
     std::vector<AI_PROVIDER_INPUT_BLOCK> m_RetrievedMemoryBlocks;
+    std::function<bool()>            m_CancelCheck;
 };
 
 struct KICOMMON_API AI_PROVIDER_RESPONSE

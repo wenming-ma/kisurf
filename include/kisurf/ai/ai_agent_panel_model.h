@@ -159,7 +159,8 @@ public:
 
     std::optional<AI_SUGGESTION_RECORD> UpdateNextActionSuggestionsIfEnabled(
             AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_ACTIVITY_RECORD aActivity,
-            const wxString& aReason );
+            const wxString& aReason,
+            AI_RUNTIME_CANCEL_CHECK aCancelCheck = {} );
     std::optional<AI_SUGGESTION_RECORD> AddSuggestion( AI_SUGGESTION_RECORD aSuggestion );
     std::vector<AI_SUGGESTION_RECORD> Suggestions() const;
     std::optional<AI_SUGGESTION_RECORD> FindSuggestion( uint64_t aSuggestionId ) const;
@@ -174,6 +175,7 @@ public:
     bool MarkSuggestionAccepted( uint64_t aSuggestionId );
     bool RejectSuggestion( uint64_t aSuggestionId );
     bool ExpireSuggestion( uint64_t aSuggestionId );
+    size_t ExpireActiveSuggestions();
     size_t ExpireSuggestions( const AI_CONTEXT_VERSION& aCurrentVersion );
     size_t ExpireSuggestions( const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentVersion );
 

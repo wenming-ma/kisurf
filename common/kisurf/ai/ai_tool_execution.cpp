@@ -33,6 +33,7 @@ const char* effectClassName( AI_TOOL_EFFECT_CLASS aEffectClass )
     switch( aEffectClass )
     {
     case AI_TOOL_EFFECT_CLASS::ReadOnly: return "read_only";
+    case AI_TOOL_EFFECT_CLASS::EditorViewMutation: return "editor_view_mutation";
     case AI_TOOL_EFFECT_CLASS::LiveMutation: return "live_mutation";
     case AI_TOOL_EFFECT_CLASS::HiddenMutation: return "hidden_mutation";
     case AI_TOOL_EFFECT_CLASS::RuntimeOnlyPromotion: return "runtime_only_promotion";
@@ -177,7 +178,8 @@ nlohmann::json envelopeResultSchemaJson( nlohmann::json aPayloadSchema )
             { "effect",
               { { "type", "string" },
                 { "enum",
-                  nlohmann::json::array( { "read_only", "live_mutation",
+                  nlohmann::json::array( { "read_only", "editor_view_mutation",
+                                            "live_mutation",
                                             "hidden_mutation",
                                             "runtime_only_promotion",
                                             "no_state_change" } ) } } },

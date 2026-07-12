@@ -1306,7 +1306,8 @@ std::vector<AI_AGENT_WORKSPACE_CONTEXT_STATE> AI_AGENT_PANEL_MODEL::WorkspaceCon
 std::optional<AI_SUGGESTION_RECORD>
 AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
         AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_ACTIVITY_RECORD aActivity,
-        const wxString& aReason )
+        const wxString& aReason,
+        AI_RUNTIME_CANCEL_CHECK aCancelCheck )
 {
     if( !m_NextActionAgentEnabled )
         return std::nullopt;
@@ -1316,16 +1317,6 @@ AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
 
     m_LastNextActionProjectId = aContextSnapshot.m_ProjectId;
     m_LastNextActionDocumentId = aContextSnapshot.m_DocumentId;
-
-    AI_NEXT_ACTION_CONTEXT_VERSION ownershipContext =
-            AiNextActionContextVersionFromSnapshot( aContextSnapshot,
-                                                    aActivity.m_Sequence );
-
-    if( !TryAcquireDocumentWriteOwnership( wxS( "nextaction" ),
-                                           ownershipContext ) )
-    {
-        return std::nullopt;
-    }
 
     const AI_CONTEXT_SNAPSHOT failureContext = aContextSnapshot;
     const AI_ACTIVITY_RECORD   failureActivity = aActivity;
@@ -1340,14 +1331,12 @@ AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
         trigger.m_Reason = aReason;
         trigger.m_PreviewOnly = true;
         std::optional<AI_SUGGESTION_RECORD> suggestion =
-                m_NextActionRuntime->Update( std::move( trigger ) );
-
-        ReleaseDocumentWriteOwnership( wxS( "nextaction" ), ownershipContext );
+                m_NextActionRuntime->Update( std::move( trigger ),
+                                             std::move( aCancelCheck ) );
         return suggestion;
     }
     catch( const std::exception& e )
     {
-        ReleaseDocumentWriteOwnership( wxS( "nextaction" ), ownershipContext );
         RecordActivity( nextActionRuntimeFailureRecord(
                 failureContext, failureActivity, aReason,
                 wxS( "next_action_runtime_exception" ),
@@ -1356,7 +1345,6 @@ AI_AGENT_PANEL_MODEL::UpdateNextActionSuggestionsIfEnabled(
     }
     catch( ... )
     {
-        ReleaseDocumentWriteOwnership( wxS( "nextaction" ), ownershipContext );
         RecordActivity( nextActionRuntimeFailureRecord(
                 failureContext, failureActivity, aReason,
                 wxS( "next_action_runtime_exception" ),
@@ -1503,6 +1491,12 @@ bool AI_AGENT_PANEL_MODEL::RejectSuggestion( uint64_t aSuggestionId )
 bool AI_AGENT_PANEL_MODEL::ExpireSuggestion( uint64_t aSuggestionId )
 {
     return m_NextActionRuntime && m_NextActionRuntime->Expire( aSuggestionId );
+}
+
+
+size_t AI_AGENT_PANEL_MODEL::ExpireActiveSuggestions()
+{
+    return m_NextActionRuntime ? m_NextActionRuntime->ExpireActive() : 0;
 }
 
 

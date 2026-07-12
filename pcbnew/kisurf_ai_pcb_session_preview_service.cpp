@@ -1047,40 +1047,6 @@ std::optional<AI_OBJECT_REF> previewRefForShadowItem( const AI_SHADOW_ITEM& aIte
 }
 
 
-struct BOARD_VIEW_STATE_GUARD
-{
-    BOARD_VIEW_STATE_GUARD( KIGFX::VIEW& aView, EDA_DRAW_PANEL_GAL& aCanvas ) :
-            m_View( aView ),
-            m_Canvas( aCanvas ),
-            m_Scale( aView.GetScale() ),
-            m_Center( aView.GetCenter() )
-    {
-        m_LayerVisibility.reserve( GAL_LAYER_ID_END );
-
-        for( int layer = 0; layer < GAL_LAYER_ID_END; ++layer )
-            m_LayerVisibility.push_back( aView.IsLayerVisible( layer ) );
-    }
-
-    ~BOARD_VIEW_STATE_GUARD()
-    {
-        for( int layer = 0; layer < static_cast<int>( m_LayerVisibility.size() ); ++layer )
-        {
-            m_View.SetLayerVisible( layer, m_LayerVisibility[layer] );
-        }
-
-        m_View.SetScale( m_Scale );
-        m_View.SetCenter( m_Center );
-        m_Canvas.Refresh();
-    }
-
-    KIGFX::VIEW&        m_View;
-    EDA_DRAW_PANEL_GAL& m_Canvas;
-    double              m_Scale;
-    VECTOR2D            m_Center;
-    std::vector<bool>   m_LayerVisibility;
-};
-
-
 bool jsonNumber( const nlohmann::json& aObject, const char* aKey, double& aValue )
 {
     if( !aObject.is_object() || !aObject.contains( aKey ) || !aObject[aKey].is_number() )
@@ -1170,7 +1136,8 @@ void fitViewToBox( KIGFX::VIEW& aView, EDA_DRAW_PANEL_GAL& aCanvas, const BOX2I&
 }
 
 
-void setBoardLayerVisible( KIGFX::VIEW& aView, PCB_LAYER_ID aLayer, bool aVisible )
+void setBoardLayerVisible( KIGFX::VIEW& aView, PCB_LAYER_ID aLayer,
+                           bool aVisible )
 {
     if( aLayer < 0 || aLayer >= PCB_LAYER_ID_COUNT )
         return;
@@ -1183,94 +1150,15 @@ void setBoardLayerVisible( KIGFX::VIEW& aView, PCB_LAYER_ID aLayer, bool aVisibl
 }
 
 
-bool applyNamedLayers( BOARD& aBoard, KIGFX::VIEW& aView, const nlohmann::json& aArguments, wxString& aError )
+nlohmann::json visibleLayerNames( const BOARD& aBoard )
 {
-    auto applyList = [&]( const char* aKey, bool aVisible )
-    {
-        if( !aArguments.contains( aKey ) )
-            return true;
+    nlohmann::json names = nlohmann::json::array();
+    const LSET visible = aBoard.GetVisibleLayers() & aBoard.GetEnabledLayers();
 
-        for( const nlohmann::json& value : aArguments[aKey] )
-        {
-            const wxString     name = wxString::FromUTF8( value.get_ref<const std::string&>().c_str() );
-            const PCB_LAYER_ID layer = aBoard.GetLayerID( name );
+    for( PCB_LAYER_ID layer : visible.UIOrder() )
+        names.push_back( toUtf8String( aBoard.GetLayerName( layer ) ) );
 
-            if( layer == UNDEFINED_LAYER )
-            {
-                aError = wxString::Format( wxS( "Unknown board layer '%s'." ), name );
-                return false;
-            }
-
-            setBoardLayerVisible( aView, layer, aVisible );
-        }
-
-        return true;
-    };
-
-    if( aArguments.contains( "visible_layers" ) )
-    {
-        for( int layer = 0; layer < PCB_LAYER_ID_COUNT; ++layer )
-            setBoardLayerVisible( aView, static_cast<PCB_LAYER_ID>( layer ), false );
-
-        if( !applyList( "visible_layers", true ) )
-            return false;
-    }
-
-    return applyList( "hidden_layers", false );
-}
-
-
-void setItemTypeVisible( KIGFX::VIEW& aView, const std::string& aType, bool aVisible )
-{
-    if( aType == "tracks" )
-        aView.SetLayerVisible( LAYER_TRACKS, aVisible );
-    else if( aType == "vias" )
-        aView.SetLayerVisible( LAYER_VIAS, aVisible );
-    else if( aType == "pads" )
-        aView.SetLayerVisible( LAYER_PADS, aVisible );
-    else if( aType == "zones" )
-        aView.SetLayerVisible( LAYER_ZONES, aVisible );
-    else if( aType == "footprints" )
-    {
-        aView.SetLayerVisible( LAYER_FOOTPRINTS_FR, aVisible );
-        aView.SetLayerVisible( LAYER_FOOTPRINTS_BK, aVisible );
-    }
-}
-
-
-void applyItemTypeFilters( KIGFX::VIEW& aView, const nlohmann::json& aArguments )
-{
-    static const std::array<const char*, 5> allTypes = { "tracks", "vias", "pads", "zones", "footprints" };
-
-    if( aArguments.contains( "include_item_types" ) )
-    {
-        for( const char* type : allTypes )
-            setItemTypeVisible( aView, type, false );
-
-        for( const nlohmann::json& value : aArguments["include_item_types"] )
-            setItemTypeVisible( aView, value.get<std::string>(), true );
-    }
-
-    if( aArguments.contains( "exclude_item_types" ) )
-    {
-        for( const nlohmann::json& value : aArguments["exclude_item_types"] )
-            setItemTypeVisible( aView, value.get<std::string>(), false );
-    }
-}
-
-
-void applyOverlayVisibility( KIGFX::VIEW& aView, const nlohmann::json& aArguments )
-{
-    if( !aArguments.contains( "include_overlays" ) || aArguments["include_overlays"].get<bool>() )
-    {
-        return;
-    }
-
-    for( int layer : { LAYER_SELECT_OVERLAY, LAYER_CURSOR, LAYER_RATSNEST, LAYER_ANCHOR, LAYER_POINTS, LAYER_GP_OVERLAY,
-                       LAYER_AUX_ITEMS } )
-    {
-        aView.SetLayerVisible( layer, false );
-    }
+    return names;
 }
 
 
@@ -1381,10 +1269,12 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::KISURF_AI_PCB_SESSION_PREVIEW_SERVICE(
 
 KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::KISURF_AI_PCB_SESSION_PREVIEW_SERVICE(
         BOARD_PROVIDER aBoardProvider, VIEW_PROVIDER aViewProvider,
-        CANVAS_PROVIDER aCanvasProvider ) :
+        CANVAS_PROVIDER aCanvasProvider,
+        VIEW_STATE_CHANGED_HANDLER aViewStateChangedHandler ) :
         m_BoardProvider( std::move( aBoardProvider ) ),
         m_ViewProvider( std::move( aViewProvider ) ),
-        m_CanvasProvider( std::move( aCanvasProvider ) )
+        m_CanvasProvider( std::move( aCanvasProvider ) ),
+        m_ViewStateChangedHandler( std::move( aViewStateChangedHandler ) )
 {
 }
 
@@ -1546,7 +1436,6 @@ AI_SESSION_PREVIEW_RESULT KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::RenderPreview(
 
 AI_BOARD_VIEW_RESULT
 KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUEST&  aRequest,
-                                                         const wxString&             aArgumentsJson,
                                                          const AI_EXECUTION_SESSION* aHiddenSession )
 {
     AI_BOARD_VIEW_RESULT result;
@@ -1579,79 +1468,12 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
         return result;
     }
 
-    const nlohmann::json   arguments = parseObjectJson( aArgumentsJson );
-    BOARD_VIEW_STATE_GUARD viewState( *m_CurrentView, *canvas );
-    const std::string      scope = arguments.value( "scope", "current_view" );
-
-    if( scope == "board" )
-    {
-        fitViewToBox( *m_CurrentView, *canvas, m_CurrentBoard->GetBoundingBox() );
-    }
-    else if( scope == "selection" )
-    {
-        std::optional<BOX2I> box = selectionBox( aRequest.m_ContextSnapshot );
-
-        if( !box )
-        {
-            result.m_ErrorCode = wxS( "selection_view_unavailable" );
-            result.m_Message = wxS( "The current selection has no usable bounds." );
-            result.m_ResultJson = fromJson( { { "status", "selection_view_unavailable" } } );
-            return result;
-        }
-
-        fitViewToBox( *m_CurrentView, *canvas, *box );
-    }
-    else if( scope == "region" )
-    {
-        std::optional<BOX2I> box = arguments.contains( "region" ) ? jsonBox( arguments["region"] ) : std::nullopt;
-
-        if( !box )
-        {
-            result.m_ErrorCode = wxS( "invalid_board_view_region" );
-            result.m_Message = wxS( "scope=region requires a positive region rectangle." );
-            result.m_ResultJson = fromJson( { { "status", "invalid_board_view_region" } } );
-            return result;
-        }
-
-        fitViewToBox( *m_CurrentView, *canvas, *box );
-    }
-
-    if( arguments.contains( "center" ) )
-    {
-        double x = 0.0;
-        double y = 0.0;
-
-        if( jsonNumber( arguments["center"], "x", x ) && jsonNumber( arguments["center"], "y", y ) )
-        {
-            m_CurrentView->SetCenter( VECTOR2D( x, y ) );
-        }
-    }
-
-    if( arguments.contains( "zoom" ) )
-    {
-        m_CurrentView->SetScale( m_CurrentView->GetScale() * arguments["zoom"].get<double>() );
-    }
-
-    wxString layerError;
-
-    if( !applyNamedLayers( *m_CurrentBoard, *m_CurrentView, arguments, layerError ) )
-    {
-        result.m_ErrorCode = wxS( "unknown_board_layer" );
-        result.m_Message = layerError;
-        result.m_ResultJson =
-                fromJson( { { "status", "unknown_board_layer" }, { "message", toUtf8String( layerError ) } } );
-        return result;
-    }
-
-    applyItemTypeFilters( *m_CurrentView, arguments );
-    applyOverlayVisibility( *m_CurrentView, arguments );
-
     AI_VISUAL_SNAPSHOT snapshot;
     size_t             renderedItemCount = 0;
 
     if( aHiddenSession )
     {
-        nlohmann::json previewArguments = arguments;
+        nlohmann::json previewArguments = nlohmann::json::object();
         previewArguments["mode"] = "board_view_capture";
         previewArguments["scope"] = "session";
 
@@ -1676,7 +1498,8 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
         frameRequest.m_Source = wxS( "pcbnew.board_view_tool" );
 
         AI_VISUAL_OBSERVATION_ARTIFACT artifact;
-        BuildAiVisualContextFrameFromCanvas( *canvas, artifact, frameRequest, captureOptions( arguments ) );
+        BuildAiVisualContextFrameFromCanvas( *canvas, artifact, frameRequest,
+                                             AI_VISUAL_CAPTURE_OPTIONS() );
         snapshot = std::move( artifact.m_Snapshot );
     }
 
@@ -1709,11 +1532,210 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
                                       { "target", aHiddenSession ? "hidden_attempt" : "live_board" },
                                       { "image", std::move( image ) },
                                       { "effective_view",
-                                        { { "scope", scope },
+                                        { { "scope", "current_view" },
                                           { "center", { { "x", effectiveCenter.x }, { "y", effectiveCenter.y } } },
                                           { "scale", m_CurrentView->GetScale() },
-                                          { "rendered_hidden_item_count", renderedItemCount },
-                                          { "requested", arguments } } } } );
+                                          { "rendered_hidden_item_count", renderedItemCount } } } } );
+    return result;
+}
+
+
+AI_BOARD_VIEW_CONTROL_RESULT
+KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::SetLayerVisibility(
+        const wxString& aArgumentsJson )
+{
+    AI_BOARD_VIEW_CONTROL_RESULT result;
+
+    if( !wxThread::IsMain() )
+    {
+        result.m_ErrorCode = wxS( "board_view_control_requires_main_thread" );
+        result.m_Message = wxS( "PCB board-view control must run on the editor thread." );
+        result.m_ResultJson = fromJson( { { "status", "board_view_control_requires_main_thread" } } );
+        return result;
+    }
+
+    AI_SESSION_PREVIEW_RESULT backendResult;
+
+    if( !ensureBackend( backendResult ) )
+    {
+        result.m_ErrorCode = backendResult.m_ErrorCode;
+        result.m_Message = backendResult.m_Message;
+        result.m_ResultJson = fromJson( { { "status", "board_view_backend_unavailable" } } );
+        return result;
+    }
+
+    EDA_DRAW_PANEL_GAL* canvas = m_CanvasProvider ? m_CanvasProvider() : nullptr;
+
+    if( !canvas )
+    {
+        result.m_ErrorCode = wxS( "board_view_canvas_unavailable" );
+        result.m_Message = wxS( "PCB layer visibility control cannot access the active canvas." );
+        result.m_ResultJson = fromJson( { { "status", "board_view_canvas_unavailable" } } );
+        return result;
+    }
+
+    const nlohmann::json arguments = parseObjectJson( aArgumentsJson );
+    const std::string mode = arguments.value( "mode", std::string() );
+    LSET visible = mode == "only" ? LSET() : m_CurrentBoard->GetVisibleLayers();
+
+    for( const nlohmann::json& value : arguments.value( "layers", nlohmann::json::array() ) )
+    {
+        const wxString name = wxString::FromUTF8(
+                value.get_ref<const std::string&>().c_str() );
+        const PCB_LAYER_ID layer = m_CurrentBoard->GetLayerID( name );
+
+        if( layer == UNDEFINED_LAYER )
+        {
+            result.m_ErrorCode = wxS( "unknown_board_layer" );
+            result.m_Message = wxString::Format( wxS( "Unknown board layer '%s'." ), name );
+            result.m_ResultJson = fromJson( { { "status", "unknown_board_layer" },
+                                              { "layer", toUtf8String( name ) } } );
+            return result;
+        }
+
+        if( !m_CurrentBoard->GetEnabledLayers().Contains( layer ) )
+        {
+            result.m_ErrorCode = wxS( "board_layer_not_enabled" );
+            result.m_Message = wxString::Format(
+                    wxS( "Board layer '%s' is not enabled in this stackup." ), name );
+            result.m_ResultJson = fromJson( { { "status", "board_layer_not_enabled" },
+                                              { "layer", toUtf8String( name ) } } );
+            return result;
+        }
+
+        if( mode == "hide" )
+            visible.reset( layer );
+        else
+            visible.set( layer );
+    }
+
+    visible &= m_CurrentBoard->GetEnabledLayers();
+    m_CurrentBoard->SetVisibleLayers( visible );
+
+    for( int layer = 0; layer < PCB_LAYER_ID_COUNT; ++layer )
+    {
+        const PCB_LAYER_ID boardLayer = static_cast<PCB_LAYER_ID>( layer );
+        setBoardLayerVisible( *m_CurrentView, boardLayer,
+                              visible.Contains( boardLayer ) );
+    }
+
+    if( m_ViewStateChangedHandler )
+        m_ViewStateChangedHandler();
+
+    canvas->Refresh();
+    result.m_Ok = true;
+    result.m_Message = wxS( "Board layer visibility updated." );
+    result.m_ResultJson = fromJson( { { "status", "layer_visibility_updated" },
+                                      { "mode", mode },
+                                      { "visible_layers", visibleLayerNames( *m_CurrentBoard ) } } );
+    return result;
+}
+
+
+AI_BOARD_VIEW_CONTROL_RESULT
+KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::NavigateBoardView(
+        const AI_PROVIDER_REQUEST& aRequest, const wxString& aArgumentsJson )
+{
+    AI_BOARD_VIEW_CONTROL_RESULT result;
+
+    if( !wxThread::IsMain() )
+    {
+        result.m_ErrorCode = wxS( "board_view_control_requires_main_thread" );
+        result.m_Message = wxS( "PCB board-view control must run on the editor thread." );
+        result.m_ResultJson = fromJson( { { "status", "board_view_control_requires_main_thread" } } );
+        return result;
+    }
+
+    AI_SESSION_PREVIEW_RESULT backendResult;
+
+    if( !ensureBackend( backendResult ) )
+    {
+        result.m_ErrorCode = backendResult.m_ErrorCode;
+        result.m_Message = backendResult.m_Message;
+        result.m_ResultJson = fromJson( { { "status", "board_view_backend_unavailable" } } );
+        return result;
+    }
+
+    EDA_DRAW_PANEL_GAL* canvas = m_CanvasProvider ? m_CanvasProvider() : nullptr;
+
+    if( !canvas )
+    {
+        result.m_ErrorCode = wxS( "board_view_canvas_unavailable" );
+        result.m_Message = wxS( "PCB viewport navigation cannot access the active canvas." );
+        result.m_ResultJson = fromJson( { { "status", "board_view_canvas_unavailable" } } );
+        return result;
+    }
+
+    const nlohmann::json arguments = parseObjectJson( aArgumentsJson );
+    const std::string operation = arguments.value( "operation", std::string() );
+
+    if( operation == "zoom_in" || operation == "zoom_out" )
+    {
+        const double factor = arguments.value( "factor", 1.5 );
+        m_CurrentView->SetScale( operation == "zoom_in"
+                                        ? m_CurrentView->GetScale() * factor
+                                        : m_CurrentView->GetScale() / factor );
+    }
+    else if( operation == "fit_board" )
+    {
+        fitViewToBox( *m_CurrentView, *canvas, m_CurrentBoard->GetBoundingBox() );
+    }
+    else if( operation == "fit_selection" )
+    {
+        std::optional<BOX2I> box = selectionBox( aRequest.m_ContextSnapshot );
+
+        if( !box )
+        {
+            result.m_ErrorCode = wxS( "selection_view_unavailable" );
+            result.m_Message = wxS( "The current selection has no usable bounds." );
+            result.m_ResultJson = fromJson( { { "status", "selection_view_unavailable" } } );
+            return result;
+        }
+
+        fitViewToBox( *m_CurrentView, *canvas, *box );
+    }
+    else if( operation == "fit_region" )
+    {
+        std::optional<BOX2I> box = arguments.contains( "region" )
+                                          ? jsonBox( arguments["region"] )
+                                          : std::nullopt;
+
+        if( !box )
+        {
+            result.m_ErrorCode = wxS( "invalid_board_view_region" );
+            result.m_Message = wxS( "fit_region requires a positive region rectangle." );
+            result.m_ResultJson = fromJson( { { "status", "invalid_board_view_region" } } );
+            return result;
+        }
+
+        fitViewToBox( *m_CurrentView, *canvas, *box );
+    }
+    else if( operation == "center_on" )
+    {
+        double x = 0.0;
+        double y = 0.0;
+
+        if( !arguments.contains( "center" )
+            || !jsonNumber( arguments["center"], "x", x )
+            || !jsonNumber( arguments["center"], "y", y ) )
+        {
+            result.m_ErrorCode = wxS( "invalid_board_view_center" );
+            result.m_Message = wxS( "center_on requires finite center coordinates." );
+            result.m_ResultJson = fromJson( { { "status", "invalid_board_view_center" } } );
+            return result;
+        }
+
+        m_CurrentView->SetCenter( VECTOR2D( x, y ) );
+    }
+
+    canvas->Refresh();
+    const VECTOR2D center = m_CurrentView->GetCenter();
+    result.m_Ok = true;
+    result.m_Message = wxS( "Board viewport updated." );
+    result.m_ResultJson = fromJson( { { "status", "board_view_navigated" },
+                                      { "operation", operation },
+                                      { "center", { { "x", center.x }, { "y", center.y } } },
+                                      { "scale", m_CurrentView->GetScale() } } );
     return result;
 }
 

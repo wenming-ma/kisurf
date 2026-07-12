@@ -61,6 +61,132 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
+std::string boundedUtf8String( const wxString& aText, size_t aMaxCharacters )
+{
+    if( aText.length() <= aMaxCharacters )
+        return toUtf8String( aText );
+
+    return toUtf8String( aText.Left( aMaxCharacters ) );
+}
+
+
+nlohmann::json boundedObservationValue( const nlohmann::json& aValue,
+                                        size_t aDepth = 0 )
+{
+    constexpr size_t MAX_DEPTH = 8;
+    constexpr size_t MAX_ARRAY_ITEMS = 16;
+    constexpr size_t MAX_OBJECT_FIELDS = 48;
+    constexpr size_t MAX_STRING_CHARACTERS = 512;
+
+    if( aValue.is_string() )
+    {
+        const std::string& value = aValue.get_ref<const std::string&>();
+
+        if( value.size() > MAX_STRING_CHARACTERS )
+            return "[omitted oversized string]";
+
+        return aValue;
+    }
+
+    if( !aValue.is_array() && !aValue.is_object() )
+        return aValue;
+
+    if( aDepth >= MAX_DEPTH )
+        return "[omitted nested value]";
+
+    if( aValue.is_array() )
+    {
+        nlohmann::json result = nlohmann::json::array();
+        const size_t count = std::min<size_t>( aValue.size(), MAX_ARRAY_ITEMS );
+
+        for( size_t ii = 0; ii < count; ++ii )
+            result.push_back( boundedObservationValue( aValue[ii], aDepth + 1 ) );
+
+        return result;
+    }
+
+    nlohmann::json result = nlohmann::json::object();
+    size_t         fieldCount = 0;
+
+    for( auto it = aValue.begin(); it != aValue.end(); ++it )
+    {
+        if( fieldCount >= MAX_OBJECT_FIELDS )
+            break;
+
+        result[it.key()] = boundedObservationValue( it.value(), aDepth + 1 );
+        ++fieldCount;
+    }
+
+    return result;
+}
+
+
+nlohmann::json boundedWorkStatePacketJson( nlohmann::json aPacket )
+{
+    constexpr size_t MAX_PACKET_CHARACTERS = 96 * 1024;
+
+    nlohmann::json packet = boundedObservationValue( aPacket );
+    nlohmann::json omittedSections = nlohmann::json::array();
+
+    const char* verboseSections[] = {
+        "placement_anchors",
+        "route_anchors",
+        "visible_object_summaries",
+        "local_obstacle_facts",
+        "placement_obstacle_facts",
+        "placement_footprint_geometry_facts",
+        "placement_courtyard_pair_facts",
+        "placement_context_facts",
+        "routing_corridor_facts",
+        "routing_reachability_facts",
+        "connectivity_summary",
+        "constraint_summary"
+    };
+
+    for( const char* section : verboseSections )
+    {
+        if( packet.dump().size() <= MAX_PACKET_CHARACTERS )
+            break;
+
+        if( packet.erase( section ) > 0 )
+            omittedSections.push_back( section );
+    }
+
+    if( !omittedSections.empty() )
+    {
+        packet["observation_truncated"] = true;
+        packet["omitted_sections"] = std::move( omittedSections );
+        packet["detail_access"] =
+                { { "board_facts", "Use kisurf_run_script query operations." },
+                  { "visual_state", "Use kisurf_get_board_view." } };
+    }
+
+    if( packet.dump().size() <= MAX_PACKET_CHARACTERS )
+        return packet;
+
+    nlohmann::json minimal = nlohmann::json::object();
+
+    for( const char* field :
+         { "packet_kind", "work_state", "tool_state", "cursor_board_position",
+           "visible_object_count", "selected_object_count", "anchor_count",
+           "routing_active", "placement_active", "placeable_kind",
+           "interaction_semantics", "planning_target", "active_route_segment",
+           "surface_count", "focused_surface_id", "focused_surface_title",
+           "focused_control_id", "focused_control_label" } )
+    {
+        if( packet.contains( field ) )
+            minimal[field] = packet[field];
+    }
+
+    minimal["observation_truncated"] = true;
+    minimal["omitted_sections"] = nlohmann::json::array( { "detailed_work_state" } );
+    minimal["detail_access"] =
+            { { "board_facts", "Use kisurf_run_script query operations." },
+              { "visual_state", "Use kisurf_get_board_view." } };
+    return minimal;
+}
+
+
 wxString fnv1a64Fingerprint( const wxString& aText )
 {
     const std::string text = toUtf8String( aText );
@@ -1056,50 +1182,6 @@ bool runtimeToolEnumStringField(
     aError = wxString::Format( wxS( "%s is not supported." ),
                                fromUtf8String( aName ) );
     return false;
-}
-
-
-bool runtimeToolStringField( const nlohmann::json& aArguments,
-                             const char* aName, wxString& aError )
-{
-    if( !aArguments.contains( aName ) )
-        return true;
-
-    if( aArguments[aName].is_string() )
-        return true;
-
-    aError = wxString::Format( wxS( "%s must be a string." ),
-                               fromUtf8String( aName ) );
-    return false;
-}
-
-
-bool runtimeToolStringArrayField( const nlohmann::json& aArguments,
-                                  const char* aName, wxString& aError )
-{
-    if( !aArguments.contains( aName ) )
-        return true;
-
-    const nlohmann::json& array = aArguments[aName];
-
-    if( !array.is_array() || array.empty() )
-    {
-        aError = wxString::Format( wxS( "%s must be a non-empty string array." ),
-                                   fromUtf8String( aName ) );
-        return false;
-    }
-
-    for( const nlohmann::json& item : array )
-    {
-        if( !item.is_string() )
-        {
-            aError = wxString::Format( wxS( "%s must contain only strings." ),
-                                       fromUtf8String( aName ) );
-            return false;
-        }
-    }
-
-    return true;
 }
 
 
@@ -3650,6 +3732,18 @@ wxString contextKindForObservation( const AI_CONTEXT_SNAPSHOT& aContext )
     if( !kind.IsEmpty() && kind != wxS( "general" ) )
         return kind;
 
+    if( aContext.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::Selecting
+        && std::any_of(
+                aContext.m_SelectedObjects.begin(),
+                aContext.m_SelectedObjects.end(),
+                []( const AI_OBJECT_REF& aObject )
+                {
+                    return aObject.m_Type == PCB_FOOTPRINT_T;
+                } ) )
+    {
+        return wxS( "placement" );
+    }
+
     switch( aContext.m_ToolState.m_Kind )
     {
     case AI_TOOL_STATE_KIND::RoutingTrack:
@@ -4194,8 +4288,11 @@ nlohmann::json anchorIdArrayJson( const std::vector<AI_CONTEXT_ANCHOR>& aAnchors
 
     for( const AI_CONTEXT_ANCHOR& anchor : aAnchors )
     {
+        if( ids.size() >= 16 )
+            break;
+
         if( !anchor.m_Id.IsEmpty() )
-            ids.push_back( toUtf8String( anchor.m_Id ) );
+            ids.push_back( boundedUtf8String( anchor.m_Id, 128 ) );
     }
 
     return ids;
@@ -4540,6 +4637,9 @@ nlohmann::json anchorRecordsJson(
 
     for( const AI_CONTEXT_ANCHOR& anchor : aAnchors )
     {
+        if( anchors.size() >= 16 )
+            break;
+
         if( !aPredicate( anchor.m_Kind ) )
             continue;
 
@@ -7392,15 +7492,16 @@ nlohmann::json routingCorridorFactsJson(
 }
 
 
-nlohmann::json workStatePacketJson( const AI_SEMANTIC_EVENT& aEvent )
+nlohmann::json workStatePacketJson( const wxString& aKind,
+                                    const AI_CONTEXT_SNAPSHOT& aContext )
 {
-    const AI_CONTEXT_SNAPSHOT& context = aEvent.m_ContextSnapshot;
+    const AI_CONTEXT_SNAPSHOT& context = aContext;
     const std::string          packetKind =
-            packetKindForContext( context, aEvent.m_Kind );
+            packetKindForContext( context, aKind );
 
     nlohmann::json packet =
             { { "packet_kind", packetKind },
-              { "work_state", toUtf8String( aEvent.m_Kind ) },
+              { "work_state", toUtf8String( aKind ) },
               { "tool_state", toUtf8String( context.m_ToolState.KindAsString() ) },
               { "cursor_board_position",
                 cursorPositionJson( context.m_ToolState ) },
@@ -7592,7 +7693,7 @@ nlohmann::json workStatePacketJson( const AI_SEMANTIC_EVENT& aEvent )
         }
     }
 
-    return packet;
+    return boundedWorkStatePacketJson( std::move( packet ) );
 }
 
 
@@ -9377,15 +9478,28 @@ bool AI_SEMANTIC_EVENT::IsValid() const
 
 wxString AI_OBSERVATION_PACKET::AsJsonText() const
 {
+    constexpr size_t MAX_ACTIVITY_ACTION_CHARACTERS = 128;
+    constexpr size_t MAX_ACTIVITY_MESSAGE_CHARACTERS = 256;
+
     nlohmann::json payload =
             { { "observation_packet_id", m_Id },
-              { "kind", toUtf8String( m_Kind ) },
+              { "kind", boundedUtf8String( m_Kind, 64 ) },
               { "context_version",
                 nlohmann::json::parse( toUtf8String( m_ContextVersion.AsJsonText() ) ) },
               { "activity",
                 { { "sequence", m_Activity.m_Sequence },
-                  { "action", toUtf8String( m_Activity.m_ActionName ) },
-                  { "message", toUtf8String( m_Activity.m_Message ) } } },
+                  { "action",
+                    boundedUtf8String( m_Activity.m_ActionName,
+                                       MAX_ACTIVITY_ACTION_CHARACTERS ) },
+                  { "action_truncated",
+                    m_Activity.m_ActionName.length()
+                            > MAX_ACTIVITY_ACTION_CHARACTERS },
+                  { "message",
+                    boundedUtf8String( m_Activity.m_Message,
+                                       MAX_ACTIVITY_MESSAGE_CHARACTERS ) },
+                  { "message_truncated",
+                    m_Activity.m_Message.length()
+                            > MAX_ACTIVITY_MESSAGE_CHARACTERS } } },
               { "editor_state",
                 { { "editor", m_ContextSnapshot.m_EditorKind == AI_EDITOR_KIND::Pcb
                                       ? "pcb"
@@ -9931,15 +10045,20 @@ AiEvaluateNextActionReplayTraceJson( const wxString& aReplayTraceJson )
     if( trace.contains( "observation_packet" )
         && trace["observation_packet"].is_object()
         && trace["observation_packet"].contains( "structured_facts" )
-        && trace["observation_packet"]["structured_facts"].is_object()
-        && trace["observation_packet"]["structured_facts"].contains(
-                "work_state_packet" )
-        && containsObjectFieldRecursive(
-                trace["observation_packet"]["structured_facts"]
-                     ["work_state_packet"],
-                "interaction_semantics" ) )
+        && trace["observation_packet"]["structured_facts"].is_object() )
     {
-        result.m_WorkStateInteractionSemanticsPresent = true;
+        const nlohmann::json& facts =
+                trace["observation_packet"]["structured_facts"];
+
+        const bool onDemandSemantics =
+                facts.contains( "work_state" ) && facts["work_state"].is_string()
+                && facts.contains( "context_access" )
+                && facts["context_access"].is_object()
+                && facts["context_access"].value(
+                           "workspace_observation_tool", std::string() )
+                           == "observation_read";
+
+        result.m_WorkStateInteractionSemanticsPresent = onDemandSemantics;
     }
 
     const nlohmann::json& attempts = trace["attempts"];
@@ -11528,6 +11647,19 @@ AiEvaluateNextActionReplayGoldenDatasetFiles( const wxArrayString& aGoldenDatase
 }
 
 
+bool nextActionSnapshotHasSelectedFootprint(
+        const AI_CONTEXT_SNAPSHOT& aSnapshot )
+{
+    return std::any_of(
+            aSnapshot.m_SelectedObjects.begin(),
+            aSnapshot.m_SelectedObjects.end(),
+            []( const AI_OBJECT_REF& aObject )
+            {
+                return aObject.m_Type == PCB_FOOTPRINT_T;
+            } );
+}
+
+
 bool isActiveNextActionToolState( AI_TOOL_STATE_KIND aToolState )
 {
     return aToolState == AI_TOOL_STATE_KIND::RoutingTrack
@@ -11554,13 +11686,16 @@ std::optional<AI_SEMANTIC_EVENT> AI_NEXT_ACTION_SCHEDULER::BuildSemanticEvent(
             || action.Contains( wxS( "pointer.move" ) );
     const bool activeToolState = isActiveNextActionToolState(
             aTrigger.m_ContextSnapshot.m_ToolState.m_Kind );
+    const bool selectedFootprint =
+            aTrigger.m_ContextSnapshot.m_ToolState.m_Kind
+                            == AI_TOOL_STATE_KIND::Selecting
+            && nextActionSnapshotHasSelectedFootprint(
+                    aTrigger.m_ContextSnapshot );
 
-    if( rawPointerMove && !activeToolState )
-    {
+    if( rawPointerMove )
         return std::nullopt;
-    }
 
-    if( !activeToolState
+    if( !activeToolState && !selectedFootprint
         && !hasNextActionRelevantPanelState( aTrigger.m_ContextSnapshot ) )
     {
         return std::nullopt;
@@ -11639,6 +11774,13 @@ bool AI_NEXT_ACTION_TOOL_REGISTRY::HasHiddenAttemptServices() const
 AI_BOARD_VIEW_SERVICE* AI_NEXT_ACTION_TOOL_REGISTRY::BoardViewService() const
 {
     return dynamic_cast<AI_BOARD_VIEW_SERVICE*>( m_PreviewService );
+}
+
+
+AI_BOARD_VIEW_CONTROL_SERVICE*
+AI_NEXT_ACTION_TOOL_REGISTRY::BoardViewControlService() const
+{
+    return dynamic_cast<AI_BOARD_VIEW_CONTROL_SERVICE*>( m_PreviewService );
 }
 
 
@@ -11884,6 +12026,15 @@ void RegisterNextActionRuntimeTools(
                         static_cast<const AI_NEXT_ACTION_TOOL_EXECUTION_BINDING*>( aContext.m_ProfileContext );
                 return binding ? binding->m_AttemptSession : nullptr;
             } ) );
+
+    if( AI_BOARD_VIEW_CONTROL_SERVICE* viewControl =
+                aTools.BoardViewControlService() )
+    {
+        aRegistry.Register( std::make_unique<AI_BOARD_LAYER_VISIBILITY_TOOL>(
+                viewControl ) );
+        aRegistry.Register( std::make_unique<AI_BOARD_VIEWPORT_NAVIGATION_TOOL>(
+                viewControl ) );
+    }
 
     struct TOOL_DEFINITION
     {
@@ -12837,6 +12988,10 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         if( observation.is_discarded() )
             observation = nlohmann::json::object();
+
+        observation["structured_facts"]["work_state_packet"] =
+                workStatePacketJson( aObservation.m_Kind,
+                                     aObservation.m_ContextSnapshot );
 
         return makeResult(
                 true, true, wxString(), wxS( "Observation returned." ),
@@ -14521,7 +14676,8 @@ void attachNextActionBoardViewFacts( AI_TOOL_CALL_RECORD& aToolCall, AI_TOOL_INV
 AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
         AI_PROVIDER_REQUEST aRequest,
         const AI_OBSERVATION_PACKET& aObservation,
-        AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt )
+        AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
+        const std::function<bool()>& aCancelCheck )
 {
     AI_EXECUTION_SESSION* attemptFrame = nullptr;
     AI_TOOL_REGISTRY      executorRegistry;
@@ -14554,6 +14710,7 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     coreContext.m_ArtifactStore = m_ArtifactStore;
     coreContext.m_AgentKind = wxS( "next_action" );
     coreContext.m_RuntimeName = wxS( "AI_NEXT_ACTION_RUNTIME" );
+    coreContext.m_CancelCheck = aCancelCheck;
     coreContext.m_AfterToolResult =
             [&]( AI_TOOL_CALL_RECORD& aToolCall,
                  AI_TOOL_INVOCATION_RESULT& aResult )
@@ -14843,8 +15000,17 @@ void AI_NEXT_ACTION_RUNTIME::persistSession( uint64_t aConversationId ) const
 
 
 std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
-        const AI_SUGGESTION_TRIGGER& aTrigger )
+        const AI_SUGGESTION_TRIGGER& aTrigger,
+        std::function<bool()> aCancelCheck )
 {
+    const auto cancelled = [&]()
+    {
+        return aCancelCheck && aCancelCheck();
+    };
+
+    if( cancelled() )
+        return std::nullopt;
+
     std::optional<AI_SEMANTIC_EVENT> event = m_Scheduler.BuildSemanticEvent( aTrigger );
 
     if( !event )
@@ -14862,9 +15028,27 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
     step.m_ObservationPacketId = observation.m_Id;
     step.m_ObservationPacketJson = observation.AsJsonText();
 
-    AI_NEXT_ACTION_LLM_DECISION decision = runDecisionTurn( step, observation );
+    const auto recordCancellation = [&]()
+    {
+        if( !cancelled() )
+            return false;
+
+        step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Cancelled;
+        m_Steps.push_back( step );
+        persistSession( step.m_ConversationId );
+        return true;
+    };
+
+    if( recordCancellation() )
+        return std::nullopt;
+
+    AI_NEXT_ACTION_LLM_DECISION decision = runDecisionTurn(
+            step, observation, aCancelCheck );
     step.m_LlmDecisionJson = decision.m_RawJson;
     step.m_LlmDecisionToolResultsJson = decision.m_ToolResultsJson;
+
+    if( recordCancellation() )
+        return std::nullopt;
 
     std::vector<AI_SUGGESTION_RECORD> candidates =
             decisionToolGeneratedCandidates( decision, observation );
@@ -14918,6 +15102,10 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         AI_NEXT_ACTION_ATTEMPT_RECORD attempt =
                 buildAttempt( step, observation, candidateIndex,
                               candidates[candidateIndex] );
+
+        if( recordCancellation() )
+            return std::nullopt;
+
         m_Attempts.push_back( attempt );
         step.m_AttemptIds.push_back( attempt.m_Id );
         step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Reviewing;
@@ -14934,10 +15122,14 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
             AI_NEXT_ACTION_REVIEW_DECISION review =
                     runReviewTurn( step, observation, attempt,
                                    reviewInitialToolResults,
-                                   reviewRuntimeFeedbackBlocks );
+                                   reviewRuntimeFeedbackBlocks,
+                                   aCancelCheck );
             step.m_ReviewDecisionJson = review.m_RawJson;
             step.m_ReviewToolResultsJson = review.m_ToolResultsJson;
             attachReviewProviderToolResultsToAttempt( attempt, review.m_RawJson );
+
+            if( recordCancellation() )
+                return std::nullopt;
 
             for( AI_NEXT_ACTION_ATTEMPT_RECORD& storedAttempt : m_Attempts )
             {
@@ -14969,6 +15161,9 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
                 AI_NEXT_ACTION_PUBLISH_DECISION publish =
                         buildPublishDecision( step, attempt, review );
                 step.m_ReviewDecisionJson = publish.m_RawJson;
+
+                if( recordCancellation() )
+                    return std::nullopt;
 
                 if( !publish.IsValid() )
                 {
@@ -15646,11 +15841,12 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
                                               m_Steps, aEvent.m_Kind );
 
     nlohmann::json facts =
-            { { "slot_id", toUtf8String( aEvent.m_SlotId ) },
-              { "work_state", toUtf8String( aEvent.m_Kind ) },
+            { { "slot_id", boundedUtf8String( aEvent.m_SlotId, 128 ) },
+              { "work_state", boundedUtf8String( aEvent.m_Kind, 64 ) },
               { "attempt_policy", attemptPolicyJson( aEvent.m_Kind,
                                                      policySignals ) },
-              { "reason", toUtf8String( aEvent.m_Reason ) },
+              { "reason", boundedUtf8String( aEvent.m_Reason, 512 ) },
+              { "reason_truncated", aEvent.m_Reason.length() > 512 },
               { "dependency_fingerprint",
                 toUtf8String( dependencyFingerprint( aEvent.m_ContextVersion ) ) },
               { "viewport_fingerprint",
@@ -15661,7 +15857,6 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
                                       aEvent.m_ContextSnapshot ) ) },
               { "tool_state",
                 toUtf8String( aEvent.m_ContextSnapshot.m_ToolState.KindAsString() ) },
-              { "work_state_packet", workStatePacketJson( aEvent ) },
               { "context_access",
                 { { "inline_policy", "minimal_prompt_tools_on_demand" },
                   { "workspace_observation_tool", "observation_read" },
@@ -15674,7 +15869,8 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
 
 AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
-        const AI_OBSERVATION_PACKET& aObservation )
+        const AI_OBSERVATION_PACKET& aObservation,
+        const std::function<bool()>& aCancelCheck )
 {
     AI_NEXT_ACTION_LLM_DECISION decision;
 
@@ -15751,7 +15947,8 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
-            generateWithToolLoop( request, aObservation, nullptr );
+            generateWithToolLoop( request, aObservation, nullptr,
+                                  aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
     attachProviderToolResults( parsed, response );
@@ -15774,7 +15971,8 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
         const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults,
-        const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks )
+        const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks,
+        const std::function<bool()>& aCancelCheck )
 {
     AI_NEXT_ACTION_REVIEW_DECISION review;
     review.m_AttemptId = aAttempt.m_Id;
@@ -15932,7 +16130,8 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
-            generateWithToolLoop( request, aObservation, &aAttempt );
+            generateWithToolLoop( request, aObservation, &aAttempt,
+                                  aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
     attachProviderToolResults( parsed, response );
