@@ -60,6 +60,7 @@ class KICOMMON_API AI_AGENT_PANEL_BASE : public wxPanel
 		virtual void OnModelSettings( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnNewChat( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnNextActionAgentToggled( wxCommandEvent& event ) { event.Skip(); }
+		virtual void OnTimelineLinkClicked( wxHtmlLinkEvent& event ) { event.Skip(); }
 		virtual void OnPromptTextChanged( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnPromptEnter( wxCommandEvent& event ) { event.Skip(); }
 		virtual void OnSend( wxCommandEvent& event ) { event.Skip(); }

@@ -1489,9 +1489,13 @@ AI_PROVIDER_STREAM_EVENT_SINK providerStreamSinkForRuntime(
     return [aSink, aRequestId]( const AI_PROVIDER_STREAM_EVENT& aEvent )
     {
         AI_RUNTIME_STREAM_EVENT event;
-        event.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
+        event.m_Kind = aEvent.m_Kind == AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta
+                               ? AI_RUNTIME_STREAM_EVENT_KIND::ReasoningDelta
+                               : AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
         event.m_RequestId = aRequestId;
-        event.m_Message = wxS( "Provider text delta received." );
+        event.m_Message = aEvent.m_Kind == AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta
+                                  ? wxString( wxS( "Provider reasoning delta received." ) )
+                                  : wxString( wxS( "Provider text delta received." ) );
         event.m_TextDelta = aEvent.m_TextDelta;
         emitRuntimeEvent( aSink, event );
     };

@@ -21,6 +21,7 @@
 #include <wx/checkbox.h>
 #include <wx/defs.h>
 #include <wx/dirdlg.h>
+#include <wx/html/htmlwin.h>
 #include <wx/msgdlg.h>
 #include <wx/notebook.h>
 #include <wx/textctrl.h>
@@ -166,106 +167,201 @@ wxString htmlEscape( const wxString& aText )
 
 std::string toUtf8String( const wxString& aText );
 wxString fromUtf8String( const std::string& aText );
-nlohmann::json timelineJsonValueOrText( const wxString& aText );
 
 
-wxString timelineRoleLabel( const wxString& aRole )
+wxString timelineKindLabel( AI_AGENT_TIMELINE_ITEM_KIND aKind )
 {
-    if( aRole.CmpNoCase( wxS( "user" ) ) == 0 )
+    switch( aKind )
+    {
+    case AI_AGENT_TIMELINE_ITEM_KIND::User:
         return wxS( "You" );
 
-    if( aRole.CmpNoCase( wxS( "thinking" ) ) == 0 )
+    case AI_AGENT_TIMELINE_ITEM_KIND::Reasoning:
         return wxS( "Thinking" );
 
-    if( aRole.CmpNoCase( wxS( "activity" ) ) == 0 )
-        return wxS( "Working" );
+    case AI_AGENT_TIMELINE_ITEM_KIND::Tool:
+        return wxS( "Tool" );
 
-    if( aRole.CmpNoCase( wxS( "tool_call" ) ) == 0 )
-        return wxS( "Tool call" );
-
-    if( aRole.CmpNoCase( wxS( "tool_result" ) ) == 0 )
-        return wxS( "Tool result" );
-
-    if( aRole.CmpNoCase( wxS( "system" ) ) == 0 )
+    case AI_AGENT_TIMELINE_ITEM_KIND::System:
         return wxS( "System" );
+
+    case AI_AGENT_TIMELINE_ITEM_KIND::Assistant:
+        return wxS( "Agent" );
+    }
 
     return wxS( "Agent" );
 }
 
 
-wxString timelineBandColor( const wxString& aRole )
+wxString timelineBandColor( AI_AGENT_TIMELINE_ITEM_KIND aKind )
 {
-    if( aRole.CmpNoCase( wxS( "user" ) ) == 0 )
-        return wxS( "#f2f4f7" );
+    if( aKind == AI_AGENT_TIMELINE_ITEM_KIND::User )
+        return wxS( "#f6f7f9" );
 
-    if( aRole.CmpNoCase( wxS( "thinking" ) ) == 0
-        || aRole.CmpNoCase( wxS( "activity" ) ) == 0 )
-    {
-        return wxS( "#f8fafc" );
-    }
-
-    if( aRole.CmpNoCase( wxS( "tool_call" ) ) == 0 )
-        return wxS( "#eef3f8" );
-
-    if( aRole.CmpNoCase( wxS( "tool_result" ) ) == 0 )
-        return wxS( "#eef7f2" );
-
-    if( aRole.CmpNoCase( wxS( "system" ) ) == 0 )
-        return wxS( "#fff5e8" );
+    if( aKind == AI_AGENT_TIMELINE_ITEM_KIND::System )
+        return wxS( "#fff8eb" );
 
     return wxS( "#ffffff" );
 }
 
 
-wxString timelineDisplayText( const AI_AGENT_MESSAGE& aMessage )
+wxString timelineStatusLabel( AI_AGENT_TIMELINE_ITEM_STATUS aStatus )
 {
-    if( aMessage.m_Role != wxS( "tool_call" )
-        && aMessage.m_Role != wxS( "tool_result" ) )
+    switch( aStatus )
     {
-        return aMessage.m_Text;
+    case AI_AGENT_TIMELINE_ITEM_STATUS::Streaming:
+        return wxS( "Thinking" );
+
+    case AI_AGENT_TIMELINE_ITEM_STATUS::Running:
+        return wxS( "Running" );
+
+    case AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded:
+        return wxS( "Completed" );
+
+    case AI_AGENT_TIMELINE_ITEM_STATUS::Failed:
+        return wxS( "Failed" );
+
+    case AI_AGENT_TIMELINE_ITEM_STATUS::Stopped:
+        return wxS( "Stopped" );
+
+    case AI_AGENT_TIMELINE_ITEM_STATUS::Complete:
+        return wxS( "Completed" );
     }
 
-    const int payloadStart = aMessage.m_Text.Find( '\n' );
+    return wxS( "Completed" );
+}
+
+
+wxString timelineStatusColor( AI_AGENT_TIMELINE_ITEM_STATUS aStatus )
+{
+    if( aStatus == AI_AGENT_TIMELINE_ITEM_STATUS::Failed
+        || aStatus == AI_AGENT_TIMELINE_ITEM_STATUS::Stopped )
+    {
+        return wxS( "#b42318" );
+    }
+
+    if( aStatus == AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded )
+        return wxS( "#16794b" );
+
+    return wxS( "#667085" );
+}
+
+
+bool isProviderPlaceholderText( const wxString& aText )
+{
+    return aText.IsEmpty() || aText == wxS( "Tool call requested." );
+}
+
+
+wxString timelineEventItemId( uint64_t aRequestId, const wxString& aKind,
+                              size_t aOrdinal )
+{
+    return wxString::Format( wxS( "r%llu-%s-%llu" ),
+                             static_cast<unsigned long long>( aRequestId ),
+                             aKind,
+                             static_cast<unsigned long long>( aOrdinal ) );
+}
+
+
+size_t timelineKindCount( const std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+                          uint64_t aRequestId,
+                          AI_AGENT_TIMELINE_ITEM_KIND aKind )
+{
+    return static_cast<size_t>( std::count_if(
+            aItems.begin(), aItems.end(),
+            [aRequestId, aKind]( const AI_AGENT_TIMELINE_ITEM& aItem )
+            {
+                return aItem.m_RequestId == aRequestId && aItem.m_Kind == aKind;
+            } ) );
+}
+
+
+AI_AGENT_TIMELINE_ITEM* activeTimelineItem(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+        uint64_t aRequestId, AI_AGENT_TIMELINE_ITEM_KIND aKind )
+{
+    for( auto it = aItems.rbegin(); it != aItems.rend(); ++it )
+    {
+        if( it->m_RequestId == aRequestId && it->m_Kind == aKind
+            && it->m_Status == AI_AGENT_TIMELINE_ITEM_STATUS::Streaming )
+        {
+            return &*it;
+        }
+    }
+
+    return nullptr;
+}
+
+
+AI_AGENT_TIMELINE_ITEM* appendStreamingTimelineItem(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+        uint64_t aRequestId, AI_AGENT_TIMELINE_ITEM_KIND aKind,
+        const wxString& aText )
+{
+    AI_AGENT_TIMELINE_ITEM item;
+    item.m_RequestId = aRequestId;
+    item.m_Kind = aKind;
+    item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Streaming;
+    item.m_Title = timelineKindLabel( aKind );
+    item.m_Text = aText;
+    item.m_Expanded = aKind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning;
+    item.m_Id = timelineEventItemId(
+            aRequestId,
+            aKind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning
+                    ? wxString( wxS( "reasoning" ) )
+                    : wxString( wxS( "assistant" ) ),
+            timelineKindCount( aItems, aRequestId, aKind ) + 1 );
+    aItems.push_back( std::move( item ) );
+    return &aItems.back();
+}
+
+
+void finalizeStreamingTimelineItems(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems, uint64_t aRequestId )
+{
+    for( AI_AGENT_TIMELINE_ITEM& item : aItems )
+    {
+        if( item.m_RequestId != aRequestId
+            || item.m_Status != AI_AGENT_TIMELINE_ITEM_STATUS::Streaming )
+        {
+            continue;
+        }
+
+        item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+
+        if( item.m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning )
+            item.m_Expanded = false;
+    }
+}
+
+
+nlohmann::json timelineConversationPayload( const wxString& aText )
+{
+    const int payloadStart = aText.Find( '\n' );
 
     if( payloadStart == wxNOT_FOUND )
-        return aMessage.m_Text;
+        return nlohmann::json();
 
-    nlohmann::json payload = nlohmann::json::parse(
-            toUtf8String( aMessage.m_Text.Mid( payloadStart + 1 ) ), nullptr, false );
-
-    if( payload.is_discarded() )
-        return aMessage.m_Text;
-
-    return aMessage.m_Text.Left( payloadStart + 1 )
-           + fromUtf8String( payload.dump( 2 ) );
+    return nlohmann::json::parse(
+            toUtf8String( aText.Mid( payloadStart + 1 ) ), nullptr, false );
 }
 
 
-wxString timelineToolCallText( const AI_TOOL_CALL_RECORD& aToolCall )
+AI_AGENT_TIMELINE_ITEM* timelineToolItem(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+        uint64_t aRequestId, const wxString& aToolCallId )
 {
-    nlohmann::json payload = {
-        { "tool", toUtf8String( aToolCall.m_ToolName ) },
-        { "call_id", toUtf8String( aToolCall.m_ToolCallId ) },
-        { "arguments", timelineJsonValueOrText( aToolCall.m_ArgumentsJson ) }
-    };
+    for( auto it = aItems.rbegin(); it != aItems.rend(); ++it )
+    {
+        if( it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool
+            && it->m_RequestId == aRequestId
+            && it->m_ToolCallId == aToolCallId )
+        {
+            return &*it;
+        }
+    }
 
-    return wxS( "Tool call:\n" ) + fromUtf8String( payload.dump() );
-}
-
-
-wxString timelineToolResultText( const AI_TOOL_CALL_RECORD& aToolCall,
-                                 const AI_TOOL_INVOCATION_RESULT& aResult )
-{
-    nlohmann::json payload = {
-        { "tool", toUtf8String( aToolCall.m_ToolName ) },
-        { "call_id", toUtf8String( aToolCall.m_ToolCallId ) },
-        { "status", aResult.m_Allowed && aResult.m_Executed ? "success" : "failed" },
-        { "error_code", toUtf8String( aResult.m_ErrorCode ) },
-        { "message", toUtf8String( aResult.m_Message ) },
-        { "result", timelineJsonValueOrText( aResult.m_ResultJson ) }
-    };
-
-    return wxS( "Tool result:\n" ) + fromUtf8String( payload.dump() );
+    return nullptr;
 }
 
 
@@ -279,18 +375,6 @@ std::string toUtf8String( const wxString& aText )
 wxString fromUtf8String( const std::string& aText )
 {
     return wxString::FromUTF8( aText.c_str() );
-}
-
-
-nlohmann::json timelineJsonValueOrText( const wxString& aText )
-{
-    if( aText.IsEmpty() )
-        return nlohmann::json();
-
-    nlohmann::json value = nlohmann::json::parse( toUtf8String( aText ), nullptr,
-                                                 false );
-    return value.is_discarded() ? nlohmann::json( toUtf8String( aText ) )
-                                : value;
 }
 
 
@@ -776,74 +860,273 @@ AI_AGENT_WORKSPACE_CONTEXT_KIND AiAgentWorkspaceContextForToolState( AI_TOOL_STA
 }
 
 
-std::vector<AI_AGENT_MESSAGE> AiAgentTimelineItemsAfterEvent(
-        std::vector<AI_AGENT_MESSAGE> aItems,
+std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsFromMessages(
+        const std::vector<AI_AGENT_MESSAGE>& aMessages )
+{
+    std::vector<AI_AGENT_TIMELINE_ITEM> items;
+    size_t ordinal = 0;
+
+    for( const AI_AGENT_MESSAGE& message : aMessages )
+    {
+        if( message.m_Role == wxS( "user" )
+            || message.m_Role == wxS( "assistant" ) )
+        {
+            AI_AGENT_TIMELINE_ITEM item;
+            item.m_Id = wxString::Format( wxS( "history-%llu" ),
+                                         static_cast<unsigned long long>( ++ordinal ) );
+            item.m_Kind = message.m_Role == wxS( "user" )
+                                  ? AI_AGENT_TIMELINE_ITEM_KIND::User
+                                  : AI_AGENT_TIMELINE_ITEM_KIND::Assistant;
+            item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+            item.m_Title = timelineKindLabel( item.m_Kind );
+            item.m_Text = message.m_Text;
+            items.push_back( std::move( item ) );
+            continue;
+        }
+
+        if( message.m_Role != wxS( "tool_call" )
+            && message.m_Role != wxS( "tool_result" ) )
+        {
+            continue;
+        }
+
+        nlohmann::json payload = timelineConversationPayload( message.m_Text );
+
+        if( payload.is_discarded() || !payload.is_object() )
+            continue;
+
+        const uint64_t requestId =
+                payload.contains( "request_id" )
+                        && payload["request_id"].is_number_unsigned()
+                        ? payload["request_id"].get<uint64_t>()
+                        : 0;
+        const wxString toolCallId =
+                payload.contains( "tool_call_id" )
+                        && payload["tool_call_id"].is_string()
+                        ? fromUtf8String( payload["tool_call_id"].get<std::string>() )
+                        : wxString();
+        const wxString toolName =
+                payload.contains( "tool_name" ) && payload["tool_name"].is_string()
+                        ? fromUtf8String( payload["tool_name"].get<std::string>() )
+                        : wxString( wxS( "Unknown tool" ) );
+
+        AI_AGENT_TIMELINE_ITEM* item = timelineToolItem(
+                items, requestId, toolCallId );
+
+        if( !item )
+        {
+            AI_AGENT_TIMELINE_ITEM toolItem;
+            toolItem.m_Id = wxString::Format(
+                    wxS( "history-tool-%llu" ),
+                    static_cast<unsigned long long>( ++ordinal ) );
+            toolItem.m_RequestId = requestId;
+            toolItem.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::Tool;
+            toolItem.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Running;
+            toolItem.m_Title = toolName;
+            toolItem.m_ToolCallId = toolCallId;
+            items.push_back( std::move( toolItem ) );
+            item = &items.back();
+        }
+
+        if( message.m_Role == wxS( "tool_result" ) )
+        {
+            const bool succeeded =
+                    payload.value( "allowed", false )
+                    && payload.value( "executed", false );
+            item->m_Status = succeeded ? AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded
+                                       : AI_AGENT_TIMELINE_ITEM_STATUS::Failed;
+        }
+    }
+
+    return items;
+}
+
+
+std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
+        std::vector<AI_AGENT_TIMELINE_ITEM> aItems,
         const AI_RUNTIME_STREAM_EVENT& aEvent )
 {
     switch( aEvent.m_Kind )
     {
     case AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted:
-        aItems.push_back( { wxS( "activity" ), wxS( "Preparing the request..." ) } );
         break;
 
-    case AI_RUNTIME_STREAM_EVENT_KIND::TextDelta:
+    case AI_RUNTIME_STREAM_EVENT_KIND::ReasoningDelta:
+    {
         if( aEvent.m_TextDelta.IsEmpty() )
             break;
 
-        if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
-            aItems.back().m_Text << aEvent.m_TextDelta;
+        if( AI_AGENT_TIMELINE_ITEM* text = activeTimelineItem(
+                    aItems, aEvent.m_RequestId,
+                    AI_AGENT_TIMELINE_ITEM_KIND::Assistant ) )
+        {
+            text->m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+        }
+
+        AI_AGENT_TIMELINE_ITEM* reasoning = activeTimelineItem(
+                aItems, aEvent.m_RequestId,
+                AI_AGENT_TIMELINE_ITEM_KIND::Reasoning );
+
+        if( reasoning )
+            reasoning->m_Text << aEvent.m_TextDelta;
         else
-            aItems.push_back( { wxS( "thinking" ), aEvent.m_TextDelta } );
+            appendStreamingTimelineItem( aItems, aEvent.m_RequestId,
+                                         AI_AGENT_TIMELINE_ITEM_KIND::Reasoning,
+                                         aEvent.m_TextDelta );
         break;
+    }
+
+    case AI_RUNTIME_STREAM_EVENT_KIND::TextDelta:
+    {
+        if( aEvent.m_TextDelta.IsEmpty() )
+            break;
+
+        if( AI_AGENT_TIMELINE_ITEM* reasoning = activeTimelineItem(
+                    aItems, aEvent.m_RequestId,
+                    AI_AGENT_TIMELINE_ITEM_KIND::Reasoning ) )
+        {
+            reasoning->m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+            reasoning->m_Expanded = false;
+        }
+
+        AI_AGENT_TIMELINE_ITEM* text = activeTimelineItem(
+                aItems, aEvent.m_RequestId,
+                AI_AGENT_TIMELINE_ITEM_KIND::Assistant );
+
+        if( text )
+            text->m_Text << aEvent.m_TextDelta;
+        else
+            appendStreamingTimelineItem( aItems, aEvent.m_RequestId,
+                                         AI_AGENT_TIMELINE_ITEM_KIND::Assistant,
+                                         aEvent.m_TextDelta );
+        break;
+    }
 
     case AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse:
-        if( aEvent.m_Response.m_ToolCalls.empty() )
+    {
+        if( !aEvent.m_Response.m_Reasoning.IsEmpty() )
         {
-            if( aEvent.m_Response.m_Body.IsEmpty() )
-                break;
+            AI_AGENT_TIMELINE_ITEM* reasoning = activeTimelineItem(
+                    aItems, aEvent.m_RequestId,
+                    AI_AGENT_TIMELINE_ITEM_KIND::Reasoning );
 
-            if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
+            if( !reasoning )
             {
-                aItems.back().m_Role = wxS( "assistant" );
-                aItems.back().m_Text = aEvent.m_Response.m_Body;
+                for( auto it = aItems.rbegin(); it != aItems.rend(); ++it )
+                {
+                    if( it->m_RequestId != aEvent.m_RequestId )
+                        continue;
+
+                    if( it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool )
+                        break;
+
+                    if( it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning
+                        && it->m_Text == aEvent.m_Response.m_Reasoning )
+                    {
+                        reasoning = &*it;
+                        break;
+                    }
+                }
             }
-            else if( aItems.empty() || aItems.back().m_Role != wxS( "assistant" )
-                     || aItems.back().m_Text != aEvent.m_Response.m_Body )
-            {
-                aItems.push_back(
-                        { wxS( "assistant" ), aEvent.m_Response.m_Body } );
-            }
-        }
-        else if( !aEvent.m_Response.m_Body.IsEmpty() )
-        {
-            if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
-                aItems.back().m_Text = aEvent.m_Response.m_Body;
+
+            if( reasoning )
+                reasoning->m_Text = aEvent.m_Response.m_Reasoning;
             else
-                aItems.push_back(
-                        { wxS( "thinking" ), aEvent.m_Response.m_Body } );
+                appendStreamingTimelineItem(
+                        aItems, aEvent.m_RequestId,
+                        AI_AGENT_TIMELINE_ITEM_KIND::Reasoning,
+                        aEvent.m_Response.m_Reasoning );
         }
-        else if( aItems.empty() || aItems.back().m_Role != wxS( "thinking" ) )
+
+        if( !isProviderPlaceholderText( aEvent.m_Response.m_Body ) )
         {
-            aItems.push_back(
-                    { wxS( "thinking" ),
-                      wxString::Format(
-                              wxS( "Selected %llu tool call(s)." ),
-                              static_cast<unsigned long long>(
-                                      aEvent.m_Response.m_ToolCalls.size() ) ) } );
+            AI_AGENT_TIMELINE_ITEM* text = activeTimelineItem(
+                    aItems, aEvent.m_RequestId,
+                    AI_AGENT_TIMELINE_ITEM_KIND::Assistant );
+
+            if( !text )
+            {
+                for( auto it = aItems.rbegin(); it != aItems.rend(); ++it )
+                {
+                    if( it->m_RequestId != aEvent.m_RequestId )
+                        continue;
+
+                    if( it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool )
+                        break;
+
+                    if( it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Assistant
+                        && it->m_Text == aEvent.m_Response.m_Body )
+                    {
+                        text = &*it;
+                        break;
+                    }
+                }
+            }
+
+            if( text )
+                text->m_Text = aEvent.m_Response.m_Body;
+            else
+                appendStreamingTimelineItem(
+                        aItems, aEvent.m_RequestId,
+                        AI_AGENT_TIMELINE_ITEM_KIND::Assistant,
+                        aEvent.m_Response.m_Body );
         }
+
+        finalizeStreamingTimelineItems( aItems, aEvent.m_RequestId );
         break;
+    }
 
     case AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted:
-        aItems.push_back(
-                { wxS( "tool_call" ), timelineToolCallText( aEvent.m_ToolCall ) } );
+    {
+        AI_AGENT_TIMELINE_ITEM item;
+        item.m_RequestId = aEvent.m_RequestId;
+        item.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::Tool;
+        item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Running;
+        item.m_Title = aEvent.m_ToolCall.m_ToolName.IsEmpty()
+                               ? wxString( wxS( "Unknown tool" ) )
+                               : aEvent.m_ToolCall.m_ToolName;
+        item.m_ToolCallId = aEvent.m_ToolCall.m_ToolCallId;
+        item.m_Id = timelineEventItemId(
+                aEvent.m_RequestId, wxS( "tool" ),
+                timelineKindCount( aItems, aEvent.m_RequestId,
+                                   AI_AGENT_TIMELINE_ITEM_KIND::Tool ) + 1 );
+        aItems.push_back( std::move( item ) );
         break;
+    }
 
     case AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished:
-        aItems.push_back(
-                { wxS( "tool_result" ),
-                  timelineToolResultText( aEvent.m_ToolCall,
-                                          aEvent.m_ToolResult ) } );
+    {
+        AI_AGENT_TIMELINE_ITEM* item = timelineToolItem(
+                aItems, aEvent.m_RequestId, aEvent.m_ToolCall.m_ToolCallId );
+
+        if( !item )
+        {
+            for( auto it = aItems.rbegin(); it != aItems.rend(); ++it )
+            {
+                if( it->m_RequestId == aEvent.m_RequestId
+                    && it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool
+                    && it->m_Status == AI_AGENT_TIMELINE_ITEM_STATUS::Running )
+                {
+                    item = &*it;
+                    break;
+                }
+            }
+        }
+
+        if( !item )
+        {
+            AI_RUNTIME_STREAM_EVENT started = aEvent;
+            started.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted;
+            aItems = AiAgentTimelineItemsAfterEvent( std::move( aItems ), started );
+            item = &aItems.back();
+        }
+
+        item->m_Status = aEvent.m_ToolResult.m_Allowed
+                                 && aEvent.m_ToolResult.m_Executed
+                                 ? AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded
+                                 : AI_AGENT_TIMELINE_ITEM_STATUS::Failed;
         break;
+    }
 
     case AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse:
     {
@@ -851,18 +1134,44 @@ std::vector<AI_AGENT_MESSAGE> AiAgentTimelineItemsAfterEvent(
                                            ? aEvent.m_TextDelta
                                            : aEvent.m_Response.m_Body;
 
-        if( finalText.IsEmpty() )
+        finalizeStreamingTimelineItems( aItems, aEvent.m_RequestId );
+
+        if( isProviderPlaceholderText( finalText ) )
             break;
 
-        if( !aItems.empty() && aItems.back().m_Role == wxS( "thinking" ) )
+        size_t lastAssistant = aItems.size();
+        size_t lastTool = aItems.size();
+
+        for( size_t ii = 0; ii < aItems.size(); ++ii )
         {
-            aItems.back().m_Role = wxS( "assistant" );
-            aItems.back().m_Text = finalText;
+            if( aItems[ii].m_RequestId != aEvent.m_RequestId )
+                continue;
+
+            if( aItems[ii].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Assistant )
+                lastAssistant = ii;
+            else if( aItems[ii].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool )
+                lastTool = ii;
         }
-        else if( aItems.empty() || aItems.back().m_Role != wxS( "assistant" )
-                 || aItems.back().m_Text != finalText )
+
+        if( lastAssistant < aItems.size()
+            && ( lastTool == aItems.size() || lastAssistant > lastTool ) )
         {
-            aItems.push_back( { wxS( "assistant" ), finalText } );
+            aItems[lastAssistant].m_Text = finalText;
+            aItems[lastAssistant].m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+        }
+        else
+        {
+            AI_AGENT_TIMELINE_ITEM item;
+            item.m_Id = timelineEventItemId(
+                    aEvent.m_RequestId, wxS( "assistant" ),
+                    timelineKindCount( aItems, aEvent.m_RequestId,
+                                       AI_AGENT_TIMELINE_ITEM_KIND::Assistant ) + 1 );
+            item.m_RequestId = aEvent.m_RequestId;
+            item.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::Assistant;
+            item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+            item.m_Title = wxS( "Agent" );
+            item.m_Text = finalText;
+            aItems.push_back( std::move( item ) );
         }
         break;
     }
@@ -872,14 +1181,33 @@ std::vector<AI_AGENT_MESSAGE> AiAgentTimelineItemsAfterEvent(
 }
 
 
-wxString AiAgentTimelineHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
+bool AiAgentToggleTimelineReasoning(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+        const wxString& aItemId )
+{
+    for( AI_AGENT_TIMELINE_ITEM& item : aItems )
+    {
+        if( item.m_Id == aItemId
+            && item.m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning )
+        {
+            item.m_Expanded = !item.m_Expanded;
+            return true;
+        }
+    }
+
+    return false;
+}
+
+
+wxString AiAgentTimelineHtml(
+        const std::vector<AI_AGENT_TIMELINE_ITEM>& aItems )
 {
     wxString html;
     html << wxS( "<html><body bgcolor=\"#ffffff\">" );
     html << wxS( "<font face=\"Segoe UI, Microsoft YaHei UI, Arial, sans-serif\" "
                  "size=\"2\">" );
 
-    if( aMessages.empty() )
+    if( aItems.empty() )
     {
         html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"12\">" )
              << wxS( "<tr><td bgcolor=\"#f8fafc\">" )
@@ -888,26 +1216,48 @@ wxString AiAgentTimelineHtml( const std::vector<AI_AGENT_MESSAGE>& aMessages )
              << wxS( "</font></td></tr></table>" );
     }
 
-    for( const AI_AGENT_MESSAGE& message : aMessages )
+    for( const AI_AGENT_TIMELINE_ITEM& item : aItems )
     {
-        const wxString label = timelineRoleLabel( message.m_Role );
-        const wxString color = timelineBandColor( message.m_Role );
-        const wxString displayText = timelineDisplayText( message );
-        const bool toolEntry = message.m_Role == wxS( "tool_call" )
-                               || message.m_Role == wxS( "tool_result" );
+        const wxString label = timelineKindLabel( item.m_Kind );
+        const wxString color = timelineBandColor( item.m_Kind );
 
-        html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"11\">" )
+        html << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"10\">" )
              << wxS( "<tr><td bgcolor=\"" ) << color << wxS( "\">" )
-             << wxS( "<font color=\"#475467\"><b>" )
-             << htmlEscape( label ) << wxS( "</b></font><br>" );
+             << wxS( "<font color=\"#475467\">" );
 
-        if( toolEntry )
-            html << wxS( "<font face=\"Consolas, Cascadia Mono, monospace\" size=\"1\">" );
+        if( item.m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning )
+        {
+            const wxString href = wxS( "kisurf://timeline/reasoning/" ) + item.m_Id;
+            html << wxS( "<a href=\"" ) << htmlEscape( href ) << wxS( "\">" )
+                 << wxS( "<b>" ) << htmlEscape( label ) << wxS( "</b>" )
+                 << wxS( " &middot; " )
+                 << htmlEscape( timelineStatusLabel( item.m_Status ) )
+                 << wxS( " &middot; " )
+                 << ( item.m_Expanded ? wxS( "Hide" ) : wxS( "Show" ) )
+                 << wxS( "</a></font>" );
 
-        html << htmlEscape( displayText );
+            if( item.m_Expanded && !item.m_Text.IsEmpty() )
+            {
+                html << wxS( "<br><font color=\"#667085\">" )
+                     << htmlEscape( item.m_Text ) << wxS( "</font>" );
+            }
+        }
+        else if( item.m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool )
+        {
+            html << wxS( "&#9655; <b>" ) << htmlEscape( item.m_Title )
+                 << wxS( "</b> &middot; <font color=\"" )
+                 << timelineStatusColor( item.m_Status ) << wxS( "\">" )
+                 << htmlEscape( timelineStatusLabel( item.m_Status ) )
+                 << wxS( "</font></font>" );
+        }
+        else
+        {
+            html << wxS( "<b>" ) << htmlEscape( label )
+                 << wxS( "</b></font>" );
 
-        if( toolEntry )
-            html << wxS( "</font>" );
+            if( !item.m_Text.IsEmpty() )
+                html << wxS( "<br>" ) << htmlEscape( item.m_Text );
+        }
 
         html << wxS( "</td></tr></table>" )
              << wxS( "<table width=\"100%\" cellspacing=\"0\" cellpadding=\"0\">"
@@ -1244,7 +1594,7 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
     AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
     m_Model->SetModelContextLengthTokens( config.m_ContextLengthTokens );
 
-    m_TimelineHistory = m_Model->Messages();
+    m_TimelineHistory = AiAgentTimelineItemsFromMessages( m_Model->Messages() );
     updateModeControls();
     RefreshTimeline();
     RefreshSuggestions();
@@ -1333,8 +1683,13 @@ void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
 
     if( wasInFlight )
     {
-        m_StreamingTimelineItems.push_back(
-                { wxS( "system" ), wxS( "Request stopped by the user." ) } );
+        AI_AGENT_TIMELINE_ITEM item;
+        item.m_Id = nextTimelineItemId( wxS( "system" ) );
+        item.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::System;
+        item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Stopped;
+        item.m_Title = wxS( "System" );
+        item.m_Text = wxS( "Request stopped by the user." );
+        m_StreamingTimelineItems.push_back( std::move( item ) );
         commitStreamingTimeline();
     }
 
@@ -1383,6 +1738,7 @@ void AI_AGENT_PANEL::StartNewChat()
 
     m_TimelineHistory.clear();
     m_StreamingTimelineItems.clear();
+    m_NextTimelineItemId = 1;
     RefreshTimeline();
     RefreshSuggestions();
     updateComposerStatus();
@@ -1401,7 +1757,13 @@ void AI_AGENT_PANEL::SendCurrentText()
 
     m_ChatSendInFlight = true;
     m_Model->RecordUserMessageForActiveChat( text );
-    m_TimelineHistory.push_back( { wxS( "user" ), text } );
+    AI_AGENT_TIMELINE_ITEM userItem;
+    userItem.m_Id = nextTimelineItemId( wxS( "user" ) );
+    userItem.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::User;
+    userItem.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+    userItem.m_Title = wxS( "You" );
+    userItem.m_Text = text;
+    m_TimelineHistory.push_back( std::move( userItem ) );
     m_StreamingTimelineItems.clear();
 
     const uint64_t generation =
@@ -1508,14 +1870,6 @@ void AI_AGENT_PANEL::runPreparedChatRequest(
                         model->DiscardPreparedChatRequest( std::move( state ) );
                         return;
                     }
-
-                    AI_RUNTIME_STREAM_EVENT finalEvent;
-                    finalEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
-                    finalEvent.m_RequestId = response.m_RequestId;
-                    finalEvent.m_TextDelta = response.m_Body;
-                    finalEvent.m_Response = response;
-                    m_StreamingTimelineItems = AiAgentTimelineItemsAfterEvent(
-                            std::move( m_StreamingTimelineItems ), finalEvent );
 
                     model->FinishPreparedChatRequest( std::move( state ),
                                                       std::move( response ) );
@@ -2177,6 +2531,34 @@ void AI_AGENT_PANEL::RefreshTimeline()
 }
 
 
+void AI_AGENT_PANEL::OnTimelineLinkClicked( wxHtmlLinkEvent& aEvent )
+{
+    const wxString href = aEvent.GetLinkInfo().GetHref();
+    const wxString prefix = wxS( "kisurf://timeline/reasoning/" );
+
+    if( !href.StartsWith( prefix ) )
+    {
+        aEvent.Skip();
+        return;
+    }
+
+    const wxString itemId = href.Mid( prefix.length() );
+    const bool toggled = AiAgentToggleTimelineReasoning(
+                                 m_TimelineHistory, itemId )
+                         || AiAgentToggleTimelineReasoning(
+                                 m_StreamingTimelineItems, itemId );
+    aEvent.Skip( false );
+
+    if( !toggled )
+        return;
+
+    if( m_ChatSendInFlight )
+        renderPendingChatRequest();
+    else
+        RefreshTimeline();
+}
+
+
 void AI_AGENT_PANEL::renderPendingChatRequest()
 {
     if( m_Input )
@@ -2184,19 +2566,10 @@ void AI_AGENT_PANEL::renderPendingChatRequest()
 
     if( m_Timeline )
     {
-        std::vector<AI_AGENT_MESSAGE> pendingMessages = m_TimelineHistory;
-
-        if( m_StreamingTimelineItems.empty() )
-        {
-            pendingMessages.push_back(
-                    { wxS( "activity" ), wxS( "Preparing the request..." ) } );
-        }
-        else
-        {
-            pendingMessages.insert( pendingMessages.end(),
-                                    m_StreamingTimelineItems.begin(),
-                                    m_StreamingTimelineItems.end() );
-        }
+        std::vector<AI_AGENT_TIMELINE_ITEM> pendingMessages = m_TimelineHistory;
+        pendingMessages.insert( pendingMessages.end(),
+                                m_StreamingTimelineItems.begin(),
+                                m_StreamingTimelineItems.end() );
 
         m_Timeline->SetPage( AiAgentTimelineHtml( pendingMessages ) );
         m_Timeline->Refresh();
@@ -2211,10 +2584,18 @@ void AI_AGENT_PANEL::renderPendingChatRequest()
 
 void AI_AGENT_PANEL::commitStreamingTimeline()
 {
-    for( AI_AGENT_MESSAGE& item : m_StreamingTimelineItems )
+    for( AI_AGENT_TIMELINE_ITEM& item : m_StreamingTimelineItems )
         m_TimelineHistory.push_back( std::move( item ) );
 
     m_StreamingTimelineItems.clear();
+}
+
+
+wxString AI_AGENT_PANEL::nextTimelineItemId( const wxString& aPrefix )
+{
+    return wxString::Format( wxS( "%s-%llu" ), aPrefix,
+                             static_cast<unsigned long long>(
+                                     m_NextTimelineItemId++ ) );
 }
 
 

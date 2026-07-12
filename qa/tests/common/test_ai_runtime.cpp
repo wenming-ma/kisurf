@@ -211,6 +211,12 @@ public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest,
                                    AI_PROVIDER_STREAM_EVENT_SINK aStreamSink ) override
     {
+        AI_PROVIDER_STREAM_EVENT reasoning;
+        reasoning.m_Kind = AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta;
+        reasoning.m_RequestId = aRequest.m_RequestId;
+        reasoning.m_TextDelta = wxS( "Plan" );
+        aStreamSink( reasoning );
+
         AI_PROVIDER_STREAM_EVENT first;
         first.m_RequestId = aRequest.m_RequestId;
         first.m_TextDelta = wxS( "Hel" );
@@ -225,6 +231,7 @@ public:
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "Streaming Provider" );
+        response.m_Reasoning = wxS( "Plan" );
         response.m_Body = wxS( "Hello" );
         return response;
     }
@@ -3348,13 +3355,18 @@ BOOST_AUTO_TEST_CASE( RuntimeEmitsProviderTextDeltaStreamEvents )
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "Hello" ) ) );
 
     std::vector<wxString> deltas;
+    std::vector<wxString> reasoningDeltas;
 
     for( const AI_RUNTIME_STREAM_EVENT& event : events )
     {
         if( event.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::TextDelta )
             deltas.push_back( event.m_TextDelta );
+        else if( event.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ReasoningDelta )
+            reasoningDeltas.push_back( event.m_TextDelta );
     }
 
+    BOOST_REQUIRE_EQUAL( reasoningDeltas.size(), 1 );
+    BOOST_CHECK_EQUAL( reasoningDeltas.front(), wxString( wxS( "Plan" ) ) );
     BOOST_REQUIRE_EQUAL( deltas.size(), 2 );
     BOOST_CHECK_EQUAL( deltas.at( 0 ), wxString( wxS( "Hel" ) ) );
     BOOST_CHECK_EQUAL( deltas.at( 1 ), wxString( wxS( "lo" ) ) );

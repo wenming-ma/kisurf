@@ -270,19 +270,17 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotExposeWorkspaceContextsAsVisibleModes )
 
 BOOST_AUTO_TEST_CASE( AgentPanelTimelineHtmlEscapesMessageText )
 {
-    std::vector<AI_AGENT_MESSAGE> messages;
+    std::vector<AI_AGENT_TIMELINE_ITEM> items;
+    items.push_back( { wxS( "user-1" ), 0,
+                       AI_AGENT_TIMELINE_ITEM_KIND::User,
+                       AI_AGENT_TIMELINE_ITEM_STATUS::Complete,
+                       wxS( "You" ), wxS( "<route & preview>" ) } );
+    items.push_back( { wxS( "assistant-1" ), 0,
+                       AI_AGENT_TIMELINE_ITEM_KIND::Assistant,
+                       AI_AGENT_TIMELINE_ITEM_STATUS::Complete,
+                       wxS( "Agent" ), wxS( "Use anchor A1" ) } );
 
-    AI_AGENT_MESSAGE user;
-    user.m_Role = wxS( "user" );
-    user.m_Text = wxS( "<route & preview>" );
-    messages.push_back( user );
-
-    AI_AGENT_MESSAGE assistant;
-    assistant.m_Role = wxS( "assistant" );
-    assistant.m_Text = wxS( "Use anchor A1" );
-    messages.push_back( assistant );
-
-    wxString html = AiAgentTimelineHtml( messages );
+    wxString html = AiAgentTimelineHtml( items );
 
     BOOST_CHECK( html.Contains( wxS( "You" ) ) );
     BOOST_CHECK( html.Contains( wxS( "Agent" ) ) );
@@ -291,66 +289,93 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineHtmlEscapesMessageText )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelTimelineHtmlShowsSeparateToolCallAndResultMessages )
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineShowsOneToolItemWithoutPayloads )
 {
-    std::vector<AI_AGENT_MESSAGE> messages;
+    AI_RUNTIME_STREAM_EVENT started;
+    started.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted;
+    started.m_RequestId = 9;
+    started.m_ToolCall.m_ToolCallId = wxS( "call-1" );
+    started.m_ToolCall.m_ToolName = wxS( "kisurf_run_script" );
+    started.m_ToolCall.m_ArgumentsJson = wxS( "RAW_ARGUMENT_NEEDLE" );
 
-    messages.push_back( { wxS( "user" ), wxS( "create a via" ) } );
-    messages.push_back( {
-            wxS( "tool_call" ),
-            wxS( "Tool call:\n{\"tool\":\"kisurf_run_script\","
-                 "\"arguments\":{\"script\":\"create_via()\"}}" ) } );
-    messages.push_back( {
-            wxS( "tool_result" ),
-            wxS( "Tool result:\n{\"status\":\"success\","
-                 "\"result\":\"RAW_TOOL_JSON_NEEDLE\"}" ) } );
-    messages.push_back( { wxS( "assistant" ), wxS( "Created the via." ) } );
+    std::vector<AI_AGENT_TIMELINE_ITEM> items =
+            AiAgentTimelineItemsAfterEvent( {}, started );
 
-    wxString html = AiAgentTimelineHtml( messages );
+    AI_RUNTIME_STREAM_EVENT finished = started;
+    finished.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished;
+    finished.m_ToolResult.m_Allowed = true;
+    finished.m_ToolResult.m_Executed = true;
+    finished.m_ToolResult.m_ResultJson = wxS( "RAW_TOOL_JSON_NEEDLE" );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), finished );
 
-    BOOST_CHECK( html.Contains( wxS( "create a via" ) ) );
-    BOOST_CHECK( html.Contains( wxS( "Created the via." ) ) );
-    BOOST_CHECK( html.Contains( wxS( "Tool call" ) ) );
-    BOOST_CHECK( html.Contains( wxS( "Tool result" ) ) );
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK( items.front().m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool );
+    BOOST_CHECK( items.front().m_Status
+                 == AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded );
+
+    wxString html = AiAgentTimelineHtml( items );
     BOOST_CHECK( html.Contains( wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK( html.Contains( wxS( "RAW_TOOL_JSON_NEEDLE" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "Completed" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "RAW_ARGUMENT_NEEDLE" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "RAW_TOOL_JSON_NEEDLE" ) ) );
 }
 
 
 BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsStreamEventsAsSeparateItems )
 {
-    std::vector<AI_AGENT_MESSAGE> items;
+    std::vector<AI_AGENT_TIMELINE_ITEM> items;
 
     AI_RUNTIME_STREAM_EVENT requestStarted;
     requestStarted.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted;
+    requestStarted.m_RequestId = 12;
     items = AiAgentTimelineItemsAfterEvent( std::move( items ), requestStarted );
+    BOOST_CHECK( items.empty() );
 
+    AI_RUNTIME_STREAM_EVENT reasoningDelta;
+    reasoningDelta.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ReasoningDelta;
+    reasoningDelta.m_RequestId = 12;
+    reasoningDelta.m_TextDelta = wxS( "I should inspect first." );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), reasoningDelta );
     BOOST_REQUIRE_EQUAL( items.size(), 1 );
-    BOOST_CHECK_EQUAL( items[0].m_Role, wxString( wxS( "activity" ) ) );
+    BOOST_CHECK( items[0].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning );
+    BOOST_CHECK( items[0].m_Expanded );
 
     AI_RUNTIME_STREAM_EVENT textDelta;
     textDelta.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
+    textDelta.m_RequestId = 12;
     textDelta.m_TextDelta = wxS( "I will inspect the board." );
 
     items = AiAgentTimelineItemsAfterEvent( std::move( items ), textDelta );
     BOOST_REQUIRE_EQUAL( items.size(), 2 );
-    BOOST_CHECK_EQUAL( items[1].m_Role, wxString( wxS( "thinking" ) ) );
+    BOOST_CHECK( !items[0].m_Expanded );
+    BOOST_CHECK( items[1].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Assistant );
     BOOST_CHECK_EQUAL( items[1].m_Text,
                        wxString( wxS( "I will inspect the board." ) ) );
 
+    AI_RUNTIME_STREAM_EVENT providerResponse;
+    providerResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse;
+    providerResponse.m_RequestId = 12;
+    providerResponse.m_Response.m_Reasoning = wxS( "I should inspect first." );
+    providerResponse.m_Response.m_Body = wxS( "I will inspect the board." );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), providerResponse );
+    BOOST_REQUIRE_EQUAL( items.size(), 2 );
+
     AI_RUNTIME_STREAM_EVENT toolStarted;
     toolStarted.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallStarted;
+    toolStarted.m_RequestId = 12;
     toolStarted.m_ToolCall.m_ToolName = wxS( "kisurf_get_board_view" );
     toolStarted.m_ToolCall.m_ToolCallId = wxS( "call-1" );
     toolStarted.m_ToolCall.m_ArgumentsJson = wxS( "{\"layers\":[\"F.Cu\"]}" );
 
     items = AiAgentTimelineItemsAfterEvent( std::move( items ), toolStarted );
     BOOST_REQUIRE_EQUAL( items.size(), 3 );
-    BOOST_CHECK_EQUAL( items[2].m_Role, wxString( wxS( "tool_call" ) ) );
-    BOOST_CHECK( items[2].m_Text.Contains( wxS( "kisurf_get_board_view" ) ) );
+    BOOST_CHECK( items[2].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Tool );
+    BOOST_CHECK_EQUAL( items[2].m_Title,
+                       wxString( wxS( "kisurf_get_board_view" ) ) );
 
     AI_RUNTIME_STREAM_EVENT toolFinished;
     toolFinished.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished;
+    toolFinished.m_RequestId = 12;
     toolFinished.m_ToolCall = toolStarted.m_ToolCall;
     toolFinished.m_ToolResult.m_Allowed = true;
     toolFinished.m_ToolResult.m_Executed = true;
@@ -358,18 +383,26 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsStreamEventsAsSeparateItems )
     toolFinished.m_ToolResult.m_ResultJson = wxS( "{\"artifact_id\":\"view-1\"}" );
 
     items = AiAgentTimelineItemsAfterEvent( std::move( items ), toolFinished );
+    BOOST_REQUIRE_EQUAL( items.size(), 3 );
+    BOOST_CHECK( items[2].m_Status
+                 == AI_AGENT_TIMELINE_ITEM_STATUS::Succeeded );
+
+    AI_RUNTIME_STREAM_EVENT finalProvider;
+    finalProvider.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse;
+    finalProvider.m_RequestId = 12;
+    finalProvider.m_Response.m_Body = wxS( "Done." );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), finalProvider );
     BOOST_REQUIRE_EQUAL( items.size(), 4 );
-    BOOST_CHECK_EQUAL( items[3].m_Role, wxString( wxS( "tool_result" ) ) );
-    BOOST_CHECK( items[3].m_Text.Contains( wxS( "board view captured" ) ) );
 
     AI_RUNTIME_STREAM_EVENT finalResponse;
     finalResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
+    finalResponse.m_RequestId = 12;
     finalResponse.m_TextDelta = wxS( "Done." );
 
     items = AiAgentTimelineItemsAfterEvent( std::move( items ), finalResponse );
-    BOOST_REQUIRE_EQUAL( items.size(), 5 );
-    BOOST_CHECK_EQUAL( items[4].m_Role, wxString( wxS( "assistant" ) ) );
-    BOOST_CHECK_EQUAL( items[4].m_Text, wxString( wxS( "Done." ) ) );
+    BOOST_REQUIRE_EQUAL( items.size(), 4 );
+    BOOST_CHECK( items[3].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Assistant );
+    BOOST_CHECK_EQUAL( items[3].m_Text, wxString( wxS( "Done." ) ) );
 }
 
 
@@ -377,18 +410,22 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsDeltaWhenFinalResponseHasNoText )
 {
     AI_RUNTIME_STREAM_EVENT textDelta;
     textDelta.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
+    textDelta.m_RequestId = 13;
     textDelta.m_TextDelta = wxS( "Streaming answer" );
 
-    std::vector<AI_AGENT_MESSAGE> items =
+    std::vector<AI_AGENT_TIMELINE_ITEM> items =
             AiAgentTimelineItemsAfterEvent( {}, textDelta );
 
     AI_RUNTIME_STREAM_EVENT finalResponse;
     finalResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
+    finalResponse.m_RequestId = 13;
 
     items = AiAgentTimelineItemsAfterEvent( std::move( items ), finalResponse );
 
     BOOST_REQUIRE_EQUAL( items.size(), 1 );
-    BOOST_CHECK_EQUAL( items[0].m_Role, wxString( wxS( "thinking" ) ) );
+    BOOST_CHECK( items[0].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Assistant );
+    BOOST_CHECK( items[0].m_Status
+                 == AI_AGENT_TIMELINE_ITEM_STATUS::Complete );
     BOOST_CHECK_EQUAL( items[0].m_Text, wxString( wxS( "Streaming answer" ) ) );
 }
 
@@ -397,19 +434,44 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineKeepsProviderTextBeforeToolCalls )
 {
     AI_RUNTIME_STREAM_EVENT providerResponse;
     providerResponse.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse;
+    providerResponse.m_RequestId = 14;
     providerResponse.m_Response.m_Body = wxS( "I will inspect the selected area." );
 
     AI_TOOL_CALL_RECORD toolCall;
     toolCall.m_ToolName = wxS( "kisurf_get_board_view" );
     providerResponse.m_Response.m_ToolCalls.push_back( std::move( toolCall ) );
 
-    std::vector<AI_AGENT_MESSAGE> items =
+    std::vector<AI_AGENT_TIMELINE_ITEM> items =
             AiAgentTimelineItemsAfterEvent( {}, providerResponse );
 
     BOOST_REQUIRE_EQUAL( items.size(), 1 );
-    BOOST_CHECK_EQUAL( items[0].m_Role, wxString( wxS( "thinking" ) ) );
+    BOOST_CHECK( items[0].m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Assistant );
     BOOST_CHECK_EQUAL( items[0].m_Text,
                        wxString( wxS( "I will inspect the selected area." ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineReasoningCollapsesAndCanBeExpanded )
+{
+    AI_RUNTIME_STREAM_EVENT response;
+    response.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse;
+    response.m_RequestId = 15;
+    response.m_Response.m_Reasoning = wxS( "Inspect geometry and clearance." );
+    response.m_Response.m_Body = wxS( "The placement is valid." );
+
+    std::vector<AI_AGENT_TIMELINE_ITEM> items =
+            AiAgentTimelineItemsAfterEvent( {}, response );
+    BOOST_REQUIRE_EQUAL( items.size(), 2 );
+    BOOST_CHECK( !items[0].m_Expanded );
+
+    wxString collapsed = AiAgentTimelineHtml( items );
+    BOOST_CHECK( collapsed.Contains( wxS( "Show" ) ) );
+    BOOST_CHECK( !collapsed.Contains( wxS( "Inspect geometry and clearance." ) ) );
+
+    BOOST_CHECK( AiAgentToggleTimelineReasoning( items, items[0].m_Id ) );
+    wxString expanded = AiAgentTimelineHtml( items );
+    BOOST_CHECK( expanded.Contains( wxS( "Hide" ) ) );
+    BOOST_CHECK( expanded.Contains( wxS( "Inspect geometry and clearance." ) ) );
 }
 
 
@@ -1335,6 +1397,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotAutoAcceptPendingChatSessionWhenResponseF
 
     BOOST_CHECK( finishBody.find(
             "autoAcceptCompletedChatSession()" ) == std::string::npos );
+    BOOST_CHECK( finishBody.find(
+            "AI_RUNTIME_STREAM_EVENT finalEvent" ) == std::string::npos );
     BOOST_CHECK( finishBody.find(
             "model->FinishPreparedChatRequest( std::move( state )," )
                  != std::string::npos );

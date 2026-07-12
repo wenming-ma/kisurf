@@ -338,6 +338,7 @@ struct OPENAI_STREAM_TOOL_CALL_PART
 struct OPENAI_STREAM_STATE
 {
     std::string                            m_Buffer;
+    wxString                               m_Reasoning;
     wxString                               m_Content;
     std::vector<OPENAI_STREAM_TOOL_CALL_PART> m_ToolCalls;
     bool                                   m_SawEvent = false;
@@ -375,9 +376,11 @@ size_t outputTokensFromUsage( const nlohmann::json& aPayload )
 
 size_t estimatedProviderOutputTokens(
         const wxString& aContent,
+        const wxString& aReasoning,
         const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
 {
-    size_t tokens = AiEstimateTextTokens( aContent );
+    size_t tokens = AiEstimateTextTokens( aContent )
+                    + AiEstimateTextTokens( aReasoning );
 
     for( const AI_TOOL_CALL_RECORD& toolCall : aToolCalls )
     {
@@ -408,16 +411,72 @@ std::string trimSseDataPrefix( std::string aLine )
 }
 
 
-void emitProviderTextDelta( const AI_PROVIDER_STREAM_EVENT_SINK& aSink,
-                            uint64_t aRequestId, const wxString& aDelta )
+void emitProviderDelta( const AI_PROVIDER_STREAM_EVENT_SINK& aSink,
+                        uint64_t aRequestId,
+                        AI_PROVIDER_STREAM_EVENT_KIND aKind,
+                        const wxString& aDelta )
 {
     if( !aSink || aDelta.IsEmpty() )
         return;
 
     AI_PROVIDER_STREAM_EVENT event;
+    event.m_Kind = aKind;
     event.m_RequestId = aRequestId;
     event.m_TextDelta = aDelta;
     aSink( event );
+}
+
+
+wxString openAiTextValue( const nlohmann::json& aValue )
+{
+    if( aValue.is_string() )
+        return wxString::FromUTF8( aValue.get_ref<const std::string&>().c_str() );
+
+    if( aValue.is_array() )
+    {
+        wxString text;
+
+        for( const nlohmann::json& part : aValue )
+            text << openAiTextValue( part );
+
+        return text;
+    }
+
+    if( aValue.is_object() )
+    {
+        for( const char* field : { "text", "content", "reasoning_content" } )
+        {
+            if( aValue.contains( field ) )
+            {
+                wxString text = openAiTextValue( aValue[field] );
+
+                if( !text.IsEmpty() )
+                    return text;
+            }
+        }
+    }
+
+    return wxString();
+}
+
+
+wxString openAiReasoningText( const nlohmann::json& aObject )
+{
+    if( !aObject.is_object() )
+        return wxString();
+
+    for( const char* field : { "reasoning_content", "reasoning", "thinking" } )
+    {
+        if( aObject.contains( field ) )
+        {
+            wxString text = openAiTextValue( aObject[field] );
+
+            if( !text.IsEmpty() )
+                return text;
+        }
+    }
+
+    return wxString();
 }
 
 
@@ -500,13 +559,23 @@ void processOpenAiStreamData( OPENAI_STREAM_STATE& aState,
         }
 
         const nlohmann::json& delta = choice["delta"];
+        wxString reasoning = openAiReasoningText( delta );
+
+        if( !reasoning.IsEmpty() )
+        {
+            aState.m_Reasoning << reasoning;
+            emitProviderDelta( aSink, aRequestId,
+                               AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta,
+                               reasoning );
+        }
 
         if( delta.contains( "content" ) && delta["content"].is_string() )
         {
             wxString text = wxString::FromUTF8(
                     delta["content"].get_ref<const std::string&>().c_str() );
             aState.m_Content << text;
-            emitProviderTextDelta( aSink, aRequestId, text );
+            emitProviderDelta( aSink, aRequestId,
+                               AI_PROVIDER_STREAM_EVENT_KIND::TextDelta, text );
         }
 
         if( delta.contains( "tool_calls" ) )
@@ -1006,6 +1075,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
             response.m_RequestId = compiledRequest.m_RequestId;
             response.m_Kind = AI_SUGGESTION_KIND::Chat;
             response.m_Title = wxS( "AI Provider" );
+            response.m_Reasoning = streamState.m_Reasoning;
             response.m_Body = streamState.m_Content.IsEmpty()
                                       ? wxString( wxS( "Tool call requested." ) )
                                       : streamState.m_Content;
@@ -1015,7 +1085,9 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
                     streamState.m_OutputTokens > 0
                             ? streamState.m_OutputTokens
                             : estimatedProviderOutputTokens(
-                                      response.m_Body, response.m_ToolCalls );
+                                      streamState.m_Content,
+                                      response.m_Reasoning,
+                                      response.m_ToolCalls );
             return response;
         }
     }
@@ -1023,6 +1095,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
     try
     {
         nlohmann::json parsed = nlohmann::json::parse( toUtf8String( httpResponse.m_Body ) );
+        wxString                         reasoning;
         wxString                         content;
         std::vector<AI_TOOL_CALL_RECORD> toolCalls;
 
@@ -1034,6 +1107,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
             if( first.contains( "message" ) && first["message"].is_object() )
             {
                 const nlohmann::json& message = first["message"];
+                reasoning = openAiReasoningText( message );
 
                 if( message.contains( "content" ) && message["content"].is_string() )
                 {
@@ -1059,6 +1133,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
         response.m_RequestId = compiledRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
         response.m_Title = wxS( "AI Provider" );
+        response.m_Reasoning = reasoning;
         response.m_Body = content.IsEmpty() ? wxString( wxS( "Tool call requested." ) ) : content;
         response.m_ProviderTraceJson = providerTraceJson( retryHistory );
         response.m_ToolCalls = std::move( toolCalls );
@@ -1067,7 +1142,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
         if( response.m_OutputTokens == 0 )
         {
             response.m_OutputTokens = estimatedProviderOutputTokens(
-                    response.m_Body, response.m_ToolCalls );
+                    content, response.m_Reasoning, response.m_ToolCalls );
         }
 
         return response;

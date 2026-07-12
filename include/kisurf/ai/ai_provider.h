@@ -38,10 +38,17 @@ struct KICOMMON_API AI_HTTP_RESPONSE
 
 using AI_HTTP_HANDLER = std::function<bool( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE&, wxString& )>;
 
+enum class AI_PROVIDER_STREAM_EVENT_KIND
+{
+    TextDelta,
+    ReasoningDelta
+};
+
 struct KICOMMON_API AI_PROVIDER_STREAM_EVENT
 {
-    uint64_t m_RequestId = 0;
-    wxString m_TextDelta;
+    AI_PROVIDER_STREAM_EVENT_KIND m_Kind = AI_PROVIDER_STREAM_EVENT_KIND::TextDelta;
+    uint64_t                      m_RequestId = 0;
+    wxString                      m_TextDelta;
 };
 
 using AI_PROVIDER_STREAM_EVENT_SINK =

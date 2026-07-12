@@ -16,6 +16,7 @@
 #include <wx/timer.h>
 
 class wxCommandEvent;
+class wxHtmlLinkEvent;
 class AI_ACCEPT_APPLY_ADAPTER;
 class AI_SESSION_TOOL_CALL_HANDLER;
 class AI_SESSION_PREVIEW_SERVICE;
@@ -70,6 +71,37 @@ struct KICOMMON_API AI_AGENT_NEXT_ACTION_UPDATE_VIEW
     bool m_NextActionAgentEnabled = false;
     bool m_HasContextProvider = false;
     bool m_UpdateInFlight = false;
+};
+
+enum class AI_AGENT_TIMELINE_ITEM_KIND
+{
+    User,
+    Reasoning,
+    Assistant,
+    Tool,
+    System
+};
+
+enum class AI_AGENT_TIMELINE_ITEM_STATUS
+{
+    Complete,
+    Streaming,
+    Running,
+    Succeeded,
+    Failed,
+    Stopped
+};
+
+struct KICOMMON_API AI_AGENT_TIMELINE_ITEM
+{
+    wxString                      m_Id;
+    uint64_t                      m_RequestId = 0;
+    AI_AGENT_TIMELINE_ITEM_KIND   m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::Assistant;
+    AI_AGENT_TIMELINE_ITEM_STATUS m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+    wxString                      m_Title;
+    wxString                      m_Text;
+    wxString                      m_ToolCallId;
+    bool                          m_Expanded = false;
 };
 
 class KICOMMON_API AI_AGENT_PANEL : public AI_AGENT_PANEL_BASE
@@ -134,6 +166,7 @@ private:
     void OnPromptEnter( wxCommandEvent& aEvent ) override;
     void OnSend( wxCommandEvent& aEvent ) override;
     void OnStop( wxCommandEvent& aEvent ) override;
+    void OnTimelineLinkClicked( wxHtmlLinkEvent& aEvent ) override;
     void OnChatStartTimer( wxTimerEvent& aEvent );
     void OnNextActionSemanticTimer( wxTimerEvent& aEvent );
 
@@ -156,6 +189,7 @@ private:
     void commitStreamingTimeline();
     void handlePreparedChatStreamEvent( const AI_RUNTIME_STREAM_EVENT& aEvent,
                                         uint64_t aGeneration );
+    wxString nextTimelineItemId( const wxString& aPrefix );
     void prepareAndRunPendingChatRequest( wxString aText, uint64_t aGeneration );
     void runPreparedChatRequest( std::shared_ptr<AI_AGENT_PANEL_MODEL> aModel,
                                  std::shared_ptr<CHAT_SEND_STATE> aChatState,
@@ -200,8 +234,9 @@ private:
     wxString                                 m_LastNextActionTickFingerprint;
     wxString                                 m_DeferredNextActionReason;
     bool                                     m_ChatSendInFlight = false;
-    std::vector<AI_AGENT_MESSAGE>            m_TimelineHistory;
-    std::vector<AI_AGENT_MESSAGE>            m_StreamingTimelineItems;
+    std::vector<AI_AGENT_TIMELINE_ITEM>      m_TimelineHistory;
+    std::vector<AI_AGENT_TIMELINE_ITEM>      m_StreamingTimelineItems;
+    uint64_t                                 m_NextTimelineItemId = 1;
     wxString                                 m_DeferredChatText;
     uint64_t                                 m_DeferredChatGeneration = 0;
 };
@@ -210,15 +245,20 @@ KICOMMON_API wxString AiAgentWorkspaceContextTitle( AI_AGENT_WORKSPACE_CONTEXT_K
 KICOMMON_API AI_AGENT_WORKSPACE_CONTEXT_KIND AiAgentWorkspaceContextForToolState(
         AI_TOOL_STATE_KIND aKind );
 KICOMMON_API wxString AiAgentTimelineHtml(
+        const std::vector<AI_AGENT_TIMELINE_ITEM>& aItems );
+KICOMMON_API std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsFromMessages(
         const std::vector<AI_AGENT_MESSAGE>& aMessages );
 KICOMMON_API wxString AiAgentSuggestionSummary( const AI_SUGGESTION_RECORD& aSuggestion );
 KICOMMON_API wxString AiAgentObservabilityEntryText(
         const AI_AGENT_OBSERVABILITY_ENTRY& aEntry );
 KICOMMON_API wxString AiAgentComposerStatusText(
         const AI_AGENT_COMPOSER_STATUS_VIEW& aView );
-KICOMMON_API std::vector<AI_AGENT_MESSAGE> AiAgentTimelineItemsAfterEvent(
-        std::vector<AI_AGENT_MESSAGE> aItems,
+KICOMMON_API std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
+        std::vector<AI_AGENT_TIMELINE_ITEM> aItems,
         const AI_RUNTIME_STREAM_EVENT& aEvent );
+KICOMMON_API bool AiAgentToggleTimelineReasoning(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+        const wxString& aItemId );
 KICOMMON_API AI_AGENT_PREVIEW_SHORTCUT_ACTION AiAgentPreviewShortcutAction(
         const AI_AGENT_PREVIEW_SHORTCUT_VIEW& aView, int aKeyCode );
 KICOMMON_API AI_AGENT_PREVIEW_SHORTCUT_ACTION AiAgentPreviewPointerAction(

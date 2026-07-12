@@ -1067,6 +1067,57 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderStreamsChatCompletionTextDeltas )
 }
 
 
+BOOST_AUTO_TEST_CASE( OpenAiProviderSeparatesReasoningFromAnswerDeltas )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            []( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,
+                wxString& aError )
+            {
+                wxUnusedVar( aError );
+                BOOST_REQUIRE( static_cast<bool>( aRequest.m_StreamHandler ) );
+                aRequest.m_StreamHandler(
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"Check \"}}]}\n\n" );
+                aRequest.m_StreamHandler(
+                        "data: {\"choices\":[{\"delta\":{\"reasoning_content\":\"clearance.\"}}]}\n\n" );
+                aRequest.m_StreamHandler(
+                        "data: {\"choices\":[{\"delta\":{\"content\":\"Placement is valid.\"}}]}\n\n" );
+                aRequest.m_StreamHandler( "data: [DONE]\n\n" );
+                aResponse.m_StatusCode = 200;
+                return true;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 84;
+    request.m_UserText = wxS( "review placement" );
+
+    std::vector<AI_PROVIDER_STREAM_EVENT> events;
+    AI_PROVIDER_RESPONSE response = provider.Generate(
+            request,
+            [&]( const AI_PROVIDER_STREAM_EVENT& aEvent )
+            {
+                events.push_back( aEvent );
+            } );
+
+    BOOST_REQUIRE_EQUAL( events.size(), 3 );
+    BOOST_CHECK( events[0].m_Kind
+                 == AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta );
+    BOOST_CHECK( events[1].m_Kind
+                 == AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta );
+    BOOST_CHECK( events[2].m_Kind
+                 == AI_PROVIDER_STREAM_EVENT_KIND::TextDelta );
+    BOOST_CHECK_EQUAL( response.m_Reasoning,
+                       wxString( wxS( "Check clearance." ) ) );
+    BOOST_CHECK_EQUAL( response.m_Body,
+                       wxString( wxS( "Placement is valid." ) ) );
+}
+
+
 #ifdef _WIN32
 BOOST_AUTO_TEST_CASE( OpenAiProviderDefaultHttpHandlerStreamsFromLoopbackSse )
 {

@@ -64,6 +64,7 @@ enum class AI_RUNTIME_STREAM_EVENT_KIND
 {
     RequestStarted,
     ProviderResponse,
+    ReasoningDelta,
     TextDelta,
     ToolCallStarted,
     ToolCallFinished,

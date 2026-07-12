@@ -390,6 +390,7 @@ struct KICOMMON_API AI_PROVIDER_RESPONSE
     uint64_t                         m_RequestId = 0;
     AI_SUGGESTION_KIND               m_Kind = AI_SUGGESTION_KIND::Chat;
     wxString                         m_Title;
+    wxString                         m_Reasoning;
     wxString                         m_Body;
     wxString                         m_ProviderTraceJson;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolCalls;

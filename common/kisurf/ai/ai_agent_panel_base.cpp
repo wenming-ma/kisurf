@@ -33,13 +33,13 @@ AI_AGENT_PANEL_BASE::AI_AGENT_PANEL_BASE( wxWindow* parent, wxWindowID id, const
 	m_TimelineSizer = new wxBoxSizer( wxVERTICAL );
 
 	m_Timeline = new HTML_WINDOW( m_TimelinePanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxHW_SCROLLBAR_AUTO );
-	m_TimelineSizer->Add( m_Timeline, 1, wxEXPAND|wxALL, 8 );
+	m_TimelineSizer->Add( m_Timeline, 1, wxEXPAND, 8 );
 
 
 	m_TimelinePanel->SetSizer( m_TimelineSizer );
 	m_TimelinePanel->Layout();
 	m_TimelineSizer->Fit( m_TimelinePanel );
-	m_RootSizer->Add( m_TimelinePanel, 1, wxEXPAND | wxALL, 5 );
+	m_RootSizer->Add( m_TimelinePanel, 1, wxEXPAND, 5 );
 
 	m_ComposerPanel = new wxPanel( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, wxTAB_TRAVERSAL|wxBORDER_SIMPLE );
 	m_ComposerPanel->SetMinSize( wxSize( -1,112 ) );
@@ -85,6 +85,7 @@ AI_AGENT_PANEL_BASE::AI_AGENT_PANEL_BASE( wxWindow* parent, wxWindowID id, const
 	m_ModelSettingsButton->Connect( wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnModelSettings ), NULL, this );
 	m_NewChatButton->Connect( wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnNewChat ), NULL, this );
 	m_NextActionAgentToggle->Connect( wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnNextActionAgentToggled ), NULL, this );
+	m_Timeline->Connect( wxEVT_COMMAND_HTML_LINK_CLICKED, wxHtmlLinkEventHandler( AI_AGENT_PANEL_BASE::OnTimelineLinkClicked ), NULL, this );
 	m_Input->Connect( wxEVT_COMMAND_TEXT_UPDATED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnPromptTextChanged ), NULL, this );
 	m_Input->Connect( wxEVT_COMMAND_TEXT_ENTER, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnPromptEnter ), NULL, this );
 	m_SendButton->Connect( wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnSend ), NULL, this );
@@ -97,6 +98,7 @@ AI_AGENT_PANEL_BASE::~AI_AGENT_PANEL_BASE()
 	m_ModelSettingsButton->Disconnect( wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnModelSettings ), NULL, this );
 	m_NewChatButton->Disconnect( wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnNewChat ), NULL, this );
 	m_NextActionAgentToggle->Disconnect( wxEVT_COMMAND_CHECKBOX_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnNextActionAgentToggled ), NULL, this );
+	m_Timeline->Disconnect( wxEVT_COMMAND_HTML_LINK_CLICKED, wxHtmlLinkEventHandler( AI_AGENT_PANEL_BASE::OnTimelineLinkClicked ), NULL, this );
 	m_Input->Disconnect( wxEVT_COMMAND_TEXT_UPDATED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnPromptTextChanged ), NULL, this );
 	m_Input->Disconnect( wxEVT_COMMAND_TEXT_ENTER, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnPromptEnter ), NULL, this );
 	m_SendButton->Disconnect( wxEVT_COMMAND_BUTTON_CLICKED, wxCommandEventHandler( AI_AGENT_PANEL_BASE::OnSend ), NULL, this );
