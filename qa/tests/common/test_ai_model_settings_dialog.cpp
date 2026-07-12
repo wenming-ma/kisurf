@@ -14,8 +14,7 @@ struct HAS_RESEARCH_FOLDER_CONTROL : std::false_type
 
 
 template <typename T>
-struct HAS_RESEARCH_FOLDER_CONTROL<T, std::void_t<decltype( &T::m_ResearchFolder )>> :
-        std::true_type
+struct HAS_RESEARCH_FOLDER_CONTROL<T, std::void_t<decltype( &T::m_ResearchFolder )>> : std::true_type
 {
 };
 
@@ -27,8 +26,7 @@ struct HAS_RESEARCH_FOLDER_BROWSE_BUTTON : std::false_type
 
 
 template <typename T>
-struct HAS_RESEARCH_FOLDER_BROWSE_BUTTON<
-        T, std::void_t<decltype( &T::m_ResearchFolderBrowse )>> : std::true_type
+struct HAS_RESEARCH_FOLDER_BROWSE_BUTTON<T, std::void_t<decltype( &T::m_ResearchFolderBrowse )>> : std::true_type
 {
 };
 
@@ -47,54 +45,75 @@ public:
                 decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ProviderChoice )>;
     }
 
-    static constexpr bool HasBaseUrl()
+    static constexpr bool HasProfileChoice()
     {
         return std::is_member_object_pointer_v<
-                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_BaseUrl )>;
+                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ProfileChoice )>;
+    }
+
+    static constexpr bool HasBaseUrl()
+    {
+        return std::is_member_object_pointer_v<decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_BaseUrl )>;
     }
 
     static constexpr bool HasModel()
     {
-        return std::is_member_object_pointer_v<
-                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_Model )>;
+        return std::is_member_object_pointer_v<decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_Model )>;
     }
 
     static constexpr bool HasApiKey()
     {
+        return std::is_member_object_pointer_v<decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ApiKey )>;
+    }
+
+    static constexpr bool HasContextLength()
+    {
         return std::is_member_object_pointer_v<
-                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ApiKey )>;
+                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_ContextLength )>;
+    }
+
+    static constexpr bool HasNewProfileButton()
+    {
+        return std::is_member_object_pointer_v<
+                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_NewProfileButton )>;
+    }
+
+    static constexpr bool HasDeleteProfileButton()
+    {
+        return std::is_member_object_pointer_v<
+                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_DeleteProfileButton )>;
     }
 
     static constexpr bool HasResearchFolder()
     {
-        return HAS_RESEARCH_FOLDER_CONTROL<
-                AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST>::value;
+        return HAS_RESEARCH_FOLDER_CONTROL<AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST>::value;
     }
 
     static constexpr bool HasResearchFolderBrowseButton()
     {
-        return HAS_RESEARCH_FOLDER_BROWSE_BUTTON<
-                AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST>::value;
+        return HAS_RESEARCH_FOLDER_BROWSE_BUTTON<AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST>::value;
     }
 
     static constexpr bool HasHelpText()
     {
-        return std::is_member_object_pointer_v<
-                decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_HelpText )>;
+        return std::is_member_object_pointer_v<decltype( &AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::m_HelpText )>;
     }
 };
 
 
 BOOST_AUTO_TEST_CASE( DialogBaseExposesGeneratedSettingsSurface )
 {
-    BOOST_CHECK( ( std::is_base_of_v<wxDialog, AI_MODEL_SETTINGS_DIALOG_BASE> ) );
+    BOOST_CHECK( (std::is_base_of_v<wxDialog, AI_MODEL_SETTINGS_DIALOG_BASE>) );
+    BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasProfileChoice() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasProviderChoice() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasBaseUrl() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasModel() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasApiKey() );
+    BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasContextLength() );
+    BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasNewProfileButton() );
+    BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasDeleteProfileButton() );
     BOOST_CHECK( !AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolder() );
-    BOOST_CHECK(
-            !AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolderBrowseButton() );
+    BOOST_CHECK( !AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasResearchFolderBrowseButton() );
     BOOST_CHECK( AI_MODEL_SETTINGS_DIALOG_BASE_SURFACE_TEST::HasHelpText() );
 }
 

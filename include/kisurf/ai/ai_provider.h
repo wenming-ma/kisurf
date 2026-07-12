@@ -53,8 +53,7 @@ struct KICOMMON_API AI_PROVIDER_STREAM_EVENT
     wxString                      m_TextDelta;
 };
 
-using AI_PROVIDER_STREAM_EVENT_SINK =
-        std::function<void( const AI_PROVIDER_STREAM_EVENT& )>;
+using AI_PROVIDER_STREAM_EVENT_SINK = std::function<void( const AI_PROVIDER_STREAM_EVENT& )>;
 
 struct KICOMMON_API AI_PROVIDER_SETTINGS
 {
@@ -63,14 +62,14 @@ struct KICOMMON_API AI_PROVIDER_SETTINGS
     wxString m_Model;
     size_t   m_ContextLengthTokens = 0;
 
-    bool HasApiKey() const;
+    bool   HasApiKey() const;
     size_t EffectiveContextLengthTokens() const;
     size_t ContextOutputTokenLimit() const;
 
     static wxString DefaultBaseUrl();
     static wxString DefaultModel();
-    static size_t DefaultContextLengthTokens();
-    static size_t OutputTokenLimitForContextLength( size_t aContextLengthTokens );
+    static size_t   DefaultContextLengthTokens();
+    static size_t   OutputTokenLimitForContextLength( size_t aContextLengthTokens );
 };
 
 class KICOMMON_API AI_PROVIDER
@@ -79,7 +78,7 @@ public:
     virtual ~AI_PROVIDER() = default;
 
     virtual AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) = 0;
-    virtual AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest,
+    virtual AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST&    aRequest,
                                            AI_PROVIDER_STREAM_EVENT_SINK aStreamSink );
 };
 
@@ -96,7 +95,7 @@ public:
     AI_OPENAI_COMPAT_PROVIDER( AI_PROVIDER_SETTINGS aSettings, AI_HTTP_HANDLER aHandler );
 
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override;
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest,
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST&    aRequest,
                                    AI_PROVIDER_STREAM_EVENT_SINK aStreamSink ) override;
 
 private:
@@ -105,7 +104,6 @@ private:
 };
 
 KICOMMON_API std::unique_ptr<AI_PROVIDER> MakeDefaultAiProvider();
-KICOMMON_API std::unique_ptr<AI_PROVIDER> MakeAiProviderFromModelConfig(
-        const AI_MODEL_CONFIG& aConfig );
-KICOMMON_API std::unique_ptr<AI_PROVIDER> MakeAiProviderFromModelConfig(
-        const AI_MODEL_CONFIG& aConfig, AI_HTTP_HANDLER aHandler );
+KICOMMON_API std::unique_ptr<AI_PROVIDER> MakeAiProviderFromProfile( const AI_MODEL_PROFILE& aProfile );
+KICOMMON_API std::unique_ptr<AI_PROVIDER> MakeAiProviderFromProfile( const AI_MODEL_PROFILE& aProfile,
+                                                                     AI_HTTP_HANDLER         aHandler );

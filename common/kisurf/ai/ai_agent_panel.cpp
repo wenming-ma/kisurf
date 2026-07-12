@@ -11,6 +11,7 @@
 
 #include <json_common.h>
 
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <optional>
@@ -26,6 +27,7 @@
 #include <wx/html/htmlwin.h>
 #include <wx/msgdlg.h>
 #include <wx/notebook.h>
+#include <wx/textdlg.h>
 #include <wx/textctrl.h>
 #include <wx/thread.h>
 
@@ -790,31 +792,105 @@ public:
         for( AI_MODEL_PROVIDER_KIND kind : MODEL_PROVIDER_ORDER )
             m_ProviderChoice->Append( AiModelProviderKindLabel( kind ) );
 
-        m_ProviderChoice->SetSelection( selectionForProviderKind( m_Config.m_ProviderKind ) );
-        m_BaseUrl->SetValue( m_Config.m_BaseUrl );
-        m_Model->SetValue( m_Config.m_Model );
-        m_ContextLengthLabel = new wxStaticText( this, wxID_ANY, _( "Context length" ) );
-        m_ContextLengthLabel->Wrap( -1 );
-        m_ContextLength = new wxTextCtrl(
-                this, wxID_ANY,
-                wxString::Format( wxS( "%llu" ),
-                                  static_cast<unsigned long long>(
-                                          m_Config.m_ContextLengthTokens ) ) );
-        m_FormSizer->Add( m_ContextLengthLabel, 0, wxALIGN_CENTER_VERTICAL, 0 );
-        m_FormSizer->Add( m_ContextLength, 0, wxEXPAND, 0 );
-        m_ApiKey->SetValue( m_Config.m_ApiKey );
-        m_HelpText->SetLabel(
-                _( "Keys are stored locally. Changes apply to the next request." ) );
+        const AI_MODEL_PROFILE* activeProfile = m_Config.ActiveProfile();
+
+        if( activeProfile )
+        {
+            auto it = std::find_if(
+                    m_Config.m_Profiles.begin(), m_Config.m_Profiles.end(),
+                    [&]( const AI_MODEL_PROFILE& aProfile )
+                    {
+                        return aProfile.m_Id == activeProfile->m_Id;
+                    } );
+
+            if( it != m_Config.m_Profiles.end() )
+            {
+                m_SelectedProfile = static_cast<size_t>(
+                        std::distance( m_Config.m_Profiles.begin(), it ) );
+            }
+        }
+
+        refreshProfileChoice();
+        loadSelectedProfile();
+
+        m_ProfileChoice->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& )
+        {
+            const int selected = m_ProfileChoice->GetSelection();
+
+            if( selected < 0
+                || static_cast<size_t>( selected ) >= m_Config.m_Profiles.size() )
+            {
+                return;
+            }
+
+            saveSelectedProfile();
+            m_SelectedProfile = static_cast<size_t>( selected );
+            m_Config.m_ActiveProfileId =
+                    m_Config.m_Profiles[m_SelectedProfile].m_Id;
+            loadSelectedProfile();
+        } );
 
         m_ProviderChoice->Bind( wxEVT_CHOICE, [this]( wxCommandEvent& )
         {
             const AI_MODEL_PROVIDER_KIND selected =
                     providerKindForSelection( m_ProviderChoice->GetSelection() );
+            AI_MODEL_PROFILE& profile = m_Config.m_Profiles[m_SelectedProfile];
 
-            if( selected == m_Config.m_ProviderKind )
-                m_ApiKey->SetValue( m_Config.m_ApiKey );
-            else
+            if( selected != profile.m_ProviderKind )
+            {
+                profile.m_ProviderKind = selected;
                 m_ApiKey->Clear();
+            }
+        } );
+
+        m_NewProfileButton->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& )
+        {
+            saveSelectedProfile();
+
+            const wxString suggestedName =
+                    wxString::Format( _( "Profile %zu" ),
+                                      m_Config.m_Profiles.size() + 1 );
+            wxTextEntryDialog nameDialog(
+                    this, _( "Enter a name for the model profile." ),
+                    _( "New Model Profile" ), suggestedName );
+
+            if( nameDialog.ShowModal() != wxID_OK )
+                return;
+
+            wxString profileName = nameDialog.GetValue();
+            profileName.Trim( true ).Trim( false );
+
+            if( profileName.IsEmpty() )
+                return;
+
+            AI_MODEL_PROFILE profile = AiDefaultModelProfile();
+            profile.m_Id = AiCreateModelProfileId();
+            profile.m_Name = profileName;
+            profile.m_ApiKey.Clear();
+            profile.Normalize();
+
+            m_Config.m_Profiles.push_back( std::move( profile ) );
+            m_SelectedProfile = m_Config.m_Profiles.size() - 1;
+            m_Config.m_ActiveProfileId =
+                    m_Config.m_Profiles[m_SelectedProfile].m_Id;
+            refreshProfileChoice();
+            loadSelectedProfile();
+        } );
+
+        m_DeleteProfileButton->Bind( wxEVT_BUTTON, [this]( wxCommandEvent& )
+        {
+            if( m_Config.m_Profiles.size() <= 1 )
+                return;
+
+            m_Config.m_Profiles.erase(
+                    m_Config.m_Profiles.begin()
+                    + static_cast<std::ptrdiff_t>( m_SelectedProfile ) );
+            m_SelectedProfile = std::min( m_SelectedProfile,
+                                          m_Config.m_Profiles.size() - 1 );
+            m_Config.m_ActiveProfileId =
+                    m_Config.m_Profiles[m_SelectedProfile].m_Id;
+            refreshProfileChoice();
+            loadSelectedProfile();
         } );
 
         SetMinSize( FromDIP( wxSize( 520, -1 ) ) );
@@ -822,30 +898,75 @@ public:
         Layout();
     }
 
-    AI_MODEL_CONFIG Config() const
+    AI_MODEL_CONFIG Config()
     {
-        AI_MODEL_CONFIG config;
-        config.m_ProviderKind = providerKindForSelection( m_ProviderChoice->GetSelection() );
-        config.m_BaseUrl = m_BaseUrl->GetValue();
-        config.m_Model = m_Model->GetValue();
-        config.m_ApiKey = m_ApiKey->GetValue();
-
-        unsigned long long contextLength = 0;
-
-        if( m_ContextLength
-            && m_ContextLength->GetValue().ToULongLong( &contextLength ) )
-        {
-            config.m_ContextLengthTokens = static_cast<size_t>( contextLength );
-        }
-
-        config.Normalize();
-        return config;
+        saveSelectedProfile();
+        m_Config.m_ActiveProfileId =
+                m_Config.m_Profiles[m_SelectedProfile].m_Id;
+        m_Config.Normalize();
+        return m_Config;
     }
 
 private:
+    void refreshProfileChoice()
+    {
+        m_ProfileChoice->Clear();
+
+        for( const AI_MODEL_PROFILE& profile : m_Config.m_Profiles )
+            m_ProfileChoice->Append( profile.m_Name );
+
+        m_ProfileChoice->SetSelection( static_cast<int>( m_SelectedProfile ) );
+        m_DeleteProfileButton->Enable( m_Config.m_Profiles.size() > 1 );
+    }
+
+    void loadSelectedProfile()
+    {
+        if( m_SelectedProfile >= m_Config.m_Profiles.size() )
+            return;
+
+        const AI_MODEL_PROFILE& profile =
+                m_Config.m_Profiles[m_SelectedProfile];
+
+        m_ProviderChoice->SetSelection(
+                selectionForProviderKind( profile.m_ProviderKind ) );
+        m_BaseUrl->SetValue( profile.m_BaseUrl );
+        m_Model->SetValue( profile.m_Model );
+        m_ApiKey->SetValue( profile.m_ApiKey );
+        m_ContextLength->SetValue(
+                wxString::Format(
+                        wxS( "%llu" ),
+                        static_cast<unsigned long long>(
+                                profile.m_ContextLengthTokens ) ) );
+        m_DeleteProfileButton->Enable( m_Config.m_Profiles.size() > 1 );
+    }
+
+    void saveSelectedProfile()
+    {
+        if( m_SelectedProfile >= m_Config.m_Profiles.size() )
+            return;
+
+        AI_MODEL_PROFILE& profile = m_Config.m_Profiles[m_SelectedProfile];
+        profile.m_ProviderKind =
+                providerKindForSelection( m_ProviderChoice->GetSelection() );
+        profile.m_BaseUrl = m_BaseUrl->GetValue();
+        profile.m_Model = m_Model->GetValue();
+        profile.m_ApiKey = m_ApiKey->GetValue();
+
+        unsigned long long contextLength = 0;
+
+        if( m_ContextLength->GetValue().ToULongLong( &contextLength ) )
+        {
+            profile.m_ContextLengthTokens =
+                    static_cast<size_t>( contextLength );
+        }
+
+        profile.Normalize();
+        m_ProfileChoice->SetString(
+                static_cast<unsigned int>( m_SelectedProfile ), profile.m_Name );
+    }
+
     AI_MODEL_CONFIG m_Config;
-    wxStaticText*   m_ContextLengthLabel = nullptr;
-    wxTextCtrl*     m_ContextLength = nullptr;
+    size_t          m_SelectedProfile = 0;
 };
 } // namespace
 
@@ -1743,8 +1864,8 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
 
     m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 
-    AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
-    m_Model->SetModelContextLengthTokens( config.m_ContextLengthTokens );
+    AI_MODEL_PROFILE profile = AI_MODEL_CONFIG_STORE::LoadActiveUserProfile();
+    m_Model->SetModelContextLengthTokens( profile.m_ContextLengthTokens );
 
     m_TimelineHistory = AiAgentTimelineItemsFromMessages( m_Model->Messages() );
     updateModeControls();
@@ -2295,9 +2416,14 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
         return false;
     }
 
-    m_Model->SetModelContextLengthTokens( savedConfig.m_ContextLengthTokens );
-    m_Model->SetProvider( MakeAiProviderFromModelConfig( savedConfig ) );
-    m_Model->SetNextActionProvider( MakeAiProviderFromModelConfig( savedConfig ) );
+    const AI_MODEL_PROFILE* activeProfile = savedConfig.ActiveProfile();
+
+    if( !activeProfile )
+        return false;
+
+    m_Model->SetModelContextLengthTokens( activeProfile->m_ContextLengthTokens );
+    m_Model->SetProvider( MakeAiProviderFromProfile( *activeProfile ) );
+    m_Model->SetNextActionProvider( MakeAiProviderFromProfile( *activeProfile ) );
     updateComposerStatus();
     return true;
 }

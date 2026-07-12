@@ -18,8 +18,11 @@
 #include <wx/settings.h>
 #include <wx/choice.h>
 #include <wx/textctrl.h>
-#include <wx/sizer.h>
 #include <wx/button.h>
+#include <wx/bitmap.h>
+#include <wx/image.h>
+#include <wx/icon.h>
+#include <wx/sizer.h>
 #include <wx/dialog.h>
 
 #include "kicommon.h"
@@ -36,6 +39,8 @@ class KICOMMON_API AI_MODEL_SETTINGS_DIALOG_BASE : public wxDialog
 	protected:
 		wxBoxSizer* m_RootSizer;
 		wxFlexGridSizer* m_FormSizer;
+		wxStaticText* m_ProfileLabel;
+		wxChoice* m_ProfileChoice;
 		wxStaticText* m_ProviderLabel;
 		wxChoice* m_ProviderChoice;
 		wxStaticText* m_BaseUrlLabel;
@@ -44,6 +49,10 @@ class KICOMMON_API AI_MODEL_SETTINGS_DIALOG_BASE : public wxDialog
 		wxTextCtrl* m_Model;
 		wxStaticText* m_ApiKeyLabel;
 		wxTextCtrl* m_ApiKey;
+		wxStaticText* m_ContextLengthLabel;
+		wxTextCtrl* m_ContextLength;
+		wxButton* m_NewProfileButton;
+		wxButton* m_DeleteProfileButton;
 		wxStaticText* m_HelpText;
 		wxStdDialogButtonSizer* m_StdDialogButtons;
 		wxButton* m_StdDialogButtonsOK;

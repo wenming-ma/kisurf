@@ -1247,33 +1247,35 @@ std::unique_ptr<AI_PROVIDER> MakeDefaultAiProvider()
     if( wxGetEnv( wxS( "KISURF_AI_PROVIDER" ), &mode ) && mode.CmpNoCase( wxS( "stub" ) ) == 0 )
         return std::make_unique<AI_STUB_PROVIDER>();
 
-    return MakeAiProviderFromModelConfig( AI_MODEL_CONFIG_STORE::LoadUserConfig() );
+    return MakeAiProviderFromProfile(
+            AI_MODEL_CONFIG_STORE::LoadActiveUserProfile() );
 }
 
 
-std::unique_ptr<AI_PROVIDER> MakeAiProviderFromModelConfig( const AI_MODEL_CONFIG& aConfig )
+std::unique_ptr<AI_PROVIDER> MakeAiProviderFromProfile(
+        const AI_MODEL_PROFILE& aProfile )
 {
-    return MakeAiProviderFromModelConfig( aConfig, AI_HTTP_HANDLER() );
+    return MakeAiProviderFromProfile( aProfile, AI_HTTP_HANDLER() );
 }
 
 
-std::unique_ptr<AI_PROVIDER> MakeAiProviderFromModelConfig(
-        const AI_MODEL_CONFIG& aConfig, AI_HTTP_HANDLER aHandler )
+std::unique_ptr<AI_PROVIDER> MakeAiProviderFromProfile(
+        const AI_MODEL_PROFILE& aProfile, AI_HTTP_HANDLER aHandler )
 {
-    AI_MODEL_CONFIG config = aConfig;
-    config.Normalize();
+    AI_MODEL_PROFILE profile = aProfile;
+    profile.Normalize();
 
-    if( config.m_ProviderKind == AI_MODEL_PROVIDER_KIND::AnthropicCompatible )
+    if( profile.m_ProviderKind == AI_MODEL_PROVIDER_KIND::AnthropicCompatible )
     {
         return std::make_unique<UNSUPPORTED_MODEL_PROVIDER>(
-                AiModelProviderKindLabel( config.m_ProviderKind ) );
+                AiModelProviderKindLabel( profile.m_ProviderKind ) );
     }
 
     AI_PROVIDER_SETTINGS settings;
-    settings.m_BaseUrl = config.m_BaseUrl;
-    settings.m_ApiKey = config.m_ApiKey;
-    settings.m_Model = config.m_Model;
-    settings.m_ContextLengthTokens = config.m_ContextLengthTokens;
+    settings.m_BaseUrl = profile.m_BaseUrl;
+    settings.m_ApiKey = profile.m_ApiKey;
+    settings.m_Model = profile.m_Model;
+    settings.m_ContextLengthTokens = profile.m_ContextLengthTokens;
 
     if( aHandler )
         return std::make_unique<AI_OPENAI_COMPAT_PROVIDER>( std::move( settings ),

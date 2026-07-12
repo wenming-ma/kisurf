@@ -20,14 +20,23 @@ AI_MODEL_SETTINGS_DIALOG_BASE::AI_MODEL_SETTINGS_DIALOG_BASE( wxWindow* parent, 
 	m_FormSizer->SetFlexibleDirection( wxBOTH );
 	m_FormSizer->SetNonFlexibleGrowMode( wxFLEX_GROWMODE_SPECIFIED );
 
+	m_ProfileLabel = new wxStaticText( this, wxID_ANY, _("Profile"), wxDefaultPosition, wxDefaultSize, 0 );
+	m_ProfileLabel->Wrap( -1 );
+	m_FormSizer->Add( m_ProfileLabel, 0, wxALIGN_CENTER_VERTICAL, 0 );
+
+	wxArrayString m_ProfileChoiceChoices;
+	m_ProfileChoice = new wxChoice( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, m_ProfileChoiceChoices, 0 );
+	m_ProfileChoice->SetSelection( 0 );
+	m_FormSizer->Add( m_ProfileChoice, 0, wxEXPAND, 0 );
+
 	m_ProviderLabel = new wxStaticText( this, wxID_ANY, _("Provider"), wxDefaultPosition, wxDefaultSize, 0 );
 	m_ProviderLabel->Wrap( -1 );
-	m_FormSizer->Add( m_ProviderLabel, 0, wxALIGN_CENTER_VERTICAL, 0 );
+	m_FormSizer->Add( m_ProviderLabel, 0, wxALL, 5 );
 
 	wxArrayString m_ProviderChoiceChoices;
 	m_ProviderChoice = new wxChoice( this, wxID_ANY, wxDefaultPosition, wxDefaultSize, m_ProviderChoiceChoices, 0 );
 	m_ProviderChoice->SetSelection( 0 );
-	m_FormSizer->Add( m_ProviderChoice, 0, wxEXPAND, 0 );
+	m_FormSizer->Add( m_ProviderChoice, 0, wxALL|wxEXPAND, 5 );
 
 	m_BaseUrlLabel = new wxStaticText( this, wxID_ANY, _("Base URL"), wxDefaultPosition, wxDefaultSize, 0 );
 	m_BaseUrlLabel->Wrap( -1 );
@@ -52,10 +61,23 @@ AI_MODEL_SETTINGS_DIALOG_BASE::AI_MODEL_SETTINGS_DIALOG_BASE( wxWindow* parent, 
 	m_ApiKey = new wxTextCtrl( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, wxTE_PASSWORD );
 	m_FormSizer->Add( m_ApiKey, 0, wxEXPAND, 0 );
 
+	m_ContextLengthLabel = new wxStaticText( this, wxID_ANY, _("Context length"), wxDefaultPosition, wxDefaultSize, 0 );
+	m_ContextLengthLabel->Wrap( -1 );
+	m_FormSizer->Add( m_ContextLengthLabel, 0, wxALL, 5 );
+
+	m_ContextLength = new wxTextCtrl( this, wxID_ANY, wxEmptyString, wxDefaultPosition, wxDefaultSize, 0 );
+	m_FormSizer->Add( m_ContextLength, 0, wxALL|wxEXPAND, 5 );
+
+	m_NewProfileButton = new wxButton( this, wxID_ANY, _("New profile"), wxDefaultPosition, wxDefaultSize, 0 );
+	m_FormSizer->Add( m_NewProfileButton, 0, wxALL, 5 );
+
+	m_DeleteProfileButton = new wxButton( this, wxID_ANY, _("Delete profile"), wxDefaultPosition, wxDefaultSize, 0 );
+	m_FormSizer->Add( m_DeleteProfileButton, 0, wxALL, 5 );
+
 
 	m_RootSizer->Add( m_FormSizer, 1, wxEXPAND|wxALL, 12 );
 
-	m_HelpText = new wxStaticText( this, wxID_ANY, _("Keys are stored locally. Changes apply to the next request."), wxDefaultPosition, wxDefaultSize, 0 );
+	m_HelpText = new wxStaticText( this, wxID_ANY, _("Profiles and keys are stored locally. The selected profile applies to the next request."), wxDefaultPosition, wxDefaultSize, 0 );
 	m_HelpText->Wrap( 480 );
 	m_RootSizer->Add( m_HelpText, 0, wxEXPAND|wxLEFT|wxRIGHT|wxBOTTOM, 12 );
 

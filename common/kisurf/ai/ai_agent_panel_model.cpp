@@ -1157,10 +1157,10 @@ std::optional<wxString> AI_AGENT_PANEL_MODEL::ActiveDocumentWriteOwnerNamespace(
 
 void AI_AGENT_PANEL_MODEL::ReloadDefaultProviders()
 {
-    AI_MODEL_CONFIG config = AI_MODEL_CONFIG_STORE::LoadUserConfig();
-    SetModelContextLengthTokens( config.m_ContextLengthTokens );
-    SetProvider( MakeAiProviderFromModelConfig( config ) );
-    SetNextActionProvider( MakeAiProviderFromModelConfig( config ) );
+    AI_MODEL_PROFILE profile = AI_MODEL_CONFIG_STORE::LoadActiveUserProfile();
+    SetModelContextLengthTokens( profile.m_ContextLengthTokens );
+    SetProvider( MakeAiProviderFromProfile( profile ) );
+    SetNextActionProvider( MakeAiProviderFromProfile( profile ) );
 }
 
 
