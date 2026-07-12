@@ -4,6 +4,7 @@
 #include <kisurf/ai/ai_provider_input_compiler.h>
 #include <kisurf/ai/ai_prompt_trace_store.h>
 #include <kisurf/ai/ai_tool_execution.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
 #include <nlohmann/json.hpp>
@@ -289,12 +290,6 @@ wxString promptTraceStatusForResponse( const AI_PROVIDER_RESPONSE& aResponse )
         return wxS( "provider_error" );
 
     return wxS( "provider_response" );
-}
-
-
-bool isScriptOutputTool( const wxString& aToolName )
-{
-    return aToolName == wxS( "kisurf_run_script" );
 }
 
 
@@ -629,48 +624,6 @@ void appendPromptTrace( AI_PROMPT_TRACE_STORE* aStore,
     wxString error;
     aStore->Append( aRequest, promptTraceStatusForResponse( aResponse ),
                     aResponse.m_ProviderTraceJson, error );
-}
-
-
-void archiveLargeToolResult( AI_ARTIFACT_STORE* aStore,
-                             const AI_PROVIDER_REQUEST& aRequest,
-                             const AI_TOOL_CALL_RECORD& aToolCall,
-                             const wxString& aAgentKind )
-{
-    constexpr size_t ARTIFACT_ARCHIVE_THRESHOLD_CHARS = 65536;
-
-    if( !aStore || aToolCall.m_ResultJson.IsEmpty()
-        || aToolCall.m_ResultJson.length() <= ARTIFACT_ARCHIVE_THRESHOLD_CHARS )
-    {
-        return;
-    }
-
-    if( aToolCall.m_ResultJson.Contains( wxS( "\"artifact_archive\"" ) ) )
-        return;
-
-    AI_ARTIFACT_RECORD artifact;
-    wxString           error;
-
-    if( isScriptOutputTool( aToolCall.m_ToolName ) )
-    {
-        AiStoreScriptOutputArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
-                                     aRequest.m_ContextSnapshot.m_DocumentId,
-                                     aAgentKind, wxS( "trace" ),
-                                     aToolCall.m_ToolCallId,
-                                     aToolCall.m_ToolName,
-                                     aToolCall.m_ArgumentsJson,
-                                     aToolCall.m_ResultJson,
-                                     *aStore, artifact, error );
-        return;
-    }
-
-    AiStoreToolResultArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
-                               aRequest.m_ContextSnapshot.m_DocumentId,
-                               aAgentKind, wxS( "trace" ),
-                               aToolCall.m_ToolCallId,
-                               aToolCall.m_ToolName,
-                               aToolCall.m_ResultJson,
-                               *aStore, artifact, error );
 }
 
 
@@ -1048,10 +1001,18 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 aContext.m_AfterToolResult( toolCall, result );
 
             copyToolResult( toolCall, result );
+            const wxString canonicalResultJson = result.m_ResultJson;
+            AI_TOOL_RESULT_MATERIALIZATION materialization =
+                    AiMaterializeToolResultForModel(
+                            artifactStore, providerRequest, toolCall,
+                            agentKind );
+            toolCall.m_ResultJson = materialization.m_ModelVisibleResultJson;
+            result.m_ResultJson = materialization.m_ModelVisibleResultJson;
             recordToolResult( *activityLog, result );
-            recordPythonWorkerEvents( *activityLog, result );
-            archiveLargeToolResult( artifactStore, aRequest, toolCall,
-                                    agentKind );
+
+            AI_TOOL_INVOCATION_RESULT canonicalResult = result;
+            canonicalResult.m_ResultJson = canonicalResultJson;
+            recordPythonWorkerEvents( *activityLog, canonicalResult );
 
             AI_RUNTIME_STREAM_EVENT toolFinishedEvent;
             toolFinishedEvent.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ToolCallFinished;

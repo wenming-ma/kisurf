@@ -28,6 +28,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
 #include <algorithm>
@@ -14251,80 +14252,6 @@ void AI_NEXT_ACTION_RUNTIME::SetModelContextLengthTokens(
 
 namespace
 {
-bool isNextActionScriptOutputTool( const wxString& aToolName )
-{
-    return aToolName == wxS( "kisurf_run_script" );
-}
-
-
-void attachArchivedToolResultRef( AI_TOOL_CALL_RECORD& aToolCall,
-                                  const AI_ARTIFACT_RECORD& aArtifact,
-                                  const char* aKind )
-{
-    nlohmann::json result =
-            nlohmann::json::parse( toUtf8String( aToolCall.m_ResultJson ),
-                                   nullptr, false );
-
-    if( result.is_discarded() || !result.is_object() )
-        return;
-
-    result["artifact_archive"] = {
-        { "artifact_ref",
-          { { "uri", toUtf8String( aArtifact.m_Uri ) },
-            { "kind", aKind },
-            { "retention", toUtf8String( aArtifact.m_RetentionClass ) },
-            { "tool_call_id", toUtf8String( aToolCall.m_ToolCallId ) } } }
-    };
-
-    aToolCall.m_ResultJson = fromUtf8String( result.dump() );
-}
-
-
-void archiveLargeNextActionToolResult( AI_ARTIFACT_STORE* aStore,
-                                       const AI_PROVIDER_REQUEST& aRequest,
-                                       AI_TOOL_CALL_RECORD& aToolCall )
-{
-    constexpr size_t ARTIFACT_ARCHIVE_THRESHOLD_CHARS = 65536;
-
-    if( !aStore || aToolCall.m_ResultJson.IsEmpty()
-        || aToolCall.m_ResultJson.length() <= ARTIFACT_ARCHIVE_THRESHOLD_CHARS )
-    {
-        return;
-    }
-
-    AI_ARTIFACT_RECORD artifact;
-    wxString           error;
-
-    if( isNextActionScriptOutputTool( aToolCall.m_ToolName ) )
-    {
-        if( AiStoreScriptOutputArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
-                                         aRequest.m_ContextSnapshot.m_DocumentId,
-                                         wxS( "next_action" ), wxS( "trace" ),
-                                         aToolCall.m_ToolCallId,
-                                         aToolCall.m_ToolName,
-                                         aToolCall.m_ArgumentsJson,
-                                         aToolCall.m_ResultJson,
-                                         *aStore, artifact, error ) )
-        {
-            attachArchivedToolResultRef( aToolCall, artifact,
-                                         "script_output" );
-        }
-        return;
-    }
-
-    if( AiStoreToolResultArtifact( aRequest.m_ContextSnapshot.m_ProjectId,
-                                   aRequest.m_ContextSnapshot.m_DocumentId,
-                                   wxS( "next_action" ), wxS( "trace" ),
-                                   aToolCall.m_ToolCallId,
-                                   aToolCall.m_ToolName,
-                                   aToolCall.m_ResultJson,
-                                   *aStore, artifact, error ) )
-    {
-        attachArchivedToolResultRef( aToolCall, artifact, "tool_result" );
-    }
-}
-
-
 wxString failedAttemptReasonCode( const AI_NEXT_ACTION_RUNTIME_STEP& aStep )
 {
     nlohmann::json review = parseObjectBody( aStep.m_ReviewDecisionJson );
@@ -14684,6 +14611,8 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
     RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
     RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
                               m_LocalTextMemoryIndex );
+    RegisterArtifactReadTool( executorRegistry,
+                              [this]() { return m_ArtifactStore; } );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
                                m_ToolActivityLog );
@@ -14736,9 +14665,6 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                             nextActionToolResultPayloadText(
                                     aToolCall.m_ResultJson );
                 }
-
-                archiveLargeNextActionToolResult( m_ArtifactStore, aRequest,
-                                                  aToolCall );
 
                 aResult.m_Allowed = aToolCall.m_Allowed;
                 aResult.m_Executed = aToolCall.m_Executed;
@@ -14913,6 +14839,8 @@ wxString AI_NEXT_ACTION_RUNTIME::callableToolCatalogJson() const
     AI_TOOL_REGISTRY registry;
     RegisterNextActionRuntimeTools( registry, m_Tools );
     RegisterMemorySearchTool( registry, m_MemoryStore, m_LocalTextMemoryIndex );
+    RegisterArtifactReadTool( registry,
+                              [this]() { return m_ArtifactStore; } );
     return registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::NextAction );
 }
 

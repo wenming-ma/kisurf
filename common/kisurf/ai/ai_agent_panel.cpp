@@ -2219,6 +2219,7 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
                 return InvokeSemanticUiAction( aRequest );
             } );
     m_Model->RegisterMemorySearchTool( *m_ToolRegistry );
+    m_Model->RegisterArtifactReadTool( *m_ToolRegistry );
     m_ToolExecutor = std::make_unique<AI_TOOL_EXECUTOR>(
             *m_ToolRegistry, AI_AGENT_PROFILE_KIND::Chat, m_ToolActivityLog );
     m_ToolExecutor->SetExecutionBoundary( chatExecutionBoundary );

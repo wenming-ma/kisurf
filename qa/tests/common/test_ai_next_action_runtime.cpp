@@ -13,6 +13,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
 #include <json_common.h>
@@ -7707,7 +7708,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesProviderRecoveryArtifactAfterExecutedReview
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
+BOOST_AUTO_TEST_CASE( RuntimeMaterializesLargeProviderToolResults )
 {
     wxString path = uniqueNextActionArtifactManifestPath( wxS( "tool_result" ) );
     wxString tracePath = uniqueNextActionPromptTracePath( wxS( "tool_result" ) );
@@ -7741,7 +7742,11 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_REQUIRE( fullResult["diagnostics"].is_array() );
     BOOST_CHECK_EQUAL( fullResult["diagnostics"].front()["code"].get<std::string>(),
                        "unknown_tool" );
-    BOOST_REQUIRE( resultPayload["valid_tools"].is_array() );
+    BOOST_REQUIRE( resultPayload["result_delivery"].is_object() );
+    BOOST_CHECK( resultPayload["result_delivery"]["truncated"].get<bool>() );
+    BOOST_CHECK( resultPayload["result_delivery"]["complete_result_available"]
+                         .get<bool>() );
+    BOOST_REQUIRE( resultPayload["preview"]["valid_tools"].is_array() );
 
     wxString error;
     std::vector<AI_ARTIFACT_RECORD> artifacts = artifactStore.LoadAll( error );
@@ -7751,15 +7756,12 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "next_action" ) ) );
+    BOOST_CHECK_EQUAL(
+            resultPayload["result_delivery"]["artifact"]["uri"].get<std::string>(),
+            artifacts.front().m_Uri.ToStdString() );
 
     std::vector<AI_PROMPT_TRACE_ENTRY> traces = traceStore.LoadAll( error );
     BOOST_REQUIRE( !traces.empty() );
-    BOOST_CHECK( std::none_of(
-            traces.begin(), traces.end(),
-            [&]( const AI_PROMPT_TRACE_ENTRY& aTrace )
-            {
-                return aTrace.m_PromptTraceJson.Contains( artifacts.front().m_Uri );
-            } ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -7773,7 +7775,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeProviderToolResults )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
+BOOST_AUTO_TEST_CASE( RuntimeMaterializesLargeScriptToolResultsThroughSharedPath )
 {
     wxString path = uniqueNextActionArtifactManifestPath( wxS( "script_output" ) );
     wxString tracePath = uniqueNextActionPromptTracePath( wxS( "script_output" ) );
@@ -7801,16 +7803,18 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     nlohmann::json scriptPayload =
             toolResultPayloadJson( provider->m_Requests.back().m_ToolResults.front() );
     BOOST_CHECK_EQUAL( fullToolResult["status"].get<std::string>(), "success" );
-    BOOST_CHECK_EQUAL( scriptPayload["status"].get<std::string>(), "script_executed" );
+    BOOST_CHECK( scriptPayload["result_delivery"]["truncated"].get<bool>() );
+    BOOST_CHECK_EQUAL( scriptPayload["preview"]["status"].get<std::string>(),
+                       "script_executed" );
 
     wxString error;
     AI_ARTIFACT_QUERY query;
-    query.m_Kind = wxS( "script_output" );
+    query.m_Kind = wxS( "tool_result" );
     std::vector<AI_ARTIFACT_RECORD> artifacts =
             artifactStore.Query( query, error );
 
     BOOST_REQUIRE_EQUAL( artifacts.size(), 1 );
-    BOOST_CHECK_EQUAL( artifacts.front().m_Kind, wxString( wxS( "script_output" ) ) );
+    BOOST_CHECK_EQUAL( artifacts.front().m_Kind, wxString( wxS( "tool_result" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind,
@@ -7818,16 +7822,13 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptToolResultsAsScriptOutput )
     BOOST_CHECK_EQUAL( artifacts.front().m_Source,
                        wxString( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( artifacts.front().m_MetadataJson.Contains(
-            wxS( "large-script-output-plan" ) ) );
+            wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK_EQUAL(
+            scriptPayload["result_delivery"]["artifact"]["uri"].get<std::string>(),
+            artifacts.front().m_Uri.ToStdString() );
 
     std::vector<AI_PROMPT_TRACE_ENTRY> traces = traceStore.LoadAll( error );
     BOOST_REQUIRE( !traces.empty() );
-    BOOST_CHECK( std::none_of(
-            traces.begin(), traces.end(),
-            [&]( const AI_PROMPT_TRACE_ENTRY& aTrace )
-            {
-                return aTrace.m_PromptTraceJson.Contains( artifacts.front().m_Uri );
-            } ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,

@@ -6,6 +6,7 @@
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_runtime.h>
 #include <kisurf/ai/ai_tool_execution.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 
 #include <condition_variable>
 #include <algorithm>
@@ -25,6 +26,14 @@
 
 namespace
 {
+std::string toUtf8String( const wxString& aText )
+{
+    wxScopedCharBuffer buffer = aText.ToUTF8();
+    return buffer.data() ? std::string( buffer.data(), buffer.length() )
+                         : std::string();
+}
+
+
 std::string readAiRuntimeSource()
 {
     wxFileName sourceFile( wxString::FromUTF8( __FILE__ ) );
@@ -3710,13 +3719,24 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeToolResultsBeforeContinuation )
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "chat" ) ) );
-    BOOST_CHECK_EQUAL( artifacts.front().m_RetentionClass, wxString( wxS( "trace" ) ) );
+    BOOST_CHECK_EQUAL( artifacts.front().m_RetentionClass,
+                       wxString( wxS( "conversation" ) ) );
 
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
+    BOOST_CHECK_LE(
+            toUtf8String( provider->m_LastRequest.m_ToolResults.front().m_ResultJson ).size(),
+            AI_MODEL_VISIBLE_TOOL_RESULT_MAX_BYTES );
     nlohmann::json providerResult = nlohmann::json::parse(
             provider->m_LastRequest.m_ToolResults.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK( providerResult.contains( "payload" ) );
-    BOOST_CHECK( !providerResult.contains( "artifact_ref" ) );
+    BOOST_REQUIRE( providerResult["payload"].contains( "result_delivery" ) );
+    const nlohmann::json& delivery =
+            providerResult["payload"]["result_delivery"];
+    BOOST_CHECK( delivery["truncated"].get<bool>() );
+    BOOST_CHECK( delivery["complete_result_available"].get<bool>() );
+    BOOST_CHECK_EQUAL( delivery["artifact"]["uri"].get<std::string>(),
+                       toUtf8String( artifacts.front().m_Uri ) );
+    BOOST_CHECK_EQUAL( delivery["artifact"]["read"]["tool"].get<std::string>(),
+                       "kisurf_read_artifact" );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,
@@ -3733,7 +3753,7 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeToolResultsBeforeContinuation )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
+BOOST_AUTO_TEST_CASE( RuntimeMaterializesLargeScriptOutputThroughSharedResultPath )
 {
     wxString manifestPath = uniqueRuntimeArtifactManifestPath( wxS( "script_output" ) );
 
@@ -3756,18 +3776,25 @@ BOOST_AUTO_TEST_CASE( RuntimeArchivesLargeScriptOutputBeforeContinuation )
     std::vector<AI_ARTIFACT_RECORD> artifacts = artifactStore.LoadAll( error );
 
     BOOST_REQUIRE_EQUAL( artifacts.size(), 1 );
-    BOOST_CHECK_EQUAL( artifacts.front().m_Kind, wxString( wxS( "script_output" ) ) );
+    BOOST_CHECK_EQUAL( artifacts.front().m_Kind, wxString( wxS( "tool_result" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "chat" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_Source, wxString( wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK( artifacts.front().m_MetadataJson.Contains( wxS( "cell-large" ) ) );
+    BOOST_CHECK( artifacts.front().m_MetadataJson.Contains( wxS( "kisurf_run_script" ) ) );
 
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
+    BOOST_CHECK_LE(
+            toUtf8String( provider->m_LastRequest.m_ToolResults.front().m_ResultJson ).size(),
+            AI_MODEL_VISIBLE_TOOL_RESULT_MAX_BYTES );
     nlohmann::json providerResult = nlohmann::json::parse(
             provider->m_LastRequest.m_ToolResults.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK( providerResult.contains( "payload" ) );
-    BOOST_CHECK( !providerResult.contains( "artifact_ref" ) );
+    BOOST_CHECK( providerResult["payload"]["result_delivery"]["truncated"]
+                         .get<bool>() );
+    BOOST_CHECK_EQUAL(
+            providerResult["payload"]["result_delivery"]["artifact"]["uri"]
+                    .get<std::string>(),
+            toUtf8String( artifacts.front().m_Uri ) );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,

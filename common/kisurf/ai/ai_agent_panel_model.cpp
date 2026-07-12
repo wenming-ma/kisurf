@@ -2,6 +2,7 @@
 #include <kisurf/ai/ai_provider.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_tool_execution.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 
 #include <nlohmann/json.hpp>
 
@@ -1188,6 +1189,14 @@ void AI_AGENT_PANEL_MODEL::RegisterMemorySearchTool(
         AI_TOOL_REGISTRY& aRegistry ) const
 {
     ::RegisterMemorySearchTool( aRegistry, m_MemoryStore, m_LocalTextMemoryIndex );
+}
+
+
+void AI_AGENT_PANEL_MODEL::RegisterArtifactReadTool(
+        AI_TOOL_REGISTRY& aRegistry ) const
+{
+    ::RegisterArtifactReadTool( aRegistry,
+                                [this]() { return m_ArtifactStore; } );
 }
 
 

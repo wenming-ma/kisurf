@@ -14,6 +14,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf/ai/ai_tool_execution.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 
 #include <algorithm>
 #include <memory>
@@ -2451,7 +2452,7 @@ BOOST_AUTO_TEST_CASE( StartNewChatCancelsActiveExecutionSessionThroughRuntimeCan
 }
 
 
-BOOST_AUTO_TEST_CASE( SendUserTextBlocksClaimForUnmaterializedChatSessionMutation )
+BOOST_AUTO_TEST_CASE( SendUserTextDoesNotGenerateMutationClaimInterception )
 {
     auto* provider = new SESSION_MUTATION_CHAT_PROVIDER();
     AI_AGENT_PANEL_MODEL model{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2471,9 +2472,8 @@ BOOST_AUTO_TEST_CASE( SendUserTextBlocksClaimForUnmaterializedChatSessionMutatio
             model.SendUserText( wxS( "place one via" ), AI_EDITOR_KIND::Pcb,
                                 snapshot );
 
-    BOOST_CHECK( response.m_Body.Contains(
-            wxS( "without a successful mutation-capable KiSurf tool execution" ) ) );
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
+    BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "Placed the via." ) ) );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 2 );
     BOOST_CHECK_EQUAL( acceptAdapter.m_BeginCount, 0 );
     BOOST_CHECK_EQUAL( acceptAdapter.m_CommitCount, 0 );
     BOOST_CHECK( acceptAdapter.m_OperationKinds.empty() );
@@ -3178,7 +3178,7 @@ BOOST_AUTO_TEST_CASE( LoadResearchFolderFeedsSearchMemoryToolButNotProviderConte
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelStore )
+BOOST_AUTO_TEST_CASE( ChatRuntimeMaterializesLargeToolResultsThroughPanelModelStore )
 {
     wxString path = uniquePanelArtifactManifestPath( wxS( "chat_script_output" ) );
 
@@ -3201,7 +3201,7 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
     std::vector<AI_ARTIFACT_RECORD> artifacts = artifactStore.LoadAll( error );
 
     BOOST_REQUIRE_EQUAL( artifacts.size(), 1 );
-    BOOST_CHECK_EQUAL( artifacts.front().m_Kind, wxString( wxS( "script_output" ) ) );
+    BOOST_CHECK_EQUAL( artifacts.front().m_Kind, wxString( wxS( "tool_result" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_ProjectId, wxString( wxS( "project-a" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_DocumentId, wxString( wxS( "board-1" ) ) );
     BOOST_CHECK_EQUAL( artifacts.front().m_AgentKind, wxString( wxS( "chat" ) ) );
@@ -3209,14 +3209,19 @@ BOOST_AUTO_TEST_CASE( ChatRuntimeWritesScriptOutputArtifactsThroughPanelModelSto
 
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 2 );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 1 );
-    nlohmann::json fullResult = nlohmann::json::parse(
+    nlohmann::json projectedResult = nlohmann::json::parse(
             provider->m_Requests.back().m_ToolResults.front().m_ResultJson.ToStdString() );
-    BOOST_CHECK( fullResult["ok"].get<bool>() );
-    BOOST_CHECK_EQUAL( fullResult["tool"].get<std::string>(),
+    BOOST_CHECK_LE( provider->m_Requests.back().m_ToolResults.front().m_ResultJson.ToUTF8().length(),
+                    AI_MODEL_VISIBLE_TOOL_RESULT_MAX_BYTES );
+    BOOST_CHECK( projectedResult["ok"].get<bool>() );
+    BOOST_CHECK_EQUAL( projectedResult["tool"].get<std::string>(),
                        "kisurf_run_script" );
-    BOOST_CHECK_EQUAL( fullResult["payload"]["stdout"].get<std::string>(),
-                       nlohmann::json::parse(
-                               handler.m_LastResultJson.ToStdString() )["stdout"].get<std::string>() );
+    BOOST_CHECK( projectedResult["payload"]["result_delivery"]["truncated"]
+                         .get<bool>() );
+    BOOST_CHECK_EQUAL(
+            projectedResult["payload"]["result_delivery"]["artifact"]["uri"]
+                    .get<std::string>(),
+            artifacts.front().m_Uri.ToStdString() );
 
     wxString archivedPayload;
     BOOST_REQUIRE( artifactStore.ReadPayload( artifacts.front().m_Uri,

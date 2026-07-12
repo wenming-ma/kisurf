@@ -1042,66 +1042,6 @@ bool AiStoreToolResultArtifact( const wxString& aProjectId,
 }
 
 
-bool AiStoreScriptOutputArtifact( const wxString& aProjectId,
-                                  const wxString& aDocumentId,
-                                  const wxString& aAgentKind,
-                                  const wxString& aRetentionClass,
-                                  const wxString& aToolCallId,
-                                  const wxString& aToolName,
-                                  const wxString& aArgumentsJson,
-                                  const wxString& aResultJson,
-                                  AI_ARTIFACT_STORE& aStore,
-                                  AI_ARTIFACT_RECORD& aRecord,
-                                  wxString& aError )
-{
-    const nlohmann::json arguments = parseObjectOrEmpty( aArgumentsJson );
-    const nlohmann::json result = parseObjectOrEmpty( aResultJson );
-
-    aRecord = AI_ARTIFACT_RECORD();
-    aRecord.m_Kind = wxS( "script_output" );
-    aRecord.m_ProjectId = aProjectId;
-    aRecord.m_DocumentId = aDocumentId;
-    aRecord.m_AgentKind = aAgentKind;
-    aRecord.m_Source = aToolName;
-    aRecord.m_MimeType = wxS( "application/json" );
-    aRecord.m_RetentionClass =
-            aRetentionClass.IsEmpty() ? wxString( wxS( "trace" ) ) : aRetentionClass;
-    aRecord.m_Summary = wxString::Format( wxS( "Archived script output for %s" ),
-                                          aToolName );
-
-    nlohmann::json metadata = {
-        { "tool_call_id", toUtf8String( aToolCallId ) },
-        { "tool_name", toUtf8String( aToolName ) }
-    };
-
-    if( arguments.contains( "metadata" ) && arguments["metadata"].is_object()
-        && arguments["metadata"].contains( "script_id" )
-        && arguments["metadata"]["script_id"].is_string() )
-    {
-        metadata["script_id"] = arguments["metadata"]["script_id"];
-    }
-
-    if( arguments.contains( "plan_id" ) && arguments["plan_id"].is_string() )
-        metadata["plan_id"] = arguments["plan_id"];
-
-    if( result.contains( "stdout" ) && result["stdout"].is_string() )
-        metadata["stdout_chars"] = result["stdout"].get<std::string>().size();
-
-    if( result.contains( "stderr" ) && result["stderr"].is_string() )
-        metadata["stderr_chars"] = result["stderr"].get<std::string>().size();
-
-    if( result.contains( "events" ) && result["events"].is_array() )
-        metadata["event_count"] = result["events"].size();
-
-    if( result.contains( "status" ) && result["status"].is_string() )
-        metadata["status"] = result["status"];
-
-    aRecord.m_MetadataJson = fromUtf8String( metadata.dump() );
-
-    return aStore.StorePayload( aRecord, aResultJson, aError );
-}
-
-
 bool AiStoreFailedHiddenAttemptArtifact(
         const wxString& aProjectId,
         const wxString& aDocumentId,

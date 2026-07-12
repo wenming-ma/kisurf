@@ -286,51 +286,6 @@ BOOST_AUTO_TEST_CASE( ToolResultArtifactStoreOwnsReferenceUri )
 }
 
 
-BOOST_AUTO_TEST_CASE( ScriptOutputArtifactStoreOwnsReferenceUri )
-{
-    wxString manifestPath = uniqueArtifactManifestPath( wxS( "script_output" ) );
-
-    AI_TOOL_CALL_RECORD result;
-    result.m_RequestId = 902;
-    result.m_ToolCallId = wxS( "call-script-artifact" );
-    result.m_ToolName = wxS( "kisurf_run_script" );
-    result.m_ArgumentsJson =
-            wxS( "{\"script_id\":\"long-script\",\"script\":\"print('x')\"}" );
-
-    wxString rawPayload;
-
-    for( int i = 0; i < 5000; ++i )
-        rawPayload << wxS( "s" );
-
-    result.m_ResultJson = wxS( "{\"stdout\":\"" ) + rawPayload
-                          + wxS( "\",\"stderr\":\"warning\"}" );
-
-    AI_ARTIFACT_STORE  store( manifestPath );
-    AI_ARTIFACT_RECORD artifact;
-    wxString           error;
-
-    BOOST_REQUIRE( AiStoreScriptOutputArtifact(
-            wxS( "project-a" ), wxS( "board-1" ), wxS( "chat" ), wxS( "trace" ),
-            result.m_ToolCallId, result.m_ToolName, result.m_ArgumentsJson,
-            result.m_ResultJson, store, artifact, error ) );
-
-    BOOST_CHECK( artifact.m_Uri.StartsWith(
-            wxS( "kisurf-artifact://script-output/" ) ) );
-    BOOST_CHECK_EQUAL( artifact.m_Kind, wxString( wxS( "script_output" ) ) );
-    BOOST_CHECK_EQUAL( artifact.m_Source, wxString( wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "call-script-artifact" ) ) );
-    BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "stdout_chars" ) ) );
-    BOOST_CHECK( artifact.m_MetadataJson.Contains( wxS( "stderr_chars" ) ) );
-
-    wxString loadedPayload;
-    BOOST_REQUIRE( store.ReadPayload( artifact.m_Uri, loadedPayload, error ) );
-    BOOST_CHECK_EQUAL( loadedPayload, result.m_ResultJson );
-
-    wxRemoveFile( manifestPath );
-    wxRemoveFile( artifact.m_BlobPath );
-}
-
-
 BOOST_AUTO_TEST_CASE( FailedHiddenAttemptArtifactStoresAuditPayload )
 {
     wxString manifestPath = uniqueArtifactManifestPath( wxS( "failed_attempt" ) );

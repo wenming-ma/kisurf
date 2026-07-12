@@ -168,6 +168,7 @@ set( KICOMMON_SRCS
     kisurf/ai/ai_suggestion_operations.cpp
     kisurf/ai/ai_tool_state_provider.cpp
     kisurf/ai/ai_tool_execution.cpp
+    kisurf/ai/ai_tool_result_materializer.cpp
     kisurf/ai/ai_types.cpp
     kisurf/ai/ai_validation.cpp
     kisurf/ai/ai_visual_snapshot.cpp

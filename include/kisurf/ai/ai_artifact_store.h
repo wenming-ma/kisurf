@@ -227,18 +227,6 @@ KICOMMON_API bool AiStoreToolResultArtifact( const wxString& aProjectId,
                                              AI_ARTIFACT_RECORD& aRecord,
                                              wxString& aError );
 
-KICOMMON_API bool AiStoreScriptOutputArtifact( const wxString& aProjectId,
-                                               const wxString& aDocumentId,
-                                               const wxString& aAgentKind,
-                                               const wxString& aRetentionClass,
-                                               const wxString& aToolCallId,
-                                               const wxString& aToolName,
-                                               const wxString& aArgumentsJson,
-                                               const wxString& aResultJson,
-                                               AI_ARTIFACT_STORE& aStore,
-                                               AI_ARTIFACT_RECORD& aRecord,
-                                               wxString& aError );
-
 KICOMMON_API bool AiStoreFailedHiddenAttemptArtifact(
         const wxString& aProjectId,
         const wxString& aDocumentId,

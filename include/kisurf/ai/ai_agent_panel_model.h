@@ -134,6 +134,7 @@ public:
     void SetToolRegistry( const AI_TOOL_REGISTRY* aRegistry,
                           AI_AGENT_PROFILE_KIND aProfile );
     void RegisterMemorySearchTool( AI_TOOL_REGISTRY& aRegistry ) const;
+    void RegisterArtifactReadTool( AI_TOOL_REGISTRY& aRegistry ) const;
 
     const std::vector<AI_AGENT_MESSAGE>& Messages() const
     {

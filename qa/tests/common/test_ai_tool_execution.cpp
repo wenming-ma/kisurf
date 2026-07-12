@@ -2,6 +2,7 @@
 
 #include <json_common.h>
 #include <kisurf/ai/ai_activity_log.h>
+#include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_local_text_memory.h>
 #include <kisurf/ai/ai_memory_store.h>
 #include <kisurf/ai/ai_next_action_runtime.h>
@@ -12,6 +13,7 @@
 #include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_tool_execution.h>
+#include <kisurf/ai/ai_tool_result_materializer.h>
 
 #include <algorithm>
 #include <vector>
@@ -22,6 +24,14 @@
 
 namespace
 {
+std::string toolTestUtf8( const wxString& aText )
+{
+    wxScopedCharBuffer buffer = aText.ToUTF8();
+    return buffer.data() ? std::string( buffer.data(), buffer.length() )
+                         : std::string();
+}
+
+
 wxString uniqueToolExecutionPath( const wxString& aSuffix )
 {
     wxString base = wxFileName::CreateTempFileName( wxS( "kstool" ) );
@@ -1607,6 +1617,97 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorWrapsModelVisiblePayloadOverrideInEnvelope
                        "payload_ready" );
     BOOST_CHECK_EQUAL(
             envelope["payload"]["model_visible"]["count"].get<int>(), 2 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ArtifactReadToolReadsScopedUtf8Pages )
+{
+    const wxString manifestPath = uniqueToolExecutionPath( wxS( "artifact_pages" ) );
+    AI_ARTIFACT_STORE store( manifestPath );
+    AI_ARTIFACT_RECORD artifact;
+    artifact.m_Kind = wxS( "tool_result" );
+    artifact.m_ProjectId = wxS( "project-a" );
+    artifact.m_DocumentId = wxS( "board-1" );
+    artifact.m_AgentKind = wxS( "chat" );
+    artifact.m_Source = wxS( "test.large_tool" );
+    artifact.m_MimeType = wxS( "application/json" );
+    artifact.m_RetentionClass = wxS( "conversation" );
+    artifact.m_MetadataJson = wxS( "{\"conversation_id\":77}" );
+
+    wxString fullPayload = wxS( "alpha" );
+    fullPayload.Append( wxUniChar( 0x4E2D ) );
+    fullPayload << wxS( "omega" );
+    wxString error;
+    BOOST_REQUIRE( store.StorePayload( artifact, fullPayload, error ) );
+
+    AI_TOOL_REGISTRY registry;
+    RegisterArtifactReadTool( registry, [&store]() { return &store; } );
+    BOOST_REQUIRE( registry.Find( wxS( "kisurf_read_artifact" ) ) );
+
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 1;
+    request.m_ConversationId = 77;
+    request.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
+    request.m_ContextSnapshot.m_DocumentId = wxS( "board-1" );
+
+    AI_TOOL_CALL_RECORD firstCall;
+    firstCall.m_RequestId = request.m_RequestId;
+    firstCall.m_ToolCallId = wxS( "artifact-page-1" );
+    firstCall.m_ToolName = wxS( "kisurf_read_artifact" );
+    firstCall.m_ArgumentsJson = wxString::FromUTF8(
+            nlohmann::json{
+                { "uri", toolTestUtf8( artifact.m_Uri ) },
+                { "offset_bytes", 0 },
+                { "max_bytes", 6 }
+            }.dump().c_str() );
+
+    AI_TOOL_INVOCATION_RESULT firstResult =
+            executor.HandleToolCall( request, firstCall );
+    BOOST_REQUIRE_MESSAGE( firstResult.m_Executed,
+                           firstResult.m_ResultJson.ToStdString() );
+    nlohmann::json firstEnvelope = nlohmann::json::parse(
+            toolTestUtf8( firstResult.m_ResultJson ) );
+    BOOST_CHECK_EQUAL(
+            firstEnvelope["payload"]["range"]["returned_bytes"].get<size_t>(),
+            5 );
+    BOOST_CHECK_EQUAL(
+            firstEnvelope["payload"]["range"]["next_offset_bytes"].get<size_t>(),
+            5 );
+    BOOST_CHECK( firstEnvelope["payload"]["range"]["has_more"].get<bool>() );
+
+    AI_TOOL_CALL_RECORD secondCall = firstCall;
+    secondCall.m_ToolCallId = wxS( "artifact-page-2" );
+    secondCall.m_ArgumentsJson = wxString::FromUTF8(
+            nlohmann::json{
+                { "uri", toolTestUtf8( artifact.m_Uri ) },
+                { "offset_bytes", 5 },
+                { "max_bytes", AI_ARTIFACT_READ_MAX_BYTES }
+            }.dump().c_str() );
+    AI_TOOL_INVOCATION_RESULT secondResult =
+            executor.HandleToolCall( request, secondCall );
+    BOOST_REQUIRE_MESSAGE( secondResult.m_Executed,
+                           secondResult.m_ResultJson.ToStdString() );
+    nlohmann::json secondEnvelope = nlohmann::json::parse(
+            toolTestUtf8( secondResult.m_ResultJson ) );
+    BOOST_CHECK( !secondEnvelope["payload"]["range"]["has_more"].get<bool>() );
+
+    const std::string reconstructed =
+            firstEnvelope["payload"]["content"].get<std::string>()
+            + secondEnvelope["payload"]["content"].get<std::string>();
+    BOOST_CHECK_EQUAL( reconstructed, toolTestUtf8( fullPayload ) );
+
+    AI_PROVIDER_REQUEST wrongConversation = request;
+    wrongConversation.m_ConversationId = 78;
+    AI_TOOL_INVOCATION_RESULT scopedResult =
+            executor.HandleToolCall( wrongConversation, firstCall );
+    BOOST_CHECK( !scopedResult.m_Executed );
+    BOOST_CHECK_EQUAL( scopedResult.m_ErrorCode,
+                       wxString( wxS( "artifact_scope_mismatch" ) ) );
+
+    wxRemoveFile( manifestPath );
+    wxRemoveFile( artifact.m_BlobPath );
 }
 
 
