@@ -323,9 +323,17 @@ nlohmann::json catalogLengthSchema( const char* aDescription, double aMinimum )
             + " Accepts internal integer units, or a positive number below "
               "1000 as millimeters.";
 
-    return { { "type", "number" },
-             { "minimum", aMinimum },
-             { "description", description } };
+    nlohmann::json schema = {
+        { "type", "number" },
+        { "description", description }
+    };
+
+    if( aMinimum > 0.0 )
+        schema["exclusiveMinimum"] = 0.0;
+    else
+        schema["minimum"] = 0.0;
+
+    return schema;
 }
 
 
@@ -3814,6 +3822,45 @@ nlohmann::json validationToolPayloadSchemaJson()
 
 nlohmann::json sessionToolPayloadSchemaJson( const wxString& aToolName )
 {
+    if( aToolName == wxS( "kisurf_run_script" ) )
+    {
+        return {
+            { "type", "object" },
+            { "description",
+              "Python script execution facts. Failure events identify the failed "
+              "stage, source line, method or exception, and expected signature." },
+            { "additionalProperties", true },
+            { "properties",
+              { { "status",
+                  { { "type", "string" },
+                    { "enum",
+                      nlohmann::json::array(
+                              { "script_executed", "script_failed",
+                                "script_received" } ) } } },
+                { "error_code", { { "type", "string" } } },
+                { "board_mutated", { { "type", "boolean" } } },
+                { "operation_results", { { "type", "array" } } },
+                { "stderr", { { "type", "string" } } },
+                { "events",
+                  { { "type", "array" },
+                    { "description",
+                      "Structured worker events. script.preflight_error, "
+                      "script.query_result_unavailable, and "
+                      "script.python_exception carry factual diagnostics." },
+                    { "items",
+                      { { "type", "object" },
+                        { "required",
+                          nlohmann::json::array(
+                                  { "kind", "message", "payload" } ) },
+                        { "properties",
+                          { { "kind", { { "type", "string" } } },
+                            { "message", { { "type", "string" } } },
+                            { "payload",
+                              { { "type", "object" },
+                                { "additionalProperties", true } } } } } } } } } } }
+        };
+    }
+
     if( aToolName == wxS( "kisurf_run_validation" ) )
         return validationToolPayloadSchemaJson();
 
@@ -4100,7 +4147,14 @@ void RegisterChatSessionRuntimeTools(
                      "computed target positions. Without queries[], a script query "
                      "helper emits an operation; with queries[] prefetch, query "
                      "helpers can synchronously return matching facts for Python "
-                     "sorting, loops, and batch planning. The script lowers to "
+                     "sorting, loops, and batch planning. The queries[] filter must "
+                     "exactly match the filter passed to session.query_items(...), "
+                     "which returns a payload object whose list is payload['items']. "
+                     "Query geometry uses typed fields such as "
+                     "track['geometry']['start'], ['end'], and ['width']. Python "
+                     "emits operations first; current-board mutations are applied "
+                     "after Python finishes, so intermediate inspection belongs in "
+                     "a later tool call. The script lowers to "
                      "typed atomic operations and one tool execution becomes one normal "
                      "KiCad undo step." ),
                 AI_TOOL_EFFECT_CLASS::LiveMutation },

@@ -662,6 +662,243 @@ BOOST_AUTO_TEST_CASE( LocalWorkerAcceptsDirectQueryToolResultAsPrefetchedFacts )
 }
 
 
+BOOST_AUTO_TEST_CASE( LocalWorkerPreflightRejectsUnknownSdkMethodWithStructuredEvent )
+{
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( wxS( "python" ), sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 171;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_SCRIPT_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_ScriptId = wxS( "script-unknown-sdk-method" );
+    request.m_ScriptText = wxS(
+            "session.create_track_segments(start={'x': 1, 'y': 2}, "
+            "end={'x': 3, 'y': 4})\n" );
+
+    AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "python_sdk_method_not_found" ) ) );
+    BOOST_CHECK( result.m_Operations.empty() );
+    BOOST_REQUIRE_EQUAL( result.m_Events.size(), 1 );
+    BOOST_CHECK_EQUAL( result.m_Events[0].m_Kind,
+                       wxString( wxS( "script.preflight_error" ) ) );
+
+    nlohmann::json payload = nlohmann::json::parse(
+            toStdString( result.m_Events[0].m_PayloadJson ) );
+    BOOST_CHECK_EQUAL( payload["failed_stage"].get<std::string>(),
+                       "sdk_preflight" );
+    BOOST_CHECK_EQUAL( payload["method"].get<std::string>(),
+                       "create_track_segments" );
+    BOOST_CHECK_EQUAL( payload["line"].get<int>(), 1 );
+    BOOST_CHECK( payload["source_excerpt"].get<std::string>().find(
+                         "create_track_segments" ) != std::string::npos );
+    BOOST_CHECK( payload["valid_methods"].is_array() );
+}
+
+
+BOOST_AUTO_TEST_CASE( LocalWorkerPreflightRejectsInvalidSdkKeywordWithSignature )
+{
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( wxS( "python" ), sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 172;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_SCRIPT_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_ScriptId = wxS( "script-invalid-sdk-keyword" );
+    request.m_ScriptText = wxS(
+            "session.create_via(position={'x_mm': 10, 'y_mm': 20}, "
+            "diametre=0.6)\n" );
+
+    AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "python_sdk_signature_error" ) ) );
+    BOOST_CHECK( result.m_Operations.empty() );
+    BOOST_REQUIRE_EQUAL( result.m_Events.size(), 1 );
+
+    nlohmann::json payload = nlohmann::json::parse(
+            toStdString( result.m_Events[0].m_PayloadJson ) );
+    BOOST_CHECK_EQUAL( payload["method"].get<std::string>(), "create_via" );
+    BOOST_CHECK_EQUAL( payload["line"].get<int>(), 1 );
+    BOOST_CHECK( payload["expected_signature"].get<std::string>().find(
+                         "position" ) != std::string::npos );
+    BOOST_CHECK( std::find( payload["provided_keywords"].begin(),
+                            payload["provided_keywords"].end(),
+                            "diametre" ) != payload["provided_keywords"].end() );
+}
+
+
+BOOST_AUTO_TEST_CASE( LocalWorkerPreflightRejectsRawEmitEscapeHatch )
+{
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( wxS( "python" ), sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 175;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_SCRIPT_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_ScriptId = wxS( "script-raw-emit" );
+    request.m_ScriptText = wxS(
+            "session.emit('pcb.create_via', position={'x_mm': 10, 'y_mm': 20})\n" );
+
+    AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "python_sdk_method_not_found" ) ) );
+    BOOST_CHECK( result.m_Operations.empty() );
+    BOOST_REQUIRE_EQUAL( result.m_Events.size(), 1 );
+
+    nlohmann::json payload = nlohmann::json::parse(
+            toStdString( result.m_Events[0].m_PayloadJson ) );
+    BOOST_CHECK_EQUAL( payload["method"].get<std::string>(), "emit" );
+    BOOST_CHECK( std::find( payload["valid_methods"].begin(),
+                            payload["valid_methods"].end(),
+                            "emit" ) == payload["valid_methods"].end() );
+    BOOST_CHECK( std::find( payload["valid_methods"].begin(),
+                            payload["valid_methods"].end(),
+                            "create_via" ) != payload["valid_methods"].end() );
+}
+
+
+BOOST_AUTO_TEST_CASE( LocalWorkerExplainsMissingQueryPrefetchWhenResultIsRead )
+{
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( wxS( "python" ), sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 173;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_SCRIPT_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_ScriptId = wxS( "script-missing-query-prefetch" );
+    request.m_ScriptText = wxS(
+            "items = session.query_items(filter={'type': 'track_segment'})['items']\n" );
+
+    AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "query_result_unavailable" ) ) );
+    BOOST_CHECK( result.m_Operations.empty() );
+    BOOST_REQUIRE_EQUAL( result.m_Events.size(), 1 );
+    BOOST_CHECK_EQUAL( result.m_Events[0].m_Kind,
+                       wxString( wxS( "script.query_result_unavailable" ) ) );
+
+    nlohmann::json payload = nlohmann::json::parse(
+            toStdString( result.m_Events[0].m_PayloadJson ) );
+    BOOST_CHECK_EQUAL( payload["query_kind"].get<std::string>(), "query.items" );
+    BOOST_CHECK_EQUAL( payload["filter"]["type"].get<std::string>(),
+                       "track_segment" );
+    BOOST_CHECK_EQUAL( payload["line"].get<int>(), 1 );
+    BOOST_CHECK_EQUAL( payload["required_prefetch_kind"].get<std::string>(),
+                       "query.items" );
+}
+
+
+BOOST_AUTO_TEST_CASE( LocalWorkerReportsStructuredRuntimeException )
+{
+    wxFileName sdkRoot( wxString::FromUTF8( QA_SRC_ROOT ), wxEmptyString );
+    sdkRoot.AppendDir( wxS( "common" ) );
+    sdkRoot.AppendDir( wxS( "kisurf" ) );
+    sdkRoot.AppendDir( wxS( "ai" ) );
+    sdkRoot.AppendDir( wxS( "python" ) );
+
+    AI_PYTHON_LOCAL_WORKER worker( wxS( "python" ), sdkRoot.GetPath() );
+    BOOST_REQUIRE( worker.IsConnected() );
+
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = 174;
+    options.m_BoardId = wxS( "board-main" );
+    options.m_BaseHash = wxS( "h0" );
+    AI_EXECUTION_SESSION session( options );
+
+    AI_PYTHON_SCRIPT_REQUEST request;
+    request.m_SessionId = session.SessionId();
+    request.m_BoardId = session.BoardId();
+    request.m_BaseHash = session.BaseHash();
+    request.m_Epoch = session.Epoch();
+    request.m_ScriptId = wxS( "script-runtime-exception" );
+    request.m_ScriptText = wxS( "value = 'track'\nvalue.get('start')\n" );
+
+    AI_PYTHON_SCRIPT_RESULT result = worker.RunScript( session, request );
+
+    BOOST_CHECK( !result.m_Ok );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode,
+                       wxString( wxS( "python_exception" ) ) );
+    BOOST_CHECK( result.m_Operations.empty() );
+    BOOST_REQUIRE_EQUAL( result.m_Events.size(), 1 );
+    BOOST_CHECK_EQUAL( result.m_Events[0].m_Kind,
+                       wxString( wxS( "script.python_exception" ) ) );
+
+    nlohmann::json payload = nlohmann::json::parse(
+            toStdString( result.m_Events[0].m_PayloadJson ) );
+    BOOST_CHECK_EQUAL( payload["failed_stage"].get<std::string>(),
+                       "python_execution" );
+    BOOST_CHECK_EQUAL( payload["exception_type"].get<std::string>(),
+                       "AttributeError" );
+    BOOST_CHECK_EQUAL( payload["line"].get<int>(), 2 );
+    BOOST_CHECK( payload["source_excerpt"].get<std::string>().find(
+                         "value.get" ) != std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( DecodeScriptResultMapsSdkControlRequests )
 {
     kiapi::ai::session::WorkerResponse response = makeScriptResponse();

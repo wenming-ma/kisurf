@@ -1045,6 +1045,40 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderIncludesHttpErrorBodyExcerpt )
 }
 
 
+BOOST_AUTO_TEST_CASE( OpenAiProviderDoesNotExposeHtmlGatewayErrorPage )
+{
+    AI_PROVIDER_SETTINGS settings;
+    settings.m_BaseUrl = wxS( "https://sub2api.wenming-dev.org/v1" );
+    settings.m_ApiKey = wxS( "unit-test-key" );
+    settings.m_Model = wxS( "unit-model" );
+
+    AI_OPENAI_COMPAT_PROVIDER provider(
+            settings,
+            []( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE& aResponse, wxString& aError )
+            {
+                wxUnusedVar( aError );
+                aResponse.m_StatusCode = 502;
+                aResponse.m_Body =
+                        wxS( "<!DOCTYPE html><html><head><title>Bad gateway</title>"
+                             "</head><body><p>cloud proxy diagnostic page</p></body></html>" );
+                return true;
+            } );
+
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 15;
+    request.m_UserText = wxS( "hello" );
+
+    AI_PROVIDER_RESPONSE response = provider.Generate( request );
+
+    BOOST_CHECK_EQUAL( response.m_RequestId, 15 );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "HTTP 502" ) ) );
+    BOOST_CHECK( response.m_Body.Contains( wxS( "upstream gateway" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "<html" ) ) );
+    BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "<!doctype" ) ) );
+    BOOST_CHECK_LT( response.m_Body.length(), 240 );
+}
+
+
 BOOST_AUTO_TEST_CASE( OpenAiProviderStreamsChatCompletionTextDeltas )
 {
     AI_PROVIDER_SETTINGS settings;

@@ -238,9 +238,17 @@ nlohmann::json lengthSchema( const char* aDescription, double aMinimum )
             + " Accepts internal integer units, or a positive number below "
               "1000 as millimeters.";
 
-    return { { "type", "number" },
-             { "minimum", aMinimum },
-             { "description", description } };
+    nlohmann::json schema = {
+        { "type", "number" },
+        { "description", description }
+    };
+
+    if( aMinimum > 0.0 )
+        schema["exclusiveMinimum"] = 0.0;
+    else
+        schema["minimum"] = 0.0;
+
+    return schema;
 }
 
 
@@ -753,6 +761,159 @@ nlohmann::json OperationContractsJson()
 }
 
 
+namespace
+{
+
+nlohmann::json atomicPythonMethodContractsJson()
+{
+    const nlohmann::json operations = OperationContractsJson();
+    auto methodContract =
+            [&]( const char* aOperation )
+            {
+                return nlohmann::json{
+                    { "emits", aOperation },
+                    { "keyword_arguments_schema", operations.at( aOperation ) }
+                };
+            };
+
+    return {
+        { "create_via", methodContract( "pcb.create_via" ) },
+        { "create_track_segment", methodContract( "pcb.create_track_segment" ) },
+        { "create_track_polyline", methodContract( "pcb.create_track_polyline" ) },
+        { "create_zone", methodContract( "pcb.create_zone" ) },
+        { "create_shape", methodContract( "pcb.create_shape" ) },
+        { "move_items", methodContract( "pcb.move_items" ) },
+        { "delete_items", methodContract( "pcb.delete_items" ) },
+        { "update_item_geometry", methodContract( "pcb.update_item_geometry" ) },
+        { "set_item_net", methodContract( "pcb.set_item_net" ) },
+        { "set_item_layer", methodContract( "pcb.set_item_layer" ) },
+        { "set_item_properties", methodContract( "pcb.set_item_properties" ) },
+        { "set_metadata", methodContract( "pcb.set_metadata" ) },
+        { "refill_zones", methodContract( "pcb.refill_zones" ) },
+        { "rebuild_connectivity", methodContract( "pcb.rebuild_connectivity" ) },
+        { "run_validation", methodContract( "pcb.run_validation" ) },
+        { "apply_surface_patch", methodContract( "surface.apply_patch" ) }
+    };
+}
+
+
+nlohmann::json queryResultShapesJson()
+{
+    const nlohmann::json point = {
+        { "type", "object" },
+        { "required", nlohmann::json::array( { "x", "y" } ) },
+        { "properties",
+          { { "x", { { "type", "integer" } } },
+            { "y", { { "type", "integer" } } } } }
+    };
+    const nlohmann::json bbox = {
+        { "type", "object" },
+        { "required", nlohmann::json::array( { "x", "y", "width", "height" } ) }
+    };
+
+    return {
+        { "query_items",
+          { { "return_type", "object" },
+            { "items_path", "payload['items']" },
+            { "count_paths",
+              nlohmann::json::array(
+                      { "payload['total_count']", "payload['returned_count']" } ) },
+            { "item_fields",
+              nlohmann::json::array(
+                      { "handle", "uuid", "type", "alias", "layer", "net",
+                        "geometry", "selected" } ) } } },
+        { "query_board_summary",
+          { { "return_type", "object" },
+            { "summary_path", "payload['summary']" },
+            { "summary_fields",
+              nlohmann::json::array(
+                      { "items_total", "track_segments", "vias", "zones",
+                        "footprints", "pads", "nets" } ) } } },
+        { "item_geometry_by_type",
+          { { "track_segment",
+              { { "start", point }, { "end", point },
+                { "width", { { "type", "integer" } } } } },
+            { "via",
+              { { "position", point },
+                { "diameter", { { "type", "integer" } } },
+                { "drill", { { "type", "integer" } } },
+                { "layer_pair", { { "type", "array" } } } } },
+            { "footprint",
+              { { "position", point }, { "center", point }, { "bbox", bbox },
+                { "size",
+                  { { "type", "object" },
+                    { "required", nlohmann::json::array( { "width", "height" } ) } } },
+                { "area", { { "type", "integer" } } },
+                { "orientation_degrees", { { "type", "number" } } },
+                { "is_placed", { { "type", "boolean" } } } } },
+            { "pad",
+              { { "position", point },
+                { "number", { { "type", "string" } } },
+                { "orientation_degrees", { { "type", "number" } } },
+                { "has_hole", { { "type", "boolean" } } } } },
+            { "zone", { { "bbox", bbox } } },
+            { "shape",
+              { { "start", point }, { "end", point },
+                { "width", { { "type", "integer" } } },
+                { "fill", { { "type", "boolean" } } } } } } }
+    };
+}
+
+
+nlohmann::json runScriptExamplesJson()
+{
+    return nlohmann::json::array(
+            { { { "language", "python" },
+                { "metadata", { { "script_id", "create-via-grid" } } },
+                { "script",
+                  "for row in range(3):\n"
+                  "    for col in range(3):\n"
+                  "        session.create_via(\n"
+                  "            position={'x_mm': 100 + col * 2, "
+                  "'y_mm': 80 + row * 2},\n"
+                  "            net='GND', diameter=0.6, drill=0.3,\n"
+                  "            alias=f'via_{row}_{col}')" } },
+              { { "language", "python" },
+                { "metadata", { { "script_id", "sort-footprints" } } },
+                { "queries",
+                  nlohmann::json::array(
+                          { { { "kind", "query.items" },
+                              { "filter",
+                                { { "type", "footprint" },
+                                  { "max_items", 1000 } } } } } ) },
+                { "script",
+                  "query_filter = {'type': 'footprint', 'max_items': 1000}\n"
+                  "payload = session.query_items(filter=query_filter)\n"
+                  "items = payload['items']\n"
+                  "ordered = sorted(items, key=lambda item: "
+                  "(item['geometry']['area'], item.get('reference', '')))\n"
+                  "session.move_items(\n"
+                  "    handles=[item['handle'] for item in ordered],\n"
+                  "    target_positions=[{'x_mm': 20 + index * 5, 'y_mm': 20} "
+                  "for index, item in enumerate(ordered)])" } },
+              { { "language", "python" },
+                { "metadata", { { "script_id", "replace-one-track" } } },
+                { "queries",
+                  nlohmann::json::array(
+                          { { { "kind", "query.items" },
+                              { "filter",
+                                { { "type", "track_segment" },
+                                  { "max_items", 1 } } } } } ) },
+                { "script",
+                  "query_filter = {'type': 'track_segment', 'max_items': 1}\n"
+                  "payload = session.query_items(filter=query_filter)\n"
+                  "track = payload['items'][0]\n"
+                  "geometry = track['geometry']\n"
+                  "session.delete_items(handles=[track['handle']])\n"
+                  "session.create_track_segment(\n"
+                  "    start=geometry['start'], end=geometry['end'],\n"
+                  "    layer=track['layer'], net=track.get('net', ''),\n"
+                  "    width=geometry['width'], alias='replacement_track')" } } } );
+}
+
+} // namespace
+
+
 nlohmann::json CurrentBoardQueryFilterSchemaJson()
 {
     return currentBoardQueryFilterSchemaJson();
@@ -829,6 +990,14 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
         { "execution_target", aExecutionTarget ? aExecutionTarget : "" },
         { "script_lowers_to_atomic_ops", true },
         { "query_result_contract", queryResultContract },
+        { "execution_model",
+          { { "python_phase", "build_typed_atomic_operation_list" },
+            { "apply_phase", "validate_and_apply_after_python_finishes" },
+            { "query_snapshot", "prefetched_current_board_before_mutations" },
+            { "intermediate_observation", "later_tool_call" },
+            { "failed_script_operations_discarded", true } } },
+        { "atomic_method_contracts", atomicPythonMethodContractsJson() },
+        { "query_result_shapes", queryResultShapesJson() },
         { "common_methods",
           nlohmann::json::array(
                   { "create_via",
@@ -857,7 +1026,23 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
                     "query_viewport",
                     "query_activity_timeline" } ) },
         { "method_details",
-          { { "move_items",
+          { { "query_items",
+              { { "prefetch_kind", "query.items" },
+                { "same_filter_required", true },
+                { "returns_prefetched_fact", true },
+                { "items_path", "payload['items']" },
+                { "example",
+                  "query_filter = {'type': 'track_segment', 'max_items': 1000}\n"
+                  "payload = session.query_items(filter=query_filter)\n"
+                  "tracks = payload['items']" } } },
+            { "query_board_summary",
+              { { "prefetch_kind", "query.board_summary" },
+                { "returns_prefetched_fact", true },
+                { "summary_path", "payload['summary']" } } },
+            { "query_nets",
+              { { "prefetch_kind", "query.nets" },
+                { "returns_prefetched_fact", true } } },
+            { "move_items",
               { { "supports_handles", true },
                 { "supports_target_positions", true },
                 { "target_positions_shapes",
@@ -881,9 +1066,9 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
         { "example",
           "for row in range(3):\n"
           "    for col in range(3):\n"
-          "        session.create_via(position={'x': 1000 + col * 1000, "
-          "'y': 2000 + row * 1000}, net='GND', diameter=600000, "
-          "drill=300000, alias=f'via_{row}_{col}')" }
+          "        session.create_via(position={'x_mm': 100 + col * 2, "
+          "'y_mm': 80 + row * 2}, net='GND', diameter=0.6, "
+          "drill=0.3, alias=f'via_{row}_{col}')" }
     };
 }
 
@@ -915,14 +1100,25 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
     {
         scriptDescription +=
                 " Use queries[] when Python logic needs observed facts for "
-                "loops, sorting, or batch planning.";
+                "loops, sorting, or batch planning. A queries[] filter and "
+                "the filter passed to the matching session query helper must "
+                "exactly match. session.query_items(...) returns a payload "
+                "object; read its item array as payload['items'] rather than "
+                "iterating the payload object. Prefetched facts describe the "
+                "board before this script's mutations.";
     }
     else
     {
         scriptDescription +=
                 " Query helpers emit query operations for the tool result; "
-                "this profile does not support same-tool query prefetch.";
+                 "this profile does not support same-tool query prefetch.";
     }
+
+    scriptDescription +=
+            " Python builds typed operations first; the runtime validates and "
+            "applies them only after Python finishes. Observe mutation results "
+            "with a later tool call, not with a query after a mutation inside "
+            "the same script.";
 
     nlohmann::json properties =
             { { "script",
@@ -963,7 +1159,8 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
                { { "script_runtime_contract", runtimeContract },
                  { "python_sdk_contract",
                    PythonSdkContractJson( aExecutionTarget,
-                                          aAllowQueryPrefetch ) } } },
+                                           aAllowQueryPrefetch ) } } },
+             { "examples", runScriptExamplesJson() },
              { "properties", properties },
              { "additionalProperties", false } };
 }

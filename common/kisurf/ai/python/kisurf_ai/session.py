@@ -1,4 +1,6 @@
+import ast
 import contextlib
+import inspect
 import io
 import json
 import math
@@ -9,6 +11,54 @@ from typing import Any
 SDK_NAME = "kisurf-ai-session-sdk"
 __version__ = "0.1.0"
 PROTOCOL_VERSION = "kisurf.ai.session.v1"
+_INTERNAL_SESSION_METHODS = frozenset({"emit", "facts", "to_result"})
+
+
+class QueryResultUnavailableError(RuntimeError):
+    def __init__(self, kind: str, filter_value: dict[str, Any] | None = None) -> None:
+        self.kind = str(kind)
+        self.filter = _clean(filter_value or {})
+        super().__init__(
+            "No exactly matching prefetched query result is available for "
+            f"kind={self.kind} filter={json.dumps(self.filter, separators=(',', ':'))}."
+        )
+
+
+class DeferredQueryResult:
+    def __init__(self, kind: str, filter_value: dict[str, Any] | None = None) -> None:
+        self._kind = str(kind)
+        self._filter = _clean(filter_value or {})
+
+    def _unavailable(self) -> None:
+        raise QueryResultUnavailableError(self._kind, self._filter)
+
+    def __getitem__(self, key: Any) -> Any:
+        self._unavailable()
+
+    def __iter__(self):
+        self._unavailable()
+
+    def __len__(self) -> int:
+        self._unavailable()
+
+    def __bool__(self) -> bool:
+        self._unavailable()
+
+    def __getattr__(self, name: str) -> Any:
+        self._unavailable()
+
+    def get(self, key: Any, default: Any = None) -> Any:
+        del key, default
+        self._unavailable()
+
+    def keys(self) -> Any:
+        self._unavailable()
+
+    def values(self) -> Any:
+        self._unavailable()
+
+    def items(self) -> Any:
+        self._unavailable()
 
 
 class KiSurfSession:
@@ -376,6 +426,7 @@ class KiSurfSession:
             return prefetched
 
         self.emit("query.board_summary")
+        return DeferredQueryResult("query.board_summary")
 
     def query_items(self, *, filter: dict[str, Any] | None = None) -> Any:
         prefetched = self._prefetched_query_result("query.items", filter)
@@ -386,6 +437,7 @@ class KiSurfSession:
         args: dict[str, Any] = {}
         _set_optional(args, "filter", filter)
         self.emit("query.items", **args)
+        return DeferredQueryResult("query.items", filter)
 
     def query_unplaced_footprints(self) -> Any:
         prefetched = self._prefetched_query_result(
@@ -396,30 +448,49 @@ class KiSurfSession:
             return prefetched
 
         self.emit("query.unplaced_footprints")
+        return DeferredQueryResult("query.unplaced_footprints")
 
-    def query_item(self, *, handle: Any = None, alias: str = "") -> None:
+    def query_item(self, *, handle: Any = None, alias: str = "") -> Any:
         args: dict[str, Any] = {}
         _set_optional(args, "handle", handle)
         _set_optional(args, "alias", alias)
+
+        prefetched = self._prefetched_query_result("query.item", args)
+
+        if prefetched is not None:
+            return prefetched
+
         self.emit("query.item", **args)
+        return DeferredQueryResult("query.item", args)
 
-    def query_selection(self) -> None:
+    def query_selection(self) -> Any:
         self.emit("query.selection")
+        return DeferredQueryResult("query.selection")
 
-    def query_nets(self) -> None:
+    def query_nets(self) -> Any:
+        prefetched = self._prefetched_query_result("query.nets", None)
+
+        if prefetched is not None:
+            return prefetched
+
         self.emit("query.nets")
+        return DeferredQueryResult("query.nets")
 
-    def query_layers(self) -> None:
+    def query_layers(self) -> Any:
         self.emit("query.layers")
+        return DeferredQueryResult("query.layers")
 
-    def query_design_rules(self) -> None:
+    def query_design_rules(self) -> Any:
         self.emit("query.design_rules")
+        return DeferredQueryResult("query.design_rules")
 
-    def query_viewport(self) -> None:
+    def query_viewport(self) -> Any:
         self.emit("query.viewport")
+        return DeferredQueryResult("query.viewport")
 
-    def query_activity_timeline(self) -> None:
+    def query_activity_timeline(self) -> Any:
         self.emit("query.activity_timeline")
+        return DeferredQueryResult("query.activity_timeline")
 
     def observe_step(self, *, step_id: int) -> None:
         self.emit("observe.step", step_id=step_id)
@@ -552,7 +623,8 @@ class KiSurfSession:
         )
 
     def to_result(self, *, ok: bool = True, error_code: str = "", message: str = "",
-                  stdout: str = "", stderr: str = "") -> dict[str, Any]:
+                  stdout: str = "", stderr: str = "",
+                  include_operations: bool = True) -> dict[str, Any]:
         return {
             "protocol": PROTOCOL_VERSION,
             "type": "script_result",
@@ -570,8 +642,116 @@ class KiSurfSession:
             "step_label": self._step_label,
             "rollback_on_error": True,
             "events": self._events,
-            "operations": self._operations,
+            "operations": self._operations if include_operations else [],
         }
+
+
+def _source_excerpt(script_text: str, line_number: int | None) -> str:
+    if not line_number or line_number < 1:
+        return ""
+
+    lines = script_text.splitlines()
+
+    if line_number > len(lines):
+        return ""
+
+    return lines[line_number - 1].strip()
+
+
+def _script_exception_line(exc: BaseException) -> int | None:
+    frames = traceback.extract_tb(exc.__traceback__)
+
+    for frame in reversed(frames):
+        if frame.filename == "<string>":
+            return int(frame.lineno)
+
+    return int(frames[-1].lineno) if frames else None
+
+
+def _session_sdk_methods(session: KiSurfSession) -> list[str]:
+    return sorted(
+        name
+        for name in dir(session)
+        if (
+            not name.startswith("_")
+            and name not in _INTERNAL_SESSION_METHODS
+            and callable(getattr(session, name, None))
+        )
+    )
+
+
+def _script_preflight(script_text: str, session: KiSurfSession) -> dict[str, Any] | None:
+    try:
+        tree = ast.parse(script_text, filename="<string>", mode="exec")
+    except SyntaxError as exc:
+        line = int(exc.lineno) if exc.lineno else None
+        return {
+            "error_code": "python_syntax_error",
+            "message": str(exc.msg),
+            "failed_stage": "python_syntax",
+            "line": line,
+            "column": int(exc.offset) if exc.offset else None,
+            "source_excerpt": _source_excerpt(script_text, line),
+        }
+
+    valid_methods = _session_sdk_methods(session)
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+
+        function = node.func
+
+        if not isinstance(function, ast.Attribute):
+            continue
+
+        if not isinstance(function.value, ast.Name) or function.value.id != "session":
+            continue
+
+        method_name = function.attr
+        method = getattr(session, method_name, None)
+        line = int(getattr(node, "lineno", 0)) or None
+
+        if method_name not in valid_methods or not callable(method):
+            return {
+                "error_code": "python_sdk_method_not_found",
+                "message": f"Unknown KiSurf session SDK method: session.{method_name}",
+                "failed_stage": "sdk_preflight",
+                "method": method_name,
+                "line": line,
+                "source_excerpt": _source_excerpt(script_text, line),
+                "valid_methods": valid_methods,
+            }
+
+        if any(isinstance(argument, ast.Starred) for argument in node.args):
+            continue
+
+        if any(keyword.arg is None for keyword in node.keywords):
+            continue
+
+        signature = inspect.signature(method)
+        positional = [object() for _ in node.args]
+        keywords = {str(keyword.arg): object() for keyword in node.keywords}
+
+        try:
+            signature.bind(*positional, **keywords)
+        except TypeError as exc:
+            return {
+                "error_code": "python_sdk_signature_error",
+                "message": (
+                    f"session.{method_name} call does not match "
+                    f"{method_name}{signature}: {exc}"
+                ),
+                "failed_stage": "sdk_preflight",
+                "method": method_name,
+                "line": line,
+                "source_excerpt": _source_excerpt(script_text, line),
+                "expected_signature": f"session.{method_name}{signature}",
+                "provided_positional_count": len(node.args),
+                "provided_keywords": [str(keyword.arg) for keyword in node.keywords],
+            }
+
+    return None
 
 
 def run_script(request_json: str, namespace: dict[str, Any] | None = None,
@@ -584,11 +764,60 @@ def run_script(request_json: str, namespace: dict[str, Any] | None = None,
 
     stdout = io.StringIO()
     stderr = io.StringIO()
+    script_text = str(request.get("script", {}).get("text", ""))
+    preflight = _script_preflight(script_text, session)
+
+    if preflight is not None:
+        session.event(
+            "script.preflight_error",
+            message=str(preflight.get("message", "")),
+            payload=preflight,
+        )
+        return json.dumps(
+            session.to_result(
+                ok=False,
+                error_code=str(preflight.get("error_code", "python_preflight_error")),
+                message=str(preflight.get("message", "")),
+                stdout=stdout.getvalue(),
+                stderr=stderr.getvalue(),
+                include_operations=False,
+            ),
+            separators=(",", ":"),
+        )
 
     try:
-        script_text = request.get("script", {}).get("text", "")
         with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
             exec(script_text, scope, scope)
+    except QueryResultUnavailableError as exc:
+        line = _script_exception_line(exc)
+        diagnostics = {
+            "error_code": "query_result_unavailable",
+            "failed_stage": "python_execution",
+            "exception_type": type(exc).__name__,
+            "message": str(exc),
+            "line": line,
+            "source_excerpt": _source_excerpt(script_text, line),
+            "query_kind": exc.kind,
+            "filter": exc.filter,
+            "required_prefetch_kind": exc.kind,
+        }
+        session.event(
+            "script.query_result_unavailable",
+            message=str(exc),
+            payload=diagnostics,
+        )
+        traceback.print_exc(file=stderr)
+        return json.dumps(
+            session.to_result(
+                ok=False,
+                error_code="query_result_unavailable",
+                message=str(exc),
+                stdout=stdout.getvalue(),
+                stderr=stderr.getvalue(),
+                include_operations=False,
+            ),
+            separators=(",", ":"),
+        )
     except KeyboardInterrupt:
         traceback.print_exc(file=stderr)
         return json.dumps(
@@ -598,10 +827,25 @@ def run_script(request_json: str, namespace: dict[str, Any] | None = None,
                 message="session cancelled",
                 stdout=stdout.getvalue(),
                 stderr=stderr.getvalue(),
+                include_operations=False,
             ),
             separators=(",", ":"),
         )
     except Exception as exc:
+        line = _script_exception_line(exc)
+        diagnostics = {
+            "error_code": "python_exception",
+            "failed_stage": "python_execution",
+            "exception_type": type(exc).__name__,
+            "message": str(exc),
+            "line": line,
+            "source_excerpt": _source_excerpt(script_text, line),
+        }
+        session.event(
+            "script.python_exception",
+            message=str(exc),
+            payload=diagnostics,
+        )
         traceback.print_exc(file=stderr)
         return json.dumps(
             session.to_result(
@@ -610,6 +854,7 @@ def run_script(request_json: str, namespace: dict[str, Any] | None = None,
                 message=str(exc),
                 stdout=stdout.getvalue(),
                 stderr=stderr.getvalue(),
+                include_operations=False,
             ),
             separators=(",", ":"),
         )

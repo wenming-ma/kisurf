@@ -2433,6 +2433,12 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
             scriptText.value( "description", std::string() );
     BOOST_CHECK( scriptTextDescription.find( "Python code" ) != std::string::npos );
     BOOST_CHECK( scriptTextDescription.find( "session" ) != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "payload['items']" )
+                 != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "exactly match" )
+                 != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "after Python finishes" )
+                 != std::string::npos );
     BOOST_CHECK( !( *runScript )["parameters"]["properties"].contains(
             "prefetched_facts" ) );
     BOOST_REQUIRE( ( *runScript )["parameters"]["properties"].contains(
@@ -2492,6 +2498,39 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK_EQUAL( sdkContract.value( "execution_target", std::string() ),
                        "current_board" );
     BOOST_REQUIRE( sdkContract.contains( "method_details" ) );
+    BOOST_REQUIRE( sdkContract.contains( "atomic_method_contracts" ) );
+    BOOST_REQUIRE( sdkContract["atomic_method_contracts"].contains(
+            "create_track_segment" ) );
+    const nlohmann::json& createTrackContract =
+            sdkContract["atomic_method_contracts"]["create_track_segment"];
+    BOOST_CHECK_EQUAL( createTrackContract.value( "emits", std::string() ),
+                       "pcb.create_track_segment" );
+    BOOST_REQUIRE( createTrackContract.contains( "keyword_arguments_schema" ) );
+    BOOST_CHECK( createTrackContract["keyword_arguments_schema"]["properties"]
+                         .contains( "start" ) );
+    BOOST_CHECK( createTrackContract["keyword_arguments_schema"]["properties"]
+                         .contains( "end" ) );
+    const nlohmann::json& createViaContract =
+            sdkContract["atomic_method_contracts"]["create_via"]
+                       ["keyword_arguments_schema"];
+    BOOST_REQUIRE( createViaContract["properties"].contains( "diameter" ) );
+    BOOST_REQUIRE( createViaContract["properties"]["diameter"].contains(
+            "exclusiveMinimum" ) );
+    BOOST_CHECK_EQUAL(
+            createViaContract["properties"]["diameter"]["exclusiveMinimum"]
+                    .get<double>(),
+            0.0 );
+    BOOST_REQUIRE( sdkContract.contains( "query_result_shapes" ) );
+    BOOST_CHECK_EQUAL(
+            sdkContract["query_result_shapes"]["query_items"].value(
+                    "items_path", std::string() ),
+            "payload['items']" );
+    const nlohmann::json& trackGeometry =
+            sdkContract["query_result_shapes"]["item_geometry_by_type"]
+                       ["track_segment"];
+    BOOST_CHECK( trackGeometry.contains( "start" ) );
+    BOOST_CHECK( trackGeometry.contains( "end" ) );
+    BOOST_CHECK( trackGeometry.contains( "width" ) );
     BOOST_REQUIRE( sdkContract["method_details"].contains( "delete_items" ) );
     BOOST_CHECK( sdkContract["method_details"]["delete_items"].value(
             "supports_filter", false ) );
@@ -2517,6 +2556,17 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
     BOOST_CHECK( std::find( queryKinds.begin(), queryKinds.end(),
                             "query.unplaced_footprints" )
                  != queryKinds.end() );
+    BOOST_REQUIRE( ( *runScript )["parameters"].contains( "examples" ) );
+    BOOST_REQUIRE_GE( ( *runScript )["parameters"]["examples"].size(), 3 );
+
+    const std::string examplesText =
+            ( *runScript )["parameters"]["examples"].dump();
+    BOOST_CHECK( examplesText.find( "query.items" ) != std::string::npos );
+    BOOST_CHECK( examplesText.find( "payload['items']" ) != std::string::npos );
+    BOOST_CHECK( examplesText.find( "session.delete_items" )
+                 != std::string::npos );
+    BOOST_CHECK( examplesText.find( "session.create_track_segment" )
+                 != std::string::npos );
 }
 
 

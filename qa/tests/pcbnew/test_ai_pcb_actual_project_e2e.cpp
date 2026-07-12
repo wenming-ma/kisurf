@@ -371,8 +371,15 @@ AI_TOOL_CALL_RECORD liveScriptOperationCall( const nlohmann::json& aOperation )
     const nlohmann::json arguments = aOperation.contains( "arguments" ) && aOperation["arguments"].is_object()
                                              ? aOperation["arguments"]
                                              : nlohmann::json::object();
+    std::string method;
+
+    if( kind.starts_with( "pcb." ) )
+        method = kind.substr( 4 );
+    else if( kind == "surface.apply_patch" )
+        method = "apply_surface_patch";
+
     const std::string    script =
-            "session.emit(" + pythonLiteral( nlohmann::json( kind ) ) + ", **" + pythonLiteral( arguments ) + ")\n";
+            "session." + method + "(**" + pythonLiteral( arguments ) + ")\n";
 
     return liveToolCall( wxS( "kisurf_run_script" ),
                          { { "script", script }, { "metadata", { { "script_id", "actual-project-atomic-step" } } } } );
@@ -1474,6 +1481,65 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveDeleteDoesNotRequireLiteralDele
                            deleteResult.m_ResultJson.ToStdString() );
     BOOST_CHECK( deleteResult.m_Executed );
     BOOST_CHECK( boardVias( *board ).empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptReplacesTrackFromPrefetchedGeometry )
+{
+    std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+
+    board->BuildListOfNets();
+    board->BuildConnectivity();
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( makeLocalPythonWorker(), &adapter,
+                                          nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+
+    const size_t initialTrackCount = boardTrackSegmentCount( *board );
+    BOOST_REQUIRE_GT( initialTrackCount, 0 );
+
+    const std::string script =
+            "payload = session.query_items(filter={'type': 'track_segment', "
+            "'max_items': 1})\n"
+            "track = payload['items'][0]\n"
+            "geometry = track['geometry']\n"
+            "session.delete_items(handles=[track['handle']])\n"
+            "session.create_track_segment(start=geometry['start'], "
+            "end=geometry['end'], layer=track['layer'], "
+            "net=track.get('net', ''), width=geometry['width'], "
+            "alias='rerouted_track')\n";
+    nlohmann::json arguments = {
+        { "script", script },
+        { "queries",
+          nlohmann::json::array(
+                  { { { "kind", "query.items" },
+                      { "filter",
+                        { { "type", "track_segment" },
+                          { "max_items", 1 } } } } } ) },
+        { "metadata", { { "script_id", "replace-prefetched-track" } } }
+    };
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            liveToolRequestWithText(
+                    wxS( "把当前板上的一条现有布线重新布一遍。" ) ),
+            liveToolCall( wxS( "kisurf_run_script" ), arguments ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( boardTrackSegmentCount( *board ), initialTrackCount );
+
+    nlohmann::json payload = resultPayload( result );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "script_executed" );
+    BOOST_CHECK( payload["board_mutated"].get<bool>() );
+    BOOST_REQUIRE_EQUAL( payload["operation_results"].size(), 2 );
+    BOOST_CHECK_EQUAL( payload["operation_results"][0]["kind"].get<std::string>(),
+                       "pcb.delete_items" );
+    BOOST_CHECK_EQUAL( payload["operation_results"][1]["kind"].get<std::string>(),
+                       "pcb.create_track_segment" );
 }
 
 

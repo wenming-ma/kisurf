@@ -150,25 +150,77 @@ AI_PROVIDER_RESPONSE providerError( const AI_PROVIDER_REQUEST& aRequest, const w
 
 wxString providerHttpFailureMessage( int aStatusCode, wxString aBody )
 {
-    aBody.Trim( true ).Trim( false );
-    aBody.Replace( wxS( "\r" ), wxS( " " ) );
-    aBody.Replace( wxS( "\n" ), wxS( " " ) );
-    aBody.Replace( wxS( "\t" ), wxS( " " ) );
+    wxString detail;
 
-    while( aBody.Replace( wxS( "  " ), wxS( " " ) ) > 0 )
+    try
+    {
+        const wxScopedCharBuffer utf8 = aBody.utf8_str();
+        const nlohmann::json parsed = nlohmann::json::parse(
+                utf8.data() ? utf8.data() : "" );
+
+        if( parsed.contains( "error" ) )
+        {
+            const nlohmann::json& error = parsed["error"];
+
+            if( error.is_object() && error.contains( "message" )
+                && error["message"].is_string() )
+            {
+                detail = wxString::FromUTF8(
+                        error["message"].get_ref<const std::string&>().c_str() );
+            }
+            else if( error.is_string() )
+            {
+                detail = wxString::FromUTF8(
+                        error.get_ref<const std::string&>().c_str() );
+            }
+        }
+
+        if( detail.IsEmpty() && parsed.contains( "message" )
+            && parsed["message"].is_string() )
+        {
+            detail = wxString::FromUTF8(
+                    parsed["message"].get_ref<const std::string&>().c_str() );
+        }
+    }
+    catch( const nlohmann::json::exception& )
     {
     }
 
-    constexpr size_t maxBodyChars = 1200;
+    aBody.Trim( true ).Trim( false );
+    wxString bodyPrefix = aBody.Left( 256 );
+    bodyPrefix.MakeLower();
+    const bool isHtml = bodyPrefix.Contains( wxS( "<!doctype html" ) )
+                        || bodyPrefix.Contains( wxS( "<html" ) )
+                        || bodyPrefix.Contains( wxS( "<body" ) );
 
-    if( aBody.length() > maxBodyChars )
-        aBody = aBody.Left( maxBodyChars ) + wxS( "..." );
+    if( detail.IsEmpty() && !isHtml )
+        detail = aBody;
+
+    detail.Trim( true ).Trim( false );
+    detail.Replace( wxS( "\r" ), wxS( " " ) );
+    detail.Replace( wxS( "\n" ), wxS( " " ) );
+    detail.Replace( wxS( "\t" ), wxS( " " ) );
+
+    while( detail.Replace( wxS( "  " ), wxS( " " ) ) > 0 )
+    {
+    }
+
+    constexpr size_t maxDetailChars = 400;
+
+    if( detail.length() > maxDetailChars )
+        detail = detail.Left( maxDetailChars ) + wxS( "..." );
 
     wxString message = wxString::Format(
             wxS( "AI provider request failed with HTTP %d." ), aStatusCode );
 
-    if( !aBody.IsEmpty() )
-        message << wxS( " Response: " ) << aBody;
+    if( !detail.IsEmpty() )
+    {
+        message << wxS( " " ) << detail;
+    }
+    else if( aStatusCode == 502 || aStatusCode == 503 || aStatusCode == 504 )
+    {
+        message << wxS( " The upstream gateway did not return a model response." );
+    }
 
     return message;
 }
