@@ -947,11 +947,18 @@ public:
                 nlohmann::json::parse( aCurrentResultJson.ToStdString() );
         payload["validation"]["native_backend"] = "recording";
         payload["validation"]["status"] = "native_checked";
-        payload["validation"]["issue_count"] = 1;
-        payload["validation"]["issues"] = nlohmann::json::array(
-                { { { "code", "recording_native_issue" },
-                    { "severity", "warning" },
-                    { "message", "Native validation service ran." } } } );
+        payload["validation"]["issue_count"] = m_IssueCount;
+        payload["validation"]["issues"] = nlohmann::json::array();
+
+        for( size_t index = 0; index < m_IssueCount; ++index )
+        {
+            payload["validation"]["issues"].push_back(
+                    { { "code", "recording_native_issue_"
+                                     + std::to_string( index ) },
+                      { "severity", "warning" },
+                      { "message", "Native validation service ran." } } );
+        }
+
         payload["validation"]["warnings"] = nlohmann::json::array(
                 { "recording native validation warning" } );
 
@@ -964,6 +971,7 @@ public:
     }
 
     int      m_RunCount = 0;
+    size_t   m_IssueCount = 1;
     uint64_t m_LastSessionId = 0;
     wxString m_LastArgumentsJson;
     wxString m_LastCurrentResultJson;
@@ -1185,7 +1193,10 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
             wxS( "direct_publish\":true" ) ) );
     BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "validation" ) ) );
     BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "issue_count" ) ) );
+    BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "issues_page" ) ) );
     BOOST_CHECK( validation->m_ResultSchemaJson.Contains( wxS( "warnings" ) ) );
+    BOOST_CHECK( validation->m_ParametersSchemaJson.Contains( wxS( "max_results" ) ) );
+    BOOST_CHECK( validation->m_ParametersSchemaJson.Contains( wxS( "offset" ) ) );
 }
 
 
@@ -4299,6 +4310,44 @@ BOOST_AUTO_TEST_CASE( AcceptRejectsChangedSelectionRevision )
     BOOST_CHECK_EQUAL( conflictMessage.find( "reject" ), std::string::npos );
     BOOST_REQUIRE( handler.ActiveSession() );
     BOOST_CHECK( handler.ActiveSession()->Status() == AI_EXECUTION_SESSION_STATUS::Open );
+}
+
+
+BOOST_AUTO_TEST_CASE( RunValidationReturnsPagedFindingsWithoutSkippingFullValidation )
+{
+    RECORDING_SESSION_VALIDATION_SERVICE validationService;
+    validationService.m_IssueCount = 1802;
+    AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, nullptr, nullptr, nullptr,
+                                          &validationService );
+
+    BOOST_REQUIRE( handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_open_session" ), wxS( "{}" ) ) )
+                           .m_Allowed );
+
+    AI_TOOL_INVOCATION_RESULT result = handler.HandleToolCall(
+            requestWithContext(),
+            toolCall( wxS( "kisurf_run_validation" ),
+                      wxS( "{\"scope\":\"session\",\"level\":\"full_drc\","
+                           "\"offset\":40,\"max_results\":10}" ) ) );
+
+    BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( validationService.m_RunCount, 1 );
+
+    nlohmann::json validation = resultPayload( result )["validation"];
+    BOOST_CHECK_EQUAL( validation["issue_count"].get<size_t>(), 1802 );
+    BOOST_REQUIRE_EQUAL( validation["issues"].size(), 10 );
+    BOOST_CHECK_EQUAL( validation["issues"].front()["code"].get<std::string>(),
+                       "recording_native_issue_40" );
+    BOOST_CHECK_EQUAL( validation["issues_page"]["offset"].get<size_t>(), 40 );
+    BOOST_CHECK_EQUAL( validation["issues_page"]["max_results"].get<size_t>(), 10 );
+    BOOST_CHECK_EQUAL( validation["issues_page"]["total_count"].get<size_t>(), 1802 );
+    BOOST_CHECK_EQUAL( validation["issues_page"]["returned_count"].get<size_t>(), 10 );
+    BOOST_CHECK( validation["issues_page"]["has_more"].get<bool>() );
+    BOOST_CHECK_EQUAL( validation["issues_page"]["next_offset"].get<size_t>(), 50 );
+    BOOST_REQUIRE_EQUAL( validation["warnings"].size(), 0 );
+    BOOST_CHECK_EQUAL( validation["warnings_page"]["total_count"].get<size_t>(), 1 );
+    BOOST_CHECK_EQUAL( validation["warnings_page"]["returned_count"].get<size_t>(), 0 );
 }
 
 

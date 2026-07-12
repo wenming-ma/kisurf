@@ -251,8 +251,10 @@ class KiSurfSession:
     def rebuild_connectivity(self, *, scope: Any = "session") -> None:
         self.emit("pcb.rebuild_connectivity", scope=scope)
 
-    def run_validation(self, *, scope: Any = "session", level: str = "geometry") -> None:
-        self.emit("pcb.run_validation", scope=scope, level=level)
+    def run_validation(self, *, scope: Any = "session", level: str = "geometry",
+                       offset: int = 0, max_results: int = 50) -> None:
+        self.emit("pcb.run_validation", scope=scope, level=level,
+                  offset=offset, max_results=max_results)
 
     def apply_surface_patch(self, *, surface_id: str, patch: dict[str, Any],
                             table_id: str = "", target_scope: Any = None,

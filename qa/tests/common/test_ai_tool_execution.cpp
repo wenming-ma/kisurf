@@ -2392,6 +2392,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
 
     nlohmann::json catalog = nlohmann::json::parse(
             registry.ProjectToolCatalogJson( AI_AGENT_PROFILE_KIND::Chat ).ToStdString() );
+    BOOST_CHECK_LT( catalog.dump().size(), 65536 );
 
     const nlohmann::json* runScript = nullptr;
 
@@ -2505,21 +2506,18 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
             sdkContract["atomic_method_contracts"]["create_track_segment"];
     BOOST_CHECK_EQUAL( createTrackContract.value( "emits", std::string() ),
                        "pcb.create_track_segment" );
-    BOOST_REQUIRE( createTrackContract.contains( "keyword_arguments_schema" ) );
-    BOOST_CHECK( createTrackContract["keyword_arguments_schema"]["properties"]
-                         .contains( "start" ) );
-    BOOST_CHECK( createTrackContract["keyword_arguments_schema"]["properties"]
-                         .contains( "end" ) );
+    BOOST_CHECK( createTrackContract.value( "signature", std::string() ).find(
+                         "start=None" ) != std::string::npos );
+    BOOST_CHECK( createTrackContract.value( "signature", std::string() ).find(
+                         "end=None" ) != std::string::npos );
     const nlohmann::json& createViaContract =
-            sdkContract["atomic_method_contracts"]["create_via"]
-                       ["keyword_arguments_schema"];
-    BOOST_REQUIRE( createViaContract["properties"].contains( "diameter" ) );
-    BOOST_REQUIRE( createViaContract["properties"]["diameter"].contains(
-            "exclusiveMinimum" ) );
-    BOOST_CHECK_EQUAL(
-            createViaContract["properties"]["diameter"]["exclusiveMinimum"]
-                    .get<double>(),
-            0.0 );
+            sdkContract["atomic_method_contracts"]["create_via"];
+    BOOST_CHECK( createViaContract.value( "signature", std::string() ).find(
+                         "diameter=None" ) != std::string::npos );
+    BOOST_REQUIRE( sdkContract.contains( "value_conventions" ) );
+    BOOST_CHECK( sdkContract["value_conventions"].value(
+                         "length", std::string() ).find( "millimeters" )
+                 != std::string::npos );
     BOOST_REQUIRE( sdkContract.contains( "query_result_shapes" ) );
     BOOST_CHECK_EQUAL(
             sdkContract["query_result_shapes"]["query_items"].value(
@@ -2567,6 +2565,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
                  != std::string::npos );
     BOOST_CHECK( examplesText.find( "session.create_track_segment" )
                  != std::string::npos );
+    BOOST_CHECK_LT( runScript->dump().size(), 45000 );
 }
 
 

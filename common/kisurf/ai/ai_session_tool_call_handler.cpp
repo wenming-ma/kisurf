@@ -32,6 +32,8 @@ namespace
 constexpr uint64_t DEFAULT_SCRIPT_OPERATION_LIMIT = 256;
 constexpr uint64_t DEFAULT_QUERY_ITEM_LIMIT = 200;
 constexpr uint64_t MAX_QUERY_ITEM_LIMIT = 1000;
+constexpr uint64_t DEFAULT_VALIDATION_RESULT_LIMIT = 50;
+constexpr uint64_t MAX_VALIDATION_RESULT_LIMIT = 200;
 
 class SCOPE_EXIT
 {
@@ -593,12 +595,25 @@ nlohmann::json catalogValidationArgumentsSchema()
                  { "handles",
                    catalogValidationHandleArraySchema(
                            "Optional session handles to validate." ) },
-                 { "gate",
-                   { { "type", "string" },
+                  { "gate",
+                    { { "type", "string" },
                      { "enum",
                        nlohmann::json::array( { "preview", "accept" } ) },
-                     { "description",
-                       "Optional runtime gate requesting stricter validation facts." } } } } } };
+                      { "description",
+                        "Optional runtime gate requesting stricter validation facts." } } },
+                  { "max_results",
+                    { { "type", "integer" },
+                      { "minimum", 1 },
+                      { "maximum", MAX_VALIDATION_RESULT_LIMIT },
+                      { "description",
+                        "Maximum issues and warnings returned in this page. The complete "
+                        "validation still runs; use offset to read another page." } } },
+                  { "offset",
+                    { { "type", "integer" },
+                      { "minimum", 0 },
+                      { "description",
+                        "Zero-based result offset applied independently to issues and "
+                        "warnings." } } } } } };
 }
 
 
@@ -1422,18 +1437,156 @@ bool validateRenderPreviewArguments( const nlohmann::json& aArguments,
 bool validateRunValidationArguments( const nlohmann::json& aArguments,
                                      wxString& aError )
 {
-    return objectHasOnlyFields( aArguments,
-                                { "scope", "level", "region", "handles", "gate" },
-                                aError )
-           && validateEnumStringField(
-                      aArguments, "scope",
-                      { "session", "affected_area", "selection", "region" },
-                      aError )
-           && validateStringField( aArguments, "level", aError )
-           && validateBoxField( aArguments, "region", aError )
-           && validateHandleArrayField( aArguments, "handles", aError )
-           && validateEnumStringField( aArguments, "gate",
-                                       { "preview", "accept" }, aError );
+    if( !objectHasOnlyFields(
+                aArguments,
+                { "scope", "level", "region", "handles", "gate",
+                  "max_results", "offset" },
+                aError )
+        || !validateEnumStringField(
+                   aArguments, "scope",
+                   { "session", "affected_area", "selection", "region" },
+                   aError )
+        || !validateStringField( aArguments, "level", aError )
+        || !validateBoxField( aArguments, "region", aError )
+        || !validateHandleArrayField( aArguments, "handles", aError )
+        || !validateEnumStringField( aArguments, "gate",
+                                    { "preview", "accept" }, aError ) )
+    {
+        return false;
+    }
+
+    if( aArguments.contains( "max_results" ) )
+    {
+        uint64_t limit = 0;
+
+        if( !jsonIntegerToUint64( aArguments["max_results"], limit )
+            || limit > MAX_VALIDATION_RESULT_LIMIT )
+        {
+            aError = wxString::Format(
+                    wxS( "max_results must be an integer from 1 through %llu." ),
+                    static_cast<unsigned long long>( MAX_VALIDATION_RESULT_LIMIT ) );
+            return false;
+        }
+    }
+
+    if( aArguments.contains( "offset" ) )
+    {
+        const nlohmann::json& offset = aArguments["offset"];
+
+        if( ( !offset.is_number_unsigned() && !offset.is_number_integer() )
+            || offset.get<int64_t>() < 0 )
+        {
+            aError = wxS( "offset must be a non-negative integer." );
+            return false;
+        }
+    }
+
+    return true;
+}
+
+
+struct VALIDATION_RESULT_WINDOW
+{
+    uint64_t m_Offset = 0;
+    uint64_t m_Limit = DEFAULT_VALIDATION_RESULT_LIMIT;
+};
+
+
+VALIDATION_RESULT_WINDOW validationResultWindow(
+        const nlohmann::json& aArguments )
+{
+    VALIDATION_RESULT_WINDOW window;
+
+    if( !aArguments.is_object() )
+        return window;
+
+    if( aArguments.contains( "offset" )
+        && ( aArguments["offset"].is_number_unsigned()
+             || aArguments["offset"].is_number_integer() ) )
+    {
+        const int64_t offset = aArguments["offset"].get<int64_t>();
+
+        if( offset >= 0 )
+            window.m_Offset = static_cast<uint64_t>( offset );
+    }
+
+    if( aArguments.contains( "max_results" ) )
+    {
+        uint64_t limit = 0;
+
+        if( jsonIntegerToUint64( aArguments["max_results"], limit ) )
+            window.m_Limit = std::min( limit, MAX_VALIDATION_RESULT_LIMIT );
+    }
+
+    return window;
+}
+
+
+void projectValidationArrayPage( nlohmann::json& aValidation,
+                                 const char* aArrayName,
+                                 const char* aPageName,
+                                 const VALIDATION_RESULT_WINDOW& aWindow )
+{
+    if( !aValidation.contains( aArrayName )
+        || !aValidation[aArrayName].is_array() )
+    {
+        return;
+    }
+
+    const nlohmann::json& source = aValidation[aArrayName];
+    const uint64_t total = static_cast<uint64_t>( source.size() );
+    const uint64_t begin = std::min( aWindow.m_Offset, total );
+    const uint64_t end = std::min( begin + aWindow.m_Limit, total );
+    nlohmann::json page = nlohmann::json::array();
+
+    for( uint64_t index = begin; index < end; ++index )
+        page.push_back( source[static_cast<size_t>( index )] );
+
+    aValidation[aArrayName] = std::move( page );
+    aValidation[aPageName] = {
+        { "offset", begin },
+        { "max_results", aWindow.m_Limit },
+        { "total_count", total },
+        { "returned_count", end - begin },
+        { "has_more", end < total },
+        { "next_offset", end < total ? nlohmann::json( end )
+                                      : nlohmann::json( nullptr ) }
+    };
+}
+
+
+void projectValidationFindings( nlohmann::json& aValue,
+                                const nlohmann::json& aArguments )
+{
+    if( aValue.is_array() )
+    {
+        for( nlohmann::json& item : aValue )
+            projectValidationFindings( item, aArguments );
+
+        return;
+    }
+
+    if( !aValue.is_object() )
+        return;
+
+    auto validation = aValue.find( "validation" );
+
+    if( validation != aValue.end() && validation->is_object()
+        && !validation->contains( "issues_page" ) )
+    {
+        const VALIDATION_RESULT_WINDOW window =
+                validationResultWindow( aArguments );
+        projectValidationArrayPage( *validation, "issues", "issues_page",
+                                    window );
+        projectValidationArrayPage( *validation, "warnings", "warnings_page",
+                                    window );
+    }
+
+    for( auto& [key, child] : aValue.items() )
+    {
+        if( key != "validation" )
+            projectValidationFindings( child, aArguments );
+    }
 }
 
 
@@ -3807,12 +3960,14 @@ nlohmann::json validationToolPayloadSchemaJson()
             { "validation",
               { { "type", "object" },
                 { "properties",
-                  { { "scope", { { "type", "string" } } },
-                    { "level", { { "type", "string" } } },
-                    { "issue_count", { { "type", "integer" } } },
-                    { "issues", { { "type", "array" } } },
-                    { "warnings", { { "type", "array" } } },
-                    { "projected_overlay_count",
+                    { { "scope", { { "type", "string" } } },
+                      { "level", { { "type", "string" } } },
+                      { "issue_count", { { "type", "integer" } } },
+                      { "issues", { { "type", "array" } } },
+                      { "issues_page", { { "type", "object" } } },
+                      { "warnings", { { "type", "array" } } },
+                      { "warnings_page", { { "type", "object" } } },
+                      { "projected_overlay_count",
                       { { "type", "integer" } } } } },
                 { "additionalProperties", true } } } } },
         { "additionalProperties", true }
@@ -4195,7 +4350,10 @@ void RegisterChatSessionRuntimeTools(
                 wxS( "Query recent activity timeline entries." ),
                 AI_TOOL_EFFECT_CLASS::ReadOnly },
               { wxS( "kisurf_run_validation" ),
-                wxS( "Run typed validation against current-board context." ),
+                wxS( "Run complete typed validation against current-board context. "
+                     "The result returns paged issues and warnings; use offset and "
+                     "max_results to inspect additional findings without placing the "
+                     "entire DRC report in one model turn." ),
                 AI_TOOL_EFFECT_CLASS::ReadOnly } };
 
     for( const TOOL_SPEC& tool : tools )
@@ -4942,6 +5100,10 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                                 parseObjectJson( currentBoardResult.m_ResultJson ) );
                     }
                 }
+
+                payload = parseObjectJson( currentBoardResult.m_ResultJson );
+                projectValidationFindings( payload, arguments );
+                currentBoardResult.m_ResultJson = fromJson( payload );
             }
 
             return currentBoardInvocationResult( std::move( currentBoardResult ) );
@@ -5370,6 +5532,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
 
                     nlohmann::json operationPayload =
                             parseObjectJson( currentBoardResult.m_ResultJson );
+                    projectValidationFindings( operationPayload,
+                                               operationArguments );
                     operationPayload["kind"] =
                             toUtf8String( AiSessionOperationKindId( operation.m_Kind ) );
                     operationResults.push_back( operationPayload );
@@ -5719,7 +5883,13 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     hasBoardMutationInStep = true;
 
                 if( isMaintenanceOperation( operation.m_Kind ) )
-                    operationResults.push_back( maintenanceOperationResult( operation, execution ) );
+                {
+                    nlohmann::json operationResult =
+                            maintenanceOperationResult( operation, execution );
+                    projectValidationFindings( operationResult,
+                                               operationArguments );
+                    operationResults.push_back( std::move( operationResult ) );
+                }
             }
 
             AI_SESSION_OBSERVATION observation;
@@ -5760,8 +5930,14 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                         operationIds.insert( operationIds.end(),
                                              execution.m_OperationIds.begin(),
                                              execution.m_OperationIds.end() );
-                        stepResults.push_back(
-                                maintenanceOperationResult( validationOperation, execution ) );
+                        nlohmann::json validationResult =
+                                maintenanceOperationResult( validationOperation,
+                                                            execution );
+                        projectValidationFindings(
+                                validationResult,
+                                parseObjectJson(
+                                        validationOperation.m_ArgumentsJson ) );
+                        stepResults.push_back( std::move( validationResult ) );
                     }
                 }
 
@@ -6321,6 +6497,7 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         operation.m_ArgumentsJson = fromJson( arguments );
 
         nlohmann::json payload = maintenanceOperationResult( operation, execution );
+        projectValidationFindings( payload, arguments );
         payload["step_id"] = stepId;
         payload["observation"] =
                 stepId != 0 ? parseObjectJson( observation.AsJsonText() )

@@ -766,33 +766,107 @@ namespace
 
 nlohmann::json atomicPythonMethodContractsJson()
 {
-    const nlohmann::json operations = OperationContractsJson();
     auto methodContract =
-            [&]( const char* aOperation )
+            []( const char* aOperation, const char* aSignature,
+                std::initializer_list<const char*> aRequiredArguments )
             {
+                nlohmann::json required = nlohmann::json::array();
+
+                for( const char* argument : aRequiredArguments )
+                    required.push_back( argument );
+
                 return nlohmann::json{
                     { "emits", aOperation },
-                    { "keyword_arguments_schema", operations.at( aOperation ) }
+                    { "signature", aSignature },
+                    { "required_arguments", std::move( required ) }
                 };
             };
 
     return {
-        { "create_via", methodContract( "pcb.create_via" ) },
-        { "create_track_segment", methodContract( "pcb.create_track_segment" ) },
-        { "create_track_polyline", methodContract( "pcb.create_track_polyline" ) },
-        { "create_zone", methodContract( "pcb.create_zone" ) },
-        { "create_shape", methodContract( "pcb.create_shape" ) },
-        { "move_items", methodContract( "pcb.move_items" ) },
-        { "delete_items", methodContract( "pcb.delete_items" ) },
-        { "update_item_geometry", methodContract( "pcb.update_item_geometry" ) },
-        { "set_item_net", methodContract( "pcb.set_item_net" ) },
-        { "set_item_layer", methodContract( "pcb.set_item_layer" ) },
-        { "set_item_properties", methodContract( "pcb.set_item_properties" ) },
-        { "set_metadata", methodContract( "pcb.set_metadata" ) },
-        { "refill_zones", methodContract( "pcb.refill_zones" ) },
-        { "rebuild_connectivity", methodContract( "pcb.rebuild_connectivity" ) },
-        { "run_validation", methodContract( "pcb.run_validation" ) },
-        { "apply_surface_patch", methodContract( "surface.apply_patch" ) }
+        { "create_via",
+          methodContract(
+                  "pcb.create_via",
+                  "create_via(*, position, net='', diameter=None, drill=None, "
+                  "layer_pair=None, alias='', metadata=None)",
+                  { "position" } ) },
+        { "create_track_segment",
+          methodContract(
+                  "pcb.create_track_segment",
+                  "create_track_segment(*, start=None, end=None, parallel_to=None, "
+                  "offset=None, layer='', net='', width=None, alias='', metadata=None)",
+                  {} ) },
+        { "create_track_polyline",
+          methodContract(
+                  "pcb.create_track_polyline",
+                  "create_track_polyline(*, points, layer='', net='', width=None, "
+                  "alias='')",
+                  { "points" } ) },
+        { "create_zone",
+          methodContract(
+                  "pcb.create_zone",
+                  "create_zone(*, outline, layer_set=None, net='', clearance=None, "
+                  "priority=None, fill_mode='', alias='', metadata=None)",
+                  { "outline" } ) },
+        { "create_shape",
+          methodContract(
+                  "pcb.create_shape",
+                  "create_shape(*, shape_type, geometry, layer='', width=None, "
+                  "fill=None, alias='', metadata=None)",
+                  { "shape_type", "geometry" } ) },
+        { "move_items",
+          methodContract(
+                  "pcb.move_items",
+                  "move_items(*, handles, delta=None, target_positions=None)",
+                  { "handles" } ) },
+        { "delete_items",
+          methodContract(
+                  "pcb.delete_items",
+                  "delete_items(*, handles=None, filter=None)", {} ) },
+        { "update_item_geometry",
+          methodContract(
+                  "pcb.update_item_geometry",
+                  "update_item_geometry(*, handle, geometry_patch)",
+                  { "handle", "geometry_patch" } ) },
+        { "set_item_net",
+          methodContract( "pcb.set_item_net", "set_item_net(*, handle, net)",
+                          { "handle", "net" } ) },
+        { "set_item_layer",
+          methodContract(
+                  "pcb.set_item_layer",
+                  "set_item_layer(*, handle, layer=None, layer_set=None)",
+                  { "handle" } ) },
+        { "set_item_properties",
+          methodContract(
+                  "pcb.set_item_properties",
+                  "set_item_properties(*, handle, typed_props)",
+                  { "handle", "typed_props" } ) },
+        { "set_metadata",
+          methodContract(
+                  "pcb.set_metadata", "set_metadata(*, handle, key_values)",
+                  { "handle", "key_values" } ) },
+        { "refill_zones",
+          methodContract(
+                  "pcb.refill_zones",
+                  "refill_zones(*, handles=None, affected_area=None, all=False)",
+                  {} ) },
+        { "rebuild_connectivity",
+          methodContract(
+                  "pcb.rebuild_connectivity",
+                  "rebuild_connectivity(*, scope='session')", {} ) },
+        { "run_validation",
+          methodContract(
+                  "pcb.run_validation",
+                  "run_validation(*, scope='session', level='geometry', offset=0, "
+                  "max_results=50)", {} ) },
+        { "apply_surface_patch",
+          methodContract(
+                  "surface.apply_patch",
+                  "apply_surface_patch(*, surface_id, patch, table_id='', "
+                  "target_scope=None, alias='', write_policy='', "
+                  "expected_surface_revision=None, expected_schema_version=None, "
+                  "expected_selection_fingerprint=None, expected_overlap_set=None, "
+                  "metadata=None)",
+                  { "surface_id", "patch" } ) }
     };
 }
 
@@ -997,6 +1071,17 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
             { "intermediate_observation", "later_tool_call" },
             { "failed_script_operations_discarded", true } } },
         { "atomic_method_contracts", atomicPythonMethodContractsJson() },
+        { "value_conventions",
+          { { "point",
+              "Use {x_mm,y_mm}, {x,y,units:'mm'}, or [x_mm,y_mm] for explicit "
+              "millimeters. Small direct x/y numbers are millimeters; large integers "
+              "and geometry returned by queries are KiCad internal units." },
+            { "length",
+              "Positive numeric values below 1000 are millimeters; large integer "
+              "values returned by queries are KiCad internal units." },
+            { "handle",
+              "Pass the item['handle'] object returned by query_items, a session alias, "
+              "or a supported session-local handle id." } } },
         { "query_result_shapes", queryResultShapesJson() },
         { "common_methods",
           nlohmann::json::array(
