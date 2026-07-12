@@ -475,6 +475,46 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineReasoningCollapsesAndCanBeExpanded )
 }
 
 
+BOOST_AUTO_TEST_CASE( AgentPanelTimelineShowsProviderRoundLatencyWithoutFakeReasoning )
+{
+    AI_RUNTIME_STREAM_EVENT started;
+    started.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted;
+    started.m_RequestId = 16;
+    started.m_ProviderRound = 2;
+
+    std::vector<AI_AGENT_TIMELINE_ITEM> items =
+            AiAgentTimelineItemsAfterEvent( {}, started );
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK_EQUAL( items[0].m_Title, wxString( wxS( "Thinking 2" ) ) );
+    BOOST_CHECK( items[0].m_Text.IsEmpty() );
+
+    AI_RUNTIME_STREAM_EVENT firstOutput = started;
+    firstOutput.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderFirstOutput;
+    firstOutput.m_ElapsedMilliseconds = 42100;
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), firstOutput );
+
+    AI_RUNTIME_STREAM_EVENT finished = started;
+    finished.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundFinished;
+    finished.m_ElapsedMilliseconds = 45700;
+    finished.m_ProviderRetryCount = 1;
+    finished.m_Response.m_Title = wxS( "AI Provider" );
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), finished );
+
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK( items[0].m_Status == AI_AGENT_TIMELINE_ITEM_STATUS::Complete );
+    BOOST_CHECK_EQUAL( items[0].m_FirstOutputMilliseconds, 42100 );
+    BOOST_CHECK_EQUAL( items[0].m_ElapsedMilliseconds, 45700 );
+    BOOST_CHECK_EQUAL( items[0].m_ProviderRetryCount, 1 );
+
+    wxString html = AiAgentTimelineHtml( items );
+    BOOST_CHECK( html.Contains( wxS( "Thinking 2" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "45.7 s" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "first output 42.1 s" ) ) );
+    BOOST_CHECK( html.Contains( wxS( "1 provider retry" ) ) );
+    BOOST_CHECK( !html.Contains( wxS( "Show" ) ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersTimelineBeforeContextSampling )
 {
     const std::string source = readAiAgentPanelSource();

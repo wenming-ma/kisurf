@@ -101,6 +101,10 @@ struct KICOMMON_API AI_AGENT_TIMELINE_ITEM
     wxString                      m_Title;
     wxString                      m_Text;
     wxString                      m_ToolCallId;
+    size_t                        m_ProviderRound = 0;
+    uint64_t                      m_ElapsedMilliseconds = 0;
+    uint64_t                      m_FirstOutputMilliseconds = 0;
+    size_t                        m_ProviderRetryCount = 0;
     bool                          m_Expanded = false;
 };
 

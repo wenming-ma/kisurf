@@ -365,6 +365,37 @@ AI_AGENT_TIMELINE_ITEM* timelineToolItem(
 }
 
 
+AI_AGENT_TIMELINE_ITEM* timelineProviderRoundItem(
+        std::vector<AI_AGENT_TIMELINE_ITEM>& aItems,
+        uint64_t aRequestId, size_t aProviderRound )
+{
+    for( auto it = aItems.rbegin(); it != aItems.rend(); ++it )
+    {
+        if( it->m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning
+            && it->m_RequestId == aRequestId
+            && it->m_ProviderRound == aProviderRound )
+        {
+            return &*it;
+        }
+    }
+
+    return nullptr;
+}
+
+
+wxString timelineElapsedLabel( uint64_t aMilliseconds )
+{
+    if( aMilliseconds < 1000 )
+    {
+        return wxString::Format( wxS( "%llu ms" ),
+                                 static_cast<unsigned long long>( aMilliseconds ) );
+    }
+
+    return wxString::Format( wxS( "%.1f s" ),
+                             static_cast<double>( aMilliseconds ) / 1000.0 );
+}
+
+
 std::string toUtf8String( const wxString& aText )
 {
     wxScopedCharBuffer buffer = aText.ToUTF8();
@@ -951,6 +982,53 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
     case AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted:
         break;
 
+    case AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted:
+    {
+        AI_AGENT_TIMELINE_ITEM* item = appendStreamingTimelineItem(
+                aItems, aEvent.m_RequestId,
+                AI_AGENT_TIMELINE_ITEM_KIND::Reasoning, wxString() );
+        item->m_ProviderRound = aEvent.m_ProviderRound;
+        item->m_Title = wxString::Format(
+                wxS( "Thinking %llu" ),
+                static_cast<unsigned long long>( aEvent.m_ProviderRound ) );
+        break;
+    }
+
+    case AI_RUNTIME_STREAM_EVENT_KIND::ProviderFirstOutput:
+    {
+        if( AI_AGENT_TIMELINE_ITEM* item = timelineProviderRoundItem(
+                    aItems, aEvent.m_RequestId, aEvent.m_ProviderRound ) )
+        {
+            item->m_FirstOutputMilliseconds = aEvent.m_ElapsedMilliseconds;
+        }
+        break;
+    }
+
+    case AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundFinished:
+    {
+        AI_AGENT_TIMELINE_ITEM* item = timelineProviderRoundItem(
+                aItems, aEvent.m_RequestId, aEvent.m_ProviderRound );
+
+        if( !item )
+        {
+            AI_RUNTIME_STREAM_EVENT started = aEvent;
+            started.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted;
+            aItems = AiAgentTimelineItemsAfterEvent( std::move( aItems ), started );
+            item = &aItems.back();
+        }
+
+        item->m_ElapsedMilliseconds = aEvent.m_ElapsedMilliseconds;
+        item->m_ProviderRetryCount = aEvent.m_ProviderRetryCount;
+        item->m_Status =
+                aEvent.m_Response.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0
+                        ? AI_AGENT_TIMELINE_ITEM_STATUS::Failed
+                        : AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+
+        if( item->m_Text.IsEmpty() )
+            item->m_Expanded = false;
+        break;
+    }
+
     case AI_RUNTIME_STREAM_EVENT_KIND::ReasoningDelta:
     {
         if( aEvent.m_TextDelta.IsEmpty() )
@@ -1227,14 +1305,53 @@ wxString AiAgentTimelineHtml(
 
         if( item.m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::Reasoning )
         {
+            const wxString title = item.m_Title.IsEmpty() ? label : item.m_Title;
+            wxString state = timelineStatusLabel( item.m_Status );
+
+            if( item.m_ElapsedMilliseconds > 0 )
+            {
+                state = item.m_Status == AI_AGENT_TIMELINE_ITEM_STATUS::Failed
+                                ? wxS( "Failed after " )
+                                          + timelineElapsedLabel(
+                                                  item.m_ElapsedMilliseconds )
+                                : timelineElapsedLabel(
+                                          item.m_ElapsedMilliseconds );
+
+                if( item.m_FirstOutputMilliseconds > 0 )
+                {
+                    state << wxS( " &middot; first output " )
+                          << timelineElapsedLabel(
+                                     item.m_FirstOutputMilliseconds );
+                }
+            }
+
+            if( item.m_ProviderRetryCount > 0 )
+            {
+                state << wxString::Format(
+                        wxS( " &middot; %llu provider retry" ),
+                        static_cast<unsigned long long>(
+                                item.m_ProviderRetryCount ) );
+
+                if( item.m_ProviderRetryCount != 1 )
+                    state << wxS( "s" );
+            }
+
             const wxString href = wxS( "kisurf://timeline/reasoning/" ) + item.m_Id;
-            html << wxS( "<a href=\"" ) << htmlEscape( href ) << wxS( "\">" )
-                 << wxS( "<b>" ) << htmlEscape( label ) << wxS( "</b>" )
-                 << wxS( " &middot; " )
-                 << htmlEscape( timelineStatusLabel( item.m_Status ) )
-                 << wxS( " &middot; " )
-                 << ( item.m_Expanded ? wxS( "Hide" ) : wxS( "Show" ) )
-                 << wxS( "</a></font>" );
+
+            if( item.m_Text.IsEmpty() )
+            {
+                html << wxS( "<b>" ) << htmlEscape( title ) << wxS( "</b>" )
+                     << wxS( " &middot; " ) << state << wxS( "</font>" );
+            }
+            else
+            {
+                html << wxS( "<a href=\"" ) << htmlEscape( href ) << wxS( "\">" )
+                     << wxS( "<b>" ) << htmlEscape( title ) << wxS( "</b>" )
+                     << wxS( " &middot; " ) << state
+                     << wxS( " &middot; " )
+                     << ( item.m_Expanded ? wxS( "Hide" ) : wxS( "Show" ) )
+                     << wxS( "</a></font>" );
+            }
 
             if( item.m_Expanded && !item.m_Text.IsEmpty() )
             {

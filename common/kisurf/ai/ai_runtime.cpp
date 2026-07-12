@@ -8,6 +8,7 @@
 
 #include <nlohmann/json.hpp>
 #include <algorithm>
+#include <chrono>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -1481,18 +1482,21 @@ void emitProviderResponseEvent( const AI_RUNTIME_STREAM_EVENT_SINK& aSink,
 
 
 AI_PROVIDER_STREAM_EVENT_SINK providerStreamSinkForRuntime(
-        const AI_RUNTIME_STREAM_EVENT_SINK& aSink, uint64_t aRequestId )
+        const AI_RUNTIME_STREAM_EVENT_SINK& aSink, uint64_t aRequestId,
+        size_t aProviderRound )
 {
     if( !aSink )
         return AI_PROVIDER_STREAM_EVENT_SINK();
 
-    return [aSink, aRequestId]( const AI_PROVIDER_STREAM_EVENT& aEvent )
+    return [aSink, aRequestId, aProviderRound](
+                   const AI_PROVIDER_STREAM_EVENT& aEvent )
     {
         AI_RUNTIME_STREAM_EVENT event;
         event.m_Kind = aEvent.m_Kind == AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta
                                ? AI_RUNTIME_STREAM_EVENT_KIND::ReasoningDelta
                                : AI_RUNTIME_STREAM_EVENT_KIND::TextDelta;
         event.m_RequestId = aRequestId;
+        event.m_ProviderRound = aProviderRound;
         event.m_Message = aEvent.m_Kind == AI_PROVIDER_STREAM_EVENT_KIND::ReasoningDelta
                                   ? wxString( wxS( "Provider reasoning delta received." ) )
                                   : wxString( wxS( "Provider text delta received." ) );
@@ -1504,7 +1508,8 @@ AI_PROVIDER_STREAM_EVENT_SINK providerStreamSinkForRuntime(
 
 AI_PROVIDER_STREAM_EVENT_SINK providerStreamSinkForRequest(
         const AI_RUNTIME_STREAM_EVENT_SINK& aSink, uint64_t aRequestId,
-        const AI_PROVIDER_REQUEST& aProviderRequest )
+        const AI_PROVIDER_REQUEST& aProviderRequest,
+        size_t aProviderRound )
 {
     wxUnusedVar( aProviderRequest );
 
@@ -1513,7 +1518,22 @@ AI_PROVIDER_STREAM_EVENT_SINK providerStreamSinkForRequest(
     if( streamingEnabled && std::string( streamingEnabled ) == "0" )
         return AI_PROVIDER_STREAM_EVENT_SINK();
 
-    return providerStreamSinkForRuntime( aSink, aRequestId );
+    return providerStreamSinkForRuntime( aSink, aRequestId, aProviderRound );
+}
+
+
+size_t providerRetryCount( const AI_PROVIDER_RESPONSE& aResponse )
+{
+    nlohmann::json trace = nlohmann::json::parse(
+            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
+
+    if( !trace.is_object() || !trace.contains( "retry_history" )
+        || !trace["retry_history"].is_array() )
+    {
+        return 0;
+    }
+
+    return trace["retry_history"].size();
 }
 
 
@@ -2168,10 +2188,88 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 totalOutputTokens += providerOutputTokens( aResponse );
             };
 
-    AI_PROVIDER_RESPONSE response = aProvider.Generate(
-            initialProviderRequest,
-            providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                          initialProviderRequest ) );
+    size_t providerRound = 0;
+    const auto invokeProvider =
+            [&]( const AI_PROVIDER_REQUEST& aProviderRequest )
+            {
+                using CLOCK = std::chrono::steady_clock;
+
+                const size_t currentRound = ++providerRound;
+                const auto   startedAt = CLOCK::now();
+
+                AI_RUNTIME_STREAM_EVENT roundStarted;
+                roundStarted.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted;
+                roundStarted.m_RequestId = aRequest.m_RequestId;
+                roundStarted.m_ProviderRound = currentRound;
+                roundStarted.m_Message = wxString::Format(
+                        wxS( "Provider round %llu started." ),
+                        static_cast<unsigned long long>( currentRound ) );
+                emitRuntimeEvent( eventSink, roundStarted );
+
+                bool firstOutputEmitted = false;
+                AI_PROVIDER_STREAM_EVENT_SINK providerSink =
+                        providerStreamSinkForRequest(
+                                eventSink, aRequest.m_RequestId,
+                                aProviderRequest, currentRound );
+
+                if( providerSink )
+                {
+                    AI_PROVIDER_STREAM_EVENT_SINK downstream =
+                            std::move( providerSink );
+                    providerSink =
+                            [&, downstream = std::move( downstream ),
+                             currentRound, startedAt](
+                                    const AI_PROVIDER_STREAM_EVENT& aEvent )
+                            {
+                                if( !firstOutputEmitted )
+                                {
+                                    firstOutputEmitted = true;
+                                    const auto elapsed =
+                                            std::chrono::duration_cast<
+                                                    std::chrono::milliseconds>(
+                                                    CLOCK::now() - startedAt );
+
+                                    AI_RUNTIME_STREAM_EVENT firstOutput;
+                                    firstOutput.m_Kind =
+                                            AI_RUNTIME_STREAM_EVENT_KIND::ProviderFirstOutput;
+                                    firstOutput.m_RequestId = aRequest.m_RequestId;
+                                    firstOutput.m_ProviderRound = currentRound;
+                                    firstOutput.m_ElapsedMilliseconds =
+                                            static_cast<uint64_t>( elapsed.count() );
+                                    firstOutput.m_Message = wxString::Format(
+                                            wxS( "Provider round %llu produced its first output." ),
+                                            static_cast<unsigned long long>( currentRound ) );
+                                    emitRuntimeEvent( eventSink, firstOutput );
+                                }
+
+                                downstream( aEvent );
+                            };
+                }
+
+                AI_PROVIDER_RESPONSE providerResponse =
+                        aProvider.Generate( aProviderRequest,
+                                            std::move( providerSink ) );
+                const auto elapsed = std::chrono::duration_cast<
+                        std::chrono::milliseconds>( CLOCK::now() - startedAt );
+
+                AI_RUNTIME_STREAM_EVENT roundFinished;
+                roundFinished.m_Kind =
+                        AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundFinished;
+                roundFinished.m_RequestId = aRequest.m_RequestId;
+                roundFinished.m_ProviderRound = currentRound;
+                roundFinished.m_ElapsedMilliseconds =
+                        static_cast<uint64_t>( elapsed.count() );
+                roundFinished.m_ProviderRetryCount =
+                        providerRetryCount( providerResponse );
+                roundFinished.m_Response = providerResponse;
+                roundFinished.m_Message = wxString::Format(
+                        wxS( "Provider round %llu finished." ),
+                        static_cast<unsigned long long>( currentRound ) );
+                emitRuntimeEvent( eventSink, roundFinished );
+                return providerResponse;
+            };
+
+    AI_PROVIDER_RESPONSE response = invokeProvider( initialProviderRequest );
     accumulateOutputTokens( response );
     emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
 
@@ -2196,10 +2294,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         providerRequest = AiCompileProviderInput( followUpRequest );
         const AI_PROVIDER_REQUEST& followUpProviderRequest =
                 providerInputForCall( providerRequest, followUpRequest );
-        response = aProvider.Generate(
-                followUpProviderRequest,
-                providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              followUpProviderRequest ) );
+        response = invokeProvider( followUpProviderRequest );
         accumulateOutputTokens( response );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, response );
         appendPromptTrace( traceStore, providerRequest, response );
@@ -2319,10 +2414,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         const AI_PROVIDER_REQUEST& continuationProviderRequest =
                 providerInputForCall( providerRequest, continuationRequest );
 
-        AI_PROVIDER_RESPONSE continuationResponse = aProvider.Generate(
-                continuationProviderRequest,
-                providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              continuationProviderRequest ) );
+        AI_PROVIDER_RESPONSE continuationResponse =
+                invokeProvider( continuationProviderRequest );
         accumulateOutputTokens( continuationResponse );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, continuationResponse );
         markPostSideEffectProviderFailure( continuationResponse, providerRequest,
@@ -2354,10 +2447,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             providerRequest = AiCompileProviderInput( summaryRequest );
             const AI_PROVIDER_REQUEST& summaryProviderRequest =
                     providerInputForCall( providerRequest, summaryRequest );
-            continuationResponse = aProvider.Generate(
-                    summaryProviderRequest,
-                    providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                                  summaryProviderRequest ) );
+            continuationResponse = invokeProvider( summaryProviderRequest );
             accumulateOutputTokens( continuationResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
@@ -2382,10 +2472,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             providerRequest = AiCompileProviderInput( verifyRequest );
             const AI_PROVIDER_REQUEST& verifyProviderRequest =
                     providerInputForCall( providerRequest, verifyRequest );
-            continuationResponse = aProvider.Generate(
-                    verifyProviderRequest,
-                    providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                                  verifyProviderRequest ) );
+            continuationResponse = invokeProvider( verifyProviderRequest );
             accumulateOutputTokens( continuationResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        continuationResponse );
@@ -2414,10 +2501,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         const AI_PROVIDER_REQUEST& terminalFailureProviderRequest =
                 providerInputForCall( providerRequest, finalRequest );
 
-        AI_PROVIDER_RESPONSE finalResponse = aProvider.Generate(
-                terminalFailureProviderRequest,
-                providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                              terminalFailureProviderRequest ) );
+        AI_PROVIDER_RESPONSE finalResponse =
+                invokeProvider( terminalFailureProviderRequest );
         accumulateOutputTokens( finalResponse );
         emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
         markPostSideEffectProviderFailure( finalResponse, providerRequest,
@@ -2473,10 +2558,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             const AI_PROVIDER_REQUEST& budgetProviderRequest =
                     providerInputForCall( providerRequest, finalRequest );
 
-            AI_PROVIDER_RESPONSE finalResponse = aProvider.Generate(
-                    budgetProviderRequest,
-                    providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                                  budgetProviderRequest ) );
+            AI_PROVIDER_RESPONSE finalResponse =
+                    invokeProvider( budgetProviderRequest );
             accumulateOutputTokens( finalResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
             markPostSideEffectProviderFailure( finalResponse, providerRequest,
@@ -2515,10 +2598,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             const AI_PROVIDER_REQUEST& groundingProviderRequest =
                     providerInputForCall( providerRequest, *groundingFollowUpRequest );
 
-            AI_PROVIDER_RESPONSE groundingFollowUpResponse = aProvider.Generate(
-                    groundingProviderRequest,
-                    providerStreamSinkForRequest( eventSink, aRequest.m_RequestId,
-                                                  groundingProviderRequest ) );
+            AI_PROVIDER_RESPONSE groundingFollowUpResponse =
+                    invokeProvider( groundingProviderRequest );
             accumulateOutputTokens( groundingFollowUpResponse );
             emitProviderResponseEvent( eventSink, aRequest.m_RequestId,
                                        groundingFollowUpResponse );

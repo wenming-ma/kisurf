@@ -63,6 +63,9 @@ public:
 enum class AI_RUNTIME_STREAM_EVENT_KIND
 {
     RequestStarted,
+    ProviderRoundStarted,
+    ProviderFirstOutput,
+    ProviderRoundFinished,
     ProviderResponse,
     ReasoningDelta,
     TextDelta,
@@ -75,6 +78,9 @@ struct KICOMMON_API AI_RUNTIME_STREAM_EVENT
 {
     AI_RUNTIME_STREAM_EVENT_KIND m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::RequestStarted;
     uint64_t                     m_RequestId = 0;
+    size_t                       m_ProviderRound = 0;
+    uint64_t                     m_ElapsedMilliseconds = 0;
+    size_t                       m_ProviderRetryCount = 0;
     wxString                     m_Message;
     wxString                     m_TextDelta;
     AI_TOOL_CALL_RECORD          m_ToolCall;

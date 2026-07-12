@@ -233,6 +233,8 @@ public:
         response.m_Title = wxS( "Streaming Provider" );
         response.m_Reasoning = wxS( "Plan" );
         response.m_Body = wxS( "Hello" );
+        response.m_ProviderTraceJson =
+                wxS( "{\"retry_history\":[{\"status_code\":502}]}" );
         return response;
     }
 
@@ -3370,6 +3372,38 @@ BOOST_AUTO_TEST_CASE( RuntimeEmitsProviderTextDeltaStreamEvents )
     BOOST_REQUIRE_EQUAL( deltas.size(), 2 );
     BOOST_CHECK_EQUAL( deltas.at( 0 ), wxString( wxS( "Hel" ) ) );
     BOOST_CHECK_EQUAL( deltas.at( 1 ), wxString( wxS( "lo" ) ) );
+
+    const auto roundStarted = std::find_if(
+            events.begin(), events.end(),
+            []( const AI_RUNTIME_STREAM_EVENT& aEvent )
+            {
+                return aEvent.m_Kind
+                       == AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted;
+            } );
+    const auto firstOutput = std::find_if(
+            events.begin(), events.end(),
+            []( const AI_RUNTIME_STREAM_EVENT& aEvent )
+            {
+                return aEvent.m_Kind
+                       == AI_RUNTIME_STREAM_EVENT_KIND::ProviderFirstOutput;
+            } );
+    const auto roundFinished = std::find_if(
+            events.begin(), events.end(),
+            []( const AI_RUNTIME_STREAM_EVENT& aEvent )
+            {
+                return aEvent.m_Kind
+                       == AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundFinished;
+            } );
+
+    BOOST_REQUIRE( roundStarted != events.end() );
+    BOOST_REQUIRE( firstOutput != events.end() );
+    BOOST_REQUIRE( roundFinished != events.end() );
+    BOOST_CHECK( roundStarted < firstOutput );
+    BOOST_CHECK( firstOutput < roundFinished );
+    BOOST_CHECK_EQUAL( roundStarted->m_ProviderRound, 1 );
+    BOOST_CHECK_EQUAL( firstOutput->m_ProviderRound, 1 );
+    BOOST_CHECK_EQUAL( roundFinished->m_ProviderRound, 1 );
+    BOOST_CHECK_EQUAL( roundFinished->m_ProviderRetryCount, 1 );
     BOOST_CHECK_EQUAL( static_cast<int>( events.back().m_Kind ),
                        static_cast<int>( AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse ) );
 }
