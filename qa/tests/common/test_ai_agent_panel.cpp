@@ -592,8 +592,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesActionToolCallConfigurationSurface )
     BOOST_CHECK( ( std::is_invocable_v<
             decltype( &AI_AGENT_PANEL::ConfigureActionToolCalls ),
             AI_AGENT_PANEL*, AI_ACCEPT_APPLY_ADAPTER*, AI_SESSION_PREVIEW_SERVICE*,
-            AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*,
-            AI_TOOL_EXECUTION_BOUNDARY*> ) );
+            AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*> ) );
 }
 
 
@@ -1068,7 +1067,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelWrapsNextActionNativeServicesForMainThread )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelMarshalsRequestExecutionBoundary )
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotInstallRequestExecutionBoundary )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string header =
@@ -1078,12 +1077,12 @@ BOOST_AUTO_TEST_CASE( AgentPanelMarshalsRequestExecutionBoundary )
             "void AI_AGENT_PANEL::ConfigureActionToolCalls(",
             "void AI_AGENT_PANEL::ConfigureSuggestionReview(" );
 
-    BOOST_CHECK( header.find( "m_MarshalledChatExecutionBoundary" )
-                 != std::string::npos );
-    BOOST_CHECK( configureBody.find( "AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY" )
-                 != std::string::npos );
-    BOOST_CHECK( configureBody.find( "SetExecutionBoundary" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( header.find( "m_MarshalledChatExecutionBoundary" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY" ),
+                       std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "SetExecutionBoundary" ),
+                       std::string::npos );
     BOOST_CHECK_EQUAL( configureBody.find( "AI_EXECUTION_REVERT_SERVICE" ),
                        std::string::npos );
 }
@@ -1128,8 +1127,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelInstallsRegistryExecutorForRuntimeTools )
                  != std::string::npos );
     BOOST_CHECK( configureBody.find( "std::make_unique<AI_TOOL_EXECUTOR>" )
                  != std::string::npos );
-    BOOST_CHECK( configureBody.find( "SetExecutionBoundary" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( configureBody.find( "SetExecutionBoundary" ),
+                       std::string::npos );
     BOOST_CHECK( configureBody.find( "m_Model->SetToolExecutor( m_ToolExecutor.get() )" )
                  != std::string::npos );
 }

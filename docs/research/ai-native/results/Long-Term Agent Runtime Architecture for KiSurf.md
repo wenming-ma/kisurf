@@ -149,7 +149,7 @@ Agent-facing tool projection
 
 Agent-facing tool projection 只给模型必要信息。统一 executor 负责 lookup、schema validation、profile filtering、execution id、调用 `Execute()`、结果归一化和日志。具体工具负责 target binding、busy-state 检查及其自身所需的 KiCad 原生服务。Next Action workflow 另外负责 speculative context、preview lease、accept ownership、attempt id 和 hidden-attempt rollback。Atomic operation kernel 提供稳定 handle 上的 typed query / mutation / validation / rendering。Native KiCad editor services 包括 board/schematic model、TOOL_MANAGER、KIGFX view、DRC/ERC/connectivity 和 preview infrastructure。
 
-因此，KiSurf 对模型仍然只暴露两类 capability：atomic capability 和 wrapper capability。模型只选择工具和解释 tool result；runtime 自动绑定 profile、记录 execution id / attempt id 并标准化失败语义。模型不管理 Next Action 的 hidden session、checkpoint、preview lease 或 accept ownership，也不管理 Chat 的编辑事务。Chat 每条用户消息拥有一个 runtime-owned request editing boundary；边界在首个参与 live mutation 的工具调用时惰性打开，Agent loop 完成后只提交一次。
+因此，KiSurf 对模型仍然只暴露两类 capability：atomic capability 和 wrapper capability。模型只选择工具和解释 tool result；runtime 自动绑定 profile、记录 execution id / attempt id 并标准化失败语义。模型不管理 Next Action 的 hidden session、checkpoint、preview lease 或 accept ownership。Chat 不存在用户请求级编辑事务：每次 provider tool call 独立执行，具体工具是否自然产生 KiCad 原生 commit 只由该工具的实现路径决定，Agent Core 和统一 executor 都不强制创建、合并或回滚 Undo 记录。
 
 最终 Tool 模块规范以 `019ec6bd-4abd-7f30-a8b6-926b7e3389c7` 线程末尾讨论为准：
 
@@ -159,7 +159,7 @@ Agent-facing tool projection 只给模型必要信息。统一 executor 负责 l
 - 两个 Agent 的差异来自 Agent Profile / workflow policy：Chat 绑定 live board 直接执行，Next Action 绑定 hidden attempt 并通过 preview / accept gate；
 - 模型不负责 Next Action 的 hidden session、checkpoint、preview lease 或 accept ownership；这些都由 Next Action runtime 管理；
 - 每次 provider tool call 只能通过 `AI_TOOL_EXECUTOR` 执行，新增工具不能修改 Agent Core，也不能恢复 handler chain / dispatcher fallback；
-- `kisurf_run_script` 是脚本执行的 canonical wrapper tool；脚本内部可以 lower 多个 atomic operation，并由脚本工具自己的 current-board batch 保证失败语义与实际板状态一致；这不是 Agent Core 的 Undo 策略；
+- `kisurf_run_script` 是脚本执行的 canonical wrapper tool；脚本内部可以 lower 多个 atomic operation，各 operation 通过自身 current-board native path 执行。脚本工具汇总已执行数量、失败位置、部分修改和最终板状态，但 Agent Core 不把整个脚本或整条用户消息强制包装为一个 Undo；
 - 工具失败只返回事实性 envelope，不在 tool description 或 failure payload 写 retry、retryable、retry_hint、correction 或 fallback strategy；
 - 不保留旧 schema / 旧工具名 / 旧参数快捷写法的兼容分支，schema 变更时按当前 registry projection 直接替换。
 
@@ -221,7 +221,7 @@ Tool 模块必须始终区分三种视图，不能混写：
 - event logging；
 - 生成 model-visible result envelope。
 
-`AI_TOOL_EXECUTOR` 仍以一次 provider tool call 为执行和结果边界：每次调用独立生成 execution id、日志和事实性 result envelope。Chat profile 另外绑定一个 request editing boundary，把同一条用户消息内所有参与 live mutation 的 tool calls 收集到一个 KiCad commit；只读工具、视图工具和 `kisurf_undo` 不打开该边界。Next Action profile 下，mutation tool 绑定 active hidden attempt / speculative context，只有 workflow gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
+`AI_TOOL_EXECUTOR` 以一次 provider tool call 为执行和结果边界：每次调用独立生成 execution id、日志和事实性 result envelope。Chat profile 不绑定 request editing boundary，也不把同一条用户消息内的 mutation tool calls 收集为一个 KiCad commit。具体 mutation 工具可以使用 KiCad 自带的 `BOARD_COMMIT` 或其他原生编辑路径；没有自然 commit 的工具，框架不额外制造一个。`kisurf_undo` 是显式调用编辑器原生 Undo 的普通工具。Next Action profile 下，mutation tool 绑定 active hidden attempt / speculative context，只有 workflow gate 通过后才能 publish preview，只有 Accept 通过后才能 replay/promote 到 live board。
 
 Executor 的 policy check 只能检查结构化事实，例如工具是否被当前 profile 投影、参数是否符合 schema、目标是否仍有效。编辑器 busy、目标存在性和写入条件可以由具体工具的 editor adapter 返回。Executor 不能扫描用户原句来判断删除是否合法，也不能扫描 assistant 正文来判断回答是否与工具结果矛盾。Chat 请求中的 `DeleteItems` 可以是重新布线、替换布局或其他复合任务的正常内部步骤。
 
@@ -585,7 +585,7 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 
 当前实现状态补充：Next Action internal tool catalog 已从旧的 `layer=integrated/script` 语义收敛到 `capability_kind=atomic|wrapper`。脚本、edit、candidate 这类差异通过 `wrapper_subtype` / namespace / role 表达，不再作为第三个并列工具层暴露；publication policy 仍然是 runtime gate 记录，不带普通工具 metadata。
 
-当前实现状态补充：Chat runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括唯一的通用 mutation 工具 `kisurf_run_script`，以及 current-board query / validation tools。`session.create_via`、`session.move_items` 等原子能力只属于 Python SDK 和 C++ typed-operation 内核，不再各自投影为顶层模型工具。registry projection 保留统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_script` 被标注为 script wrapper，query tools 被标注为 observation/read-only；Chat live mutation 明确 `one_undo_commit_per_user_request`，该 policy 由 request runtime / editor boundary 执行，不要求模型管理 session 或 commit，也不作为 raw policy metadata 暴露到 provider function catalog。
+当前实现状态补充：Chat runtime tools 已通过 `AI_SESSION_RUNTIME_TOOL` 作为 C++ `AI_TOOL_BASE` 注册到 `AI_TOOL_REGISTRY`，包括唯一的通用 mutation 工具 `kisurf_run_script`，以及 current-board query / validation tools。`session.create_via`、`session.move_items` 等原子能力只属于 Python SDK 和 C++ typed-operation 内核，不再各自投影为顶层模型工具。registry projection 保留统一 result envelope schema、capability flags、target requirements、policy requirements 和 observability metadata：`kisurf_run_script` 被标注为 script wrapper，query tools 被标注为 observation/read-only；mutation tool 的 runtime metadata 只声明 `single_tool_call` execution scope，不承诺请求级或脚本级 Undo 分组。模型不管理 commit，只能在需要回撤当前编辑器状态时显式调用 `kisurf_undo`。
 
 ### 5.6 Tool Contract Implementation Checklist
 

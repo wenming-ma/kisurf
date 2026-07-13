@@ -2594,7 +2594,7 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::beginCurrentBoardToolTransaction(
 
 
 bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::commitCurrentBoardToolTransaction(
-        wxString& aError, uint64_t aRequestId )
+        wxString& aError )
 {
     if( m_DirectBoardApply )
         return true;
@@ -2606,18 +2606,7 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::commitCurrentBoardToolTransaction(
     }
 
     if( !m_Commit->Empty() )
-    {
-        wxString description = wxS( "AI tool operation" );
-
-        if( aRequestId > 0 )
-        {
-            description = wxString::Format(
-                    wxS( "AI chat request #%llu" ),
-                    static_cast<unsigned long long>( aRequestId ) );
-        }
-
-        m_Commit->Push( description );
-    }
+        m_Commit->Push( wxS( "AI tool operation" ) );
 
     m_Commit.reset();
     return true;
@@ -2635,53 +2624,6 @@ void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::abortCurrentBoardToolTransaction()
     }
 
     m_DirectBoardMutated = false;
-}
-
-
-bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::BeginRequest(
-        const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
-{
-    if( m_RequestTransactionOpen || m_Commit )
-    {
-        aError = wxS( "A current-board Chat request is already editing the board." );
-        return false;
-    }
-
-    if( !beginCurrentBoardToolTransaction( aError ) )
-        return false;
-
-    m_RequestTransactionOpen = true;
-    m_ActiveRequestId = aRequest.m_RequestId;
-    return true;
-}
-
-
-bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::CommitRequest(
-        const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
-{
-    if( !m_RequestTransactionOpen || aRequest.m_RequestId != m_ActiveRequestId )
-    {
-        aError = wxS( "The current-board Chat request is not open." );
-        return false;
-    }
-
-    const bool committed = commitCurrentBoardToolTransaction(
-            aError, aRequest.m_RequestId );
-    m_RequestTransactionOpen = false;
-    m_ActiveRequestId = 0;
-    return committed;
-}
-
-
-void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RollbackRequest(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    if( !m_RequestTransactionOpen || aRequest.m_RequestId != m_ActiveRequestId )
-        return;
-
-    abortCurrentBoardToolTransaction();
-    m_RequestTransactionOpen = false;
-    m_ActiveRequestId = 0;
 }
 
 
@@ -3351,12 +3293,8 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
     normalizeModelFacingLengthShortcutsInPlace( args );
 
     wxString error;
-    const bool transactionProvidedByRequest =
-            m_RequestTransactionOpen && ( m_DirectBoardApply || m_Commit );
-    const bool transactionOwnedByThisOperation = !transactionProvidedByRequest;
 
-    if( transactionOwnedByThisOperation
-        && !beginCurrentBoardToolTransaction( error ) )
+    if( !beginCurrentBoardToolTransaction( error ) )
         return currentBoardError( wxS( "current_board_unavailable" ), error );
 
     BOARD& board = *m_Board;
@@ -3366,8 +3304,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
     auto fail = [&]( const wxString& aCode, const wxString& aMessage )
     {
-        if( transactionOwnedByThisOperation )
-            abortCurrentBoardToolTransaction();
+        abortCurrentBoardToolTransaction();
 
         return currentBoardError( aCode, aMessage );
     };
@@ -3738,8 +3675,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
 
     const bool boardMutated = HasBoardChanges() || appliedOperationCount > 0;
 
-    if( transactionOwnedByThisOperation
-        && !commitCurrentBoardToolTransaction( error ) )
+    if( !commitCurrentBoardToolTransaction( error ) )
         return fail( wxS( "commit_failed" ), error );
 
     nlohmann::json payload = {

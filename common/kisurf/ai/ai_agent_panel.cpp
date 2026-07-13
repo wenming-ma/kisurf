@@ -2127,13 +2127,11 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
         AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter,
         AI_SESSION_PREVIEW_SERVICE* aPreviewService,
         AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder,
-        AI_SESSION_VALIDATION_SERVICE* aValidationService,
-        AI_TOOL_EXECUTION_BOUNDARY* aExecutionBoundary )
+        AI_SESSION_VALIDATION_SERVICE* aValidationService )
 {
     m_Model->SetToolExecutor( nullptr );
     m_Model->SetToolRegistry( nullptr, AI_AGENT_PROFILE_KIND::Chat );
     m_ToolExecutor.reset();
-    m_MarshalledChatExecutionBoundary.reset();
     m_MarshalledNextActionPreviewService.reset();
     m_MarshalledNextActionShadowBoardSeeder.reset();
     m_MarshalledNextActionValidationService.reset();
@@ -2298,15 +2296,6 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     m_Model->RegisterArtifactReadTool( *m_ToolRegistry );
     m_ToolExecutor = std::make_unique<AI_TOOL_EXECUTOR>(
             *m_ToolRegistry, AI_AGENT_PROFILE_KIND::Chat, m_ToolActivityLog );
-
-    if( aExecutionBoundary )
-    {
-        m_MarshalledChatExecutionBoundary =
-                std::make_unique<AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY>(
-                        *aExecutionBoundary, dispatchToMainThread, isMainThread );
-        m_ToolExecutor->SetExecutionBoundary(
-                m_MarshalledChatExecutionBoundary.get() );
-    }
 
     m_Model->SetToolRegistry( m_ToolRegistry.get(), AI_AGENT_PROFILE_KIND::Chat );
     m_Model->SetToolExecutor( m_ToolExecutor.get() );

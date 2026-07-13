@@ -771,7 +771,7 @@ BOOST_AUTO_TEST_CASE( CurrentBoardAtomicOperationAppliesThroughItsNativePath )
 }
 
 
-BOOST_AUTO_TEST_CASE( CurrentBoardRequestBoundarySpansMultipleAtomicOperations )
+BOOST_AUTO_TEST_CASE( CurrentBoardAtomicOperationsApplyIndependently )
 {
     BOARD board;
     NETINFO_ITEM* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
@@ -781,30 +781,23 @@ BOOST_AUTO_TEST_CASE( CurrentBoardRequestBoundarySpansMultipleAtomicOperations )
     toolManager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
 
     KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( board, toolManager );
-    AI_PROVIDER_REQUEST request;
-    request.m_RequestId = 7001;
-    wxString error;
-    BOOST_REQUIRE_MESSAGE( adapter.BeginRequest( request, error ),
-                           error.ToStdString() );
 
     AI_CURRENT_BOARD_TOOL_RESULT first = adapter.RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND::CreateVia,
             wxS( "{\"alias\":\"request-via-1\",\"net\":\"GND\","
                  "\"position\":{\"x\":100,\"y\":200},"
                  "\"diameter\":0.6,\"drill\":0.3}" ) );
+    BOOST_REQUIRE_MESSAGE( first.m_Ok, first.m_ResultJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 1 );
+
     AI_CURRENT_BOARD_TOOL_RESULT second = adapter.RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND::CreateVia,
             wxS( "{\"alias\":\"request-via-2\",\"net\":\"GND\","
                  "\"position\":{\"x\":300,\"y\":200},"
                  "\"diameter\":0.6,\"drill\":0.3}" ) );
 
-    BOOST_REQUIRE_MESSAGE( first.m_Ok, first.m_ResultJson.ToStdString() );
     BOOST_REQUIRE_MESSAGE( second.m_Ok, second.m_ResultJson.ToStdString() );
-    BOOST_CHECK( boardVias( board ).empty() );
-    BOOST_REQUIRE_MESSAGE( adapter.CommitRequest( request, error ),
-                           error.ToStdString() );
     BOOST_REQUIRE_EQUAL( boardVias( board ).size(), 2 );
-    BOOST_CHECK( !adapter.CommitRequest( request, error ) );
 }
 
 

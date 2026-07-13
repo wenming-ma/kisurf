@@ -58,16 +58,6 @@ struct MARSHALLED_SEED_CALL_STATE
 };
 
 
-struct MARSHALLED_BOUNDARY_CALL_STATE
-{
-    std::mutex              m_Mutex;
-    std::condition_variable m_Completed;
-    bool                    m_Done = false;
-    bool                    m_Result = false;
-    wxString                m_Error;
-};
-
-
 AI_SESSION_PREVIEW_RESULT previewFailureResult( const wxString& aCode,
                                                 const wxString& aMessage )
 {
@@ -186,120 +176,6 @@ AI_TOOL_INVOCATION_RESULT AI_MARSHALLED_TOOL_CALL_HANDLER::HandleToolCall(
     std::unique_lock<std::mutex> lock( state->m_Mutex );
     state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
     return state->m_Result;
-}
-
-
-AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY(
-        AI_TOOL_EXECUTION_BOUNDARY& aTarget,
-        DISPATCH_TO_TARGET_THREAD aDispatchToTargetThread,
-        IS_TARGET_THREAD aIsTargetThread ) :
-        m_Target( aTarget ),
-        m_DispatchToTargetThread( std::move( aDispatchToTargetThread ) ),
-        m_IsTargetThread( std::move( aIsTargetThread ) )
-{
-}
-
-
-bool AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::BeginRequest(
-        const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
-{
-    if( m_IsTargetThread && m_IsTargetThread() )
-        return m_Target.BeginRequest( aRequest, aError );
-
-    if( !m_DispatchToTargetThread )
-    {
-        aError = wxS( "No target-thread dispatcher is available for request editing." );
-        return false;
-    }
-
-    auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-    m_DispatchToTargetThread(
-            [this, state, aRequest]()
-            {
-                wxString error;
-                const bool result = m_Target.BeginRequest( aRequest, error );
-
-                {
-                    std::lock_guard<std::mutex> lock( state->m_Mutex );
-                    state->m_Result = result;
-                    state->m_Error = std::move( error );
-                    state->m_Done = true;
-                }
-
-                state->m_Completed.notify_one();
-            } );
-
-    std::unique_lock<std::mutex> lock( state->m_Mutex );
-    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
-    aError = state->m_Error;
-    return state->m_Result;
-}
-
-
-bool AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::CommitRequest(
-        const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
-{
-    if( m_IsTargetThread && m_IsTargetThread() )
-        return m_Target.CommitRequest( aRequest, aError );
-
-    if( !m_DispatchToTargetThread )
-    {
-        aError = wxS( "No target-thread dispatcher is available for request editing." );
-        return false;
-    }
-
-    auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-    m_DispatchToTargetThread(
-            [this, state, aRequest]()
-            {
-                wxString error;
-                const bool result = m_Target.CommitRequest( aRequest, error );
-
-                {
-                    std::lock_guard<std::mutex> lock( state->m_Mutex );
-                    state->m_Result = result;
-                    state->m_Error = std::move( error );
-                    state->m_Done = true;
-                }
-
-                state->m_Completed.notify_one();
-            } );
-
-    std::unique_lock<std::mutex> lock( state->m_Mutex );
-    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
-    aError = state->m_Error;
-    return state->m_Result;
-}
-
-
-void AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY::RollbackRequest(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    if( m_IsTargetThread && m_IsTargetThread() )
-    {
-        m_Target.RollbackRequest( aRequest );
-        return;
-    }
-
-    if( !m_DispatchToTargetThread )
-        return;
-
-    auto state = std::make_shared<MARSHALLED_BOUNDARY_CALL_STATE>();
-    m_DispatchToTargetThread(
-            [this, state, aRequest]()
-            {
-                m_Target.RollbackRequest( aRequest );
-
-                {
-                    std::lock_guard<std::mutex> lock( state->m_Mutex );
-                    state->m_Done = true;
-                }
-
-                state->m_Completed.notify_one();
-            } );
-
-    std::unique_lock<std::mutex> lock( state->m_Mutex );
-    state->m_Completed.wait( lock, [&]() { return state->m_Done; } );
 }
 
 

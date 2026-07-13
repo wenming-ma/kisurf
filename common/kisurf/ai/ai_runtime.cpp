@@ -1236,47 +1236,9 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
             context.m_EventSink = m_StreamEventSink;
     }
 
-    AI_TOOL_EXECUTOR* requestExecutor = context.m_ToolExecutor;
-    AI_PROVIDER_REQUEST requestBoundary = aRequest;
-
-    if( requestExecutor )
-        requestExecutor->BeginRequest( requestBoundary );
-
     AI_AGENT_CORE core;
-    AI_AGENT_CORE_RESULT run;
-
-    try
-    {
-        run = core.Run( *provider, std::move( aRequest ),
-                        std::move( context ) );
-    }
-    catch( ... )
-    {
-        if( requestExecutor )
-            requestExecutor->AbortRequest( requestBoundary );
-
-        throw;
-    }
-
-    if( requestExecutor )
-    {
-        if( run.m_TraceRecord.m_Cancelled )
-        {
-            requestExecutor->AbortRequest( requestBoundary );
-        }
-        else
-        {
-            wxString commitError;
-
-            if( !requestExecutor->FinishRequest( requestBoundary, commitError ) )
-            {
-                run.m_Response.m_Body = commitError.IsEmpty()
-                                               ? wxString( wxS( "The editor could not commit this request's changes." ) )
-                                               : commitError;
-                run.m_TraceRecord.m_Response = run.m_Response;
-            }
-        }
-    }
+    AI_AGENT_CORE_RESULT run = core.Run( *provider, std::move( aRequest ),
+                                         std::move( context ) );
 
     {
         std::lock_guard<std::mutex> lock( m_Mutex );

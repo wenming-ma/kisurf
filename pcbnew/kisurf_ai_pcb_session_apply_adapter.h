@@ -25,8 +25,7 @@ class PCB_EDIT_FRAME;
 class TOOL_MANAGER;
 
 class KISURF_AI_PCB_SESSION_APPLY_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER,
-                                             public AI_CURRENT_BOARD_TOOL_ADAPTER,
-                                             public AI_TOOL_EXECUTION_BOUNDARY
+                                             public AI_CURRENT_BOARD_TOOL_ADAPTER
 {
 public:
     explicit KISURF_AI_PCB_SESSION_APPLY_ADAPTER( PCB_EDIT_FRAME& aFrame );
@@ -49,11 +48,6 @@ public:
     AI_CURRENT_BOARD_TOOL_RESULT UndoCurrentBoard() override;
     AI_CURRENT_BOARD_TOOL_RESULT RunCurrentBoardAtomicOperation(
             AI_SESSION_OPERATION_KIND aKind, const wxString& aArgumentsJson ) override;
-    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
-                       wxString& aError ) override;
-    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
-                        wxString& aError ) override;
-    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override;
     void SetApiCommandAcceptanceGate(
             std::function<bool( wxString& aError )> aGate );
 
@@ -65,8 +59,7 @@ private:
     void seedOperationLiveItemHandleMap(
             const AI_SESSION_OPERATION_RECORD& aOperation );
     bool beginCurrentBoardToolTransaction( wxString& aError );
-    bool commitCurrentBoardToolTransaction( wxString& aError,
-                                            uint64_t aRequestId = 0 );
+    bool commitCurrentBoardToolTransaction( wxString& aError );
     void abortCurrentBoardToolTransaction();
     bool canOpenLiveBoardTransaction( wxString& aError ) const;
     void stageModify( BOARD_ITEM* aItem );
@@ -80,7 +73,5 @@ private:
     std::map<HANDLE_KEY, BOARD_ITEM*> m_ItemsByHandle;
     bool                              m_DirectBoardApply = false;
     bool                              m_DirectBoardMutated = false;
-    bool                              m_RequestTransactionOpen = false;
-    uint64_t                          m_ActiveRequestId = 0;
     std::function<bool( wxString& )>  m_ApiCommandAcceptanceGate;
 };

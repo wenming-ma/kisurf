@@ -48,8 +48,6 @@ public:
     wxString PolicyRequirementsJson() const override;
     wxString ObservabilityMetadataJson() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
-    bool ParticipatesInRequestBoundary() const override;
-
     AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
                                       const nlohmann::json& aArguments ) override;
 

@@ -728,12 +728,6 @@ bool AI_TOOL_BASE::AcceptsRawArguments() const
 }
 
 
-bool AI_TOOL_BASE::ParticipatesInRequestBoundary() const
-{
-    return EffectClass() == AI_TOOL_EFFECT_CLASS::LiveMutation;
-}
-
-
 AI_EXECUTION_INSPECT_TOOL::AI_EXECUTION_INSPECT_TOOL(
         const AI_ACTIVITY_LOG& aActivityLog ) :
         m_ActivityLog( aActivityLog )
@@ -1284,102 +1278,6 @@ AI_TOOL_EXECUTOR::AI_TOOL_EXECUTOR( AI_TOOL_REGISTRY& aRegistry,
 }
 
 
-void AI_TOOL_EXECUTOR::SetExecutionBoundary(
-        AI_TOOL_EXECUTION_BOUNDARY* aBoundary )
-{
-    m_ExecutionBoundary = aBoundary;
-}
-
-
-void AI_TOOL_EXECUTOR::BeginRequest( const AI_PROVIDER_REQUEST& aRequest )
-{
-    if( m_ActiveRequestId == aRequest.m_RequestId )
-        return;
-
-    if( m_RequestBoundaryOpen && m_ExecutionBoundary )
-    {
-        AI_PROVIDER_REQUEST previousRequest;
-        previousRequest.m_RequestId = m_ActiveRequestId;
-        m_ExecutionBoundary->RollbackRequest( previousRequest );
-    }
-
-    m_ActiveRequestId = aRequest.m_RequestId;
-    m_RequestBoundaryOpen = false;
-    m_RequestHasMutation = false;
-}
-
-
-bool AI_TOOL_EXECUTOR::FinishRequest( const AI_PROVIDER_REQUEST& aRequest,
-                                      wxString& aError )
-{
-    if( m_ActiveRequestId != aRequest.m_RequestId )
-        return true;
-
-    bool ok = true;
-
-    if( m_RequestBoundaryOpen && m_ExecutionBoundary )
-    {
-        if( m_RequestHasMutation )
-        {
-            ok = m_ExecutionBoundary->CommitRequest( aRequest, aError );
-
-            if( !ok )
-                m_ExecutionBoundary->RollbackRequest( aRequest );
-        }
-        else
-        {
-            m_ExecutionBoundary->RollbackRequest( aRequest );
-        }
-    }
-
-    m_ActiveRequestId = 0;
-    m_RequestBoundaryOpen = false;
-    m_RequestHasMutation = false;
-    return ok;
-}
-
-
-void AI_TOOL_EXECUTOR::AbortRequest( const AI_PROVIDER_REQUEST& aRequest )
-{
-    if( m_ActiveRequestId != aRequest.m_RequestId )
-        return;
-
-    rollbackRequestBoundary( aRequest );
-    m_ActiveRequestId = 0;
-}
-
-
-bool AI_TOOL_EXECUTOR::ensureRequestBoundary(
-        const AI_PROVIDER_REQUEST& aRequest, wxString& aError )
-{
-    if( !m_ExecutionBoundary )
-        return true;
-
-    if( m_ActiveRequestId != aRequest.m_RequestId )
-        BeginRequest( aRequest );
-
-    if( m_RequestBoundaryOpen )
-        return true;
-
-    if( !m_ExecutionBoundary->BeginRequest( aRequest, aError ) )
-        return false;
-
-    m_RequestBoundaryOpen = true;
-    return true;
-}
-
-
-void AI_TOOL_EXECUTOR::rollbackRequestBoundary(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    if( m_RequestBoundaryOpen && m_ExecutionBoundary )
-        m_ExecutionBoundary->RollbackRequest( aRequest );
-
-    m_RequestBoundaryOpen = false;
-    m_RequestHasMutation = false;
-}
-
-
 AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
         const AI_PROVIDER_REQUEST& aRequest,
         const AI_TOOL_CALL_RECORD& aToolCall,
@@ -1537,34 +1435,9 @@ AI_TOOL_INVOCATION_RESULT AI_TOOL_EXECUTOR::HandleToolCall(
     context.m_ExecutionId = executionId;
     context.m_ProfileContext = aProfileContext;
 
-    const bool useRequestBoundary = tool->ParticipatesInRequestBoundary();
-
-    if( useRequestBoundary )
-    {
-        wxString boundaryError;
-
-        if( !ensureRequestBoundary( aRequest, boundaryError ) )
-        {
-            result.m_Allowed = false;
-            result.m_Executed = false;
-            result.m_ErrorCode = wxS( "execution_boundary_blocked" );
-            result.m_Message = boundaryError.IsEmpty()
-                                       ? wxString( wxS( "The editor rejected the request editing boundary." ) )
-                                       : boundaryError;
-            result.m_ResultJson = noStateChangeFailureEnvelopeJson(
-                    aToolCall.m_ToolName, wxS( "blocked" ),
-                    result.m_ErrorCode, result.m_Message, executionId );
-            recordResult( AI_ACTIVITY_KIND::ToolResult, result );
-            return result;
-        }
-    }
-
     try
     {
         AI_TOOL_EXECUTION_OUTPUT output = tool->Execute( context, arguments );
-
-        if( useRequestBoundary && output.m_StateChanged )
-            m_RequestHasMutation = true;
 
         result.m_Allowed = output.m_Allowed;
         result.m_Executed = output.m_Succeeded;

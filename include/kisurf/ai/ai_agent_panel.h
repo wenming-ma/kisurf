@@ -140,8 +140,7 @@ public:
             AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter = nullptr,
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr,
             AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder = nullptr,
-            AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr,
-            AI_TOOL_EXECUTION_BOUNDARY* aExecutionBoundary = nullptr );
+            AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr );
     void ConfigureSuggestionReview( SUGGESTION_PREVIEW_HANDLER aPreviewHandler,
                                     SUGGESTION_ACCEPT_HANDLER aAcceptHandler,
                                     SUGGESTION_REJECT_HANDLER aRejectHandler =
@@ -208,8 +207,6 @@ private:
     std::unique_ptr<AI_TOOL_CALL_HANDLER>     m_RuntimeToolCallHandler;
     std::unique_ptr<AI_TOOL_REGISTRY>         m_ToolRegistry;
     std::unique_ptr<AI_TOOL_EXECUTOR>         m_ToolExecutor;
-    std::unique_ptr<AI_TOOL_EXECUTION_BOUNDARY>
-            m_MarshalledChatExecutionBoundary;
     std::unique_ptr<AI_SESSION_PREVIEW_SERVICE>
             m_MarshalledNextActionPreviewService;
     std::unique_ptr<AI_SESSION_SHADOW_BOARD_SEEDER>

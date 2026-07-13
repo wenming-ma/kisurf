@@ -1781,7 +1781,7 @@ BOOST_AUTO_TEST_CASE( RegistryExecutorExecutesRunScriptAsOneToolCall )
 }
 
 
-BOOST_AUTO_TEST_CASE( NativeUndoDoesNotCreateANewRequestEditingBoundary )
+BOOST_AUTO_TEST_CASE( NativeUndoAndScriptAreOrdinaryRegisteredTools )
 {
     AI_TOOL_REGISTRY registry;
     FAKE_HANDLER_TOOL_TARGET sessionTarget;
@@ -1792,8 +1792,7 @@ BOOST_AUTO_TEST_CASE( NativeUndoDoesNotCreateANewRequestEditingBoundary )
 
     BOOST_REQUIRE( script );
     BOOST_REQUIRE( undo );
-    BOOST_CHECK( script->ParticipatesInRequestBoundary() );
-    BOOST_CHECK( !undo->ParticipatesInRequestBoundary() );
+    BOOST_CHECK( script->EffectClass() == AI_TOOL_EFFECT_CLASS::LiveMutation );
     BOOST_CHECK( undo->EffectClass() == AI_TOOL_EFFECT_CLASS::LiveMutation );
 }
 

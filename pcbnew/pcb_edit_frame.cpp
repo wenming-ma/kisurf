@@ -1124,8 +1124,7 @@ void PCB_EDIT_FRAME::configureAiAgentPanelToolCalls()
             m_aiSessionApplyAdapter.get(),
             m_aiSessionPreviewService.get(),
             m_aiSessionShadowSeeder.get(),
-            m_aiSessionValidationService.get(),
-            m_aiSessionApplyAdapter.get() );
+            m_aiSessionValidationService.get() );
 }
 
 

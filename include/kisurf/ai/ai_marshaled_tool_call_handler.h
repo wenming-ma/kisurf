@@ -30,32 +30,6 @@ private:
 };
 
 
-class KICOMMON_API AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY :
-        public AI_TOOL_EXECUTION_BOUNDARY
-{
-public:
-    using DISPATCH_TO_TARGET_THREAD =
-            AI_MARSHALLED_TOOL_CALL_HANDLER::DISPATCH_TO_TARGET_THREAD;
-    using IS_TARGET_THREAD = AI_MARSHALLED_TOOL_CALL_HANDLER::IS_TARGET_THREAD;
-
-    AI_MARSHALLED_TOOL_EXECUTION_BOUNDARY(
-            AI_TOOL_EXECUTION_BOUNDARY& aTarget,
-            DISPATCH_TO_TARGET_THREAD aDispatchToTargetThread,
-            IS_TARGET_THREAD aIsTargetThread );
-
-    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
-                       wxString& aError ) override;
-    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
-                        wxString& aError ) override;
-    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override;
-
-private:
-    AI_TOOL_EXECUTION_BOUNDARY& m_Target;
-    DISPATCH_TO_TARGET_THREAD   m_DispatchToTargetThread;
-    IS_TARGET_THREAD            m_IsTargetThread;
-};
-
-
 class KICOMMON_API AI_MARSHALLED_SESSION_SHADOW_BOARD_SEEDER :
         public AI_SESSION_SHADOW_BOARD_SEEDER
 {

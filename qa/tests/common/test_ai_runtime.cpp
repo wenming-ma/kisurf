@@ -580,56 +580,6 @@ public:
 };
 
 
-class RECORDING_REQUEST_EXECUTION_BOUNDARY : public AI_TOOL_EXECUTION_BOUNDARY
-{
-public:
-    bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
-                       wxString& aError ) override
-    {
-        ++m_BeginCount;
-        m_LastBeginRequestId = aRequest.m_RequestId;
-
-        if( !m_BeginOk )
-        {
-            aError = wxS( "request boundary unavailable" );
-            return false;
-        }
-
-        return true;
-    }
-
-    bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
-                        wxString& aError ) override
-    {
-        ++m_CommitCount;
-        m_LastCommitRequestId = aRequest.m_RequestId;
-
-        if( !m_CommitOk )
-        {
-            aError = wxS( "request commit failed" );
-            return false;
-        }
-
-        return true;
-    }
-
-    void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_RollbackCount;
-        m_LastRollbackRequestId = aRequest.m_RequestId;
-    }
-
-    int      m_BeginCount = 0;
-    int      m_CommitCount = 0;
-    int      m_RollbackCount = 0;
-    bool     m_BeginOk = true;
-    bool     m_CommitOk = true;
-    uint64_t m_LastBeginRequestId = 0;
-    uint64_t m_LastCommitRequestId = 0;
-    uint64_t m_LastRollbackRequestId = 0;
-};
-
-
 class RUNTIME_HANDLER_ADAPTER_TOOL : public AI_TOOL_BASE
 {
 public:
@@ -2416,7 +2366,7 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredToolExecutor )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeGroupsAllLiveMutationsFromOneUserMessageIntoOneBoundary )
+BOOST_AUTO_TEST_CASE( RuntimeExecutesLiveMutationToolCallsIndependently )
 {
     auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2432,8 +2382,6 @@ BOOST_AUTO_TEST_CASE( RuntimeGroupsAllLiveMutationsFromOneUserMessageIntoOneBoun
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
                                executorLog );
-    RECORDING_REQUEST_EXECUTION_BOUNDARY boundary;
-    executor.SetExecutionBoundary( &boundary );
     runtime.SetToolExecutor( &executor );
 
     AI_PROVIDER_REQUEST request;
@@ -2446,16 +2394,13 @@ BOOST_AUTO_TEST_CASE( RuntimeGroupsAllLiveMutationsFromOneUserMessageIntoOneBoun
                        wxString( wxS( "All tool results received." ) ) );
     BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
     BOOST_CHECK_EQUAL( toolPtr->m_CallCount, 2 );
-    BOOST_CHECK_EQUAL( boundary.m_BeginCount, 1 );
-    BOOST_CHECK_EQUAL( boundary.m_CommitCount, 1 );
-    BOOST_CHECK_EQUAL( boundary.m_RollbackCount, 0 );
-    BOOST_CHECK_GT( boundary.m_LastBeginRequestId, 0 );
-    BOOST_CHECK_EQUAL( boundary.m_LastCommitRequestId,
-                       boundary.m_LastBeginRequestId );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 2 );
+    BOOST_CHECK( response.m_ToolCalls[0].m_Executed );
+    BOOST_CHECK( response.m_ToolCalls[1].m_Executed );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRollsBackOpenRequestBoundaryWhenCancelled )
+BOOST_AUTO_TEST_CASE( RuntimeCancellationKeepsCompletedToolCallsVisible )
 {
     auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -2463,6 +2408,7 @@ BOOST_AUTO_TEST_CASE( RuntimeRollsBackOpenRequestBoundaryWhenCancelled )
     AI_TOOL_REGISTRY registry;
     auto tool = std::make_unique<RUNTIME_REGISTERED_TOOL>(
             wxS( "test.runtime_tool" ) );
+    RUNTIME_REGISTERED_TOOL* toolPtr = tool.get();
     tool->m_EffectClass = AI_TOOL_EFFECT_CLASS::LiveMutation;
     tool->m_StateChanged = true;
     BOOST_REQUIRE( registry.Register( std::move( tool ) ) );
@@ -2470,8 +2416,6 @@ BOOST_AUTO_TEST_CASE( RuntimeRollsBackOpenRequestBoundaryWhenCancelled )
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat,
                                executorLog );
-    RECORDING_REQUEST_EXECUTION_BOUNDARY boundary;
-    executor.SetExecutionBoundary( &boundary );
     runtime.SetToolExecutor( &executor );
 
     bool cancel = false;
@@ -2490,11 +2434,9 @@ BOOST_AUTO_TEST_CASE( RuntimeRollsBackOpenRequestBoundaryWhenCancelled )
 
     BOOST_CHECK_EQUAL( response.m_Body,
                        wxString( wxS( "Request cancelled." ) ) );
-    BOOST_CHECK_EQUAL( boundary.m_BeginCount, 1 );
-    BOOST_CHECK_EQUAL( boundary.m_CommitCount, 0 );
-    BOOST_CHECK_EQUAL( boundary.m_RollbackCount, 1 );
-    BOOST_CHECK_EQUAL( boundary.m_LastRollbackRequestId,
-                       boundary.m_LastBeginRequestId );
+    BOOST_CHECK_EQUAL( toolPtr->m_CallCount, 1 );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
+    BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
 }
 
 

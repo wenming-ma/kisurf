@@ -111,23 +111,9 @@ public:
     virtual bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const;
     virtual bool VisibleToModel( AI_AGENT_PROFILE_KIND aProfile ) const;
     virtual bool AcceptsRawArguments() const;
-    virtual bool ParticipatesInRequestBoundary() const;
 
     virtual AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
                                               const nlohmann::json& aArguments ) = 0;
-};
-
-
-class KICOMMON_API AI_TOOL_EXECUTION_BOUNDARY
-{
-public:
-    virtual ~AI_TOOL_EXECUTION_BOUNDARY() = default;
-
-    virtual bool BeginRequest( const AI_PROVIDER_REQUEST& aRequest,
-                               wxString& aError ) = 0;
-    virtual bool CommitRequest( const AI_PROVIDER_REQUEST& aRequest,
-                                wxString& aError ) = 0;
-    virtual void RollbackRequest( const AI_PROVIDER_REQUEST& aRequest ) = 0;
 };
 
 
@@ -207,26 +193,14 @@ public:
             const AI_PROVIDER_REQUEST& aRequest,
             const AI_TOOL_CALL_RECORD& aToolCall,
             const void* aProfileContext = nullptr );
-    void SetExecutionBoundary( AI_TOOL_EXECUTION_BOUNDARY* aBoundary );
-    void BeginRequest( const AI_PROVIDER_REQUEST& aRequest );
-    bool FinishRequest( const AI_PROVIDER_REQUEST& aRequest,
-                        wxString& aError );
-    void AbortRequest( const AI_PROVIDER_REQUEST& aRequest );
 
 private:
-    bool ensureRequestBoundary( const AI_PROVIDER_REQUEST& aRequest,
-                                wxString& aError );
-    void rollbackRequestBoundary( const AI_PROVIDER_REQUEST& aRequest );
     void recordToolCallRequest( const AI_PROVIDER_REQUEST& aRequest,
                                 const AI_TOOL_CALL_RECORD& aToolCall );
     void recordResult( AI_ACTIVITY_KIND aKind, const AI_TOOL_INVOCATION_RESULT& aResult );
 
     AI_TOOL_REGISTRY*           m_Registry = nullptr;
     AI_AGENT_PROFILE_KIND       m_Profile = AI_AGENT_PROFILE_KIND::Chat;
-    AI_TOOL_EXECUTION_BOUNDARY* m_ExecutionBoundary = nullptr;
     AI_ACTIVITY_LOG&            m_ActivityLog;
     uint64_t                    m_NextExecutionId = 1;
-    uint64_t                    m_ActiveRequestId = 0;
-    bool                        m_RequestBoundaryOpen = false;
-    bool                        m_RequestHasMutation = false;
 };

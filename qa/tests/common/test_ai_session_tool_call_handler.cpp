@@ -1179,6 +1179,8 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolsProjectModelVisibleMetadata )
     BOOST_CHECK( !runScript->m_CapabilityFlagsJson.Contains( wxS( "\"subtype\"" ) ) );
     BOOST_CHECK( runScript->m_TargetRequirementsJson.Contains( wxS( "current_board" ) ) );
     BOOST_CHECK( runScript->m_PolicyRequirementsJson.Contains(
+            wxS( "\"execution_scope\":\"single_tool_call\"" ) ) );
+    BOOST_CHECK( !runScript->m_PolicyRequirementsJson.Contains(
             wxS( "one_undo_commit_per_user_request" ) ) );
     BOOST_CHECK( runScript->m_ObservabilityMetadataJson.Contains(
             wxS( "records_execution_id" ) ) );

@@ -4116,7 +4116,7 @@ nlohmann::json sessionToolPolicyRequirementsJson(
 
     return {
         { "mutation_target", "current_board" },
-        { "undo_policy", "one_undo_commit_per_user_request" }
+        { "execution_scope", "single_tool_call" }
     };
 }
 
@@ -4267,13 +4267,6 @@ wxString AI_SESSION_RUNTIME_TOOL::ObservabilityMetadataJson() const
 bool AI_SESSION_RUNTIME_TOOL::SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const
 {
     return m_Profiles.empty() || m_Profiles.find( aProfile ) != m_Profiles.end();
-}
-
-
-bool AI_SESSION_RUNTIME_TOOL::ParticipatesInRequestBoundary() const
-{
-    return m_Name != wxS( "kisurf_undo" )
-           && AI_TOOL_BASE::ParticipatesInRequestBoundary();
 }
 
 
