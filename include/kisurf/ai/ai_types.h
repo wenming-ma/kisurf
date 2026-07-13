@@ -410,7 +410,6 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     wxString                         m_UserText;
     AI_PROVIDER_CONTEXT                  m_Context;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolResults;
-    size_t                           m_MaxToolRounds = 1;
     size_t                           m_ContextOutputTokenLimit = 160000;
     size_t                           m_ContextOutputTokens = 0;
     bool                             m_IncludeContextSnapshotInPrompt = false;

@@ -1093,7 +1093,7 @@ public:
 };
 
 
-class TOOL_ROUND_BUDGET_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class LONG_DECISION_TOOL_LOOP_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1103,10 +1103,17 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "tool round budget next action" );
+        response.m_Title = wxS( "long decision tool loop next action" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
+            if( aRequest.m_ToolResults.size() >= 13 )
+            {
+                response.m_Body = wxS( "{\"decision_kind\":\"wait\","
+                                      "\"reason_code\":\"observation_complete\"}" );
+                return response;
+            }
+
             const size_t nextCallIndex = aRequest.m_ToolResults.size() + 1;
 
             response.m_Body = wxS( "Need another observation tool call." );
@@ -1133,7 +1140,7 @@ public:
 };
 
 
-class PUBLISH_WITH_OVER_BUDGET_REVIEW_TOOL_PROVIDER : public AI_PROVIDER
+class LONG_REVIEW_TOOL_LOOP_NEXT_ACTION_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -1143,7 +1150,7 @@ public:
 
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "publish with over-budget review tool" );
+        response.m_Title = wxS( "long review tool loop" );
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
@@ -1155,6 +1162,13 @@ public:
 
         if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
         {
+            if( aRequest.m_ToolResults.size() >= 10 )
+            {
+                response.m_Body = publishReview();
+                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                return response;
+            }
+
             response.m_Body = publishReview();
 
             const size_t nextCallIndex = aRequest.m_ToolResults.size() + 1;
@@ -7492,7 +7506,6 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
                  == AI_PROVIDER_REQUEST_KIND::NextActionDecision );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
-    BOOST_CHECK_GE( provider->m_Requests.at( 0 ).m_MaxToolRounds, 3 );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_Context.m_Tools.empty( ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( ".generate_" ) ) );
@@ -9796,9 +9809,9 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksFailedDecisionToolGeneratedPlanCandidate )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeRecordsFailureFactForToolRoundBudgetExhaustion )
+BOOST_AUTO_TEST_CASE( RuntimeDecisionToolLoopHasNoSeparateRoundBudget )
 {
-    auto* provider = new TOOL_ROUND_BUDGET_NEXT_ACTION_PROVIDER();
+    auto* provider = new LONG_DECISION_TOOL_LOOP_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -9808,67 +9821,23 @@ BOOST_AUTO_TEST_CASE( RuntimeRecordsFailureFactForToolRoundBudgetExhaustion )
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
 
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 14 );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 13 );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
-    BOOST_CHECK( runtime.Steps().front().m_Status
-                 == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
 
     const wxString& toolResults =
             runtime.Steps().front().m_LlmDecisionToolResultsJson;
 
     BOOST_CHECK( toolResults.Contains( wxS( "call_observation_13" ) ) );
-    BOOST_CHECK( toolResults.Contains( wxS( "tool_round_budget_exceeded" ) ) );
-    BOOST_CHECK( toolResults.Contains( wxS( "\"allowed\":false" ) ) );
-    BOOST_CHECK( toolResults.Contains( wxS( "\"executed\":false" ) ) );
-    BOOST_CHECK( toolResults.Contains(
-            wxS( "Next Action tool round budget was exhausted before this tool call could run." ) ) );
-
-    nlohmann::json toolTrace =
-            nlohmann::json::parse( toolResults.ToStdString() );
-    BOOST_REQUIRE( toolTrace.is_array() );
-
-    const nlohmann::json* overBudgetRecord = nullptr;
-
-    for( const nlohmann::json& record : toolTrace )
-    {
-        if( record.value( "tool_call_id", std::string() )
-            == "call_observation_13" )
-        {
-            overBudgetRecord = &record;
-            break;
-        }
-    }
-
-    BOOST_REQUIRE( overBudgetRecord );
-    BOOST_REQUIRE( overBudgetRecord->contains( "result" ) );
-
-    const nlohmann::json& envelope = ( *overBudgetRecord )["result"];
-    BOOST_REQUIRE( envelope.is_object() );
-    BOOST_CHECK_EQUAL( envelope["tool"].get<std::string>(),
-                       "observation_read" );
-    BOOST_CHECK_EQUAL( envelope["ok"].get<bool>(), false );
-    BOOST_CHECK_EQUAL( envelope["status"].get<std::string>(), "blocked" );
-    BOOST_CHECK_EQUAL( envelope["effect"].get<std::string>(),
-                       "no_state_change" );
-    BOOST_CHECK_EQUAL( envelope["error_code"].get<std::string>(),
-                       "tool_round_budget_exceeded" );
-    BOOST_CHECK_EQUAL( envelope["blocking_state"].get<std::string>(),
-                       "tool_round_budget_exceeded" );
-    BOOST_REQUIRE( envelope["diagnostics"].is_array() );
-    BOOST_REQUIRE_EQUAL( envelope["diagnostics"].size(), 1 );
-    BOOST_CHECK_EQUAL( envelope["diagnostics"][0]["code"].get<std::string>(),
-                       "tool_round_budget_exceeded" );
-    BOOST_REQUIRE( envelope["details"].is_object() );
-    BOOST_REQUIRE( envelope["payload"].is_object() );
-    BOOST_CHECK_EQUAL( envelope["payload"]["status"].get<std::string>(),
-                       "tool_round_budget_exceeded" );
-    BOOST_CHECK_EQUAL( envelope["payload"]["completed_tool_rounds"].get<size_t>(),
-                       envelope["payload"]["max_tool_rounds"].get<size_t>() );
+    BOOST_CHECK( !toolResults.Contains( wxS( "tool_round_budget_exceeded" ) ) );
+    BOOST_CHECK( toolResults.Contains( wxS( "\"allowed\":true" ) ) );
+    BOOST_CHECK( toolResults.Contains( wxS( "\"executed\":true" ) ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksPublishWhenReviewToolResultFailed )
+BOOST_AUTO_TEST_CASE( RuntimeReviewToolLoopHasNoSeparateRoundBudget )
 {
-    auto* provider = new PUBLISH_WITH_OVER_BUDGET_REVIEW_TOOL_PROVIDER();
+    auto* provider = new LONG_REVIEW_TOOL_LOOP_NEXT_ACTION_PROVIDER();
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
@@ -9876,19 +9845,19 @@ BOOST_AUTO_TEST_CASE( RuntimeBlocksPublishWhenReviewToolResultFailed )
                                     &services.m_Preview };
     attachDefaultNextActionScriptWorker( runtime );
 
-    BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
+    std::optional<AI_SUGGESTION_RECORD> suggestion =
+            runtime.Update( makeViaTrigger() );
 
+    BOOST_REQUIRE( suggestion.has_value() );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK( runtime.Steps().front().m_Status
-                 == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
-    BOOST_CHECK( runtime.Suggestions().empty() );
+                 == AI_NEXT_ACTION_STEP_STATUS::Published );
+    BOOST_REQUIRE_GE( provider->m_Requests.size(), 12 );
 
     const wxString& review = runtime.Steps().front().m_ReviewDecisionJson;
 
     BOOST_CHECK( review.Contains( wxS( "call_review_observation_10" ) ) );
-    BOOST_CHECK( review.Contains( wxS( "tool_round_budget_exceeded" ) ) );
-    BOOST_CHECK( review.Contains( wxS( "provider_tool_result_failed" ) ) );
-    BOOST_CHECK( review.Contains( wxS( "\"allowed\":false" ) ) );
+    BOOST_CHECK( !review.Contains( wxS( "tool_round_budget_exceeded" ) ) );
 }
 
 

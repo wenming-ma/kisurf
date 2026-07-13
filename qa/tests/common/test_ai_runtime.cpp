@@ -460,7 +460,7 @@ public:
 };
 
 
-class TOOL_BUDGET_FINALIZATION_PROVIDER : public AI_PROVIDER
+class LONG_TOOL_LOOP_PROVIDER : public AI_PROVIDER
 {
 public:
     AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
@@ -471,11 +471,11 @@ public:
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
-        response.m_Title = wxS( "Budget Finalization Provider" );
+        response.m_Title = wxS( "Long Tool Loop Provider" );
 
-        if( aRequest.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::None )
+        if( aRequest.m_ToolResults.size() >= 5 )
         {
-            response.m_Body = wxS( "Final answer from available tool results." );
+            response.m_Body = wxS( "Long tool loop completed." );
             return response;
         }
 
@@ -2285,7 +2285,6 @@ BOOST_AUTO_TEST_CASE( RuntimeStreamEventSinkReportsRequestToolAndFinalEvents )
     AI_PROVIDER_REQUEST request;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "clear selection" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2346,7 +2345,6 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredToolExecutor )
     AI_PROVIDER_REQUEST request;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "clear selection" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2386,7 +2384,6 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesLiveMutationToolCallsIndependently )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "perform two board edits" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2421,7 +2418,6 @@ BOOST_AUTO_TEST_CASE( RuntimeCancellationKeepsCompletedToolCallsVisible )
     bool cancel = false;
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "perform a cancellable board edit" );
-    request.m_MaxToolRounds = 4;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit(
             request,
@@ -2462,7 +2458,6 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "create a smoke-test via" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2510,7 +2505,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInventToolTurnWhenProviderReturnsText )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "检查当前板子上的布线" );
-    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2534,7 +2528,6 @@ BOOST_AUTO_TEST_CASE( RuntimeReturnsProviderTextWithoutCannedMissingToolAnswer )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "当前板子有多少布线？" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2557,7 +2550,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInferToolRequirementFromChineseRequestText )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "将所有的封装按照大小从小到大排列" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2583,7 +2575,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotRewritePostToolAssistantText )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "检查当前是否没有布线" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2610,7 +2601,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectBoardSummaryAfterNarrowQuery )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "检查当前是否没有布线" );
-    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2635,7 +2625,6 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsFailedToolResultWithoutReplacingAssistantText 
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "检查当前是否没有布线" );
-    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2662,7 +2651,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectMutationAfterQueryOnlyResponse )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "删除所有的布线" );
-    request.m_MaxToolRounds = 4;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2690,7 +2678,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotRequireMutationWhenRequestExplicitlyForbidsI
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "获取当前板子信息，不要修改板子" );
-    request.m_MaxToolRounds = 4;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2741,7 +2728,6 @@ BOOST_AUTO_TEST_CASE( RuntimeExecutesModelChosenLiveMutationTool )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "删除所有的布线" );
-    request.m_MaxToolRounds = 4;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2774,7 +2760,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectMutationForChineseArrangementRequest )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "将所有的封装按照大小从小到大排列" );
-    request.m_MaxToolRounds = 4;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2800,7 +2785,6 @@ BOOST_AUTO_TEST_CASE( RuntimePreservesProviderResponseAfterFailedMutationTool )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "创建一个 via 的 3x3 阵列" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2829,7 +2813,6 @@ BOOST_AUTO_TEST_CASE( RuntimePreservesProviderResponseAfterEnvelopeFailure )
     request.m_RequestKind = AI_PROVIDER_REQUEST_KIND::Chat;
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText = wxS( "创建一个 via 的 3x3 阵列" );
-    request.m_MaxToolRounds = 1;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2855,7 +2838,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotInjectSummaryToolFromQuestionText )
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText =
             wxS( "当前板子有多少条 Track Segments 和 Vias？" );
-    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2882,7 +2864,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotRewriteModelAnswerAfterExplicitSummaryTool )
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText =
             wxS( "当前板子有多少条 Track Segments 和 Vias？" );
-    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -2912,7 +2893,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotReplaceContradictoryModelAnswer )
     request.m_EditorKind = AI_EDITOR_KIND::Pcb;
     request.m_UserText =
             wxS( "当前板子有多少条 Track Segments 和 Vias？" );
-    request.m_MaxToolRounds = 3;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3251,7 +3231,6 @@ BOOST_AUTO_TEST_CASE( RuntimeCancelPredicateStopsAfterCompletedToolRound )
     request.m_UserText = wxS( "run a cancellable tool loop" );
     request.m_Context.m_Tools =
             AiTestModelToolsFromOpenAiCatalog( singleFunctionToolCatalogJson( "test.runtime_tool" ) );
-    request.m_MaxToolRounds = 4;
 
     bool cancel = false;
     AI_PROVIDER_RESPONSE response = runtime.Submit(
@@ -3284,7 +3263,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallEvenWhenCatalogContain
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "hello" );
-    request.m_MaxToolRounds = 2;
     request.m_Context.m_Tools =
             AiTestModelToolsFromOpenAiCatalog(
             singleFunctionToolCatalogJson( "kisurf_run_script" ) );
@@ -3310,7 +3288,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteTextualToolCallWithoutCatalog )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "hello" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3332,7 +3309,6 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotPromoteColonTextualToolCallFallback )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "hello" );
-    request.m_MaxToolRounds = 2;
     request.m_Context.m_Tools =
             AiTestModelToolsFromOpenAiCatalog(
             singleFunctionToolCatalogJson( "kisurf_run_script" ) );
@@ -3358,7 +3334,6 @@ BOOST_AUTO_TEST_CASE( RuntimeLeavesToolCallArgumentsToExecutorAndToolContract )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "create a via preview" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3380,34 +3355,28 @@ BOOST_AUTO_TEST_CASE( RuntimeLeavesToolCallArgumentsToExecutorAndToolContract )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeForcesFinalAnswerWhenToolBudgetIsExhausted )
+BOOST_AUTO_TEST_CASE( RuntimeDoesNotImposeSeparateToolRoundBudget )
 {
-    auto* provider = new TOOL_BUDGET_FINALIZATION_PROVIDER();
+    auto* provider = new LONG_TOOL_LOOP_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
     FAKE_TOOL_CALL_HANDLER handler;
     RUNTIME_HANDLER_TOOL_FIXTURE tools( handler );
     tools.Install( runtime );
 
     AI_PROVIDER_REQUEST request;
-    request.m_UserText = wxS( "keep using tools until finalization is required" );
-    request.m_MaxToolRounds = 1;
+    request.m_UserText = wxS( "keep using tools until the provider is done" );
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 3 );
-    BOOST_CHECK_EQUAL( handler.m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( provider->m_CallCount, 6 );
+    BOOST_CHECK_EQUAL( handler.m_CallCount, 5 );
     BOOST_CHECK_EQUAL( response.m_Body,
-                       wxString( wxS( "Final answer from available tool results." ) ) );
-    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 1 );
-    BOOST_CHECK( response.m_ToolCalls.front().m_Executed );
-    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 3 );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_Context.m_ToolChoice != AI_MODEL_TOOL_CHOICE::None );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::None );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_Context.m_Tools.empty() );
-    BOOST_REQUIRE_EQUAL( provider->m_Requests.at( 2 ).m_ToolResults.size(), 1 );
-    BOOST_REQUIRE( !provider->m_Requests.at( 2 ).m_Context.m_Messages.empty() );
-    BOOST_CHECK( provider->m_Requests.at( 2 ).m_Context.m_Messages.back().m_Text.Contains(
-            wxS( "Tool round budget was exhausted" ) ) );
+                       wxString( wxS( "Long tool loop completed." ) ) );
+    BOOST_REQUIRE_EQUAL( response.m_ToolCalls.size(), 5 );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 6 );
+    BOOST_CHECK( provider->m_Requests.back().m_Context.m_ToolChoice
+                 != AI_MODEL_TOOL_CHOICE::None );
+    BOOST_REQUIRE_EQUAL( provider->m_Requests.back().m_ToolResults.size(), 5 );
 }
 
 
@@ -3830,7 +3799,7 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesProviderTraceToPromptTraceStore )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeContinuesUntilMaxToolRounds )
+BOOST_AUTO_TEST_CASE( RuntimeContinuesUntilProviderFinishesToolLoop )
 {
     auto* provider = new MULTI_ROUND_TOOL_CALL_PROVIDER();
     AI_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
@@ -3840,7 +3809,6 @@ BOOST_AUTO_TEST_CASE( RuntimeContinuesUntilMaxToolRounds )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "use tools until done" );
-    request.m_MaxToolRounds = 2;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
@@ -3880,7 +3848,6 @@ BOOST_AUTO_TEST_CASE( RuntimeStopsRepeatedFailedToolRetryWithNewToolCallIds )
 
     AI_PROVIDER_REQUEST request;
     request.m_UserText = wxS( "create one via only once" );
-    request.m_MaxToolRounds = 12;
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 

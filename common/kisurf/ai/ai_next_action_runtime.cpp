@@ -3773,7 +3773,6 @@ wxString contextKindForObservation( const AI_CONTEXT_SNAPSHOT& aContext )
 struct ATTEMPT_BUDGET_POLICY
 {
     size_t   m_MaxAttempts = 1;
-    uint64_t m_MaxToolRounds = 3;
     uint64_t m_MaxMutations = 4;
     uint64_t m_MaxRenderCount = 1;
     uint64_t m_MaxValidationCount = 1;
@@ -3795,15 +3794,15 @@ ATTEMPT_BUDGET_POLICY attemptPolicyForWorkState( const wxString& aWorkState )
     const wxString workState = aWorkState.Lower();
 
     if( workState == wxS( "routing" ) )
-        return { 5, 12, 16, 6, 6, 250 };
+        return { 5, 16, 6, 6, 250 };
 
     if( workState == wxS( "layout" ) || workState == wxS( "placement" ) )
-        return { 3, 12, 8, 4, 4, 250 };
+        return { 3, 8, 4, 4, 250 };
 
     if( workState == wxS( "autofill" ) || workState == wxS( "panel" )
         || workState == wxS( "structured_surface" ) )
     {
-        return { 2, 6, 8, 3, 3, 250 };
+        return { 2, 8, 3, 3, 250 };
     }
 
     return {};
@@ -3887,13 +3886,11 @@ nlohmann::json attemptPolicyJson( const wxString& aWorkState,
 
     return { { "work_state", toUtf8String( aWorkState ) },
              { "max_attempts", policy.m_MaxAttempts },
-             { "max_tool_rounds", policy.m_MaxToolRounds },
              { "max_mutations", policy.m_MaxMutations },
              { "max_render_count", policy.m_MaxRenderCount },
              { "max_validation_count", policy.m_MaxValidationCount },
              { "max_wall_time_ms", policy.m_MaxWallTimeMs },
              { "base_max_attempts", basePolicy.m_MaxAttempts },
-             { "base_max_tool_rounds", basePolicy.m_MaxToolRounds },
              { "base_max_mutations", basePolicy.m_MaxMutations },
              { "base_max_render_count", basePolicy.m_MaxRenderCount },
              { "base_max_validation_count", basePolicy.m_MaxValidationCount },
@@ -4041,8 +4038,7 @@ bool budgetCountersWithinPolicy(
         const AI_NEXT_ACTION_BUDGET_COUNTERS& aCounters,
         const ATTEMPT_BUDGET_POLICY& aPolicy )
 {
-    return aCounters.m_ToolRoundCount <= aPolicy.m_MaxToolRounds
-           && aCounters.m_MutationCount <= aPolicy.m_MaxMutations
+    return aCounters.m_MutationCount <= aPolicy.m_MaxMutations
            && aCounters.m_RenderCount <= aPolicy.m_MaxRenderCount
            && aCounters.m_ValidationCount <= aPolicy.m_MaxValidationCount
            && aCounters.m_WallTimeMs <= aPolicy.m_MaxWallTimeMs;
@@ -4055,15 +4051,6 @@ bool attemptBudgetWithinPolicy( const AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt )
             aAttempt.m_BudgetCounters,
             attemptPolicyForWorkState( budgetPolicyWorkStateForCandidate(
                     aAttempt.m_Candidate ) ) );
-}
-
-
-bool attemptHasReviewToolRoundsRemaining(
-        const AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt )
-{
-    const ATTEMPT_BUDGET_POLICY policy = attemptPolicyForWorkState(
-            budgetPolicyWorkStateForCandidate( aAttempt.m_Candidate ) );
-    return aAttempt.m_BudgetCounters.m_ToolRoundCount < policy.m_MaxToolRounds;
 }
 
 
@@ -14690,65 +14677,6 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                 attachReviewProviderToolResultsToAttempt(
                         *aAttempt, fromUtf8String( toolTrace.dump() ) );
             };
-    coreContext.m_OnToolRoundBudgetExceeded =
-            [&]( std::vector<AI_TOOL_CALL_RECORD>& aUnhandledToolCalls,
-                 std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls,
-                 size_t aToolRounds,
-                 const AI_PROVIDER_REQUEST& aOriginalRequest )
-            {
-                for( AI_TOOL_CALL_RECORD& toolCall : aUnhandledToolCalls )
-                {
-                    toolCall.m_RequestId = aOriginalRequest.m_RequestId;
-                    toolCall.m_Allowed = false;
-                    toolCall.m_Executed = false;
-                    toolCall.m_ErrorCode = wxS( "tool_round_budget_exceeded" );
-                    toolCall.m_Message =
-                            wxS( "Next Action tool round budget was exhausted "
-                                 "before this tool call could run." );
-
-                    nlohmann::json payload =
-                            { { "status", "tool_round_budget_exceeded" },
-                              { "provider_tool_name",
-                                toUtf8String( toolCall.m_ToolName ) },
-                              { "tool_call_id",
-                                toUtf8String( toolCall.m_ToolCallId ) },
-                              { "allowed", false },
-                              { "executed", false },
-                              { "publish_allowed", false },
-                              { "error_code", "tool_round_budget_exceeded" },
-                              { "message",
-                                "Next Action tool round budget was exhausted "
-                                "before this tool call could run." },
-                              { "max_tool_rounds",
-                                aOriginalRequest.m_MaxToolRounds },
-                              { "completed_tool_rounds", aToolRounds } };
-
-                    AI_TOOL_RESULT_ENVELOPE envelope;
-                    envelope.m_ToolName = toolCall.m_ToolName;
-                    envelope.m_Ok = false;
-                    envelope.m_Status = wxS( "blocked" );
-                    envelope.m_EffectClass = AI_TOOL_EFFECT_CLASS::ReadOnly;
-                    envelope.m_ErrorCode = wxS( "tool_round_budget_exceeded" );
-                    envelope.m_Message = toolCall.m_Message;
-                    envelope.m_PayloadJson = fromUtf8String( payload.dump() );
-                    toolCall.m_ResultJson = envelope.ToJsonString();
-                }
-
-                if( !aAttempt )
-                    return;
-
-                std::vector<AI_TOOL_CALL_RECORD> allToolCalls = aHandledToolCalls;
-                allToolCalls.insert(
-                        allToolCalls.end(),
-                        aUnhandledToolCalls.begin(), aUnhandledToolCalls.end() );
-
-                const nlohmann::json toolTrace =
-                        { { "provider_tool_results",
-                            toolCallRecordsJson( allToolCalls ) } };
-                attachReviewProviderToolResultsToAttempt(
-                        *aAttempt, fromUtf8String( toolTrace.dump() ) );
-            };
-
     AI_AGENT_CORE        core;
     AI_AGENT_CORE_RESULT result = core.Run( *m_Provider, aRequest, coreContext );
     return result.m_Response;
@@ -15093,8 +15021,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
                 {
                     if( previewGateFailureCanReenterReview( publish.m_GateResult,
                                                             publish.m_RawJson )
-                        && gateFeedbackRounds < 2
-                        && attemptHasReviewToolRoundsRemaining( attempt ) )
+                        && gateFeedbackRounds < 2 )
                     {
                         reviewInitialToolResults = review.m_ToolResults;
                         reviewRuntimeFeedbackBlocks.push_back(
@@ -15845,7 +15772,6 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
                                             "{\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
     request.m_Context.m_Tools = std::move( callableTools );
-    request.m_MaxToolRounds = attemptPolicyForWorkState( aObservation.m_Kind ).m_MaxToolRounds;
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
@@ -15998,14 +15924,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "return {\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
     request.m_Context.m_Tools = std::move( callableTools );
-    const ATTEMPT_BUDGET_POLICY policy = attemptPolicyForWorkState(
-            budgetPolicyWorkStateForCandidate( aAttempt.m_Candidate ) );
-    request.m_MaxToolRounds =
-            policy.m_MaxToolRounds > aAttempt.m_BudgetCounters.m_ToolRoundCount
-                    ? static_cast<size_t>( policy.m_MaxToolRounds
-                                           - aAttempt.m_BudgetCounters
-                                                     .m_ToolRoundCount )
-                    : 0;
     request.m_ProviderInputBlocks.insert(
             request.m_ProviderInputBlocks.end(), aRuntimeFeedbackBlocks.begin(),
             aRuntimeFeedbackBlocks.end() );

@@ -164,24 +164,6 @@ void recordPythonWorkerEvents( AI_ACTIVITY_LOG& aActivityLog,
 }
 
 
-AI_PROVIDER_INPUT_BLOCK toolBudgetFinalizationBlock( size_t aToolRounds,
-                                                     size_t aToolResultCount )
-{
-    AI_PROVIDER_INPUT_BLOCK block;
-    block.m_Id = wxS( "runtime.tool_budget.final_answer" );
-    block.m_Kind = wxS( "runtime_instruction" );
-    block.m_Source = wxS( "ai_runtime" );
-    block.m_Text = wxString::Format(
-            wxS( "Tool round budget was exhausted after %llu round(s) with %llu "
-                 "handled tool result(s). No more tools are available for this "
-                 "request. Produce the final user-facing answer now using the "
-                 "available tool results. Do not request additional tools." ),
-            static_cast<unsigned long long>( aToolRounds ),
-            static_cast<unsigned long long>( aToolResultCount ) );
-    return block;
-}
-
-
 AI_PROVIDER_INPUT_BLOCK terminalToolFailureFinalizationBlock(
         const AI_TOOL_CALL_RECORD& aFailure )
 {
@@ -197,25 +179,6 @@ AI_PROVIDER_INPUT_BLOCK terminalToolFailureFinalizationBlock(
                  "identical tool call again." ),
             aFailure.m_ToolName, aFailure.m_ErrorCode );
     return block;
-}
-
-
-AI_PROVIDER_REQUEST finalAnswerRequestAfterToolBudget(
-        const AI_PROVIDER_REQUEST& aConversationRequest,
-        size_t aToolRounds )
-{
-    AI_PROVIDER_REQUEST request = aConversationRequest;
-    request.m_Context.m_Tools.clear();
-    request.m_Context.m_ToolChoice = AI_MODEL_TOOL_CHOICE::None;
-    request.m_PromptTraceJson.Clear();
-    AI_PROVIDER_INPUT_BLOCK block =
-            toolBudgetFinalizationBlock( aToolRounds, request.m_ToolResults.size() );
-    block.m_OriginalChars = block.m_Text.length();
-    block.m_SentChars = block.m_Text.length();
-    request.m_ProviderInputBlocks.push_back( block );
-    request.m_Context.m_Messages.push_back( { wxS( "user" ), block.m_Text } );
-    AiRefreshCompiledProviderInput( request );
-    return request;
 }
 
 
@@ -933,8 +896,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     size_t                           toolRounds = 0;
     std::optional<AI_TOOL_CALL_RECORD> terminalToolFailure;
 
-    while( !requestCancelled && !response.m_ToolCalls.empty()
-           && toolRounds < aRequest.m_MaxToolRounds )
+    while( !requestCancelled && !response.m_ToolCalls.empty() )
     {
         std::vector<AI_TOOL_CALL_RECORD> roundToolCalls = std::move( response.m_ToolCalls );
         std::vector<AI_TOOL_CALL_RECORD> completedRoundToolCalls;
@@ -1104,67 +1066,6 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         }
 
         response = std::move( finalResponse );
-    }
-
-    if( !requestCancelled && !handledToolCalls.empty() && !response.m_ToolCalls.empty()
-        && toolRounds >= aRequest.m_MaxToolRounds )
-    {
-        if( aContext.m_OnToolRoundBudgetExceeded )
-        {
-            std::vector<AI_TOOL_CALL_RECORD> unhandledToolCalls =
-                    std::move( response.m_ToolCalls );
-
-            aContext.m_OnToolRoundBudgetExceeded(
-                    unhandledToolCalls, handledToolCalls, toolRounds, aRequest );
-
-            if( !unhandledToolCalls.empty() )
-                completedToolCallRounds.push_back( unhandledToolCalls );
-
-            handledToolCalls.insert(
-                    handledToolCalls.end(),
-                    std::make_move_iterator( unhandledToolCalls.begin() ),
-                    std::make_move_iterator( unhandledToolCalls.end() ) );
-
-            response.m_ToolCalls.clear();
-        }
-        else
-        {
-            AI_PROVIDER_REQUEST finalRequest =
-                    finalAnswerRequestAfterToolBudget( providerRequest,
-                                                       toolRounds );
-
-            providerRequest = finalRequest;
-            const AI_PROVIDER_REQUEST& budgetProviderRequest =
-                    providerInputForCall( providerRequest, finalRequest );
-
-            AI_PROVIDER_RESPONSE finalResponse =
-                    invokeProvider( budgetProviderRequest );
-            accumulateOutputTokens( finalResponse );
-            emitProviderResponseEvent( eventSink, aRequest.m_RequestId, finalResponse );
-            markPostSideEffectProviderFailure( finalResponse, providerRequest,
-                                               handledToolCalls );
-            archiveProviderRecoveryArtifact( artifactStore, providerRequest,
-                                             finalResponse, agentKind, runtimeName );
-            appendPromptTrace( traceStore, providerRequest, finalResponse );
-            preserveToolCompletionWhenProviderFailsAfterStateChange(
-                    finalResponse, handledToolCalls );
-            finalResponse.m_RequestId = aRequest.m_RequestId;
-
-            if( !finalResponse.m_ToolCalls.empty() )
-            {
-                finalResponse.m_ToolCalls.clear();
-
-                if( finalResponse.m_Body.IsEmpty()
-                    || finalResponse.m_Body == wxS( "Tool call requested." ) )
-                {
-                    finalResponse.m_Body =
-                            wxS( "Tool round budget was exhausted after running the "
-                                 "available tools. Review the tool results in the log." );
-                }
-            }
-
-            response = std::move( finalResponse );
-        }
     }
 
     if( requestCancelled || runtimeCancelled() )

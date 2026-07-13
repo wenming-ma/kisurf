@@ -69,12 +69,6 @@ using AI_AGENT_CORE_TOOL_RESULT_HOOK =
         std::function<void( AI_TOOL_CALL_RECORD&, AI_TOOL_INVOCATION_RESULT& )>;
 using AI_AGENT_CORE_TOOL_ROUND_HOOK =
         std::function<void( const std::vector<AI_TOOL_CALL_RECORD>&, size_t )>;
-using AI_AGENT_CORE_TOOL_BUDGET_EXCEEDED_HOOK =
-        std::function<void( std::vector<AI_TOOL_CALL_RECORD>&,
-                            std::vector<AI_TOOL_CALL_RECORD>&,
-                            size_t,
-                            const AI_PROVIDER_REQUEST& )>;
-
 struct KICOMMON_API AI_AGENT_CORE_CONTEXT
 {
     AI_ACTIVITY_LOG*              m_ActivityLog = nullptr;
@@ -83,7 +77,6 @@ struct KICOMMON_API AI_AGENT_CORE_CONTEXT
     AI_AGENT_PROFILE_POLICY*      m_ProfilePolicy = nullptr;
     AI_AGENT_CORE_TOOL_RESULT_HOOK m_AfterToolResult;
     AI_AGENT_CORE_TOOL_ROUND_HOOK  m_AfterToolRound;
-    AI_AGENT_CORE_TOOL_BUDGET_EXCEEDED_HOOK m_OnToolRoundBudgetExceeded;
     AI_RUNTIME_STREAM_EVENT_SINK  m_EventSink;
     AI_RUNTIME_CANCEL_CHECK       m_CancelCheck;
     AI_PROMPT_TRACE_STORE*        m_PromptTraceStore = nullptr;

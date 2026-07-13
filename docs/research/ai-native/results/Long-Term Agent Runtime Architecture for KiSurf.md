@@ -55,7 +55,7 @@ AI_PROVIDER
 - 把 tool call 交给 `AI_TOOL_EXECUTOR`；
 - 把 `AI_TOOL_RESULT_ENVELOPE` append 成 tool result message；
 - 判断是否继续下一轮 tool-call loop；
-- 处理 cancellation、max tool rounds、provider failure；
+- 处理 cancellation、provider failure、重复调用保护和显式停止条件；
 - 记录 prompt trace 和 runtime events。
 
 Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或 Python worker 的实现细节。Core 的唯一工具依赖是 executor 接口。
@@ -66,7 +66,7 @@ Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或
 
 当前实现状态补充：`AI_AGENT_CORE_CONTEXT` 已加入 `m_ToolProfileContext`。Core 仍然只依赖 `AI_TOOL_EXECUTOR`，但在执行 provider tool call 时会把该 workflow/profile context 原样透传给 executor；具体 tool 可以继续通过 `AI_TOOL_EXECUTION_CONTEXT::m_ProfileContext` 获取 Next Action attempt binding、surface binding 或其他 workflow runtime state。
 
-当前实现状态补充：Next Action 的 provider/tool-call loop 已迁移到共享 `AI_AGENT_CORE`。`AI_NEXT_ACTION_RUNTIME::generateWithToolLoop()` 不再自己调用 `m_Provider->Generate()` 维护本地工具循环，而是构建 `AI_TOOL_REGISTRY + AI_TOOL_EXECUTOR + AI_AGENT_CORE_CONTEXT` 后调用 `AI_AGENT_CORE::Run()`。Next Action 的差异通过 Core context 注入：`m_AgentKind=next_action` 保证 visual / recovery artifact provenance 正确，`m_RuntimeName=AI_NEXT_ACTION_RUNTIME` 提供独立 runtime identity；`m_AfterToolResult` 负责 validation crop/report、审计归档和 attempt validation facts 写回；`m_AfterToolRound` 负责 attempt provenance 同步；已有的 max-tool-round stop condition 保持不变。Chat 与 Next Action 不再拥有独立的 tool-result、activity、memory 或 visual context budget；当前工具结果原样进入同一轮 provider continuation，类型化图像原样进入多模态消息。Core 本身仍不知道 hidden attempt、preview、validation 或 KiCad 对象细节。
+当前实现状态补充：Next Action 的 provider/tool-call loop 已迁移到共享 `AI_AGENT_CORE`。`AI_NEXT_ACTION_RUNTIME::generateWithToolLoop()` 不再自己调用 `m_Provider->Generate()` 维护本地工具循环，而是构建 `AI_TOOL_REGISTRY + AI_TOOL_EXECUTOR + AI_AGENT_CORE_CONTEXT` 后调用 `AI_AGENT_CORE::Run()`。Next Action 的差异通过 Core context 注入：`m_AgentKind=next_action` 保证 visual / recovery artifact provenance 正确，`m_RuntimeName=AI_NEXT_ACTION_RUNTIME` 提供独立 runtime identity；`m_AfterToolResult` 负责 validation crop/report、审计归档和 attempt validation facts 写回；`m_AfterToolRound` 负责 attempt provenance 同步。共享 Core 不设置独立的 tool-round budget；provider 可以持续调用工具，直到返回正常结果、用户取消、上下文策略介入、发生 terminal failure，或重复调用保护终止循环。Chat 与 Next Action 不再拥有独立的 tool-result、activity、memory 或 visual context budget；当前工具结果原样进入同一轮 provider continuation，类型化图像原样进入多模态消息。Core 本身仍不知道 hidden attempt、preview、validation 或 KiCad 对象细节。
 
 当前实现状态补充：共享 Core 只接受 provider 返回的结构化 tool call，不再把 assistant 普通文本中的 `call tool(...)` 或 `call:tool{...}` 解析成工具调用。Core 不针对任何具体工具做参数形状归一化；参数格式错误统一交给 `AI_TOOL_EXECUTOR` 的 schema validation 和工具 contract 返回 `invalid_arguments` / factual envelope。这样 Core 不承担 provider 兼容解析或单个工具的参数修正职责。
 
@@ -414,7 +414,7 @@ Core 的职责：
 - 解析 assistant text 和 tool calls；
 - 把 tool call 交给统一 executor；
 - 把 tool result append 到 message list；
-- 根据 stop condition、max tool rounds、cancellation、provider error 决定继续或结束；
+- 根据 provider stop condition、cancellation、terminal failure、重复调用保护和 provider error 决定继续或结束；
 - 产生 typed runtime events 和 prompt trace。
 
 每轮 provider call 的输入形态是：
@@ -1031,7 +1031,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 从现有 runtime 中抽出 provider loop、tool-call loop、message append、cancellation、prompt trace。
    - Core 只依赖 executor 接口。
    - 明确禁止 Core 直接知道具体工具名、KiCad mutation、preview/accept 业务规则或 UI 行为。
-   - 当前 `AI_AGENT_CORE` 已由 `AI_RUNTIME::Submit()` 注入 `AI_AGENT_PROFILE_POLICY` 和 agent kind；Chat grounding / required-tool / post-tool verification 逻辑留在 profile policy，不再由 core 直接创建 Chat policy。Core 生成 visual artifact provenance 时使用注入的 agent kind，避免共享 Core Loop 把 Next Action 产物错误标成 Chat。Core 还支持 `m_ToolProfileContext` 透传，并由 `SharedAgentCorePassesWorkflowProfileContextToExecutor` 锁定：共享 loop 可以把 workflow runtime binding 交给 executor/tool，但 Core 自身仍不依赖具体 workflow 类型。当前 Next Action provider/tool-call loop 已切换到共享 Core；Next Action 的 validation artifact、large result archive、attempt budget/provenance 和 tool-round-budget failure facts 通过 Core context hooks 注入，而不是在 Core 里写 Next Action 专用分支。
+   - 当前 `AI_AGENT_CORE` 已由 `AI_RUNTIME::Submit()` 注入 `AI_AGENT_PROFILE_POLICY` 和 agent kind；Chat grounding / required-tool / post-tool verification 逻辑留在 profile policy，不再由 core 直接创建 Chat policy。Core 生成 visual artifact provenance 时使用注入的 agent kind，避免共享 Core Loop 把 Next Action 产物错误标成 Chat。Core 还支持 `m_ToolProfileContext` 透传，并由 `SharedAgentCorePassesWorkflowProfileContextToExecutor` 锁定：共享 loop 可以把 workflow runtime binding 交给 executor/tool，但 Core 自身仍不依赖具体 workflow 类型。当前 Next Action provider/tool-call loop 已切换到共享 Core；Next Action 的 validation artifact、large result archive、attempt safety policy/provenance 和 tool-round observability 通过 Core context hooks 注入，而不是在 Core 里写 Next Action 专用分支。tool round 只记录执行轨迹，不产生独立预算失败。
 
 6. **Message-list context runtime**
    - 明确 `AI_SESSION_ENTRY`、`AI_AGENT_MESSAGE_LIST`、`AI_PROVIDER_CONTEXT`、`AI_CONTEXT_TRANSFORM`。

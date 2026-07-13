@@ -1935,7 +1935,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestAppendsUserBeforeProviderRuns )
 }
 
 
-BOOST_AUTO_TEST_CASE( PreparedChatRequestAllowsLongEnoughToolLoopForCrud )
+BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotCarryToolRoundBudget )
 {
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
     AI_AGENT_PANEL_MODEL model( std::move( provider ) );
@@ -1947,7 +1947,9 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestAllowsLongEnoughToolLoopForCrud )
             wxS( "delete all track segments and verify" ), AI_EDITOR_KIND::Pcb,
             snapshot );
 
-    BOOST_CHECK_GE( state.m_Request.m_MaxToolRounds, 12 );
+    BOOST_CHECK_EQUAL(
+            state.m_Request.m_ContextOutputTokenLimit,
+            AI_PROVIDER_SETTINGS::OutputTokenLimitForContextLength( 0 ) );
 }
 
 

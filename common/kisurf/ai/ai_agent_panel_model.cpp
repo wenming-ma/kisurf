@@ -428,7 +428,6 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
 
     request.m_ContextVersion = request.m_ContextSnapshot.m_Version;
     request.m_UserText = aText;
-    request.m_MaxToolRounds = 12;
     if( m_ToolRegistry )
         request.m_Context.m_Tools =
                 m_ToolRegistry->ProjectModelTools( m_ToolRegistryProfile );
