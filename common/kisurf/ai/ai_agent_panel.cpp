@@ -36,15 +36,6 @@ namespace
 constexpr int CHAT_START_DEFER_MS = 50;
 
 
-bool isRawPointerActivity( const AI_ACTIVITY_RECORD& aActivity )
-{
-    const wxString action = aActivity.m_ActionName.Lower();
-    return action.Contains( wxS( "mouse.move" ) )
-           || action.Contains( wxS( "cursor.move" ) )
-           || action.Contains( wxS( "pointer.move" ) );
-}
-
-
 void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER& aHandler,
                                AI_ACTIVITY_LOG& aActivityLog,
                                AI_BOARD_VIEW_SERVICE*        aBoardViewService,
@@ -1661,6 +1652,25 @@ AI_AGENT_NEXT_ACTION_UPDATE_ACTION AiAgentNextActionUpdateAction(
 }
 
 
+bool AiAgentActivityIsNextActionSemanticBoundary(
+        const AI_ACTIVITY_RECORD& aActivity )
+{
+    const wxString action = aActivity.m_ActionName.Lower();
+
+    if( action.Contains( wxS( "mouse.move" ) )
+        || action.Contains( wxS( "cursor.move" ) )
+        || action.Contains( wxS( "pointer.move" ) ) )
+    {
+        return false;
+    }
+
+    return !action.StartsWith( wxS( "common.control.zoom" ) )
+           && action != wxS( "common.control.undozoom" )
+           && action != wxS( "common.control.redozoom" )
+           && !action.StartsWith( wxS( "common.control.pan" ) );
+}
+
+
 bool activeToolStateNeedsNextActionTick( AI_TOOL_STATE_KIND aKind )
 {
     return aKind == AI_TOOL_STATE_KIND::RoutingTrack
@@ -1791,7 +1801,8 @@ wxString AiAgentNextActionTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot 
 
     nlohmann::json fingerprint = {
         { "editor", static_cast<int>( aSnapshot.m_EditorKind ) },
-        { "version", toUtf8String( aSnapshot.m_Version.AsString() ) },
+        { "document_revision", aSnapshot.m_Version.m_DocumentRevision },
+        { "selection_revision", aSnapshot.m_Version.m_SelectionRevision },
         { "dynamic_context", toUtf8String( AiDynamicContextKind( aSnapshot ) ) },
         { "tool_state", toUtf8String( aSnapshot.m_ToolState.KindAsString() ) },
         { "active_action", toUtf8String( aSnapshot.m_ToolState.m_ActiveActionName ) },
@@ -2910,7 +2921,7 @@ void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )
     AI_ACTIVITY_RECORD activity = m_Model->RecordActivity( std::move( aRecord ) );
 
     if( m_ContextProvider && NextActionAgentEnabled()
-        && !isRawPointerActivity( activity ) )
+        && AiAgentActivityIsNextActionSemanticBoundary( activity ) )
     {
         m_Model->ExpireActiveSuggestions();
         QueueNextActionSemanticEvent( wxS( "activity" ) );

@@ -265,7 +265,7 @@ Next Action Agent 是后台建议型 Agent。它不等待用户明确下达任�
 Next Action Agent 的规则：
 
 - 由 semantic editor event 驱动；
-- raw mouse move 等低级事件只用于调度和取消，不直接触发模型；
+- raw mouse move、连续 cursor position 和纯 Zoom/Pan 不参与调度、取消或模型输入；
 - 在 shadow board 或 hidden surface 中尝试；
 - 尝试过程中可调用工具观察、修改、验证、回滚；
 - 只有 review 和 runtime gate 通过后，才发布用户可见 preview；

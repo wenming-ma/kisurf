@@ -818,6 +818,69 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresCursorEndAndView
 }
 
 
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresViewRevision )
+{
+    AI_CONTEXT_SNAPSHOT first;
+    first.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    first.m_Version.m_DocumentRevision = 10;
+    first.m_Version.m_SelectionRevision = 4;
+    first.m_Version.m_ViewRevision = 20;
+    first.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    first.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::RoutingTrack;
+    first.m_ToolState.m_ModeContextJson =
+            wxS( "{\"mode\":\"routing_track\",\"start\":{\"x\":1,\"y\":2}}" );
+
+    AI_CONTEXT_SNAPSHOT viewChanged = first;
+    viewChanged.m_Version.m_ViewRevision = 21;
+
+    const wxString fingerprint = AiAgentNextActionTickFingerprint( first );
+    BOOST_REQUIRE( !fingerprint.IsEmpty() );
+    BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( viewChanged ),
+                       fingerprint );
+    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( viewChanged, fingerprint ) );
+
+    AI_CONTEXT_SNAPSHOT boardChanged = first;
+    ++boardChanged.m_Version.m_DocumentRevision;
+    BOOST_CHECK( AiAgentNextActionTickFingerprint( boardChanged ) != fingerprint );
+
+    AI_CONTEXT_SNAPSHOT selectionChanged = first;
+    ++selectionChanged.m_Version.m_SelectionRevision;
+    BOOST_CHECK( AiAgentNextActionTickFingerprint( selectionChanged ) != fingerprint );
+}
+
+
+BOOST_AUTO_TEST_CASE( AgentPanelNextActionActivityUsesSemanticBoundariesOnly )
+{
+    AI_ACTIVITY_RECORD activity;
+
+    for( const wxString& action :
+         { wxS( "mouse.move" ), wxS( "cursor.move" ),
+           wxS( "common.Control.zoomIn" ), wxS( "common.Control.zoomFitScreen" ),
+           wxS( "common.Control.undoZoom" ), wxS( "common.Control.redoZoom" ),
+           wxS( "common.Control.panLeft" ) } )
+    {
+        activity.m_ActionName = action;
+        BOOST_TEST_CONTEXT( action.ToStdString() )
+        {
+            BOOST_CHECK( !AiAgentActivityIsNextActionSemanticBoundary( activity ) );
+        }
+    }
+
+    for( const wxString& action :
+         { wxS( "mouse.click" ), wxS( "pcbnew.Route.routeSingleTrack" ),
+           wxS( "pcbnew.InteractiveDrawing.via" ),
+           wxS( "common.Interactive.selected" ),
+           wxS( "common.Interactive.moved" ) } )
+    {
+        activity.m_ActionName = action;
+        BOOST_TEST_CONTEXT( action.ToStdString() )
+        {
+            BOOST_CHECK( AiAgentActivityIsNextActionSemanticBoundary( activity ) );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresPlacementCursorRegion )
 {
     AI_CONTEXT_SNAPSHOT first;
@@ -1341,7 +1404,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelRecordActivityOnlyQueuesSemanticBoundaryWork )
                        std::string::npos );
     BOOST_CHECK_EQUAL( body.find( "AiAgentSnapshotNeedsNextActionTick" ),
                        std::string::npos );
-    BOOST_CHECK( body.find( "isRawPointerActivity" ) != std::string::npos );
+    BOOST_CHECK( body.find( "AiAgentActivityIsNextActionSemanticBoundary" )
+                 != std::string::npos );
     BOOST_CHECK( body.find( "QueueNextActionSemanticEvent" )
                  != std::string::npos );
     BOOST_CHECK( body.find( "ExpireActiveSuggestions" )

@@ -273,6 +273,8 @@ KICOMMON_API bool AiAgentShouldAutoPreviewNextActionSuggestion(
         const AI_AGENT_NEXT_ACTION_PREVIEW_VIEW& aView );
 KICOMMON_API AI_AGENT_NEXT_ACTION_UPDATE_ACTION AiAgentNextActionUpdateAction(
         const AI_AGENT_NEXT_ACTION_UPDATE_VIEW& aView );
+KICOMMON_API bool AiAgentActivityIsNextActionSemanticBoundary(
+        const AI_ACTIVITY_RECORD& aActivity );
 KICOMMON_API bool AiAgentSnapshotNeedsNextActionTick(
         const AI_CONTEXT_SNAPSHOT& aSnapshot );
 KICOMMON_API wxString AiAgentNextActionTickFingerprint(

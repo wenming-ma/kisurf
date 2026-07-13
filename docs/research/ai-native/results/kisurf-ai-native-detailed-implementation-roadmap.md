@@ -848,9 +848,9 @@ Placement 的核心不是让模型猜坐标，而是让模型结合 observation 
 5. 检查 overlap、courtyard、clearance、ratsnest delta、keepout、board outline。
 6. 模型 review 后决定 retry / abandon / publish。
 
-调度上，Placement 不应该等鼠标停稳后才开始思考。只要 footprint / placeable object 已经 attach 到 cursor，且对象 identity、side/layer、rotation、transform basis 可知，scheduler 就应该启动 proactive hidden attempt。鼠标运动只影响候选排序和 preview 发布时机，不是规划目标。
+调度上，Placement 不应该等鼠标停稳后才开始思考。只要 footprint / placeable object 已经 attach 到 cursor，且对象 identity、side/layer、rotation、transform basis 可知，scheduler 就应该启动 proactive hidden attempt。后续只有对象切换、旋转/翻面/换层等离散语义变换或一次放置提交才开启新 step；连续鼠标位置不参与候选排序，不触发或取消模型回合。
 
-Placement 的可见 preview 应更保守：高速移动时可以先显示 anchor marker 或 landing cue；只有当 context 仍然有效、motion/tempo 允许且 review 通过后，才升级为 ghosted placement。Accept 通常应提交完整 local placement action，例如 position + orientation + side，而不是只提交半个动作。
+Placement 的可见 preview 应绑定当前 attached object 和 transform basis。只要 context 仍然有效且 review 通过，就可以显示 anchor marker、landing cue 或 ghosted placement；如果用户先完成放置，旧建议立即失效并从新状态重新规划。Accept 通常应提交完整 local placement action，例如 position + orientation + side，而不是只提交半个动作。
 
 MVP 可以先只支持 single-footprint local placement，再扩展到 small group placement。
 
@@ -887,18 +887,18 @@ Next Action 是后台 Agent，必须避免干扰工程师高速操作。
 
 1. **Semantic wake layer**
    - 只做确定性的低成本事件聚合。
-   - 关键事件包括 `route_started`、`route_corner_committed`、`route_head_changed`、`placement_object_attached`、`placement_transform_changed`、`placement_committed`、`panel_focus_committed`。
-   - 非 active tool state 的 raw mouse move 不直接触发 LLM，也不直接取消 attempt；Routing/Placement active tool state 的 cursor/mouse move 可以启动 hidden planning，但同 slot debounce 负责限频。
+   - 关键事件包括 `route_started`、`route_corner_committed`、`placement_object_attached`、`placement_transform_committed`、`placement_committed`、`panel_cell_left` 和 `panel_cell_changed`。
+   - raw mouse move、连续 cursor position 和纯 Zoom/Pan 视图命令在任何 tool state 下都不是 semantic boundary：不触发 LLM，也不取消 attempt。事件循环只合并同一批已提交语义事件，不用时间阈值猜测用户是否停稳。
 
 2. **Proactive attempt manager**
    - routing active 且 route head 已知时，立即启动 hidden attempt。
    - placement active 且 attached object 已知时，立即启动 hidden attempt。
-   - attempt 必须绑定 editor revision、tool family、route head / object identity、transform basis、viewport generation、candidate-anchor set version。
+   - attempt 必须绑定 document/selection revision、tool family、route head / object identity、transform basis 和 candidate-anchor set version；viewport revision 不属于 board semantic truth。
    - 用户手动提交、新的 route head、对象变换、tool switch、layer/side 改变等语义基础变化时，旧 attempt 立即 supersede。
 
 3. **Stability-aware publisher**
    - preview 只有在 candidate 仍匹配当前语义状态、validation 通过、LLM review 通过、preview lease 有效、用户没有推进到新状态时才能发布。
-   - cursor velocity、dwell、manual commit cadence、ignore/reject history 只影响发布阈值和显示形态，不定义规划目标。
+   - ignore/reject history 和 validation/review confidence 可以影响发布阈值和显示形态；cursor velocity、dwell 和连续鼠标位置不进入当前 scheduler policy。
    - 对 routing / placement，低置信或高速交互时优先显示 marker / anchor cue；稳定后再显示 richer ghost / route overlay。
 
 Auto-fill / Refill 的 trigger 应比 routing / placement 更依赖 semantic UI state，推荐分为三类：
@@ -917,9 +917,9 @@ Auto-fill / Refill 的 trigger 应比 routing / placement 更依赖 semantic UI 
 
 基础策略：
 
-- 非 active tool state 的 raw mouse move、连续 cursor position、频繁 pan/zoom 不直接触发 LLM；Routing/Placement active tool state 的 cursor/mouse move 是明确规划信号，但仍不等同于发布 preview。
+- raw mouse move、连续 cursor position、频繁 pan/zoom 在任何状态下都不触发 LLM。Routing 由起点与 corner/segment commit 驱动，Placement 由 object attach 与离散 transform/place commit 驱动。
 - scheduler 先把低级事件聚合成 semantic event。
-- selection change、tool mode change、board edit commit、panel focus change、routing idle 等才可能触发 observation。
+- selection change、tool mode change、board edit commit、route corner commit、panel cell leave/change 等才可能触发 observation。
 - 每个 observation 绑定 `context_version`。
 - 用户继续编辑导致 context 变化时，in-flight attempt 应 cancel / expire。
 - preview accept 必须重新校验 context/version/base hash，不匹配则拒绝。

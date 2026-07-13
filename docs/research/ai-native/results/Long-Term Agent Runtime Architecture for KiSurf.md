@@ -931,6 +931,7 @@ Next Action Agent 是后台事件驱动的建议型 Agent。
 
 - 由 semantic editor event 驱动；
 - raw mouse move 不直接触发 LLM；
+- 纯 Zoom/Pan 与 view revision 不构成新语义 step，也不取消正在生成的建议；
 - routing/placement 激活状态优先来自 KiCad 工具生命周期；
 - 默认 target 是 shadow board 或 hidden surface；
 - hidden attempt 可以多轮调用工具、观察、验证、回滚；
@@ -943,7 +944,7 @@ Accept 路径采用 promote-or-replay 策略：如果 live board 与 hidden atte
 
 Next Action 可以共享 Chat 的底层工具和脚本执行能力，但 profile 会限制 target 和 effect class。
 
-当前实现状态补充：Panel 侧 Next Action 触发入口已收敛为 semantic event debounce。开启 Background / Next Action Agent 不会启动周期性 idle polling；activity、accept/reject review 等语义事件只调度一次 `HandleNextActionSemanticEvent()`，由 one-shot semantic timer 做 200ms debounce。旧 `PulseNextActionAgent` / `ShouldContinueNextActionIdlePulse` / `m_NextActionPulseTimer` 命名和接口已移除，避免把 Next Action runtime 重新导向定时轮询模型。
+当前实现状态补充：Panel 侧 Next Action 触发入口已收敛为 semantic event dispatch。开启 Background / Next Action Agent 不会启动周期性 idle polling，也没有 one-shot debounce timer；同一 UI event-loop 批次内的语义事件通过单个 `CallAfter` 合并，只调度一次 `HandleNextActionSemanticEvent()`。Routing 由 route start/corner commit，Placement 由 object attach/离散 transform/place commit，Board Setup 表格由 cell leave/cell changed 驱动。raw mouse move 与纯 Zoom/Pan 不触发、不 supersede，fingerprint 只使用 document/selection revision 和稳定工具/面板语义，不使用 view revision。旧 `PulseNextActionAgent` / `ShouldContinueNextActionIdlePulse` / `m_NextActionPulseTimer` 命名和接口已移除，避免把 Next Action runtime 重新导向定时轮询模型。
 
 ## 11. Current Transition State
 
