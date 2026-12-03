@@ -16,6 +16,10 @@
 
 class AI_STRUCTURED_SURFACE_GRID_READER;
 class wxWindow;
+class wxGrid;
+
+KICOMMON_API std::vector<wxGrid*> AiPageGrids( const wxWindow& aRoot );
+KICOMMON_API wxString AiGridTableId( const wxString& aPrefix, size_t aCount, size_t aIndex );
 
 KICOMMON_API AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
         const wxString& aPanelId, const wxString& aPanelTitle,
@@ -25,4 +29,4 @@ KICOMMON_API AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
 KICOMMON_API AI_PANEL_STATE_RECORD AiPanelStateRecordFromWxWindowGrids(
         const wxWindow& aRoot, const wxString& aPanelId,
         const wxString& aPanelTitle, const wxString& aTableIdPrefix,
-        const wxString& aTableTitlePrefix );
+        const wxString& aTableTitlePrefix, uint64_t aInstance = 0 );

@@ -34,13 +34,7 @@
 #include <pcb_io/pcb_io_mgr.h>
 #include <panel_embedded_files.h>
 #include <dialogs/panel_setup_severities.h>
-#include <kisurf/ai/ai_agent_panel_model.h>
-#include <kisurf/ai/ai_panel_state_wx_adapter.h>
-#include <kisurf/ai/ai_preview_manager.h>
-#include <kisurf/ai/ai_structured_surface_apply_adapter.h>
-#include <kisurf/ai/ai_structured_surface_preview_adapter.h>
-#include <kisurf_ai_pcb_suggestion_review.h>
-#include <wx/scopeguard.h>
+#include <kisurf_ai_grid_surface.h>
 #include <dialogs/panel_setup_rules.h>
 #include <dialogs/panel_setup_teardrops.h>
 #include <dialogs/panel_setup_zones.h>
@@ -114,37 +108,6 @@ wxString aiPageSlug( const wxString& aText )
 }
 
 
-void collectAiPreviewGrids( wxWindow& aRoot, std::vector<wxGrid*>& aGrids )
-{
-    if( wxGrid* grid = dynamic_cast<wxGrid*>( &aRoot ) )
-        aGrids.push_back( grid );
-
-    const wxWindowList& children = aRoot.GetChildren();
-
-    for( wxWindowList::compatibility_iterator node = children.GetFirst();
-         node; node = node->GetNext() )
-    {
-        if( wxWindow* child = node->GetData() )
-            collectAiPreviewGrids( *child, aGrids );
-    }
-}
-
-
-wxString aiBoardSetupGridTableId( const wxString& aPageSlug, size_t aGridCount,
-                                  size_t aGridIndex )
-{
-    wxString tableId = aPageSlug;
-
-    if( tableId.IsEmpty() )
-        tableId = wxS( "grid" );
-
-    tableId << wxS( ".grid" );
-
-    if( aGridCount > 1 )
-        tableId << aGridIndex;
-
-    return tableId;
-}
 } // namespace
 
 DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParentWindow ) :
@@ -361,24 +324,15 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
                                 wxICON_WARNING );
     }
 
-    Bind( wxEVT_CHAR_HOOK, [this]( wxKeyEvent& event )
+    m_aiSurface = std::make_unique<KISURF_AI_GRID_SURFACE>( *m_frame, *this, [this]()
     {
-        const int key = event.GetKeyCode();
-        if( m_aiSuggestionId && event.GetModifiers() == wxMOD_NONE
-            && ( key == WXK_TAB || key == WXK_ESCAPE ) )
-        {
-            for( wxWindow* w = wxWindow::FindFocus(); w && w != this; w = w->GetParent() )
-            {
-                if( wxGrid* grid = dynamic_cast<wxGrid*>( w ) )
-                {
-                    if( !grid->IsCellEditControlShown()
-                        && m_frame->HandleAiTableSuggestionKey( m_aiSuggestionId, key ) )
-                        return;
-                    break;
-                }
-            }
-        }
-        event.Skip();
+        const int page = m_treebook->GetSelection();
+        if( page < 0 )
+            return KISURF_AI_GRID_SURFACE::PAGE{};
+        const wxString title = m_treebook->GetPageText( page );
+        const wxString slug = aiPageSlug( title );
+        return KISURF_AI_GRID_SURFACE::PAGE{ m_treebook->ResolvePage( page ), wxS( "board_setup." ) + slug,
+                                             _( "Board Setup" ), slug, title };
     } );
 
     wxBookCtrlEvent evt( wxEVT_TREEBOOK_PAGE_CHANGED, wxID_ANY, 0 );
@@ -387,220 +341,13 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
 }
 
 
-DIALOG_BOARD_SETUP::~DIALOG_BOARD_SETUP()
-{
-    ClearAiSuggestionPreview();
-}
-
-
-AI_PANEL_STATE_RECORD DIALOG_BOARD_SETUP::SemanticPanelStateRecord()
-{
-    if( !m_treebook )
-        return AI_PANEL_STATE_RECORD();
-
-    const int selection = m_treebook->GetSelection();
-
-    if( selection < 0 )
-        return AI_PANEL_STATE_RECORD();
-
-    wxWindow* page = m_treebook->ResolvePage( static_cast<size_t>( selection ) );
-
-    if( !page )
-        return AI_PANEL_STATE_RECORD();
-
-    const wxString pageTitle = m_treebook->GetPageText( static_cast<size_t>( selection ) );
-    const wxString pageSlug = aiPageSlug( pageTitle );
-
-    return AiPanelStateRecordFromWxWindowGrids(
-            *page, wxS( "board_setup." ) + pageSlug, _( "Board Setup" ),
-            pageSlug, pageTitle );
-}
-
-
-void DIALOG_BOARD_SETUP::notifyAiSemanticStateChanged( const wxString& aReason )
-{
-    if( m_aiWritingCells )
-        return;
-
-    ClearAiSuggestionPreview();
-
-    if( m_frame )
-        m_frame->NotifyAiPanelSemanticStateChanged( aReason );
-}
-
-
-void DIALOG_BOARD_SETUP::installAiSemanticEventHandlers( wxWindow& aRoot )
-{
-    if( std::find( m_aiSemanticObservedWindows.begin(), m_aiSemanticObservedWindows.end(),
-                   &aRoot ) == m_aiSemanticObservedWindows.end() )
-    {
-        m_aiSemanticObservedWindows.push_back( &aRoot );
-
-        if( wxGrid* grid = dynamic_cast<wxGrid*>( &aRoot ) )
-        {
-            grid->Bind( wxEVT_GRID_SELECT_CELL,
-                    [this, grid]( wxGridEvent& aEvent )
-                    {
-                        const int previousRow = grid->GetGridCursorRow();
-                        const int previousColumn = grid->GetGridCursorCol();
-
-                        if( previousRow >= 0 && previousColumn >= 0
-                            && ( previousRow != aEvent.GetRow()
-                                 || previousColumn != aEvent.GetCol() ) )
-                        {
-                            notifyAiSemanticStateChanged(
-                                    wxS( "board_setup.grid_cell_left" ) );
-                        }
-
-                        aEvent.Skip();
-                    } );
-
-            grid->Bind( wxEVT_GRID_CELL_CHANGED,
-                    [this]( wxGridEvent& aEvent )
-                    {
-                        notifyAiSemanticStateChanged( wxS( "board_setup.grid_changed" ) );
-                        aEvent.Skip();
-                    } );
-        }
-    }
-
-    for( wxWindow* child : aRoot.GetChildren() )
-    {
-        if( child )
-            installAiSemanticEventHandlers( *child );
-    }
-}
-
-
-bool DIALOG_BOARD_SETUP::PreviewAiSuggestion(
-        AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )
-{
-    ClearAiSuggestionPreview();
-
-    if( !m_treebook )
-        return false;
-
-    const int selection = m_treebook->GetSelection();
-
-    if( selection < 0 )
-        return false;
-
-    wxWindow* page = m_treebook->ResolvePage( static_cast<size_t>( selection ) );
-
-    if( !page )
-        return false;
-
-    std::vector<wxGrid*> grids;
-    collectAiPreviewGrids( *page, grids );
-
-    AI_COMPOSITE_PREVIEW_ADAPTER composite;
-
-    const wxString pageSlug =
-            aiPageSlug( m_treebook->GetPageText( static_cast<size_t>( selection ) ) );
-    const wxString surfaceId = wxS( "board_setup." ) + pageSlug;
-
-    std::vector<std::unique_ptr<AI_STRUCTURED_SURFACE_PREVIEW_ADAPTER>>
-            structuredAdapters;
-
-    m_aiGridPreviewOverlayIos.reserve( grids.size() );
-    structuredAdapters.reserve( grids.size() );
-
-    for( size_t ii = 0; ii < grids.size(); ++ii )
-    {
-        auto overlayIo =
-                std::make_unique<AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO>(
-                        *grids[ii] );
-        AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO& overlayIoRef =
-                *overlayIo;
-        m_aiGridPreviewOverlayIos.push_back( std::move( overlayIo ) );
-
-        auto adapter = std::make_unique<AI_STRUCTURED_SURFACE_PREVIEW_ADAPTER>(
-                overlayIoRef, surfaceId,
-                aiBoardSetupGridTableId( pageSlug, grids.size(), ii ) );
-        composite.AddAdapter( *adapter );
-        structuredAdapters.push_back( std::move( adapter ) );
-    }
-
-    if( composite.AdapterCount() == 0 )
-        return false;
-
-    AI_PREVIEW_MANAGER preview( composite );
-    const bool previewed = aModel.PreviewSuggestion( aSuggestionId, preview );
-
-    m_aiActivePreviewId = preview.CurrentPreviewId();
-    const auto& overlays = preview.CurrentPreviewOverlays();
-    const size_t expected = std::count_if( overlays.begin(), overlays.end(),
-            []( const AI_PREVIEW_ITEM_OVERLAY& overlay )
-            { return overlay.m_OverlayKind == wxS( "structured_surface_patch" ); } );
-    size_t shown = 0;
-    for( const auto& adapter : structuredAdapters )
-        shown += adapter->ShownTargetCount();
-
-    if( previewed && expected > 0 && shown == expected )
-    {
-        m_aiSuggestionId = aSuggestionId;
-        m_aiPreviewPage = selection;
-        m_aiPreviewPageState = SemanticPanelStateRecord().m_StateJson;
-        return true;
-    }
-
-    preview.ClearPreview();
-    ClearAiSuggestionPreview();
-    return false;
-}
-
-
-bool DIALOG_BOARD_SETUP::AcceptAiSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aId,
-        const AI_NEXT_ACTION_CONTEXT_VERSION& aContext, wxString& aFailure )
-{
-    AI_REVIEWED_GRID_PAGE_BACKEND backend( [&]( std::vector<AI_REVIEWED_GRID_CELL>& cells, wxString& error )
-    {
-        if( !m_aiActivePreviewId || m_aiSuggestionId != aId || !IsShown() || !m_treebook
-            || m_treebook->GetSelection() != m_aiPreviewPage
-            || SemanticPanelStateRecord().m_StateJson != m_aiPreviewPageState )
-        {
-            error = _( "The displayed table or its contents have changed." );
-            return false;
-        }
-        for( const auto& io : m_aiGridPreviewOverlayIos )
-        {
-            if( !io->CollectReviewedCells( m_aiActivePreviewId, cells, error ) )
-                return false;
-        }
-        return true;
-    } );
-
-    wxON_BLOCK_EXIT_SET( m_aiWritingCells, false );
-    m_aiWritingCells = true;
-    const bool accepted = AcceptAiGridSuggestion( aModel, aId, backend, aContext, aFailure );
-    ClearAiSuggestionPreview();
-    return accepted;
-}
-
-
-void DIALOG_BOARD_SETUP::ClearAiSuggestionPreview()
-{
-    if( m_aiActivePreviewId != 0 )
-    {
-        for( const std::unique_ptr<AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO>& io :
-             m_aiGridPreviewOverlayIos )
-        {
-            if( io )
-                io->ClearPreview( m_aiActivePreviewId );
-        }
-    }
-
-    m_aiActivePreviewId = 0;
-    m_aiSuggestionId = 0;
-    m_aiPreviewPage = wxNOT_FOUND;
-    m_aiPreviewPageState.clear();
-    m_aiGridPreviewOverlayIos.clear();
-}
+DIALOG_BOARD_SETUP::~DIALOG_BOARD_SETUP() = default;
 
 
 void DIALOG_BOARD_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
 {
-    ClearAiSuggestionPreview();
+    if( m_aiSurface )
+        m_aiSurface->ClearPreview();
 
     PAGED_DIALOG::onPageChanged( aEvent );
 
@@ -652,8 +399,8 @@ void DIALOG_BOARD_SETUP::onPageChanged( wxBookCtrlEvent& aEvent )
 
     m_currentPage = page;
 
-    if( wxWindow* selectedPage = m_treebook->ResolvePage( page ) )
-        installAiSemanticEventHandlers( *selectedPage );
+    if( wxWindow* selectedPage = m_treebook->ResolvePage( page ); selectedPage && m_aiSurface )
+        m_aiSurface->ObservePage( *selectedPage );
 
 }
 

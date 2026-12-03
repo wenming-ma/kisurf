@@ -218,6 +218,24 @@ void collectGrids( const wxWindow& aRoot, std::vector<wxGrid*>& aGrids )
 } // namespace
 
 
+std::vector<wxGrid*> AiPageGrids( const wxWindow& aRoot )
+{
+    std::vector<wxGrid*> grids;
+    collectGrids( aRoot, grids );
+    return grids;
+}
+
+
+wxString AiGridTableId( const wxString& aPrefix, size_t aCount, size_t aIndex )
+{
+    wxString id = aPrefix.empty() ? wxString( wxS( "grid" ) ) : aPrefix;
+    id << wxS( ".grid" );
+    if( aCount > 1 )
+        id << aIndex;
+    return id;
+}
+
+
 AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
         const wxString& aPanelId, const wxString& aPanelTitle,
         const wxString& aTableId, const wxString& aTableTitle,
@@ -254,11 +272,9 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
 AI_PANEL_STATE_RECORD AiPanelStateRecordFromWxWindowGrids(
         const wxWindow& aRoot, const wxString& aPanelId,
         const wxString& aPanelTitle, const wxString& aTableIdPrefix,
-        const wxString& aTableTitlePrefix )
+        const wxString& aTableTitlePrefix, uint64_t aInstance )
 {
-    std::vector<wxGrid*> grids;
-    collectGrids( aRoot, grids );
-
+    const auto grids = AiPageGrids( aRoot );
     if( grids.empty() )
         return AI_PANEL_STATE_RECORD();
 
@@ -270,19 +286,13 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromWxWindowGrids(
     state["tables"] = nlohmann::json::array();
 
     bool capturedFocus = false;
+    if( aInstance )
+        state["surface_instance"] = aInstance;
     const wxWindow* focusedWindow = wxWindow::FindFocus();
 
     for( size_t ii = 0; ii < grids.size(); ++ii )
     {
-        wxString tableId = aTableIdPrefix;
-
-        if( tableId.IsEmpty() )
-            tableId = wxS( "grid" );
-
-        tableId << wxS( ".grid" );
-
-        if( grids.size() > 1 )
-            tableId << ii;
+        const wxString tableId = AiGridTableId( aTableIdPrefix, grids.size(), ii );
 
         wxString tableTitle = aTableTitlePrefix;
 

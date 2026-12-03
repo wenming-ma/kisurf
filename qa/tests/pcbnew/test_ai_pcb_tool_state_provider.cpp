@@ -69,10 +69,10 @@ std::string readPcbEditFrameSource()
 }
 
 
-std::string readBoardSetupDialogSource()
+std::string readGridSource( const std::string& aFile )
 {
     const std::string path =
-            std::string( QA_SRC_ROOT ) + "/pcbnew/dialogs/dialog_board_setup.cpp";
+            std::string( QA_SRC_ROOT ) + "/pcbnew/" + aFile;
     std::ifstream     in( path, std::ios::binary );
 
     BOOST_REQUIRE_MESSAGE( in.good(), "Unable to read source file: " << path );
@@ -117,7 +117,7 @@ BOOST_AUTO_TEST_CASE( PcbEditFrameDoesNotPollNextActionFromIdle )
 }
 
 
-BOOST_AUTO_TEST_CASE( BoardSetupTriggersOnlyOnCommittedCellBoundaries )
+BOOST_AUTO_TEST_CASE( NativeTablesTriggerOnlyOnCommittedCellBoundaries )
 {
     const std::string frameSource = readPcbEditFrameSource();
     const std::string notifyBody = sourceSlice(
@@ -125,28 +125,31 @@ BOOST_AUTO_TEST_CASE( BoardSetupTriggersOnlyOnCommittedCellBoundaries )
             "void PCB_EDIT_FRAME::NotifyAiPanelSemanticStateChanged",
             "void PCB_EDIT_FRAME::FocusSearch()" );
 
-    BOOST_CHECK( notifyBody.find( "CallAfter" ) != std::string::npos );
+    BOOST_CHECK( frameSource.find( "return surface->HasCommittedCellEvent()" ) != std::string::npos );
     BOOST_CHECK( notifyBody.find( "QueueNextActionSemanticEvent" ) != std::string::npos );
     BOOST_CHECK( notifyBody.find( "PulseNextActionAgent" ) == std::string::npos );
 
-    const std::string dialogSource = readBoardSetupDialogSource();
+    const auto dialogSource = readGridSource( "dialogs/dialog_board_setup.cpp" );
+    const auto tableSource = readGridSource( "dialogs/dialog_table_properties.cpp" );
     const std::string installBody = sourceSlice(
-            dialogSource,
-            "void DIALOG_BOARD_SETUP::installAiSemanticEventHandlers",
-            "bool DIALOG_BOARD_SETUP::PreviewAiSuggestion" );
+            readGridSource( "kisurf_ai_grid_surface.cpp" ),
+            "void KISURF_AI_GRID_SURFACE::ObservePage",
+            "void KISURF_AI_GRID_SURFACE::onKey" );
     const std::string pageChangedBody = sourceSlice(
             dialogSource,
             "void DIALOG_BOARD_SETUP::onPageChanged",
             "void DIALOG_BOARD_SETUP::onAuxiliaryAction" );
 
     BOOST_CHECK( installBody.find( "wxEVT_SET_FOCUS" ) == std::string::npos );
+    BOOST_CHECK( installBody.find( "CallAfter" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_SELECT_CELL" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_CELL_CHANGED" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_EDITOR_SHOWN" ) == std::string::npos );
     BOOST_CHECK( installBody.find( "GetGridCursorRow" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "GetGridCursorCol" ) != std::string::npos );
-    BOOST_CHECK( pageChangedBody.find( "installAiSemanticEventHandlers" )
+    BOOST_CHECK( pageChangedBody.find( "ObservePage" )
                  != std::string::npos );
+    BOOST_CHECK( tableSource.find( "m_aiSurface->ObservePage( *m_grid )" ) != std::string::npos );
     BOOST_CHECK( pageChangedBody.find( "board_setup.page_changed" )
                  == std::string::npos );
 }

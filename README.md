@@ -428,6 +428,18 @@ the persisted second step must be cancelled with no published suggestion or
 stale provider continuation. A recorded `canvas_observation_unavailable`
 for that read distinguishes an interrupted tool from a cancelled HTTP turn.
 
+To verify **Next Action on a PCB text table**, make a temporary copy of the
+board and project in `qa/data/pcbnew/issue24525`. Run
+`python qa/tools/pcbnew_tools/next_action_grid_accept_probe.py <temporary-board> --pcb-table d6f049b1-ff3f-4087-ba96-404a150d1c9b`.
+Use the probe's loopback profile in PCB Editor and enable Next Action. Select
+the A cell of the horizontal A/B/C/D table and press Ctrl+E. Opening the
+dialog should not request a suggestion. Click B; after review the proposal
+for A should appear **in the grid**. If B is in text-edit mode, press Esc
+to leave its editor without changing B. Tab accepts into the dialog draft.
+Cancel should leave A unchanged; repeat with OK and save to persist the new
+value. Without `--pcb-table` the same probe exercises Board Setup / Text &
+Graphics / Defaults. Stop the probe with GET `/finish`.
+
 To verify **Tab acceptance during interactive routing**, run
 `python qa/tools/pcbnew_tools/next_action_route_accept_probe.py <temporary-ecc83-board-path>`
 instead of the supersession probe. From Visual Studio, open that copy of

@@ -46,6 +46,7 @@
 #include <settings/color_settings.h>
 #include <pgm_base.h>
 #include <pcb_edit_frame.h>
+#include <kisurf_ai_grid_surface.h>
 #include <3d_viewer/eda_3d_viewer_frame.h>
 #include <api/api_plugin_manager.h>
 #include <geometry/geometry_utils.h>
@@ -362,8 +363,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                     return AI_CONTEXT_INDEX( AI_EDITOR_KIND::Pcb ).BuildSnapshot();
 
                 KISURF_AI_PCB_CONTEXT_ADAPTER adapter( *board );
-                if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
-                    return adapter.BuildWorkspaceSnapshot( m_boardSetupDlg->SemanticPanelStateRecord() );
+                if( auto* surface = activeAiGridSurface() )
+                    return adapter.BuildWorkspaceSnapshot( surface->SemanticPanelStateRecord() );
 
                 auto* selection = GetToolManager() ? GetToolManager()->GetTool<PCB_SELECTION_TOOL>() : nullptr;
                 AI_CONTEXT_SNAPSHOT snapshot = aCapture == AI_WORKSPACE_CAPTURE::Event
@@ -385,8 +386,9 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
             },
             [this]()
             {
-                return ( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
-                       || ( m_aiToolStateProvider && m_aiToolStateProvider->HasNextActionCanvasWork() );
+                if( auto* surface = activeAiGridSurface() )
+                    return surface->HasCommittedCellEvent();
+                return m_aiToolStateProvider && m_aiToolStateProvider->HasNextActionCanvasWork();
             } );
 
     configureAiAgentPanelToolCalls();
@@ -403,8 +405,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 if( !suggestion )
                     return false;
 
-                if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
-                    return m_boardSetupDlg->PreviewAiSuggestion( aModel, aSuggestionId );
+                if( auto* surface = activeAiGridSurface() )
+                    return surface->PreviewAiSuggestion( aModel, aSuggestionId );
 
                 std::optional<VECTOR2I> delta =
                         ParseAiSuggestionMoveDelta( suggestion->m_ArgumentsJson );
@@ -434,9 +436,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 bool accepted = false;
                 wxString failure;
 
-                const bool inTableDialog = m_boardSetupDlg && m_boardSetupDlg->IsShown();
+                auto* tableSurface = activeAiGridSurface();
+                const bool inTableDialog = tableSurface != nullptr;
                 if( inTableDialog )
-                    accepted = m_boardSetupDlg->AcceptAiSuggestion( aModel, aSuggestionId,
+                    accepted = tableSurface->AcceptAiSuggestion( aModel, aSuggestionId,
                                                                     aCurrentContextVersion, failure );
                 else if( m_aiSessionApplyAdapter && m_aiSessionValidationService )
                 {
@@ -1059,8 +1062,8 @@ void PCB_EDIT_FRAME::clearAiWorkspacePreview()
             GetCanvas()->Refresh();
     }
 
-    if( m_boardSetupDlg )
-        m_boardSetupDlg->ClearAiSuggestionPreview();
+    for( auto* surface : m_aiGridSurfaces )
+        surface->ClearPreview();
 }
 
 
@@ -1241,7 +1244,7 @@ void PCB_EDIT_FRAME::configureAiAgentPanelToolCalls()
                     return read( [this, part = std::move( portion )]
                     {
                         BOARD* board = GetBoard();
-                        if( !board || ( m_boardSetupDlg && m_boardSetupDlg->IsShown() ) )
+                        if( !board || activeAiGridSurface() )
                             return false;
                         part( *board );
                         return true;
@@ -2263,6 +2266,15 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
 }
 
 
+KISURF_AI_GRID_SURFACE* PCB_EDIT_FRAME::activeAiGridSurface() const
+{
+    for( auto it = m_aiGridSurfaces.rbegin(); it != m_aiGridSurfaces.rend(); ++it )
+        if( ( *it )->IsShown() )
+            return *it;
+    return nullptr;
+}
+
+
 bool PCB_EDIT_FRAME::HandleAiTableSuggestionKey( uint64_t aSuggestionId, int aKey )
 {
     return m_agentPanel && m_agentPanel->HandlePreviewShortcut( aKey, false, false, aSuggestionId );
@@ -2271,15 +2283,8 @@ bool PCB_EDIT_FRAME::HandleAiTableSuggestionKey( uint64_t aSuggestionId, int aKe
 
 void PCB_EDIT_FRAME::NotifyAiPanelSemanticStateChanged( const wxString& aReason )
 {
-    if( !m_agentPanel )
-        return;
-
-    CallAfter(
-            [this, reason = aReason]()
-            {
-                if( m_agentPanel )
-                    m_agentPanel->QueueNextActionSemanticEvent( reason );
-            } );
+    if( m_agentPanel )
+        m_agentPanel->QueueNextActionSemanticEvent( aReason );
 }
 
 

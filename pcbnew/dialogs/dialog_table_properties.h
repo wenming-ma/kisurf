@@ -25,6 +25,7 @@
 #define DIALOG_TABLE_PROPERTIES_H
 
 #include <wx/hyperlink.h>
+#include <memory>
 
 #include <widgets/unit_binder.h>
 #include <dialog_table_properties_base.h>
@@ -32,6 +33,8 @@
 
 class PCB_BASE_EDIT_FRAME;
 class PCB_TABLE;
+class PCB_TABLECELL;
+class KISURF_AI_GRID_SURFACE;
 class WX_GRID;
 class HTML_MESSAGE_BOX;
 class wxHyperlinkCtrl;
@@ -45,6 +48,8 @@ public:
 
 private:
     void sizeGridToTable();
+    int boardColumn( int aDisplayedColumn ) const;
+    PCB_TABLECELL* displayedCell( int aRow, int aColumn ) const;
 
     bool TransferDataToWindow() override;
     bool TransferDataFromWindow() override;
@@ -66,6 +71,7 @@ private:
 
     wxHyperlinkCtrl*  m_syntaxHelp;
     HTML_MESSAGE_BOX* m_helpWindow;
+    std::unique_ptr<KISURF_AI_GRID_SURFACE> m_aiSurface;
 };
 
 

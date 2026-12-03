@@ -379,8 +379,10 @@ bool AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO::ShowCellPreview(
         return false;
     }
 
+    const bool editingTarget = m_Grid.IsCellEditControlShown()
+                               && m_Grid.GetGridCursorRow() == row && m_Grid.GetGridCursorCol() == column;
     if( !aTarget.m_HasPreviousValue || m_Grid.GetCellValue( row, column ) != aTarget.m_PreviousValue
-        || !m_Grid.IsEditable() || m_Grid.IsReadOnly( row, column ) || m_Grid.IsCellEditControlShown() )
+        || !m_Grid.IsEditable() || m_Grid.IsReadOnly( row, column ) || editingTarget )
     {
         aError = wxS( "The reviewed grid cell is stale, read-only or being edited." );
         return false;

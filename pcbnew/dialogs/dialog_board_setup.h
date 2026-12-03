@@ -20,7 +20,6 @@
 
 #pragma once
 
-#include <kisurf/ai/ai_types.h>
 #include <widgets/paged_dialog.h>
 #include "panel_setup_formatting.h"
 
@@ -28,9 +27,7 @@
 #include <memory>
 #include <vector>
 
-class AI_AGENT_PANEL_MODEL;
-struct AI_NEXT_ACTION_CONTEXT_VERSION;
-class AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO;
+class KISURF_AI_GRID_SURFACE;
 class PCB_EDIT_FRAME;
 class PANEL_SETUP_CONSTRAINTS;
 class PANEL_SETUP_LAYERS;
@@ -53,11 +50,6 @@ public:
     DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aWindow = nullptr );
     ~DIALOG_BOARD_SETUP();
 
-    AI_PANEL_STATE_RECORD SemanticPanelStateRecord();
-    bool PreviewAiSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId );
-    bool AcceptAiSuggestion( AI_AGENT_PANEL_MODEL&, uint64_t, const AI_NEXT_ACTION_CONTEXT_VERSION&,
-                             wxString& aFailure );
-    void ClearAiSuggestionPreview();
 
 protected:
     // event handlers
@@ -73,8 +65,6 @@ protected:
     PANEL_SETUP_NETCLASSES*             m_netClasses;
 
 private:
-    void installAiSemanticEventHandlers( wxWindow& aRoot );
-    void notifyAiSemanticStateChanged( const wxString& aReason );
 
     size_t m_currentPage;              // the current page index
     size_t m_layersPage;
@@ -94,12 +84,5 @@ private:
     size_t m_severitiesPage;
     size_t m_embeddedFilesPage;
     size_t m_tuningProfilesPage;
-    uint64_t m_aiActivePreviewId = 0;
-    uint64_t m_aiSuggestionId = 0;
-    int      m_aiPreviewPage = wxNOT_FOUND;
-    wxString m_aiPreviewPageState;
-    bool     m_aiWritingCells = false;
-    std::vector<wxWindow*> m_aiSemanticObservedWindows;
-    std::vector<std::unique_ptr<AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO>>
-            m_aiGridPreviewOverlayIos;
+    std::unique_ptr<KISURF_AI_GRID_SURFACE> m_aiSurface;
 };

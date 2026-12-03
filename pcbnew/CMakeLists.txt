@@ -517,6 +517,7 @@ set( PCBNEW_GIT_SRCS
     )
 
 set( PCBNEW_SRCS
+    kisurf_ai_grid_surface.cpp
     kisurf_ai_pcb_context_adapter.cpp
     kisurf_ai_pcb_object_resolver.cpp
     kisurf_ai_pcb_move_edit_adapter.cpp

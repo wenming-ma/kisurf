@@ -3167,7 +3167,10 @@ void AI_AGENT_PANEL::finishNextActionSuggestionUpdate(
     }
 
     if( AiAgentShouldAutoPreviewNextActionSuggestion( previewView ) )
-        PreviewLatestSuggestion();
+    {
+        if( !PreviewLatestSuggestion() && stored )
+            m_Model->ExpireSuggestion( stored->m_Id );
+    }
     else
         RefreshSuggestions();
 

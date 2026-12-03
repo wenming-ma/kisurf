@@ -45,6 +45,7 @@
 #include <pcb_table.h>
 #include <project.h>
 #include <pcb_edit_frame.h>
+#include <kisurf_ai_grid_surface.h>
 #include <pcb_layer_box_selector.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_actions.h>
@@ -81,7 +82,7 @@ DIALOG_TABLE_PROPERTIES::DIALOG_TABLE_PROPERTIES( PCB_BASE_EDIT_FRAME* aFrame, P
     {
         for( int col = 0; col < m_table->GetColCount(); ++col )
         {
-            PCB_TABLECELL*  cell = m_table->GetCell( row, col );
+            PCB_TABLECELL*  cell = displayedCell( row, col );
             wxGridCellAttr* attr = new wxGridCellAttr;
 
             if( cell->GetColSpan() == 0 || cell->GetRowSpan() == 0 )
@@ -142,6 +143,15 @@ DIALOG_TABLE_PROPERTIES::DIALOG_TABLE_PROPERTIES( PCB_BASE_EDIT_FRAME* aFrame, P
 
     m_helpWindow = nullptr;
 
+    if( auto* editor = dynamic_cast<PCB_EDIT_FRAME*>( m_frame ) )
+    {
+        m_aiSurface = std::make_unique<KISURF_AI_GRID_SURFACE>( *editor, *this, [this]()
+        {
+            return KISURF_AI_GRID_SURFACE::PAGE{ m_grid, wxS( "pcb_table." ) + m_table->m_Uuid.AsString(),
+                         _( "Table Properties" ), wxS( "contents" ), _( "Cell Contents" ) };
+        } );
+    }
+
     // Now all widgets have the size fixed, call FinishDialogSettings
     finishDialogSettings();
 }
@@ -149,11 +159,24 @@ DIALOG_TABLE_PROPERTIES::DIALOG_TABLE_PROPERTIES( PCB_BASE_EDIT_FRAME* aFrame, P
 
 DIALOG_TABLE_PROPERTIES::~DIALOG_TABLE_PROPERTIES()
 {
+    m_aiSurface.reset();
     // Delete the GRID_TRICKS.
     m_grid->PopEventHandler( true );
 
     if( m_helpWindow )
         m_helpWindow->Destroy();
+}
+
+
+int DIALOG_TABLE_PROPERTIES::boardColumn( int aDisplayedColumn ) const
+{
+    return IsBackLayer( m_table->GetLayer() ) ? m_table->GetColCount() - 1 - aDisplayedColumn
+                                               : aDisplayedColumn;
+}
+
+PCB_TABLECELL* DIALOG_TABLE_PROPERTIES::displayedCell( int aRow, int aColumn ) const
+{
+    return m_table->GetCell( aRow, boardColumn( aColumn ) );
 }
 
 
@@ -179,12 +202,7 @@ bool DIALOG_TABLE_PROPERTIES::TransferDataToWindow()
     {
         for( int col = 0; col < m_table->GetColCount(); ++col )
         {
-            PCB_TABLECELL* tableCell;
-
-            if( IsBackLayer( m_table->GetLayer() ) )
-                tableCell = m_table->GetCell( row, m_table->GetColCount() - 1 - col );
-            else
-                tableCell = m_table->GetCell( row, col );
+            PCB_TABLECELL* tableCell = displayedCell( row, col );
 
             if( tableCell->GetColSpan() == 0 || tableCell->GetRowSpan() == 0 )
             {
@@ -208,7 +226,7 @@ bool DIALOG_TABLE_PROPERTIES::TransferDataToWindow()
                 {
                     for( int col = 0; col < m_table->GetColCount(); ++col )
                     {
-                        PCB_TABLECELL* tableCell = m_table->GetCell( row, col );
+                        PCB_TABLECELL* tableCell = displayedCell( row, col );
 
                         if( tableCell->IsSelected() )
                         {
@@ -220,6 +238,10 @@ bool DIALOG_TABLE_PROPERTIES::TransferDataToWindow()
                     }
                 }
             } );
+
+    // Observe only after the dialog finishes positioning its initial cursor/editor.
+    if( m_aiSurface )
+        CallAfter( [this]() { m_aiSurface->ObservePage( *m_grid ); } );
 
     sizeGridToTable();
 
@@ -350,12 +372,7 @@ bool DIALOG_TABLE_PROPERTIES::TransferDataFromWindow()
     {
         for( int col = 0; col < m_table->GetColCount(); ++col )
         {
-            PCB_TABLECELL* tableCell;
-
-            if( IsBackLayer( m_table->GetLayer() ) )
-                tableCell = m_table->GetCell( row, m_table->GetColCount() - 1 - col );
-            else
-                tableCell = m_table->GetCell( row, col );
+            PCB_TABLECELL* tableCell = displayedCell( row, col );
 
             wxString txt = m_grid->GetCellValue( row, col );
 
@@ -450,7 +467,7 @@ void DIALOG_TABLE_PROPERTIES::sizeGridToTable()
         m_grid->SetRowSize( row, std::floor( m_table->GetRowHeight( row ) * scalerY ) );
 
     for( int col = 0; col < m_table->GetColCount(); ++col )
-        m_grid->SetColSize( col, std::floor( m_table->GetColWidth( col ) * scalerX ) );
+        m_grid->SetColSize( col, std::floor( m_table->GetColWidth( boardColumn( col ) ) * scalerX ) );
 }
 
 

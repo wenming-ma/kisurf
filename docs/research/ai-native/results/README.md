@@ -348,6 +348,23 @@ only the new UUID at the manual (140, 124.5) mm position was saved, not a
 duplicate at the proposed location. These are controlled loopback tests of
 editor behavior, not measurements of model placement quality or GPU pixels.
 
+**PCB Table Properties.** On a Visual Studio-launched copy of the
+`issue24525` PCB project, opening the horizontal table did not call the
+loopback provider. Moving from A to B issued one reviewed episode. While B
+was still being edited, its selection remained intact and the proposed text
+for A was visible in yellow. Esc left B's editor; Tab converted the preview
+into ordinary draft text. After Cancel, the canvas still showed A and the
+board file was byte-identical to the source. After repeating with OK and
+saving, a comparison with an independently upgraded board showed exactly one
+changed line: A became Reviewed A. With the table on B.Silkscreen, the
+dialog initially focused B (displayed first, stored second). The same
+display-column-zero proposal changed only the stored B line relative to the
+saved back-layer control. No other table, cell, geometry or UUID changed.
+These are native editor and transport checks, not tests of commercial model
+judgment. The native wxGrid suite also checks that targeting the cell being
+edited is refused and that reopening with identical values changes the
+review dependency.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

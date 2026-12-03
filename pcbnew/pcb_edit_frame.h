@@ -71,6 +71,7 @@ class KISURF_AI_PCB_SESSION_PREVIEW_SERVICE;
 class KISURF_AI_PCB_SESSION_SHADOW_SEEDER;
 class KISURF_AI_PCB_SESSION_VALIDATION_SERVICE;
 class KISURF_AI_PCB_TOOL_STATE_PROVIDER;
+class KISURF_AI_GRID_SURFACE;
 
 #ifdef KICAD_IPC_API
 class KICAD_API_SERVER;
@@ -815,6 +816,9 @@ public:
 private:
     friend struct PCB::IFACE;
     friend class APPEARANCE_CONTROLS;
+    friend class KISURF_AI_GRID_SURFACE;
+    std::vector<KISURF_AI_GRID_SURFACE*> m_aiGridSurfaces;
+    KISURF_AI_GRID_SURFACE* activeAiGridSurface() const;
 
     /**
      * The export board netlist tool action object.

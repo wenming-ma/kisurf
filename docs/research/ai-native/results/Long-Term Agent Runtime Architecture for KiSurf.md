@@ -1048,6 +1048,14 @@ state. Unobserved geometry is not evidence of an empty board.
 Tab applies only the displayed, reviewed cells to the dialog, not to the
 project. Board Setup's own OK and Cancel retain their native meanings.
 
+The same contract applies to PCB Table Properties: the surface is bound to
+the particular table UUID and dialog instance. Initial cursor positioning,
+typing and opening the dialog are not decisions. The model observes and
+addresses displayed rows and columns, including the reversed columns of a
+back-layer table. A covered cell is not an editable target. Tab accepts only
+a reviewed proposal outside the cell editor; only the dialog's native OK
+writes the draft to the board. Cancel must leave the original table intact.
+
 统一 tool registry / executor 已经成为 Chat production path 和 Next Action provider loop 的主入口。本节不再描述“迁移前置条件”，而是保留必须持续验证的源码 spike 主题：它们用于证明 execution runtime / policy plane 能稳定承载 Chat live execution 和 Next Action speculative execution，并指导后续新增工具不要绕开当前边界。
 
 1. **Speculative state representation**
