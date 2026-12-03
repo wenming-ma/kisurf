@@ -642,7 +642,7 @@ private:
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             size_t aCandidateIndex,
-            const AI_SUGGESTION_RECORD& aCandidate );
+            const AI_SUGGESTION_RECORD* aSeed );
     AI_NEXT_ACTION_PUBLISH_DECISION buildPublishDecision(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,

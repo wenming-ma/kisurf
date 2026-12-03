@@ -984,7 +984,8 @@ bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
 
 void appendGateReason( AI_NEXT_ACTION_GATE_RESULT& aGate, const wxString& aReason )
 {
-    aGate.m_Reasons.push_back( aReason );
+    if( std::find( aGate.m_Reasons.begin(), aGate.m_Reasons.end(), aReason ) == aGate.m_Reasons.end() )
+        aGate.m_Reasons.push_back( aReason );
     aGate.m_Allowed = false;
 }
 
@@ -2062,6 +2063,8 @@ bool reviewValidationHintsSatisfied( const wxString& aReviewJson )
 }
 
 
+wxString normalizedAttemptPolicyFamily( const wxString& aWorkState );
+
 bool decisionOpportunityMatchesCandidate(
         const wxString& aDecisionJson,
         const AI_SUGGESTION_RECORD& aCandidate )
@@ -2086,22 +2089,27 @@ bool decisionOpportunityMatchesCandidate(
 
     const std::string opportunity =
             lowerAscii( decision["opportunity_type"].get<std::string>() );
+    const bool scripted = aCandidate.m_ArgumentsJson.IsEmpty();
+    const wxString family = normalizedAttemptPolicyFamily( aCandidate.m_ContextKind );
     const std::string selectedTool = candidateSourceToolName( aCandidate );
 
     if( opportunity.empty() )
         return true;
 
     if( opportunity == "placement" || opportunity == "layout" )
-        return stringStartsWith( selectedTool, "placement." );
+        return scripted ? family == wxS( "placement" )
+                        : stringStartsWith( selectedTool, "placement." );
 
     if( opportunity == "routing" || opportunity == "route" )
-        return stringStartsWith( selectedTool, "routing." );
+        return scripted ? family == wxS( "routing" )
+                        : stringStartsWith( selectedTool, "routing." );
 
     if( opportunity == "autofill" || opportunity == "auto_fill"
         || opportunity == "refill" || opportunity == "panel"
         || opportunity == "surface" || opportunity == "structured_surface" )
     {
-        return stringStartsWith( selectedTool, "surface." );
+        return scripted ? family == wxS( "structured_surface" )
+                        : stringStartsWith( selectedTool, "surface." );
     }
 
     return true;
@@ -3926,6 +3934,9 @@ wxString workStateForCandidateSourceToolName( const std::string& aSelectedTool )
 wxString budgetPolicyWorkStateForCandidate(
         const AI_SUGGESTION_RECORD& aCandidate )
 {
+    if( aCandidate.m_ArgumentsJson.IsEmpty() )
+        return aCandidate.m_ContextKind;
+
     const std::string selectedTool = candidateSourceToolName( aCandidate );
 
     return workStateForCandidateSourceToolName( selectedTool );
@@ -7713,6 +7724,9 @@ wxString operationSummary( const AI_SUGGESTION_RECORD& aSuggestion )
 
 std::string candidateSourceToolName( const AI_SUGGESTION_RECORD& aSuggestion )
 {
+    if( aSuggestion.m_ArgumentsJson.IsEmpty() )
+        return {};
+
     nlohmann::json arguments = objectFromJsonText( aSuggestion.m_ArgumentsJson );
 
     if( arguments.contains( "source_tool" ) && arguments["source_tool"].is_string() )
@@ -12999,6 +13013,13 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "status", "missing_attempt_context" } } );
         }
 
+        if( aAttempt->m_Candidate.m_ArgumentsJson.IsEmpty() )
+        {
+            return makeResult( false, false, wxS( "no_selected_candidate" ),
+                               wxS( "This hidden attempt has no selected candidate." ),
+                               { { "tool", toolName }, { "mutation_applied", false } } );
+        }
+
         nlohmann::json args;
         wxString       argumentError;
         if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
@@ -14913,14 +14934,6 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         return std::nullopt;
     }
 
-    if( candidates.empty() )
-    {
-        step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Abandoned;
-        m_Steps.push_back( step );
-        persistSession( step.m_ConversationId );
-        return std::nullopt;
-    }
-
     if( decision.m_SelectedCandidateIndex
         && *decision.m_SelectedCandidateIndex >= candidates.size() )
     {
@@ -14947,13 +14960,11 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         step.m_Status = ii == 0 ? AI_NEXT_ACTION_STEP_STATUS::Attempting
                                 : AI_NEXT_ACTION_STEP_STATUS::Retrying;
 
-        const size_t candidateIndex =
-                explicitCandidateSelected
-                        ? firstCandidateIndex
-                        : std::min( ii, candidates.size() - 1 );
+        const size_t candidateIndex = explicitCandidateSelected ? firstCandidateIndex
+                : candidates.empty() ? 0 : std::min( ii, candidates.size() - 1 );
         AI_NEXT_ACTION_ATTEMPT_RECORD attempt =
                 buildAttempt( step, observation, candidateIndex,
-                              candidates[candidateIndex] );
+                              candidates.empty() ? nullptr : &candidates[candidateIndex] );
 
         if( recordCancellation() )
             return std::nullopt;
@@ -15763,12 +15774,12 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
                                             "observation should start a hidden attempt. Return one JSON "
                                             "object, not a JSON schema. Required field: decision_kind, one "
                                             "of attempt, wait, abandon. Optional fields: opportunity_type, "
-                                            "reason_code, selected_candidate_index. For active routing, "
-                                            "placement, or focused structured-surface fill states, prefer "
-                                            "attempt when a generated candidate or callable tool can create "
-                                            "a hidden attempt. Example: {\"decision_kind\":\"attempt\","
+                                            "reason_code, selected_candidate_index. Choose attempt without "
+                                            "an index to open a hidden workspace and use tools there. "
+                                            "Use an index only to select an existing tool-generated candidate. "
+                                            "Example: {\"decision_kind\":\"attempt\","
                                             "\"opportunity_type\":\"routing\",\"reason_code\":\"active_"
-                                            "route_head\",\"selected_candidate_index\":0}. Never return "
+                                            "route_head\"}. Never return "
                                             "{\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
     request.m_Context.m_Tools = std::move( callableTools );
@@ -15909,6 +15920,8 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     request.m_ToolResults = aInitialToolResults;
     request.m_Context.m_SystemPrompt = wxS( "You are reviewing a hidden KiSurf Next Action attempt. Decide "
                                           "whether to publish, retry, rollback_retry, or abandon. "
+                                          "When the attempt starts empty, use the projected tools to inspect "
+                                          "the context and make the proposed edit in the hidden workspace. "
                                           "When previous_attempts are present, use their render, validation, "
                                           "rollback, and review feedback to avoid repeating failed work. "
                                           "Publishing requires review_basis.render_valid, "
@@ -15934,6 +15947,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                   aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
+    parsed.erase( "provider_tool_results" );
     attachProviderToolResults( parsed, response );
 
     if( !aRuntimeFeedbackBlocks.empty() )
@@ -15995,7 +16009,7 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
         size_t aCandidateIndex,
-        const AI_SUGGESTION_RECORD& aCandidate )
+        const AI_SUGGESTION_RECORD* aSeed )
 {
     const auto attemptStartedAt = std::chrono::steady_clock::now();
 
@@ -16003,7 +16017,15 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
     attempt.m_Id = m_NextAttemptId++;
     attempt.m_RuntimeStepId = aStep.m_Id;
     attempt.m_CandidateIndex = aCandidateIndex;
-    attempt.m_Candidate = aCandidate;
+    if( aSeed )
+        attempt.m_Candidate = *aSeed;
+    else
+    {
+        attempt.m_Candidate.m_ContextKind = aObservation.m_Kind;
+        attempt.m_Candidate.m_EditorKind = aObservation.m_ContextSnapshot.m_EditorKind;
+        attempt.m_Candidate.m_TriggerActivitySequence = aObservation.m_Activity.m_Sequence;
+        attempt.m_Candidate.m_Title = wxS( "Next Action" );
+    }
 
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = attempt.m_Id;
@@ -16021,6 +16043,21 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
     attempt.m_HiddenStepId =
             session->BeginStep( wxS( "next action hidden attempt" ) );
 
+    if( !aSeed )
+    {
+        attempt.m_JournalJson = sessionJournalJson( *session, session->EndStep( attempt.m_HiddenStepId ) );
+        attempt.m_RenderOutputsJson = wxS( "{}" );
+        attempt.m_ValidationFactsJson = wxS( "{}" );
+        attempt.m_ProvenanceJson = fromUtf8String( nlohmann::json{
+                { "attempt_id", attempt.m_Id }, { "checkpoint_id", attempt.m_BaseCheckpointId },
+                { "hidden_session_id", attempt.m_HiddenSessionId }, { "hidden_step_id", attempt.m_HiddenStepId },
+                { "runtime_step_id", attempt.m_RuntimeStepId }, { "session_journal", parseObjectBody( attempt.m_JournalJson ) },
+                { "candidate_generation", { { "selection_mode", "model_tool_loop" } } } }.dump() );
+        m_AttemptFrames[attempt.m_Id] = std::move( session );
+        return attempt;
+    }
+
+    const AI_SUGGESTION_RECORD& aCandidate = *aSeed;
     AI_TOOL_REGISTRY executorRegistry;
     RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
     AI_TOOL_EXECUTOR executor( executorRegistry,
@@ -16108,6 +16145,18 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
     if( !publish.m_Publish )
         appendGateReason( publish.m_GateResult, wxS( "review_not_publish" ) );
 
+    if( aAttempt.m_Candidate.m_ArgumentsJson.IsEmpty() )
+    {
+        const auto frame = m_AttemptFrames.find( aAttempt.m_Id );
+        if( frame == m_AttemptFrames.end()
+            || std::none_of( frame->second->Journal().Operations().begin(),
+                             frame->second->Journal().Operations().end(),
+                             []( const AI_SESSION_OPERATION_RECORD& op ) { return op.IsMutation(); } ) )
+        {
+            appendGateReason( publish.m_GateResult, wxS( "no_hidden_edit" ) );
+        }
+    }
+
     if( !decisionOpportunityMatchesCandidate( aStep.m_LlmDecisionJson,
                                               aAttempt.m_Candidate ) )
     {
@@ -16151,10 +16200,16 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
     if( sessionJournalBlocksPreviewPublish( aAttempt.m_JournalJson ) )
         appendGateReason( publish.m_GateResult, wxS( "journal_gate_failed" ) );
 
-    if( renderFactsBlockPreviewPublish( aAttempt.m_RenderOutputsJson ) )
+    // A new tool-driven attempt has no evidence yet. Missing evidence is a
+    // request to observe, not a failed renderer or a DRC rejection.
+    if( aAttempt.m_RenderOutputsJson == wxS( "{}" ) )
+        appendGateReason( publish.m_GateResult, wxS( "render_freshness_failed" ) );
+    else if( renderFactsBlockPreviewPublish( aAttempt.m_RenderOutputsJson ) )
         appendGateReason( publish.m_GateResult, wxS( "render_gate_failed" ) );
 
-    if( validationFactsBlockPreviewPublish( aAttempt.m_ValidationFactsJson ) )
+    if( aAttempt.m_ValidationFactsJson == wxS( "{}" ) )
+        appendGateReason( publish.m_GateResult, wxS( "validation_freshness_failed" ) );
+    else if( validationFactsBlockPreviewPublish( aAttempt.m_ValidationFactsJson ) )
         appendGateReason( publish.m_GateResult, wxS( "validation_gate_failed" ) );
 
     if( m_CurrentContextSampler )

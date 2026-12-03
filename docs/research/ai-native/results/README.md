@@ -153,12 +153,15 @@ typing, did not show Chat Show / Accept / Reject buttons, and remained
 responsive with Next Action enabled. A loopback provider on the real board
 observed one placement event when U3 was selected, none on switching to the
 routing tool, and separate events for a route start and its next fixed point.
-Those tests used a wait decision, not a published preview. The current decision
-path in `AI_NEXT_ACTION_RUNTIME::Update` requires tool-generated candidates,
-but the projected registry has no candidate producer and the script needs an
-already-active attempt. Mock-provider candidates are not acceptance evidence.
-Verify a genuine decision-to-attempt path, visible preview, stale cancellation,
-and shortcut Accept through the editor before declaring this workflow complete.
+Those event tests used a wait decision, not a published preview. A decision
+without a candidate index can now open an empty checkpointed attempt. Its
+review loop must execute an edit and obtain fresh render and validation
+results before publication. In a separate real-editor loopback run on
+`pic_programmer`, the provider executed the hidden via script, obtained a
+board view and ran validation; the gate rejected publication on DRC evidence.
+This verifies the rejection path, not successful GUI publication. Verify an
+existing footprint move, visible preview, stale cancellation, and shortcut
+Accept through the editor before declaring this workflow complete.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

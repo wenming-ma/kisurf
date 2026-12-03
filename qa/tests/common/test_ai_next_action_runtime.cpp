@@ -3099,9 +3099,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
-                                  "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"gate_feedback_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
             return response;
         }
 
@@ -11445,11 +11443,11 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotFallbackToWorkStateCandidateAfterAbandon )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeDoesNotGenerateWorkStateCandidateWithoutModelToolResult )
+BOOST_AUTO_TEST_CASE( EmptyAttemptCannotPublishWithoutAnExecutedEdit )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ) },
+                   "\"opportunity_type\":\"placement\"}" ), publishReview() },
             false );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -11462,8 +11460,11 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotGenerateWorkStateCandidateWithoutModelToolRe
             runtime.Update( makeViaTrigger() );
 
     BOOST_CHECK( !suggestion.has_value() );
-    BOOST_CHECK_EQUAL( provider->m_CallCount, 1 );
-    BOOST_CHECK_EQUAL( runtime.Attempts().size(), 0 );
+    BOOST_REQUIRE_GE( provider->m_CallCount, 2 );
+    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+    const auto& attempt = runtime.Attempts().front();
+    BOOST_CHECK( !attempt.m_CandidateMutationAttempted );
+    BOOST_CHECK( nlohmann::json::parse( attempt.m_JournalJson.ToStdString() )["operations"].empty() );
     BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
     BOOST_CHECK_EQUAL(
             static_cast<int>( runtime.Steps().front().m_Status ),
@@ -11834,7 +11835,13 @@ BOOST_AUTO_TEST_CASE( RuntimeFeedsPreviewGateFailureBackIntoReviewLoop )
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             runtime.Update( makeViaTrigger() );
 
-    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+    const auto review = nlohmann::json::parse( runtime.Steps().front().m_ReviewDecisionJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( suggestion.has_value(), review.value( "preview_gate_result", nlohmann::json{} ).dump() );
+    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+    BOOST_CHECK( !runtime.Attempts().front().m_CandidateMutationAttempted );
+    BOOST_REQUIRE_EQUAL( suggestion->m_EditObjects.size(), 1 );
+    BOOST_CHECK( runtime.Steps().front().m_LlmDecisionToolResultsJson == wxS( "[]" ) );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 6 );
 
     const AI_PROVIDER_REQUEST& publishRequest = provider->m_Requests.back();
