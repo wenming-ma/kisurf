@@ -43,7 +43,6 @@
 #include <view/view.h>
 
 #include <algorithm>
-#include <deque>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <utility>
@@ -160,92 +159,57 @@ public:
 };
 
 
-class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPTED_PLACEMENT_PROVIDER : public AI_PROVIDER
 {
 public:
-    explicit SCRIPTED_NEXT_ACTION_PROVIDER( std::deque<wxString> aBodies ) :
-            m_Bodies( std::move( aBodies ) )
+    wxString m_ScriptArgs;
+    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& req ) override
     {
-    }
-
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_CallCount;
-
         AI_PROVIDER_RESPONSE response;
-        response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "scripted next action" );
-
-        if( m_Bodies.empty() )
+        response.m_RequestId = req.m_RequestId;
+        if( req.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+            response.m_Body = wxS( R"({"decision_kind":"attempt","opportunity_type":"placement"})" );
+        else
         {
-            response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-            return response;
+            const size_t turn = req.m_ToolResults.size();
+            if( turn )
+            {
+                const auto& result = req.m_ToolResults.back();
+                BOOST_REQUIRE_MESSAGE( result.m_Executed && result.m_ErrorCode.IsEmpty(),
+                                       result.m_Message.ToStdString() );
+            }
+            if( turn < 3 )
+            {
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = req.m_RequestId;
+                call.m_ToolCallId = wxString::Format( wxS( "placement_%zu" ), turn );
+                call.m_ToolName = turn == 0 ? wxS( "kisurf_run_script" )
+                                    : turn == 1 ? wxS( "kisurf_get_board_view" )
+                                                : wxS( "validate_hidden_attempt" );
+                call.m_ArgumentsJson = turn == 0 ? m_ScriptArgs : wxString( wxS( "{}" ) );
+                response.m_ToolCalls.push_back( std::move( call ) );
+            }
+            else
+                response.m_Body = wxS( R"({"decision_kind":"publish","review_basis":{"render_valid":true,"validation_passed":true,"budget_within_limits":true,"self_review_passed":true}})" );
         }
-
-        response.m_Body = m_Bodies.front();
-        m_Bodies.pop_front();
-        attachViaCandidateToolResult( aRequest, response );
         return response;
     }
-
-    int                  m_CallCount = 0;
-    std::deque<wxString> m_Bodies;
-
-private:
-    static void attachViaCandidateToolResult( const AI_PROVIDER_REQUEST& aRequest,
-                                              AI_PROVIDER_RESPONSE& aResponse )
-    {
-        if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-            return;
-
-        nlohmann::json body =
-                nlohmann::json::parse( aResponse.m_Body.ToStdString(), nullptr,
-                                       false );
-
-        if( body.is_discarded() || !body.is_object()
-            || body.value( "decision_kind", std::string() ) != "attempt"
-            || body.contains( "provider_tool_results" ) )
-        {
-            return;
-        }
-
-        nlohmann::json candidate = {
-            { "source_tool", "placement.generate_via_pattern_candidates" },
-            { "context_kind", "placement" },
-            { "operation", "place_via_preview" },
-            { "arguments",
-              { { "operation", "place_via_preview" },
-                { "net", "GND" },
-                { "diameter", 600000 },
-                { "drill", 300000 },
-                { "position", { { "x", 1600000 }, { "y", 2400000 } } },
-                { "source_tool", "placement.generate_via_pattern_candidates" } } },
-            { "index", 0 },
-            { "preview_object_count", 1 },
-            { "edit_object_count", 1 }
-        };
-
-        nlohmann::json toolResult = {
-            { "request_id", aRequest.m_RequestId },
-            { "tool_call_id", "call_actual_project_via_candidate" },
-            { "tool_name", "placement.generate_via_pattern_candidates" },
-            { "arguments_json", "{}" },
-            { "allowed", true },
-            { "executed", true },
-            { "error_code", "" },
-            { "message", "Candidates generated." },
-            { "result",
-              { { "tool", "placement.generate_via_pattern_candidates" },
-                { "status", "candidates_generated" },
-                { "candidate_count", 1 },
-                { "candidates", nlohmann::json::array( { candidate } ) } } }
-        };
-
-        body["provider_tool_results"] = nlohmann::json::array( { toolResult } );
-
-        aResponse.m_Body = wxString::FromUTF8( body.dump().c_str() );
-    }
 };
+
+
+void configureTestFrameCapture( KISURF_AI_PCB_SESSION_PREVIEW_SERVICE& aPreview )
+{
+    // Supply capture pixels without requiring an on-screen canvas in this fixture.
+    aPreview.SetPreviewFrameCaptureProvider( []( uint64_t id, const AI_EXECUTION_SESSION& )
+    {
+        wxImage image( 8, 8 );
+        AI_VISUAL_CONTEXT_FRAME_REQUEST request;
+        request.m_FrameId = wxString::Format( wxS( "placement_%llu" ), static_cast<unsigned long long>( id ) );
+        request.m_FrameKind = wxS( "preview_after" );
+        request.m_Source = wxS( "qa.placement_frame" );
+        return BuildAiVisualContextFrameFromImage( image, request ).m_Snapshot;
+    } );
+}
 
 
 class PASSING_NEXT_ACTION_VALIDATION_SERVICE : public AI_SESSION_VALIDATION_SERVICE
@@ -595,59 +559,14 @@ BOOST_AUTO_TEST_CASE( Ecc83HiddenMoveAndRefillRespectProjectDrcRules )
     BOOST_CHECK( board->GetDesignSettings().m_DRCEngine == liveEngine );
 
     // Exercise the serialized publish/accept path, not just the in-memory shadow session.
-    class PLACEMENT_PROVIDER : public AI_PROVIDER
-    {
-    public:
-        wxString m_ScriptArgs;
-        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& req ) override
-        {
-            AI_PROVIDER_RESPONSE response;
-            response.m_RequestId = req.m_RequestId;
-            if( req.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-                response.m_Body = wxS( R"({"decision_kind":"attempt","opportunity_type":"placement"})" );
-            else
-            {
-                const size_t turn = req.m_ToolResults.size();
-                if( turn )
-                {
-                    const auto& result = req.m_ToolResults.back();
-                    BOOST_REQUIRE_MESSAGE( result.m_Executed && result.m_ErrorCode.IsEmpty(),
-                                           result.m_Message.ToStdString() );
-                }
-                if( turn < 3 )
-                {
-                    AI_TOOL_CALL_RECORD call;
-                    call.m_RequestId = req.m_RequestId;
-                    call.m_ToolCallId = wxString::Format( wxS( "p5_%zu" ), turn );
-                    call.m_ToolName = turn == 0 ? wxS( "kisurf_run_script" )
-                                        : turn == 1 ? wxS( "kisurf_get_board_view" )
-                                                    : wxS( "validate_hidden_attempt" );
-                    call.m_ArgumentsJson = turn == 0 ? m_ScriptArgs : wxString( wxS( "{}" ) );
-                    response.m_ToolCalls.push_back( std::move( call ) );
-                }
-                else
-                    response.m_Body = wxS( R"({"decision_kind":"publish","review_basis":{"render_valid":true,"validation_passed":true,"budget_within_limits":true,"self_review_passed":true}})" );
-            }
-            return response;
-        }
-    };
-    auto provider = std::make_unique<PLACEMENT_PROVIDER>();
+    auto provider = std::make_unique<SCRIPTED_PLACEMENT_PROVIDER>();
     provider->m_ScriptArgs = wxString::FromUTF8( nlohmann::json{ { "script",
             "with session.step('move and refill'):\n    session.move_items(handles=['live:"
             + p5->m_Uuid.AsString().ToStdString()
             + "'], delta={'x':500000,'y':0})\n    session.refill_zones(all=True)" } }.dump().c_str() );
     KIGFX::VIEW view;
     KISURF_AI_PCB_SESSION_PREVIEW_SERVICE preview( *board, view );
-    // Only pixel acquisition is substituted here; geometry and DRC use the actual board.
-    preview.SetPreviewFrameCaptureProvider( []( uint64_t id, const AI_EXECUTION_SESSION& )
-    {
-        wxImage image( 8, 8 );
-        AI_VISUAL_CONTEXT_FRAME_REQUEST request;
-        request.m_FrameId = wxString::Format( wxS( "ecc83_%llu" ), static_cast<unsigned long long>( id ) );
-        request.m_FrameKind = wxS( "preview_after" );
-        request.m_Source = wxS( "qa.ecc83_frame" );
-        return BuildAiVisualContextFrameFromImage( image, request ).m_Snapshot;
-    } );
+    configureTestFrameCapture( preview );
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     model.SetNextActionProvider( std::move( provider ) );
     model.ConfigureNextActionServices( &preview, &validator, &seeder );
@@ -776,30 +695,24 @@ BOOST_AUTO_TEST_CASE( PicProgrammerNextActionProviderPreviewAndAcceptAddsVia )
     PASSING_NEXT_ACTION_VALIDATION_SERVICE validationService;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
-    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
-              wxS( "{\"decision_kind\":\"publish\","
-                   "\"reason_code\":\"acceptable\","
-                   "\"review_basis\":{\"render_valid\":true,"
-                   "\"validation_passed\":true,"
-                   "\"budget_within_limits\":true,"
-                   "\"self_review_passed\":true}}" ) } );
-
-    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
+    auto provider = std::make_unique<SCRIPTED_PLACEMENT_PROVIDER>();
+    provider->m_ScriptArgs = wxS( R"json({"script":"session.create_via(position={'x':1600000,'y':2400000}, net='GND', diameter=600000, drill=300000)"})json" );
+    configureTestFrameCapture( previewService );
+    model.SetNextActionProvider( std::move( provider ) );
     model.ConfigureNextActionServices( &previewService, &validationService );
+    model.ConfigureNextActionPythonWorker( AI_PYTHON_LOCAL_WORKER::CreateDefault() );
     model.SetNextActionAgentEnabled( true );
 
     AI_CONTEXT_SNAPSHOT context = actualProjectViaNextActionContext();
     AI_ACTIVITY_RECORD activity = actualProjectSuggestionActivity();
-    const size_t initialViaCount = boardVias( *board ).size();
+    const auto originalVias = boardVias( *board );
 
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             model.UpdateNextActionSuggestionsIfEnabled( context, activity,
                                                         wxS( "placing via" ) );
 
     BOOST_REQUIRE( suggestion.has_value() );
-    BOOST_CHECK_EQUAL( nextActionProvider->m_CallCount, 2 );
+    BOOST_CHECK( boardVias( *board ) == originalVias );
     BOOST_CHECK( model.CanPreviewSuggestion( suggestion->m_Id ) );
     BOOST_CHECK( model.CanAcceptSuggestion( suggestion->m_Id ) );
     BOOST_CHECK( suggestion->m_RuntimeProvenanceJson.Contains( wxS( "preview_lease" ) ) );
@@ -820,7 +733,20 @@ BOOST_AUTO_TEST_CASE( PicProgrammerNextActionProviderPreviewAndAcceptAddsVia )
     BOOST_CHECK( AcceptAiPcbSuggestion( model, suggestion->m_Id,
                                         replayAdapter, validationService,
                                         currentContext ) );
-    BOOST_CHECK_EQUAL( boardVias( *board ).size(), initialViaCount + 1 );
+    const auto vias = boardVias( *board );
+    BOOST_REQUIRE_EQUAL( vias.size(), originalVias.size() + 1 );
+    for( PCB_VIA* original : originalVias )
+        BOOST_REQUIRE( std::find( vias.begin(), vias.end(), original ) != vias.end() );
+
+    const auto added = std::find_if( vias.begin(), vias.end(), [&]( PCB_VIA* via )
+    {
+        return std::find( originalVias.begin(), originalVias.end(), via ) == originalVias.end();
+    } );
+    BOOST_REQUIRE( added != vias.end() );
+    BOOST_CHECK( ( *added )->GetPosition() == VECTOR2I( 1600000, 2400000 ) );
+    BOOST_CHECK_EQUAL( ( *added )->GetNetCode(), board->FindNet( wxS( "GND" ) )->GetNetCode() );
+    BOOST_CHECK_EQUAL( ( *added )->GetFrontWidth(), 600000 );
+    BOOST_CHECK_EQUAL( ( *added )->GetDrillValue(), 300000 );
 
     std::optional<AI_SUGGESTION_RECORD> accepted =
             model.FindSuggestion( suggestion->m_Id );
