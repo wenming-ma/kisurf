@@ -2733,20 +2733,15 @@ void PNS_KICAD_IFACE_BASE::AddItem( PNS::ITEM* aItem )
 }
 
 
-BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::createBoardItem( PNS::ITEM* aItem )
+BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::makeCopperItem( PNS::ITEM* aItem, BOARD& aBoard,
+                                                       NETINFO_ITEM* net ) const
 {
-    BOARD_CONNECTED_ITEM* newBoardItem = nullptr;
-    NETINFO_ITEM* net = static_cast<NETINFO_ITEM*>( aItem->Net() );
-
-    if( !net )
-        net = NETINFO_LIST::OrphanedItem();
-
     switch( aItem->Kind() )
     {
     case PNS::ITEM::ARC_T:
     {
         PNS::ARC* arc = static_cast<PNS::ARC*>( aItem );
-        PCB_ARC*  new_arc = new PCB_ARC( m_board, static_cast<const SHAPE_ARC*>( arc->Shape( -1 ) ) );
+        PCB_ARC*  new_arc = new PCB_ARC( &aBoard, static_cast<const SHAPE_ARC*>( arc->Shape( -1 ) ) );
         new_arc->SetWidth( arc->Width() );
         new_arc->SetLayer( GetBoardLayerFromPNSLayer( arc->Layers().Start() ) );
         new_arc->SetNet( net );
@@ -2758,14 +2753,13 @@ BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::createBoardItem( PNS::ITEM* aItem )
             new_arc->SetLocalSolderMaskMargin( sourceTrack->GetLocalSolderMaskMargin() );
         }
 
-        newBoardItem = new_arc;
-        break;
+        return new_arc;
     }
 
     case PNS::ITEM::SEGMENT_T:
     {
         PNS::SEGMENT* seg = static_cast<PNS::SEGMENT*>( aItem );
-        PCB_TRACK*    track = new PCB_TRACK( m_board );
+        PCB_TRACK*    track = new PCB_TRACK( &aBoard );
         const SEG&    s = seg->Seg();
         track->SetStart( VECTOR2I( s.A.x, s.A.y ) );
         track->SetEnd( VECTOR2I( s.B.x, s.B.y ) );
@@ -2780,13 +2774,12 @@ BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::createBoardItem( PNS::ITEM* aItem )
             track->SetLocalSolderMaskMargin( sourceTrack->GetLocalSolderMaskMargin() );
         }
 
-        newBoardItem = track;
-        break;
+        return track;
     }
 
     case PNS::ITEM::VIA_T:
     {
-        PCB_VIA*  via_board = new PCB_VIA( m_board );
+        PCB_VIA*  via_board = new PCB_VIA( &aBoard );
         PNS::VIA* via = static_cast<PNS::VIA*>( aItem );
         via_board->SetPosition( VECTOR2I( via->Pos().x, via->Pos().y ) );
         via_board->SetWidth( PADSTACK::ALL_LAYERS, via->Diameter( 0 ) );
@@ -2827,11 +2820,56 @@ BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::createBoardItem( PNS::ITEM* aItem )
             via_board->SetBackTentingMode( sourceVia->GetBackTentingMode() );
         }
 
-        newBoardItem = via_board;
-        break;
+        return via_board;
     }
 
-    case PNS::ITEM::SOLID_T:
+    default:
+        return nullptr;
+    }
+}
+
+
+bool PNS_KICAD_IFACE::CopyFixedCopperTo( PNS::NODE& aWorld, BOARD& aCopy, wxString& aError ) const
+{
+    wxCHECK( &aCopy != m_board, false );
+    PNS::NODE::ITEM_VECTOR removed, added;
+    aWorld.GetUpdatedItems( removed, added );
+    for( PNS::ITEM* item : removed )
+    {
+        if( item->IsVirtual() )
+            continue;
+        BOARD_ITEM* original = item->Parent();
+        BOARD_ITEM* copy = original ? aCopy.ResolveItem( original->m_Uuid, true ) : nullptr;
+        if( !dynamic_cast<PCB_TRACK*>( copy ) )
+        {
+            aError = _( "The fixed route removed an item that cannot be matched in the review board." );
+            return false;
+        }
+        aCopy.Remove( copy );
+        delete copy;
+    }
+    for( PNS::ITEM* item : added )
+    {
+        if( item->IsVirtual() )
+            continue;
+        NETINFO_ITEM* net = GetNetCode( item->Net() ) > 0 ? aCopy.FindNet( GetNetName( item->Net() ) )
+                                                          : aCopy.FindNet( 0 );
+        std::unique_ptr<BOARD_CONNECTED_ITEM> copy( net ? makeCopperItem( item, aCopy, net ) : nullptr );
+        if( !copy || item->Parent() )
+        {
+            aError = _( "The fixed route contains an item that cannot be reproduced exactly in the review board." );
+            return false;
+        }
+        copy->SetLocked( item->IsLocked() );
+        aCopy.Add( copy.release() );
+    }
+    return true;
+}
+
+
+BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::createBoardItem( PNS::ITEM* aItem )
+{
+    if( aItem->Kind() == PNS::ITEM::SOLID_T )
     {
         PAD*     pad = static_cast<PAD*>( aItem->Parent() );
         VECTOR2I pos = static_cast<PNS::SOLID*>( aItem )->Pos();
@@ -2840,9 +2878,12 @@ BOARD_CONNECTED_ITEM* PNS_KICAD_IFACE::createBoardItem( PNS::ITEM* aItem )
         return nullptr;
     }
 
-    default:
+    auto* net = static_cast<NETINFO_ITEM*>( aItem->Net() );
+    if( !net )
+        net = NETINFO_LIST::OrphanedItem();
+    BOARD_CONNECTED_ITEM* newBoardItem = makeCopperItem( aItem, *m_board, net );
+    if( !newBoardItem )
         return nullptr;
-    }
 
     if( net->GetNetCode() <= 0 )
     {

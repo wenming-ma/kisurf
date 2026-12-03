@@ -85,6 +85,7 @@ using namespace std::placeholders;
 #include "pns_itemset.h"
 #include "pns_logger.h"
 #include "pns_placement_algo.h"
+#include "pns_line_placer.h"
 #include "pns_drag_algo.h"
 
 #include "pns_kicad_iface.h"
@@ -217,6 +218,20 @@ static const TOOL_ACTION ACT_CustomTrackWidth( TOOL_ACTION_ARGS()
         .FriendlyName( _( "Custom Track/Via Size..." ) )
         .Tooltip( _( "Shows a dialog for changing the track width and via size." ) )
         .Icon( BITMAPS::width_track ) );
+
+struct REVIEWED_ROUTE_REQUEST
+{
+    const std::vector<VECTOR2I>& points;
+    int                          netCode;
+    PCB_LAYER_ID                 layer;
+    int                          width;
+    bool                         fixed = false;
+};
+
+static const TOOL_ACTION ACT_FixReviewedRoute( TOOL_ACTION_ARGS()
+        .Name( "pcbnew.InteractiveRouter.FixReviewedRoute" )
+        .Scope( AS_CONTEXT )
+        .Parameter( static_cast<REVIEWED_ROUTE_REQUEST*>( nullptr ) ) );
 
 static const TOOL_ACTION ACT_SwitchPosture( TOOL_ACTION_ARGS()
         .Name( "pcbnew.InteractiveRouter.SwitchPosture" )
@@ -1533,6 +1548,42 @@ bool ROUTER_TOOL::finishInteractive()
 }
 
 
+bool ROUTER_TOOL::CopyFixedRouteTo( BOARD& aBoardCopy, wxString& aError )
+{
+    if( !RoutingInProgress() )
+        return true;
+    auto* placer = dynamic_cast<PNS::LINE_PLACER*>( m_router->Placer() );
+    if( !placer || !placer->FixedWorld() )
+    {
+        aError = _( "The current routing state cannot be copied to the review board." );
+        return false;
+    }
+    return m_iface->CopyFixedCopperTo( *placer->FixedWorld(), aBoardCopy, aError );
+}
+
+
+bool ROUTER_TOOL::FixReviewedPath( const std::vector<VECTOR2I>& aPoints, int aNetCode,
+                                   PCB_LAYER_ID aLayer, int aWidth, wxString& aError )
+{
+    ZONE_FILLER_TOOL* filler = m_toolMgr->GetTool<ZONE_FILLER_TOOL>();
+    if( !frame()->IsEnabled() || ( filler && filler->IsBusy() )
+        || !RoutingInProgress() || m_toolMgr->GetCurrentTool() != this
+        || m_toolMgr->IsContextMenuActive() || aPoints.size() < 2 )
+    {
+        aError = _( "The interactive router is no longer ready for this route." );
+        return false;
+    }
+
+    REVIEWED_ROUTE_REQUEST request{ aPoints, aNetCode, aLayer, aWidth };
+    m_toolMgr->RunAction( ACT_FixReviewedRoute, &request );
+
+    if( !request.fixed )
+        aError = _( "The native router cannot fix the reviewed path exactly at the current route head." );
+
+    return request.fixed;
+}
+
+
 void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
 {
     m_router->ClearViewDecorations();
@@ -1687,6 +1738,48 @@ void ROUTER_TOOL::performRouting( VECTOR2D aStartPosition )
             updateEndItem( *evt );
             m_router->Move( m_endSnapPoint, m_endItem );
             m_startItem = nullptr;
+        }
+        else if( evt->IsAction( &ACT_FixReviewedRoute ) )
+        {
+            auto* request = evt->Parameter<REVIEWED_ROUTE_REQUEST*>();
+            auto* placer = dynamic_cast<PNS::LINE_PLACER*>( m_router->Placer() );
+            const auto nets = m_router->GetCurrentNets();
+            const int layer = m_router->GetCurrentLayer();
+            if( !request || !placer || m_router->IsPlacingVia() || nets.size() != 1
+                || m_iface->GetNetCode( nets.front() ) != request->netCode
+                || m_iface->GetBoardLayerFromPNSLayer( layer ) != request->layer
+                || placer->CurrentStart() != request->points.front() )
+                continue;
+
+            const VECTOR2I target = request->points.back();
+            PNS::ITEM* end = pickSingleItem( target, nets.front(), layer, false, { m_startItem } );
+            if( end && snapToItem( end, target ) != target )
+                end = nullptr;
+
+            if( m_router->Move( target, end ) )
+            {
+                auto fixed = placer->FixReviewedRoute( request->points, request->width, end );
+                request->fixed = fixed.has_value();
+                if( fixed.value_or( false ) )
+                    break;
+
+                if( fixed )
+                {
+                    m_startItem = nullptr;
+                    updateSizesAfterRouterEvent( layer, target );
+                    syncRouterAndFrameLayer();
+                    controls()->WarpMouseCursor( target, true, true );
+                    controls()->ForceCursorPosition( true, target );
+                    m_endSnapPoint = target;
+                    m_endItem = nullptr;
+                    m_router->Move( target, nullptr );
+                    continue;
+                }
+            }
+
+            // A refused trial must leave the head at the engineer's pointer.
+            updateEndItem( *evt );
+            m_router->Move( m_endSnapPoint, m_endItem );
         }
         else if( evt->IsAction( &ACT_SwitchPosture ) )
         {

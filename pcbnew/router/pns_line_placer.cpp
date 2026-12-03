@@ -1479,6 +1479,7 @@ void LINE_PLACER::initPlacement()
 
     m_lastNode = nullptr;
     m_currentNode = m_world;
+    m_fixedWorld = m_world;
 
     m_shove = std::make_unique<SHOVE>( m_world->Branch(), Router() );
 }
@@ -1559,7 +1560,46 @@ bool LINE_PLACER::Move( const VECTOR2I& aP, ITEM* aEndItem )
 
 bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinish )
 {
-    bool fixAll  = Settings().GetFixAllSegments();
+    return fixRoute( aEndItem, aForceFinish, Settings().GetFixAllSegments() );
+}
+
+
+std::optional<bool> LINE_PLACER::FixReviewedRoute( const std::vector<VECTOR2I>& aPoints,
+                                                    int aWidth, ITEM* aEndItem )
+{
+    if( aPoints.size() < 2 || aPoints.front() != CurrentStart()
+        || aPoints.back() == CurrentStart() || !m_lastNode || !m_fixedWorld || m_placingVia )
+        return std::nullopt;
+
+    const LINE trace = Trace();
+    const SHAPE_LINE_CHAIN& chain = trace.CLine();
+    if( trace.Width() != aWidth || trace.EndsWithVia() || chain.ArcCount()
+        || aPoints != chain.CPoints() )
+        return std::nullopt;
+
+    // A matching head can still hide shove or loop-removal edits elsewhere on the board.
+    auto changes = []( NODE* aNode )
+    {
+        NODE::ITEM_VECTOR removed, added;
+        aNode->GetUpdatedItems( removed, added );
+        std::sort( removed.begin(), removed.end(), std::less<ITEM*>() );
+        std::sort( added.begin(), added.end(), std::less<ITEM*>() );
+        return std::make_pair( std::move( removed ), std::move( added ) );
+    };
+
+    if( changes( m_fixedWorld ) != changes( m_lastNode ) )
+        return std::nullopt;
+
+    const bool finished = fixRoute( aEndItem, false, true );
+    if( !finished && CurrentStart() != aPoints.back() )
+        return std::nullopt;
+
+    return finished;
+}
+
+
+bool LINE_PLACER::fixRoute( ITEM* aEndItem, bool aForceFinish, bool fixAll )
+{
     bool realEnd = false;
 
     LINE pl = Trace();
@@ -1737,6 +1777,7 @@ bool LINE_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinis
         m_head.RemoveVia();
         m_tail.RemoveVia();
         m_currentNode = m_lastNode;
+        m_fixedWorld = m_currentNode;
         m_lastNode = m_lastNode->Branch();
 
         m_shove->AddLockedSpringbackNode( m_currentNode );
@@ -1802,6 +1843,7 @@ std::optional<VECTOR2I> LINE_PLACER::UnfixRoute()
 
     m_lastNode = m_currentNode->Branch();
 
+    m_fixedWorld = m_currentNode;
     return ret;
 }
 

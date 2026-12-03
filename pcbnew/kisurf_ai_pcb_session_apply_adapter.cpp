@@ -514,7 +514,7 @@ BOARD_ITEM* buildVia( BOARD& aBoard, const nlohmann::json& aArgs, wxString& aErr
 }
 
 
-BOARD_ITEM* buildTrackSegment( BOARD& aBoard, const nlohmann::json& aArgs,
+PCB_TRACK* buildTrackSegment( BOARD& aBoard, const nlohmann::json& aArgs,
                                wxString& aError )
 {
     std::optional<VECTOR2I> start =
@@ -2430,6 +2430,72 @@ nlohmann::json directItemArrayJson( const BOARD& aBoard,
 
 
 } // namespace
+
+
+bool KISURF_AI_ROUTING_APPLY_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )
+{
+    m_points.clear();
+    return true;
+}
+
+
+bool KISURF_AI_ROUTING_APPLY_ADAPTER::ApplyOperation( const AI_SESSION_OPERATION_RECORD& aOp,
+                                                      wxString& aError )
+{
+    // Accept revalidates the reconstructed board and appends the evidence to the journal.
+    // There is no editor gesture to replay for that record.
+    if( aOp.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
+        return true;
+
+    if( aOp.m_Kind != AI_SESSION_OPERATION_KIND::CreateTrackSegment )
+    {
+        aError = wxString::Format( _( "Cannot apply '%s' while fixing a reviewed route." ),
+                                   aOp.OperationId() );
+        return false;
+    }
+
+    const auto args = nlohmann::json::parse( toUtf8String( aOp.m_ArgumentsJson ), nullptr, false );
+    if( !args.is_object() )
+    {
+        aError = _( "The reviewed track has invalid geometry." );
+        return false;
+    }
+
+    std::unique_ptr<PCB_TRACK> track( buildTrackSegment( m_board, args, aError ) );
+    if( !track )
+        return false;
+
+    if( m_points.empty() )
+    {
+        m_points.push_back( track->GetStart() );
+        m_netCode = track->GetNetCode();
+        m_layer = track->GetLayer();
+        m_width = track->GetWidth();
+    }
+
+    if( m_points.back() != track->GetStart() || track->GetStart() == track->GetEnd()
+        || track->GetNetCode() != m_netCode || track->GetLayer() != m_layer
+        || track->GetWidth() != m_width )
+    {
+        aError = _( "Reviewed segments must form one path with the same net, layer and width." );
+        return false;
+    }
+
+    m_points.push_back( track->GetEnd() );
+    return true;
+}
+
+
+bool KISURF_AI_ROUTING_APPLY_ADAPTER::CommitTransaction( wxString& aError )
+{
+    if( m_points.size() < 2 )
+    {
+        aError = _( "The review contains no route to fix." );
+        return false;
+    }
+
+    return m_fix( m_points, m_netCode, m_layer, m_width, aError );
+}
 
 
 KISURF_AI_PCB_SESSION_APPLY_ADAPTER::KISURF_AI_PCB_SESSION_APPLY_ADAPTER(

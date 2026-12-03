@@ -429,8 +429,18 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
                 if( m_aiSessionApplyAdapter && m_aiSessionValidationService )
                 {
+                    ROUTER_TOOL* router = GetToolManager()->GetTool<ROUTER_TOOL>();
+                    KISURF_AI_ROUTING_APPLY_ADAPTER routeAdapter( *GetBoard(),
+                            [router]( const std::vector<VECTOR2I>& points, int netCode,
+                                      PCB_LAYER_ID layer, int width, wxString& error )
+                            {
+                                return router->FixReviewedPath( points, netCode, layer, width, error );
+                            } );
+                    AI_ACCEPT_APPLY_ADAPTER& target = router && router->RoutingInProgress()
+                            ? static_cast<AI_ACCEPT_APPLY_ADAPTER&>( routeAdapter )
+                            : static_cast<AI_ACCEPT_APPLY_ADAPTER&>( *m_aiSessionApplyAdapter );
                     accepted = AcceptAiPcbSuggestion( aModel, aSuggestionId,
-                                                      *m_aiSessionApplyAdapter,
+                                                      target,
                                                       *m_aiSessionValidationService,
                                                       aCurrentContextVersion, &failure );
                 }
@@ -1111,7 +1121,12 @@ void PCB_EDIT_FRAME::refreshAiPcbSessionServices()
     if( !m_aiSessionValidationService )
         m_aiSessionValidationService =
                 std::make_unique<KISURF_AI_PCB_SESSION_VALIDATION_SERVICE>(
-                        [this]() { return GetBoard(); } );
+                        [this]() { return GetBoard(); },
+                        [this]( BOARD& copy, wxString& error )
+                        {
+                            ROUTER_TOOL* router = GetToolManager()->GetTool<ROUTER_TOOL>();
+                            return !router || router->CopyFixedRouteTo( copy, error );
+                        } );
 
     if( !m_aiSessionPreviewService )
     {

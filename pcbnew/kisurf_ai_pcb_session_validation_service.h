@@ -20,9 +20,11 @@ class KISURF_AI_PCB_SESSION_VALIDATION_SERVICE : public AI_SESSION_VALIDATION_SE
 {
 public:
     using BOARD_PROVIDER = std::function<BOARD*()>;
+    using FIXED_ROUTE_PROVIDER = std::function<bool( BOARD&, wxString& )>;
 
     explicit KISURF_AI_PCB_SESSION_VALIDATION_SERVICE( BOARD& aBoard );
-    explicit KISURF_AI_PCB_SESSION_VALIDATION_SERVICE( BOARD_PROVIDER aBoardProvider );
+    explicit KISURF_AI_PCB_SESSION_VALIDATION_SERVICE( BOARD_PROVIDER aBoardProvider,
+                                                        FIXED_ROUTE_PROVIDER aFixedRoute = {} );
 
     AI_SESSION_VALIDATION_RESULT RunValidation(
             const AI_EXECUTION_SESSION& aSession,
@@ -31,4 +33,5 @@ public:
 
 private:
     BOARD_PROVIDER m_BoardProvider;
+    FIXED_ROUTE_PROVIDER m_FixedRoute;
 };

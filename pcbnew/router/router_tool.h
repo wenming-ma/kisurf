@@ -60,6 +60,10 @@ public:
      */
     bool RoutingInProgress();
 
+    bool FixReviewedPath( const std::vector<VECTOR2I>& aPoints, int aNetCode,
+                          PCB_LAYER_ID aLayer, int aWidth, wxString& aError );
+    bool CopyFixedRouteTo( BOARD& aBoardCopy, wxString& aError );
+
     void setTransitions() override;
 
     // A filter for narrowing a collection representing a simple corner

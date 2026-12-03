@@ -301,6 +301,64 @@ public:
 BOOST_AUTO_TEST_SUITE( AiPcbSessionApplyAdapter )
 
 
+BOOST_AUTO_TEST_CASE( ActiveRouterReceivesOneReviewedPathAndNeverReplaysDirectlyOntoBoard )
+{
+    BOARD board;
+    auto* gnd = new NETINFO_ITEM( &board, wxS( "GND" ), 1 );
+    board.Add( gnd );
+    const auto segment = []( int start, int end, int width )
+    {
+        return wxString::FromUTF8( nlohmann::json{
+                { "net", "GND" }, { "layer", "F.Cu" }, { "width", width },
+                { "start", { { "x", start }, { "y", 0 } } },
+                { "end", { { "x", end }, { "y", 0 } } } }.dump() );
+    };
+
+    for( int scenario = 0; scenario < 5; ++scenario )
+    {
+        AI_EXECUTION_SESSION session = makeSession();
+        auto step = session.BeginStep( wxS( "reviewed route" ) );
+        for( auto args : { segment( 0, 1000, 150000 ),
+                           segment( scenario == 1 ? 1100 : 1000, 2000,
+                                    scenario == 2 ? 200000 : 150000 ) } )
+        {
+            BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::CreateTrackSegment, args ).m_Ok );
+        }
+        if( scenario == 3 )
+        {
+            BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::CreateVia,
+                    wxS( R"({"net":"GND","diameter":600000,"drill":300000,"position":{"x":2000,"y":0}})" ) ).m_Ok );
+        }
+        AI_SESSION_OPERATION_RECORD validation;
+        validation.m_Kind = AI_SESSION_OPERATION_KIND::RunValidation;
+        validation.m_ResultJson = wxS( R"({"validation":{"preview_state_exact":true,"accept_validation_sufficient":true}})" );
+        session.AppendOperation( std::move( validation ) );
+        session.EndStep( step );
+        int fixes = 0;
+        KISURF_AI_ROUTING_APPLY_ADAPTER adapter( board,
+                [&]( const std::vector<VECTOR2I>& points, int net, PCB_LAYER_ID layer,
+                     int width, wxString& )
+                {
+                    ++fixes;
+                    const std::vector<VECTOR2I> expected{ { 0, 0 }, { 1000, 0 }, { 2000, 0 } };
+                    BOOST_CHECK( points == expected );
+                    BOOST_CHECK_EQUAL( net, gnd->GetNetCode() );
+                    BOOST_CHECK( layer == F_Cu );
+                    BOOST_CHECK_EQUAL( width, 150000 );
+                    return scenario != 4;
+                } );
+        auto result = AI_ACCEPT_APPLIER::Apply( session, wxS( "board-hash-a" ),
+                                                session.ContextVersion(), adapter );
+        BOOST_CHECK_EQUAL( result.m_Ok, scenario == 0 );
+        BOOST_CHECK_EQUAL( fixes, scenario == 0 || scenario == 4 ? 1 : 0 );
+        BOOST_CHECK( !result.m_BoardMutated );
+        BOOST_CHECK( board.Tracks().empty() );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( AcceptReplayAppliesTargetPositionMoveToCreatedVia )
 {
     BOARD board;
@@ -1682,6 +1740,34 @@ BOOST_AUTO_TEST_CASE( NativeValidationServiceRunsDrcOnPreviewBoardWhenSessionHas
                        "native_drc_matches_preview_state" );
     BOOST_CHECK_EQUAL( payload["validation"]["session_mutation_count"].get<size_t>(), 1 );
     BOOST_CHECK_EQUAL( boardVias( board ).size(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( UnavailableFixedRoutingStateCannotPassPreviewBoardValidation )
+{
+    BOARD board;
+    board.Add( new NETINFO_ITEM( &board, wxS( "GND" ), 1 ) );
+    AI_EXECUTION_SESSION session = makeSession();
+    auto step = session.BeginStep( wxS( "fix path" ) );
+    BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+            session, AI_SESSION_OPERATION_KIND::CreateTrackSegment,
+            wxS( R"({"net":"GND","layer":"F.Cu","width":150000,"start":{"x":0,"y":0},"end":{"x":2000000,"y":0}})" ) ).m_Ok );
+    session.EndStep( step );
+    bool called = false;
+    KISURF_AI_PCB_SESSION_VALIDATION_SERVICE service( [&]() { return &board; },
+            [&]( BOARD& copy, wxString& error )
+            {
+                BOOST_CHECK( &copy != &board );
+                called = true;
+                error = wxS( "Fixed route state unavailable." );
+                return false;
+            } );
+    auto result = service.RunValidation( session, wxS( R"({"level":"full_drc"})" ), wxS( "{}" ) );
+    const auto validation = nlohmann::json::parse( result.m_ResultJson.ToStdString() ).at( "validation" );
+    BOOST_CHECK( called );
+    BOOST_CHECK( !validation.at( "preview_state_exact" ).get<bool>() );
+    BOOST_CHECK( !validation.at( "accept_validation_sufficient" ).get<bool>() );
+    BOOST_CHECK( board.Tracks().empty() );
 }
 
 

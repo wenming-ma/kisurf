@@ -137,6 +137,10 @@ public:
      */
     bool FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForceFinish ) override;
 
+    // nullopt: not fixed; false: fixed and still routing; true: finished.
+    std::optional<bool> FixReviewedRoute( const std::vector<VECTOR2I>& aPoints, int aWidth,
+                                          ITEM* aEndItem );
+
     std::optional<VECTOR2I> UnfixRoute() override;
 
     bool CommitPlacement() override;
@@ -214,6 +218,7 @@ public:
      * Return the most recent world state.
      */
     NODE* CurrentNode( bool aLoopsRemoved = false ) const override;
+    NODE* FixedWorld() const { return m_fixedWorld; }
 
     /**
      * Toggle the current posture (straight/diagonal) of the trace head.
@@ -247,6 +252,7 @@ public:
     bool SplitAdjacentArcs( NODE* aNode, ITEM* aArc, const VECTOR2I& aP );
 
 private:
+    bool fixRoute( ITEM* aEndItem, bool aForceFinish, bool aFixAll );
     /**
      * Re-route the current track to point aP. Returns true, when routing has completed
      * successfully (i.e. the trace end has reached point \a aP), and false if the trace was
@@ -390,6 +396,7 @@ private:
     std::unique_ptr<SHOVE> m_shove; ///< The shove engine
 
     NODE*          m_currentNode;   ///< Current world state
+    NODE*          m_fixedWorld = nullptr; ///< World at the last user-fixed point, before hover/shove
     NODE*          m_lastNode;      ///< Postprocessed world state (including marked collisions &
                                     ///< removed loops)
 

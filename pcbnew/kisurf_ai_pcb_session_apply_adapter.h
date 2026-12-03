@@ -12,6 +12,7 @@
 
 #include <kisurf/ai/ai_accept_applier.h>
 #include <kisurf/ai/ai_tool_execution.h>
+#include <layer_ids.h>
 
 #include <map>
 #include <functional>
@@ -23,6 +24,30 @@ class BOARD_ITEM;
 class BOARD;
 class PCB_EDIT_FRAME;
 class TOOL_MANAGER;
+
+// Stages a reviewed journal as one native router gesture. Never writes to BOARD.
+class KISURF_AI_ROUTING_APPLY_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER
+{
+public:
+    using FIX_PATH = std::function<bool( const std::vector<VECTOR2I>&, int, PCB_LAYER_ID, int,
+                                         wxString& )>;
+    KISURF_AI_ROUTING_APPLY_ADAPTER( BOARD& aBoard, FIX_PATH aFix ) :
+            m_board( aBoard ), m_fix( std::move( aFix ) ) {}
+
+    bool BeginTransaction( const AI_EXECUTION_SESSION&, wxString& ) override;
+    bool ApplyOperation( const AI_SESSION_OPERATION_RECORD&, wxString& ) override;
+    bool CommitTransaction( wxString& ) override;
+    void AbortTransaction() override { m_points.clear(); }
+    bool HasBoardChanges() const override { return false; } // PNS owns the eventual board commit.
+
+private:
+    BOARD&                m_board;
+    FIX_PATH              m_fix;
+    std::vector<VECTOR2I> m_points;
+    int                   m_netCode = -1;
+    PCB_LAYER_ID          m_layer = UNDEFINED_LAYER;
+    int                   m_width = 0;
+};
 
 class KISURF_AI_PCB_SESSION_APPLY_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER,
                                              public AI_CURRENT_BOARD_TOOL_ADAPTER

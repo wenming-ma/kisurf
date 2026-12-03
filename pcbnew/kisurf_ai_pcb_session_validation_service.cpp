@@ -272,8 +272,9 @@ KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::KISURF_AI_PCB_SESSION_VALIDATION_SERVI
 
 
 KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::KISURF_AI_PCB_SESSION_VALIDATION_SERVICE(
-        BOARD_PROVIDER aBoardProvider ) :
-        m_BoardProvider( std::move( aBoardProvider ) )
+        BOARD_PROVIDER aBoardProvider, FIXED_ROUTE_PROVIDER aFixedRoute ) :
+        m_BoardProvider( std::move( aBoardProvider ) ),
+        m_FixedRoute( std::move( aFixedRoute ) )
 {
 }
 
@@ -345,7 +346,8 @@ AI_SESSION_VALIDATION_RESULT KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::RunValida
 
             wxString replayError;
 
-            if( !replaySessionToPreviewBoard( aSession, *previewBoard, replayError ) )
+            if( ( m_FixedRoute && !m_FixedRoute( *previewBoard, replayError ) )
+                || !replaySessionToPreviewBoard( aSession, *previewBoard, replayError ) )
             {
                 payload["validation"]["status"] = "preview_replay_failed";
                 payload["validation"]["validated_state"] = "preview_board";

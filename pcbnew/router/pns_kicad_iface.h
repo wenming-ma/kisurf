@@ -175,9 +175,11 @@ public:
     EDA_UNITS GetUnits() const override;
 
     void SetCommitFlags( int aCommitFlags ) { m_commitFlags = aCommitFlags; }
+    bool CopyFixedCopperTo( PNS::NODE& aWorld, BOARD& aCopy, wxString& aError ) const;
 
 protected:
     BOARD_CONNECTED_ITEM* createBoardItem( PNS::ITEM* aItem );
+    BOARD_CONNECTED_ITEM* makeCopperItem( PNS::ITEM* aItem, BOARD& aBoard, NETINFO_ITEM* aNet ) const;
     void                  modifyBoardItem( PNS::ITEM* aItem );
 
     struct OFFSET
