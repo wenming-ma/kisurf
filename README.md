@@ -442,6 +442,18 @@ leg was added. DRC permits a dangling-end warning on this intentionally
 unfinished path; expect no errors or unconnected items. One native Undo and
 save should restore the original 53 segments. Stop the probe with `/finish`.
 
+For **Chat script CRUD**, start `python qa/tools/pcbnew_tools/chat_via_array_probe.py`
+and open a disposable copy of the `video` project in the Visual Studio-launched
+editor. Use the printed loopback URL, model `qa`, dummy key `local-qa`, and
+disable Next Action. Send the printed unique test prompt in Chat. The probe
+expects 808 existing vias, 7,932 segments, and an empty test region before it
+requests any edit. It reads back the positions and identities of all nine GND
+vias after creation and after a 0.5 mm translation, deletes only those UUIDs,
+and verifies the restored board counts. GET `/finish` after the final reply;
+expect exit zero. To independently check the saved test board, normalize a
+second untouched copy with the same build's `kicad-cli pcb upgrade` and
+compare hashes. Never run the fixture on an engineering original.
+
 ## Relationship to KiCad
 
 KiSurf is built on the idea of extending and evolving the KiCad experience toward an
