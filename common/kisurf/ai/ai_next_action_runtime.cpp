@@ -10,6 +10,8 @@
 
 #include <kisurf/ai/ai_next_action_runtime.h>
 
+#include <chrono>
+
 #include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_atomic_operation_executor.h>
 #include <kisurf/ai/ai_local_text_memory.h>
@@ -11689,6 +11691,21 @@ std::optional<AI_SEMANTIC_EVENT> AI_NEXT_ACTION_SCHEDULER::BuildSemanticEvent(
         return std::nullopt;
     }
 
+    // Two fixed route points can have the same board revision. Their activity
+    // sequences, not the interval between clicks, distinguish the events.
+    const uint64_t sequence = aTrigger.m_Activity.m_Sequence;
+    if( sequence != 0 )
+    {
+        const auto& snapshot = aTrigger.m_ContextSnapshot;
+        if( snapshot.m_ProjectId == m_LastProjectId && snapshot.m_DocumentId == m_LastDocumentId
+            && sequence <= m_LastActivitySequence )
+            return std::nullopt;
+
+        m_LastProjectId = snapshot.m_ProjectId;
+        m_LastDocumentId = snapshot.m_DocumentId;
+        m_LastActivitySequence = sequence;
+    }
+
     AI_SEMANTIC_EVENT event;
     event.m_Id = m_NextEventId++;
     event.m_Kind = contextKindForObservation( aTrigger.m_ContextSnapshot );
@@ -11707,23 +11724,6 @@ std::optional<AI_SEMANTIC_EVENT> AI_NEXT_ACTION_SCHEDULER::BuildSemanticEvent(
                    << wxS( "|" )
                    << aTrigger.m_ContextSnapshot.m_ToolState.KindAsString();
 
-    const auto now = std::chrono::steady_clock::now();
-
-    if( m_HasLastIssuedAt && event.m_SlotId == m_LastIssuedSlotId )
-    {
-        const auto elapsedMs = std::chrono::duration_cast<std::chrono::milliseconds>(
-                now - m_LastIssuedAt ).count();
-
-        if( elapsedMs >= 0
-            && static_cast<uint64_t>( elapsedMs ) < m_MinSlotIntervalMs )
-        {
-            return std::nullopt;
-        }
-    }
-
-    m_LastIssuedSlotId = event.m_SlotId;
-    m_LastIssuedAt = now;
-    m_HasLastIssuedAt = true;
     return event;
 }
 

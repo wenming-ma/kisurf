@@ -4864,19 +4864,21 @@ BOOST_AUTO_TEST_CASE( SchedulerTreatsSelectedFootprintAsPlacementBoundary )
 }
 
 
-BOOST_AUTO_TEST_CASE( SchedulerDebouncesSameSemanticSlot )
+BOOST_AUTO_TEST_CASE( SchedulerIssuesDistinctFixedPointsImmediatelyButNotRedeliveries )
 {
     AI_NEXT_ACTION_SCHEDULER scheduler;
+    auto first = makeRoutingTrigger();
+    first.m_Activity.m_Sequence = 50;
+    auto next = first;
+    ++next.m_Activity.m_Sequence;
+    BOOST_REQUIRE( scheduler.BuildSemanticEvent( first ) );
+    BOOST_REQUIRE( scheduler.BuildSemanticEvent( next ) );
+    BOOST_CHECK( !scheduler.BuildSemanticEvent( next ) );
+    BOOST_CHECK( !scheduler.BuildSemanticEvent( first ) );
 
-    BOOST_CHECK( scheduler.BuildSemanticEvent( makeViaTrigger() ).has_value() );
-    BOOST_CHECK( !scheduler.BuildSemanticEvent( makeViaTrigger() ).has_value() );
-
-    AI_SUGGESTION_TRIGGER changed = makeViaTrigger();
-    changed.m_ContextVersion.m_ViewRevision = 99;
-    changed.m_ContextSnapshot.m_Version = changed.m_ContextVersion;
-    changed.m_ContextSnapshot.m_ToolState.m_ContextVersion = changed.m_ContextVersion;
-
-    BOOST_CHECK( scheduler.BuildSemanticEvent( changed ).has_value() );
+    next.m_ContextSnapshot.m_DocumentId = wxS( "another-board" );
+    next.m_Activity.m_Sequence = 1;
+    BOOST_CHECK( scheduler.BuildSemanticEvent( next ) );
 }
 
 

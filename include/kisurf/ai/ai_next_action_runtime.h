@@ -19,7 +19,6 @@
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_types.h>
 
-#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <map>
@@ -480,10 +479,9 @@ public:
 
 private:
     uint64_t m_NextEventId = 1;
-    wxString m_LastIssuedSlotId;
-    std::chrono::steady_clock::time_point m_LastIssuedAt;
-    bool     m_HasLastIssuedAt = false;
-    uint64_t m_MinSlotIntervalMs = 500;
+    wxString m_LastProjectId;
+    wxString m_LastDocumentId;
+    uint64_t m_LastActivitySequence = 0;
 };
 
 class KICOMMON_API AI_NEXT_ACTION_TOOL_REGISTRY
