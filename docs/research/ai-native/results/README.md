@@ -84,6 +84,12 @@ delta and to an absolute target. Each move journals just the footprint;
 rollback restores the original pad positions. Before the fix, all four U3
 pads were at their old positions in each trial while unrelated pads matched.
 This tests translation, not rotation or a layer change.
+In the Visual Studio editor, a separate Chat loopback run moved U3 by
+(1, -0.5) mm, queried all four moved pads, called `kisurf_undo` once, then
+read the footprint and each pad again. Their UUIDs, geometry and nets matched
+the initial values; the saved PCB matched an independently upgraded control
+byte for byte. This verifies native Undo following a Chat move, not deletion
+or inference by a commercial model.
 There are no separate Chat/Next Action, tool-result, visual, activity, or memory
 context budgets. Oversized JSON tool results use bounded delivery, independently
 of history compaction: the continuation receives a preview and, if storage

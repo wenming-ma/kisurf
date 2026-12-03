@@ -478,6 +478,24 @@ expect exit zero. To independently check the saved test board, normalize a
 second untouched copy with the same build's `kicad-cli pcb upgrade` and
 compare hashes. Never run the fixture on an engineering original.
 
+For **Chat edits and native Undo**, run
+`qa/tools/pcbnew_tools/chat_native_undo_probe.py --target footprint` with KiCad's
+Python. Open the printed temporary PCB in the Visual Studio-launched editor.
+Use the printed loopback URL, key `local-qa`, model `qa` and disable Next Action.
+The first printed Chat prompt (`INSPECT`) is read-only. The second (`CHECK`)
+removes U3 with a pad explicitly selected as another target. It queries the
+changed inventory and each original UUID, calls `kisurf_undo` once, then compares
+the restored identities, geometry and nets. Run separately with `--target pad`
+to delete only U3 pad 2, or with `--target move` to translate U3 and check all
+four pad positions before and after Undo. For the move fixture the second prompt
+starts with `MOVE` and no objects are deleted. Do not manually edit during the test: Undo acts on
+the current editor stack. GET `/finish` after the final reply; exit zero
+requires a successful edit-and-undo check, not just inspection. For a file-level
+comparison, copy the generated `baseline` directory, run the build's
+`kicad-cli pcb upgrade` on that copy and compare the result to the board saved
+after Undo. A stopped run can be repeated with `--resume PATH_TO_MARKED_TEMP_BOARD`
+and a new chat.
+
 For **Chat footprint sorting**, start
 `python qa/tools/pcbnew_tools/chat_footprint_sort_probe.py <temporary-pic_programmer.kicad_pcb>`
 on a disposable copy of the tracked PIC programmer project. Use its loopback
