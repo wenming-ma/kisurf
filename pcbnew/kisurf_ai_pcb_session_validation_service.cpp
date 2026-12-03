@@ -22,6 +22,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <memory>
 #include <optional>
 #include <string>
@@ -217,7 +218,15 @@ std::unique_ptr<BOARD> cloneBoardThroughKiCadSexpr( BOARD& aBoard )
     if( clone )
     {
         clone->SetFileName( aBoard.GetFileName() );
+        // A board file does not contain the project's DRC settings. Reference
+        // the project without taking over its live board settings registration.
+        clone->SetDesignSettings( aBoard.GetDesignSettings() );
+        clone->SetProject( aBoard.GetProject(), true );
         syncMissingNets( aBoard, *clone );
+        BOARD_DESIGN_SETTINGS& settings = clone->GetDesignSettings();
+        settings.m_DRCEngine = std::make_shared<DRC_ENGINE>( clone.get(), &settings );
+        // Journal replay may refill zones, which evaluates rules before RunTests.
+        settings.m_DRCEngine->InitEngine( wxFileName( clone->GetDesignRulesPath() ) );
     }
 
     return clone;
@@ -321,7 +330,7 @@ AI_SESSION_VALIDATION_RESULT KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::RunValida
             {
                 payload["validation"]["status"] = "preview_board_unavailable";
                 payload["validation"]["validated_state"] = "semantic_shadow_board";
-                payload["validation"]["preview_state_exact"] = true;
+                payload["validation"]["preview_state_exact"] = false;
                 payload["validation"]["session_mutation_count"] = sessionMutations;
                 payload["validation"]["accept_validation_sufficient"] = false;
                 payload["validation"]["accept_validation_reason"] =
@@ -404,7 +413,8 @@ AI_SESSION_VALIDATION_RESULT KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::RunValida
     try
     {
         validationBoard->BuildConnectivity();
-        drcEngine->InitEngine( wxFileName( validationBoard->GetDesignRulesPath() ) );
+        if( !previewBoard )
+            drcEngine->InitEngine( wxFileName( validationBoard->GetDesignRulesPath() ) );
 
         drcEngine->SetViolationHandler(
                 [&]( const std::shared_ptr<DRC_ITEM>& aItem, const VECTOR2I& aPos,
@@ -481,6 +491,11 @@ AI_SESSION_VALIDATION_RESULT KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::RunValida
         drcEngine->RunTests( EDA_UNITS::MM, true, false );
         drcEngine->ClearViolationHandler();
         payload["validation"]["status"] = "native_checked";
+        payload["validation"]["error_count"] =
+                std::count_if( issues.begin(), issues.end(), []( const nlohmann::json& issue )
+                {
+                    return issue.contains( "severity" ) && issue["severity"] == "error";
+                } );
     }
     catch( const std::exception& e )
     {

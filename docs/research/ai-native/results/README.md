@@ -170,8 +170,13 @@ from 123.19 to 123.69 mm, but publication was rejected and the live property
 remained 123.19 mm. The hidden validator reported five errors. Independent
 `kicad-cli pcb drc --severity-error` on copies of the same board reported zero
 errors before the move and one zone clearance error after it (no refill).
-Reconcile the preview board's project constraints and DRC inputs against the
-native editor before treating its validation results as equivalent.
+That discrepancy was traced to the reconstructed board using KiCad defaults
+rather than the project's design settings (0.5 mm versus 0.01 mm copper-edge
+clearance). The native validator now references the project and initializes a
+private rules engine before replay, including zone refill. A regression test
+loads the actual ECC83 project: moving P5 produces the same one clearance
+error as the CLI; replaying the move plus refill produces zero errors in both.
+The live position and live DRC engine remain unchanged.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

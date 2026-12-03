@@ -12735,11 +12735,11 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
 
         if( serviceResult.contains( "validation" )
             && serviceResult["validation"].is_object()
-            && serviceResult["validation"].contains( "issue_count" )
-            && serviceResult["validation"]["issue_count"].is_number_unsigned() )
+            && serviceResult["validation"].contains( "error_count" )
+            && serviceResult["validation"]["error_count"].is_number_unsigned() )
         {
             validation["drc_error_count"] =
-                    serviceResult["validation"]["issue_count"].get<size_t>();
+                    serviceResult["validation"]["error_count"].get<size_t>();
         }
 
         if( serviceResult.contains( "validation" )
@@ -12858,7 +12858,6 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
 
     nlohmann::json validation =
             { { "tool", "validate.hidden_attempt" },
-              { "drc_error_count", 0 },
               { "clearance", nlohmann::json::array() },
               { "connectivity", nlohmann::json::array() },
               { "status", "not_blocked" },

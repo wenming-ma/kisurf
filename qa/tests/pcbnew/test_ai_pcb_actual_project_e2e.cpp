@@ -28,8 +28,13 @@
 #include <kisurf_ai_pcb_session_shadow_seeder.h>
 #include <kisurf_ai_pcb_suggestion_review.h>
 #include <pcbnew_utils/board_file_utils.h>
+#include <pcbnew_utils/board_test_utils.h>
 
 #include <board.h>
+#include <board_loader.h>
+#include <board_design_settings.h>
+#include <pcb_io/pcb_io_mgr.h>
+#include <settings/settings_manager.h>
 #include <json_common.h>
 #include <netinfo.h>
 #include <pcb_track.h>
@@ -526,6 +531,68 @@ BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )
             nlohmann::json::parse( session.ShadowBoard().QueryBoardSummary().ToStdString() );
     BOOST_CHECK_EQUAL( summary["track_segments"].get<size_t>(), 370 );
     BOOST_CHECK_EQUAL( summary["vias"].get<size_t>(), 6 );
+}
+
+
+BOOST_AUTO_TEST_CASE( Ecc83HiddenMoveAndRefillRespectProjectDrcRules )
+{
+    KI_TEST::TEMPORARY_DIRECTORY tmp( "kisurf-ecc83-drc-", "" );
+    for( const auto* filename : { "ecc83-pp_v2.kicad_pcb", "ecc83-pp_v2.kicad_pro" } )
+        std::filesystem::copy_file( demoBoardPath( std::string( "ecc83/" ) + filename ),
+                                    tmp.GetPath() / filename );
+
+    SETTINGS_MANAGER mgr;
+    const wxString projectFile = ( tmp.GetPath() / "ecc83-pp_v2.kicad_pro" ).wstring();
+    mgr.LoadProject( projectFile );
+    auto* project = mgr.GetProject( projectFile );
+    BOOST_REQUIRE( project );
+    auto board = BOARD_LOADER::Load( ( tmp.GetPath() / "ecc83-pp_v2.kicad_pcb" ).wstring(),
+                                     PCB_IO_MGR::KICAD_SEXP, project );
+    BOOST_REQUIRE( board );
+    auto* p5 = board->FindFootprintByReference( wxS( "P5" ) );
+    BOOST_REQUIRE( p5 );
+    const VECTOR2I before = p5->GetPosition();
+    auto liveEngine = board->GetDesignSettings().m_DRCEngine;
+    BOOST_REQUIRE_EQUAL( board->GetDesignSettings().m_CopperEdgeClearance, 10000 );
+
+    AI_EXECUTION_SESSION session = makeActualProjectSession();
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    seeder.Seed( session );
+    KISURF_AI_PCB_SESSION_VALIDATION_SERVICE validator( *board );
+    AI_NEXT_ACTION_TOOL_REGISTRY tools( &validator );
+    auto errorKeys = [&]()
+    {
+        const auto result = nlohmann::json::parse(
+                tools.ValidateAttempt( session, AI_SUGGESTION_RECORD{} ).ToStdString() );
+        const auto& facts = result.at( "service_result" ).at( "validation" );
+        BOOST_REQUIRE_EQUAL( facts.at( "status" ).get<std::string>(), "native_checked" );
+        BOOST_CHECK_EQUAL( facts.at( "validated_state" ).get<std::string>(), "preview_board" );
+        std::vector<std::string> keys;
+        for( const auto& issue : facts.at( "issues" ) )
+        {
+            if( issue.at( "severity" ) == "error" )
+                keys.push_back( issue.at( "key" ).get<std::string>() );
+        }
+        BOOST_CHECK_EQUAL( result.at( "drc_error_count" ).get<size_t>(), keys.size() );
+        return keys;
+    };
+
+    const auto step = session.BeginStep( wxS( "move P5" ) );
+    BOOST_REQUIRE( executeJson( session, AI_SESSION_OPERATION_KIND::MoveItems,
+                                { { "handles", { "live:" + p5->m_Uuid.AsString().ToStdString() } },
+                                  { "delta", { { "x", 500000 }, { "y", 0 } } } } ).m_Ok );
+    session.EndStep( step );
+    const auto beforeRefill = errorKeys();
+    BOOST_REQUIRE_EQUAL( beforeRefill.size(), 1 );
+    BOOST_CHECK_EQUAL( beforeRefill.front(), "clearance" );
+
+    const auto refill = session.BeginStep( wxS( "refill affected copper" ) );
+    BOOST_REQUIRE( executeJson( session, AI_SESSION_OPERATION_KIND::RefillZones,
+                                { { "all", true } } ).m_Ok );
+    session.EndStep( refill );
+    BOOST_CHECK( errorKeys().empty() );
+    BOOST_CHECK( p5->GetPosition() == before );
+    BOOST_CHECK( board->GetDesignSettings().m_DRCEngine == liveEngine );
 }
 
 
