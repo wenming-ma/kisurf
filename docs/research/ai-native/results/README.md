@@ -159,9 +159,19 @@ review loop must execute an edit and obtain fresh render and validation
 results before publication. In a separate real-editor loopback run on
 `pic_programmer`, the provider executed the hidden via script, obtained a
 board view and ran validation; the gate rejected publication on DRC evidence.
-This verifies the rejection path, not successful GUI publication. Verify an
-existing footprint move, visible preview, stale cancellation, and shortcut
-Accept through the editor before declaring this workflow complete.
+This verifies the rejection path, not successful GUI publication. A separate
+real-board Python test moved the existing U3 footprint by 1 mm in the hidden
+attempt, retained only U3 in the journal item slice and left the live U3
+unchanged. Visible preview of that move, stale cancellation, and shortcut
+Accept through the editor remain separate acceptance checks.
+In a Visual Studio-launched ECC83 editor, selecting P5 also drove a loopback
+script, image capture and native validation: the hidden X coordinate changed
+from 123.19 to 123.69 mm, but publication was rejected and the live property
+remained 123.19 mm. The hidden validator reported five errors. Independent
+`kicad-cli pcb drc --severity-error` on copies of the same board reported zero
+errors before the move and one zone clearance error after it (no refill).
+Reconcile the preview board's project constraints and DRC inputs against the
+native editor before treating its validation results as equivalent.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

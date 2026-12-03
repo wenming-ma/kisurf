@@ -992,6 +992,7 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
         m_NextActionRuntime = std::make_unique<AI_NEXT_ACTION_RUNTIME>(
                 std::move( aProvider ), m_NextActionValidationService,
                 m_NextActionPreviewService );
+        m_NextActionRuntime->SetShadowBoardSeeder( m_NextActionShadowBoardSeeder );
 
         if( m_NextActionContextSampler )
             m_NextActionRuntime->SetCurrentContextSampler( m_NextActionContextSampler );
@@ -1036,13 +1037,18 @@ void AI_AGENT_PANEL_MODEL::SetModelContextLengthTokens( size_t aContextLengthTok
 
 void AI_AGENT_PANEL_MODEL::ConfigureNextActionServices(
         AI_SESSION_PREVIEW_SERVICE* aPreviewService,
-        AI_SESSION_VALIDATION_SERVICE* aValidationService )
+        AI_SESSION_VALIDATION_SERVICE* aValidationService,
+        AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder )
 {
     m_NextActionPreviewService = aPreviewService;
     m_NextActionValidationService = aValidationService;
+    m_NextActionShadowBoardSeeder = aShadowBoardSeeder;
 
     if( m_NextActionRuntime )
+    {
         m_NextActionRuntime->SetServices( aValidationService, aPreviewService );
+        m_NextActionRuntime->SetShadowBoardSeeder( aShadowBoardSeeder );
+    }
 }
 
 

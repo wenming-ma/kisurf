@@ -8565,7 +8565,7 @@ nlohmann::json shadowItemsJson( const AI_EXECUTION_SESSION& aSession )
 {
     nlohmann::json items = nlohmann::json::array();
 
-    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().QueryItems() )
+    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().JournalItems( aSession.Journal() ) )
         items.push_back( shadowItemJson( item ) );
 
     return items;
@@ -14612,9 +14612,9 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
         AI_PROVIDER_REQUEST aRequest,
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
+        AI_EXECUTION_SESSION* aFrame,
         const std::function<bool()>& aCancelCheck )
 {
-    AI_EXECUTION_SESSION* attemptFrame = nullptr;
     AI_TOOL_REGISTRY      executorRegistry;
     RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
     RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
@@ -14625,19 +14625,11 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                                AI_AGENT_PROFILE_KIND::NextAction,
                                m_ToolActivityLog );
 
-    if( aAttempt )
-    {
-        auto frameIt = m_AttemptFrames.find( aAttempt->m_Id );
-
-        if( frameIt != m_AttemptFrames.end() )
-            attemptFrame = frameIt->second.get();
-    }
-
     AI_NEXT_ACTION_TOOL_EXECUTION_BINDING toolBinding;
     toolBinding.m_Tools = &m_Tools;
     toolBinding.m_Observation = &aObservation;
     toolBinding.m_Attempt = aAttempt;
-    toolBinding.m_AttemptSession = attemptFrame;
+    toolBinding.m_AttemptSession = aFrame;
 
     AI_AGENT_CORE_CONTEXT coreContext;
     coreContext.m_ActivityLog = &m_ToolActivityLog;
@@ -14659,7 +14651,7 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                 aToolCall.m_ResultJson = aResult.m_ResultJson;
                 aToolCall.m_Visual = aResult.m_Visual;
 
-                attachNextActionBoardViewFacts( aToolCall, aResult, aAttempt, attemptFrame );
+                attachNextActionBoardViewFacts( aToolCall, aResult, aAttempt, aFrame );
 
                 attachNextActionValidationIssueCrops( m_ArtifactStore, aRequest,
                                                       aToolCall );
@@ -14962,7 +14954,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
 
         const size_t candidateIndex = explicitCandidateSelected ? firstCandidateIndex
                 : candidates.empty() ? 0 : std::min( ii, candidates.size() - 1 );
-        AI_NEXT_ACTION_ATTEMPT_RECORD attempt =
+        auto [attempt, frame] =
                 buildAttempt( step, observation, candidateIndex,
                               candidates.empty() ? nullptr : &candidates[candidateIndex] );
 
@@ -14983,7 +14975,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         for( ;; )
         {
             AI_NEXT_ACTION_REVIEW_DECISION review =
-                    runReviewTurn( step, observation, attempt,
+                    runReviewTurn( step, observation, attempt, *frame,
                                    reviewInitialToolResults,
                                    reviewRuntimeFeedbackBlocks,
                                    aCancelCheck );
@@ -15022,7 +15014,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
             if( review.WantsPublish() )
             {
                 AI_NEXT_ACTION_PUBLISH_DECISION publish =
-                        buildPublishDecision( step, attempt, review );
+                        buildPublishDecision( step, attempt, *frame, review );
                 step.m_ReviewDecisionJson = publish.m_RawJson;
 
                 if( recordCancellation() )
@@ -15786,7 +15778,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
-            generateWithToolLoop( request, aObservation, nullptr,
+            generateWithToolLoop( request, aObservation, nullptr, nullptr,
                                   aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
@@ -15809,6 +15801,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
+        AI_EXECUTION_SESSION& aFrame,
         const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults,
         const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks,
         const std::function<bool()>& aCancelCheck )
@@ -15943,7 +15936,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
-            generateWithToolLoop( request, aObservation, &aAttempt,
+            generateWithToolLoop( request, aObservation, &aAttempt, &aFrame,
                                   aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
@@ -16005,7 +15998,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
 }
 
 
-AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
+AI_NEXT_ACTION_RUNTIME::ATTEMPT_FRAME AI_NEXT_ACTION_RUNTIME::buildAttempt(
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
         size_t aCandidateIndex,
@@ -16037,6 +16030,12 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
     options.m_ContextVersion = aStep.m_ContextVersion.m_ContextVersion;
 
     auto session = std::make_unique<AI_EXECUTION_SESSION>( options );
+    if( m_ShadowBoardSeeder && options.m_EditorKind == AI_EDITOR_KIND::Pcb
+        && normalizedAttemptPolicyFamily( aObservation.m_Kind ) != wxS( "structured_surface" ) )
+    {
+        m_ShadowBoardSeeder->Seed( *session );
+    }
+
     attempt.m_HiddenSessionId = session->SessionId();
     attempt.m_BaseCheckpointId =
             session->Checkpoint( wxS( "before_next_action_attempt" ) );
@@ -16053,8 +16052,7 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
                 { "hidden_session_id", attempt.m_HiddenSessionId }, { "hidden_step_id", attempt.m_HiddenStepId },
                 { "runtime_step_id", attempt.m_RuntimeStepId }, { "session_journal", parseObjectBody( attempt.m_JournalJson ) },
                 { "candidate_generation", { { "selection_mode", "model_tool_loop" } } } }.dump() );
-        m_AttemptFrames[attempt.m_Id] = std::move( session );
-        return attempt;
+        return { std::move( attempt ), std::move( session ) };
     }
 
     const AI_SUGGESTION_RECORD& aCandidate = *aSeed;
@@ -16125,14 +16123,14 @@ AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(
               { "candidate_generation",
                 candidateGenerationTraceJson( aObservation, aCandidate ) } };
     attempt.m_ProvenanceJson = fromUtf8String( provenance.dump() );
-    m_AttemptFrames[attempt.m_Id] = std::move( session );
-    return attempt;
+    return { std::move( attempt ), std::move( session ) };
 }
 
 
 AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
+        const AI_EXECUTION_SESSION& aFrame,
         const AI_NEXT_ACTION_REVIEW_DECISION& aReview )
 {
     AI_NEXT_ACTION_PUBLISH_DECISION publish;
@@ -16147,10 +16145,8 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
 
     if( aAttempt.m_Candidate.m_ArgumentsJson.IsEmpty() )
     {
-        const auto frame = m_AttemptFrames.find( aAttempt.m_Id );
-        if( frame == m_AttemptFrames.end()
-            || std::none_of( frame->second->Journal().Operations().begin(),
-                             frame->second->Journal().Operations().end(),
+        if( std::none_of( aFrame.Journal().Operations().begin(),
+                             aFrame.Journal().Operations().end(),
                              []( const AI_SESSION_OPERATION_RECORD& op ) { return op.IsMutation(); } ) )
         {
             appendGateReason( publish.m_GateResult, wxS( "no_hidden_edit" ) );

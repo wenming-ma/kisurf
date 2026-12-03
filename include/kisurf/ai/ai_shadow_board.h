@@ -40,6 +40,7 @@ public:
     void UpsertItem( AI_SHADOW_ITEM aItem );
     const AI_SHADOW_ITEM* FindItem( const AI_SESSION_HANDLE& aHandle ) const;
     AI_SHADOW_ITEM* FindMutableItem( const AI_SESSION_HANDLE& aHandle );
+    std::vector<AI_SHADOW_ITEM> JournalItems( const AI_SESSION_JOURNAL& aJournal ) const;
 
     std::vector<AI_SHADOW_ITEM> QueryItems( const wxString& aFilterJson = wxS( "{}" ) ) const;
     wxString QueryBoardSummary() const;

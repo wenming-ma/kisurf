@@ -24,11 +24,13 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <utility>
 #include <vector>
 
 #include <wx/arrstr.h>
 
 class AI_SESSION_PREVIEW_SERVICE;
+class AI_SESSION_SHADOW_BOARD_SEEDER;
 class AI_BOARD_VIEW_SERVICE;
 class AI_BOARD_VIEW_CONTROL_SERVICE;
 class AI_SESSION_VALIDATION_SERVICE;
@@ -576,6 +578,10 @@ public:
             std::unique_ptr<AI_PROVIDER> aProvider,
             AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr,
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr );
+    void SetShadowBoardSeeder( AI_SESSION_SHADOW_BOARD_SEEDER* aSeeder )
+    {
+        m_ShadowBoardSeeder = aSeeder;
+    }
     void SetServices( AI_SESSION_VALIDATION_SERVICE* aValidationService,
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
     void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
@@ -629,6 +635,7 @@ private:
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
+            AI_EXECUTION_SESSION& aFrame,
             const std::vector<AI_TOOL_CALL_RECORD>& aInitialToolResults = {},
             const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks = {},
             const std::function<bool()>& aCancelCheck = {} );
@@ -636,9 +643,11 @@ private:
             AI_PROVIDER_REQUEST aRequest,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
+            AI_EXECUTION_SESSION* aFrame,
             const std::function<bool()>& aCancelCheck );
     std::vector<AI_MODEL_TOOL_DEFINITION> callableModelTools() const;
-    AI_NEXT_ACTION_ATTEMPT_RECORD buildAttempt(
+    using ATTEMPT_FRAME = std::pair<AI_NEXT_ACTION_ATTEMPT_RECORD, std::unique_ptr<AI_EXECUTION_SESSION>>;
+    ATTEMPT_FRAME buildAttempt(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             size_t aCandidateIndex,
@@ -646,6 +655,7 @@ private:
     AI_NEXT_ACTION_PUBLISH_DECISION buildPublishDecision(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
+            const AI_EXECUTION_SESSION& aFrame,
             const AI_NEXT_ACTION_REVIEW_DECISION& aReview );
     AI_SUGGESTION_RECORD publishAttempt(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
@@ -672,6 +682,7 @@ private:
     AI_NEXT_ACTION_SESSION_STORE*             m_SessionStore = nullptr;
     AI_NEXT_ACTION_SCHEDULER                  m_Scheduler;
     AI_NEXT_ACTION_TOOL_REGISTRY              m_Tools;
+    AI_SESSION_SHADOW_BOARD_SEEDER*           m_ShadowBoardSeeder = nullptr;
     AI_ACTIVITY_LOG                           m_ToolActivityLog{ 4096 };
     std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> m_CurrentContextSampler;
     uint64_t                                  m_NextStepId = 1;
@@ -687,6 +698,5 @@ private:
     std::map<uint64_t, wxString>              m_ConversationKeys;
     std::vector<AI_NEXT_ACTION_RUNTIME_STEP>  m_Steps;
     std::vector<AI_NEXT_ACTION_ATTEMPT_RECORD> m_Attempts;
-    std::map<uint64_t, std::unique_ptr<AI_EXECUTION_SESSION>> m_AttemptFrames;
     std::vector<AI_SUGGESTION_RECORD>         m_Suggestions;
 };

@@ -2213,7 +2213,8 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     }
 
     m_Model->ConfigureNextActionServices( nextActionPreviewService,
-                                          nextActionValidationService );
+                                          nextActionValidationService,
+                                          nextActionShadowBoardSeeder );
     m_Model->ConfigureNextActionPythonWorker(
             AI_PYTHON_LOCAL_WORKER::CreateDefault() );
     auto sampleCurrentContext =

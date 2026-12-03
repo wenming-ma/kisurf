@@ -971,7 +971,7 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 第一阶段优先选择可靠的 speculative board boundary；性能优化不能早于语义正确性。
    - 默认方向应先保证真实 speculative state boundary 能支持“尝试、观察、验证、发布前不污染 live board”；即便 MVP 使用较粗的 clone，也比一开始只靠 live model replay 更符合 Next Action 产品语义。
    - spike 必须覆盖 routing、zone fill、connectivity cache、selection、preview item provenance 和 accept replay。
-   - 当前 MVP 实现已采用 `AI_EXECUTION_SESSION` 作为 hidden attempt frame：每个 attempt 创建独立 speculative session、checkpoint、step、journal、render facts、validation facts 和 provenance，并保存到 runtime 的 attempt frame map。它不是 live-board replay-only 路径；publish 前的候选修改只能进入 hidden session / journal，用户可见 preview 必须经过 review / gate / lease / accept-token 绑定。后续 spike 的重点转为 routing、zone fill、connectivity cache、large-board performance 和 GUI smoke，而不是重新允许 Next Action 直接写 live board。
+   - 模型决定尝试后，PCB 布局和布线会话才从编辑器读取已有对象，在此基础上创建检查点。整个隐藏板仅由本次 attempt 持有；退出、取消或发布后释放。持久记录保留操作日志、变更对象与审阅证据，不保留整块隐藏板。发布前不修改真实板，画布预览须通过 review、gate 和 lease，接受时再校验 token 并重放日志。仍需验证布线、覆铜、连接性缓存、大板性能和真实 GUI 的预览与接受。
 
 2. **Replay determinism**
    - 验证 hidden attempt 的 operation log / journal replay 到 live board 后，是否能产生与 preview 一致的结果。

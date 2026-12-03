@@ -135,7 +135,7 @@ nlohmann::json shadowItemsJson( const AI_EXECUTION_SESSION& aSession )
 {
     nlohmann::json items = nlohmann::json::array();
 
-    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().QueryItems() )
+    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().JournalItems( aSession.Journal() ) )
         items.push_back( shadowItemJson( item ) );
 
     return items;

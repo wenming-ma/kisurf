@@ -115,7 +115,8 @@ public:
             const AI_PROVIDER_RECOVERY_REPLAY_EXECUTION_OPTIONS& aOptions,
             AI_ACCEPT_APPLY_ADAPTER& aAdapter ) const;
     void ConfigureNextActionServices( AI_SESSION_PREVIEW_SERVICE* aPreviewService,
-                                      AI_SESSION_VALIDATION_SERVICE* aValidationService );
+                                      AI_SESSION_VALIDATION_SERVICE* aValidationService,
+                                      AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder = nullptr );
     void ConfigureNextActionPythonWorker(
             std::unique_ptr<AI_PYTHON_WORKER> aPythonWorker );
     void ConfigureNextActionCurrentContextSampler(
@@ -216,6 +217,7 @@ private:
     wxString                                m_LastNextActionProjectId;
     wxString                                m_LastNextActionDocumentId;
     AI_SESSION_PREVIEW_SERVICE*             m_NextActionPreviewService = nullptr;
+    AI_SESSION_SHADOW_BOARD_SEEDER*         m_NextActionShadowBoardSeeder = nullptr;
     AI_SESSION_VALIDATION_SERVICE*          m_NextActionValidationService = nullptr;
     std::unique_ptr<AI_PYTHON_WORKER>       m_NextActionPythonWorker;
     std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> m_NextActionContextSampler;

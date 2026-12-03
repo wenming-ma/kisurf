@@ -11102,8 +11102,8 @@ BOOST_AUTO_TEST_CASE( RuntimeBuildAttemptDoesNotCallAtomicExecutorDirectly )
     const std::string runtimeSource = readNextActionRuntimeSource();
     const std::string buildAttemptBody = nextActionSourceFunctionBody(
             runtimeSource,
-            "AI_NEXT_ACTION_ATTEMPT_RECORD AI_NEXT_ACTION_RUNTIME::buildAttempt(",
-            "AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(" );
+            "AI_NEXT_ACTION_RUNTIME::buildAttempt(",
+            "AI_NEXT_ACTION_RUNTIME::buildPublishDecision(" );
 
     BOOST_CHECK_EQUAL(
             buildAttemptBody.find( "AI_ATOMIC_OPERATION_EXECUTOR::Execute" ),

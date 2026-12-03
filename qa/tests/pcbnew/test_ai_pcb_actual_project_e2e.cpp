@@ -529,6 +529,82 @@ BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )
 }
 
 
+BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    FOOTPRINT* footprint = board->FindFootprintByReference( wxS( "U3" ) );
+    BOOST_REQUIRE( footprint );
+    const VECTOR2I before = footprint->GetPosition();
+    const std::string uuid = footprint->m_Uuid.AsString().ToStdString();
+
+    class MOVE_PROVIDER : public AI_PROVIDER
+    {
+    public:
+        wxString m_ScriptArgs;
+        AI_TOOL_CALL_RECORD m_Result;
+
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = aRequest.m_RequestId;
+            if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+                response.m_Body = wxS( R"({"decision_kind":"attempt","opportunity_type":"placement"})" );
+            else if( aRequest.m_ToolResults.empty() )
+            {
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "move_existing_footprint" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson = m_ScriptArgs;
+                response.m_ToolCalls.push_back( call );
+            }
+            else
+            {
+                m_Result = aRequest.m_ToolResults.back();
+                response.m_Body = wxS( R"({"decision_kind":"abandon","reason_code":"inspection_only"})" );
+            }
+            return response;
+        }
+    };
+
+    auto provider = std::make_unique<MOVE_PROVIDER>();
+    auto* probe = provider.get();
+    probe->m_ScriptArgs = wxString::FromUTF8( nlohmann::json{
+            { "script", "with session.step('move U3'):\n    session.move_items(handles=['live:"
+                        + uuid + "'], delta={'x':1000000,'y':0})" } }.dump().c_str() );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    auto worker = AI_PYTHON_LOCAL_WORKER::CreateDefault();
+    KIGFX::VIEW view;
+    KISURF_AI_PCB_SESSION_PREVIEW_SERVICE preview( *board, view );
+    PASSING_NEXT_ACTION_VALIDATION_SERVICE validation;
+    AI_NEXT_ACTION_RUNTIME runtime( std::move( provider ), &validation, &preview );
+    runtime.SetShadowBoardSeeder( &seeder );
+    runtime.SetPythonWorker( worker.get() );
+
+    AI_SUGGESTION_TRIGGER trigger;
+    trigger.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    trigger.m_ContextSnapshot = actualProjectViaNextActionContext();
+    trigger.m_ContextSnapshot.m_VisibleObjects.clear();
+    trigger.m_ContextSnapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingFootprint;
+    trigger.m_ContextVersion = trigger.m_ContextSnapshot.m_Version;
+    trigger.m_Activity = actualProjectSuggestionActivity();
+    trigger.m_Reason = wxS( "placing footprint" );
+    trigger.m_PreviewOnly = true;
+    BOOST_CHECK( !runtime.Update( trigger ) );
+    BOOST_REQUIRE_MESSAGE( probe->m_Result.m_Executed && probe->m_Result.m_ErrorCode.IsEmpty(),
+                           probe->m_Result.m_Message.ToStdString() );
+    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+    const auto journal = nlohmann::json::parse( runtime.Attempts().front().m_JournalJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( journal.at( "shadow_items" ).size(), 1 );
+    const auto& item = journal.at( "shadow_items" ).at( 0 );
+    BOOST_CHECK_EQUAL( item.at( "metadata" ).at( "live_uuid" ).get<std::string>(), uuid );
+    BOOST_CHECK_EQUAL( item.at( "geometry" ).at( "position" ).at( "x" ).get<int>(), before.x + 1000000 );
+    BOOST_CHECK( footprint->GetPosition() == before );
+}
+
+
 BOOST_AUTO_TEST_CASE( PicProgrammerNextActionProviderPreviewAndAcceptAddsVia )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(

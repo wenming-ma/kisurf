@@ -1207,7 +1207,7 @@ AI_SESSION_PREVIEW_RESULT renderSemanticOnlyPreview(
     size_t renderedOverlayCount = 0;
     std::vector<AI_VISUAL_ANCHOR_RECORD> previewAnchors;
 
-    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().QueryItems() )
+    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().JournalItems( aSession.Journal() ) )
     {
         if( !previewRefForShadowItem( item ) )
             continue;
@@ -1363,7 +1363,7 @@ AI_SESSION_PREVIEW_RESULT KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::RenderPreview(
     size_t renderedOverlayCount = 0;
     std::vector<AI_VISUAL_ANCHOR_RECORD> previewAnchors;
 
-    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().QueryItems() )
+    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().JournalItems( aSession.Journal() ) )
     {
         std::optional<AI_OBJECT_REF> ref = previewRefForShadowItem( item );
 

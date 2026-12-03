@@ -446,6 +446,36 @@ AI_SHADOW_ITEM* AI_SHADOW_BOARD::FindMutableItem(
 }
 
 
+std::vector<AI_SHADOW_ITEM> AI_SHADOW_BOARD::JournalItems( const AI_SESSION_JOURNAL& aJournal ) const
+{
+    std::map<uint64_t, const AI_SHADOW_ITEM*> touched;
+    auto collect = [&]( const std::vector<AI_SESSION_HANDLE>& aHandles )
+    {
+        for( const AI_SESSION_HANDLE& handle : aHandles )
+        {
+            if( const AI_SHADOW_ITEM* item = FindItem( handle ) )
+                touched.emplace( handle.m_HandleId, item );
+        }
+    };
+
+    for( const AI_SESSION_OPERATION_RECORD& operation : aJournal.Operations() )
+    {
+        if( operation.IsMutation() )
+        {
+            collect( operation.m_CreatedHandles );
+            collect( operation.m_ResolvedHandles );
+        }
+    }
+
+    std::vector<AI_SHADOW_ITEM> items;
+    items.reserve( touched.size() );
+    for( const auto& entry : touched )
+        items.push_back( *entry.second );
+
+    return items;
+}
+
+
 std::vector<AI_SHADOW_ITEM> AI_SHADOW_BOARD::QueryItems(
         const wxString& aFilterJson ) const
 {
