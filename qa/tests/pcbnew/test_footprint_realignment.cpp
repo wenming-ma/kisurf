@@ -140,16 +140,16 @@ static const std::vector<std::pair<std::string, VECTOR2I>> FpDef_DIP4_OrigBodyCe
 static const std::vector<std::pair<std::string, VECTOR2I>> FpDef_DIP4_Rotated90DegCCW{
     { "1", { 0, 0 } },
     { "2", { 1000, 0 } },
-    { "3", { 1000, -2000 } },
-    { "4", { 0, -2000 } },
+    { "3", { 0, -2000 } },
+    { "4", { 1000, -2000 } },
 };
 
 
 static const std::vector<std::pair<std::string, VECTOR2I>> FpDef_DIP4_OrigBodyCenter_Rotated90DegCCW{
     { "1", { -500, 1000 } },
     { "2", { 500, 1000 } },
-    { "3", { 500, -1000 } },
-    { "4", { -500, -1000 } },
+    { "3", { -500, -1000 } },
+    { "4", { 500, -1000 } },
 };
 
 

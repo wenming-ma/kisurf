@@ -330,9 +330,7 @@ BOOST_AUTO_TEST_CASE( Issue23752_AppendBoardPreservesStackupAndGrowsToSixCopperL
  */
 BOOST_AUTO_TEST_CASE( FootprintSave_OmitsNetsOnAllBoardConnectedItems )
 {
-    auto tmpLib = std::filesystem::temp_directory_path() / "qa_fp_save_netinfo.pretty";
-    std::filesystem::remove_all( tmpLib );
-    std::filesystem::create_directories( tmpLib );
+    KI_TEST::TEMPORARY_DIRECTORY tmpLib( "qa_fp_save_netinfo", ".pretty" );
 
     std::unique_ptr<BOARD> board = std::make_unique<BOARD>();
 
@@ -367,9 +365,9 @@ BOOST_AUTO_TEST_CASE( FootprintSave_OmitsNetsOnAllBoardConnectedItems )
     BOOST_REQUIRE_EQUAL( zone->GetNet(), net );
 
     // Save into the scratch library via the public library-save API.  Must not throw.
-    BOOST_REQUIRE_NO_THROW( kicadPlugin.FootprintSave( tmpLib.string(), fp ) );
+    BOOST_REQUIRE_NO_THROW( kicadPlugin.FootprintSave( tmpLib.GetPath().string(), fp ) );
 
-    auto savedFile = tmpLib / "test_fp_save_netinfo.kicad_mod";
+    auto savedFile = tmpLib.GetPath() / "test_fp_save_netinfo.kicad_mod";
     BOOST_REQUIRE( std::filesystem::exists( savedFile ) );
 
     std::ifstream in( savedFile );
@@ -421,7 +419,6 @@ BOOST_AUTO_TEST_CASE( FootprintSave_OmitsNetsOnAllBoardConnectedItems )
     BOOST_CHECK_EQUAL( detachedShape->GetNet(), NETINFO_LIST::OrphanedItem() );
     BOOST_CHECK_EQUAL( detachedZone->GetNet(), NETINFO_LIST::OrphanedItem() );
 
-    std::filesystem::remove_all( tmpLib );
 }
 
 
