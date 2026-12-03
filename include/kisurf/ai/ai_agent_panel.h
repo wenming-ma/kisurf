@@ -111,7 +111,7 @@ struct KICOMMON_API AI_AGENT_TIMELINE_ITEM
 class KICOMMON_API AI_AGENT_PANEL : public AI_AGENT_PANEL_BASE
 {
 public:
-    using CONTEXT_PROVIDER = std::function<AI_CONTEXT_SNAPSHOT()>;
+    using CONTEXT_PROVIDER = std::function<AI_CONTEXT_SNAPSHOT( AI_WORKSPACE_CAPTURE )>;
     using SUGGESTION_PREVIEW_HANDLER =
             std::function<bool( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )>;
     using SUGGESTION_ACCEPT_HANDLER =
@@ -174,8 +174,9 @@ private:
     void OnTimelineLinkClicked( wxHtmlLinkEvent& aEvent ) override;
     void OnChatStartTimer( wxTimerEvent& aEvent );
 
-    AI_CONTEXT_SNAPSHOT baseContextSnapshot() const;
-    AI_CONTEXT_SNAPSHOT contextSnapshotWithPanelState() const;
+    AI_CONTEXT_SNAPSHOT baseContextSnapshot( AI_WORKSPACE_CAPTURE aCapture ) const;
+    AI_CONTEXT_SNAPSHOT contextSnapshotWithPanelState(
+            AI_WORKSPACE_CAPTURE aCapture = AI_WORKSPACE_CAPTURE::Inspection ) const;
     void updateModeControls();
     void updateComposerStatus();
     void saveWorkspaceContextStateFromContext( const AI_CONTEXT_SNAPSHOT& aSnapshot,

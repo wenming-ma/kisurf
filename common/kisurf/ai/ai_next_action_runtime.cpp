@@ -9450,6 +9450,7 @@ wxString AI_NEXT_ACTION_CONTEXT_VERSION::AsJsonText() const
               { "view_revision", m_ContextVersion.m_ViewRevision },
               { "tool_mode_version", m_ToolModeVersion },
               { "ui_focus_version", m_UiFocusVersion },
+              { "work_anchor_fingerprint", toUtf8String( m_WorkAnchorFingerprint ) },
               { "activity_sequence", m_ActivitySequence },
               { "viewport_fingerprint",
                 toUtf8String( m_ViewportFingerprint ) },
@@ -9502,6 +9503,22 @@ AI_NEXT_ACTION_CONTEXT_VERSION AiNextActionContextVersionFromSnapshot(
     version.m_ViewportFingerprint = viewportFingerprintForSnapshot( aSnapshot );
     version.m_CursorRegionFingerprint =
             cursorRegionFingerprintForSnapshot( aSnapshot );
+    if( aSnapshot.m_EditorKind == AI_EDITOR_KIND::Pcb )
+    {
+        std::vector<std::string> selection;
+        for( const auto& item : aSnapshot.m_SelectedObjects )
+            selection.push_back( toUtf8String( item.m_Uuid.AsString() ) );
+        std::sort( selection.begin(), selection.end() );
+        nlohmann::json work = { { "selection", selection } };
+        if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
+        {
+            const auto mode = parseObjectBody( aSnapshot.m_ToolState.m_ModeContextJson );
+            for( const char* key : { "start", "net", "layer", "width", "placing_via" } )
+                if( mode.contains( key ) )
+                    work[key] = mode[key];
+        }
+        version.m_WorkAnchorFingerprint = jsonFingerprint( work );
+    }
     return version;
 }
 
@@ -9545,6 +9562,9 @@ wxString AI_OBSERVATION_PACKET::AsJsonText() const
                   { "selected_count", m_ContextSnapshot.m_SelectedObjects.size() },
                   { "visible_count", m_ContextSnapshot.m_VisibleObjects.size() },
                   { "panel_count", m_ContextSnapshot.m_PanelStates.size() } } } };
+
+    if( m_ContextSnapshot.m_CanvasItemsDeferred )
+        payload["editor_state"]["visible_count"] = nullptr;
 
     if( !m_ObservationJson.IsEmpty() )
     {
@@ -13029,10 +13049,22 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                           { "message", toUtf8String( argumentError ) } } );
             };
 
+    const AI_CONTEXT_SNAPSHOT* inspected = &aObservation.m_ContextSnapshot;
+    if( inspected->m_CanvasItemsDeferred && ( toolName == "kisurf_query_candidates" || toolName == "observation.read" ) )
+    {
+        if( !aObservation.m_InspectedCanvas && m_InspectionReader )
+            aObservation.m_InspectedCanvas = m_InspectionReader( aObservation.m_ContextVersion );
+        inspected = aObservation.m_InspectedCanvas.get();
+        if( !inspected || inspected->m_CanvasItemsDeferred )
+            return makeResult( false, false, wxS( "canvas_observation_unavailable" ),
+                    wxS( "No canvas inventory is available for this event context." ),
+                    { { "tool", toolName }, { "status", "not_observed" } } );
+    }
+
     if( toolName == "kisurf_query_candidates" )
     {
         AI_SUGGESTION_TRIGGER trigger;
-        trigger.m_ContextSnapshot = aObservation.m_ContextSnapshot;
+        trigger.m_ContextSnapshot = *inspected;
         trigger.m_EditorKind = trigger.m_ContextSnapshot.m_EditorKind;
         trigger.m_ContextVersion = trigger.m_ContextSnapshot.m_Version;
         trigger.m_Activity = aObservation.m_Activity;
@@ -13076,9 +13108,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         if( observation.is_discarded() )
             observation = nlohmann::json::object();
 
+        observation["editor_state"]["visible_count"] = inspected->m_VisibleObjects.size();
         observation["structured_facts"]["work_state_packet"] =
-                workStatePacketJson( aObservation.m_Kind,
-                                     aObservation.m_ContextSnapshot );
+                workStatePacketJson( aObservation.m_Kind, *inspected );
 
         return makeResult(
                 true, true, wxString(), wxS( "Observation returned." ),

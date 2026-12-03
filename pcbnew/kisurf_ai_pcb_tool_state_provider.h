@@ -30,6 +30,8 @@ public:
 
     AI_TOOL_STATE_SNAPSHOT BuildToolState(
             const AI_CONTEXT_VERSION& aContextVersion ) const override;
+    AI_TOOL_STATE_SNAPSHOT BuildToolState( const AI_CONTEXT_VERSION& aContextVersion,
+                                           AI_WORKSPACE_CAPTURE aCapture ) const;
 
     void RecordToolEvent( const TOOL_EVENT& aEvent );
     bool HasNextActionCanvasWork() const;

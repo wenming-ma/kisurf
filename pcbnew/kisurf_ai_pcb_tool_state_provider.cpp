@@ -408,14 +408,16 @@ nlohmann::json currentLayerPairJson( const BOARD& aBoard, TOOL_MANAGER* aToolMan
 }
 
 
-nlohmann::json buildSharedContextJson( const BOARD& aBoard, PCB_LAYER_ID aActiveLayer )
+nlohmann::json buildSharedContextJson( const BOARD& aBoard, PCB_LAYER_ID aActiveLayer,
+                                       AI_WORKSPACE_CAPTURE aCapture )
 {
     const BOARD_DESIGN_SETTINGS& settings = aBoard.GetDesignSettings();
 
     nlohmann::json result{
-        { "active_layer", toUtf8String( boardLayerName( &aBoard, aActiveLayer ) ) },
-        { "board_hash", computeBoardHash( aBoard ) }
+        { "active_layer", toUtf8String( boardLayerName( &aBoard, aActiveLayer ) ) }
     };
+    if( aCapture == AI_WORKSPACE_CAPTURE::Inspection )
+        result["board_hash"] = computeBoardHash( aBoard );
 
     addSharedRoutingSizes( result, settings );
 
@@ -571,6 +573,13 @@ KISURF_AI_PCB_TOOL_STATE_PROVIDER::~KISURF_AI_PCB_TOOL_STATE_PROVIDER()
 AI_TOOL_STATE_SNAPSHOT KISURF_AI_PCB_TOOL_STATE_PROVIDER::BuildToolState(
         const AI_CONTEXT_VERSION& aContextVersion ) const
 {
+    return BuildToolState( aContextVersion, AI_WORKSPACE_CAPTURE::Inspection );
+}
+
+
+AI_TOOL_STATE_SNAPSHOT KISURF_AI_PCB_TOOL_STATE_PROVIDER::BuildToolState(
+        const AI_CONTEXT_VERSION& aContextVersion, AI_WORKSPACE_CAPTURE aCapture ) const
+{
     AI_TOOL_STATE_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     snapshot.m_ContextVersion = aContextVersion;
@@ -591,7 +600,7 @@ AI_TOOL_STATE_SNAPSHOT KISURF_AI_PCB_TOOL_STATE_PROVIDER::BuildToolState(
     if( BOARD* board = boardFromToolManager( m_ToolManager ) )
     {
         const PCB_LAYER_ID activeLayer = activeLayerFromToolManager( m_ToolManager );
-        snapshot.m_SharedContextJson = dumpJson( buildSharedContextJson( *board, activeLayer ) );
+        snapshot.m_SharedContextJson = dumpJson( buildSharedContextJson( *board, activeLayer, aCapture ) );
         snapshot.m_ModeContextJson = dumpJson( buildModeContextJson( snapshot, *board,
                                                                      activeLayer,
                                                                      m_ToolManager ) );

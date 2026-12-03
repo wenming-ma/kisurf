@@ -121,6 +121,7 @@ public:
             std::unique_ptr<AI_PYTHON_WORKER> aPythonWorker );
     void ConfigureNextActionCurrentContextSampler(
             std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> aSampler );
+    void ConfigureNextActionInspectionReader( AI_NEXT_ACTION_INSPECTION_READER aReader );
     bool TryAcquireDocumentWriteOwnership(
             const wxString& aOwnerNamespace,
             const AI_NEXT_ACTION_CONTEXT_VERSION& aContextVersion );
@@ -220,6 +221,7 @@ private:
     AI_SESSION_VALIDATION_SERVICE*          m_NextActionValidationService = nullptr;
     std::unique_ptr<AI_PYTHON_WORKER>       m_NextActionPythonWorker;
     std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> m_NextActionContextSampler;
+    AI_NEXT_ACTION_INSPECTION_READER m_NextActionInspectionReader;
 
     struct DOCUMENT_WRITE_OWNERSHIP
     {

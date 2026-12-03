@@ -992,6 +992,7 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
                 std::move( aProvider ), m_NextActionValidationService,
                 m_NextActionPreviewService );
         m_NextActionRuntime->SetShadowBoardSeeder( m_NextActionShadowBoardSeeder );
+        m_NextActionRuntime->SetInspectionReader( m_NextActionInspectionReader );
 
         if( m_NextActionContextSampler )
             m_NextActionRuntime->SetCurrentContextSampler( m_NextActionContextSampler );
@@ -1066,6 +1067,14 @@ void AI_AGENT_PANEL_MODEL::ConfigureNextActionCurrentContextSampler(
 
     if( m_NextActionRuntime )
         m_NextActionRuntime->SetCurrentContextSampler( m_NextActionContextSampler );
+}
+
+
+void AI_AGENT_PANEL_MODEL::ConfigureNextActionInspectionReader( AI_NEXT_ACTION_INSPECTION_READER aReader )
+{
+    m_NextActionInspectionReader = std::move( aReader );
+    if( m_NextActionRuntime )
+        m_NextActionRuntime->SetInspectionReader( m_NextActionInspectionReader );
 }
 
 

@@ -4260,13 +4260,9 @@ AI_SUGGESTION_TRIGGER makeViewportDriftedViaTrigger()
 AI_NEXT_ACTION_CONTEXT_VERSION makeDependencyContext(
         const AI_SUGGESTION_TRIGGER& aTrigger )
 {
-    AI_NEXT_ACTION_CONTEXT_VERSION context;
+    auto context = AiNextActionContextVersionFromSnapshot( aTrigger.m_ContextSnapshot,
+                                                          aTrigger.m_Activity.m_Sequence );
     context.m_ContextVersion = aTrigger.m_ContextVersion;
-    context.m_ToolModeVersion =
-            static_cast<uint64_t>( aTrigger.m_ContextSnapshot.m_ToolState.m_Kind );
-    context.m_UiFocusVersion =
-            static_cast<uint64_t>( aTrigger.m_ContextSnapshot.m_PanelStates.size() );
-    context.m_ActivitySequence = aTrigger.m_Activity.m_Sequence;
     return context;
 }
 
@@ -13332,5 +13328,72 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsRuntimePreviewObjectsWithoutPublishEnvelope 
     BOOST_CHECK( !runtime.LatestActiveSuggestionId().has_value() );
 }
 
+
+BOOST_AUTO_TEST_CASE( CanvasEventInspectionIsExplicitCachedAndNotReportedAsEmpty )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    AI_OBSERVATION_PACKET packet;
+    packet.m_Kind = "placement";
+    packet.m_ContextSnapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    packet.m_ContextSnapshot.m_CanvasItemsDeferred = true;
+    packet.m_ContextVersion.m_DocumentId = "test-board";
+    auto packetJson = [&]() { return nlohmann::json::parse( packet.AsJsonText().ToStdString() ); };
+    BOOST_CHECK( packetJson()["editor_state"]["visible_count"].is_null() );
+    auto context = nlohmann::json::parse( packet.m_ContextSnapshot.AsJsonText().ToStdString() ).at( "kisurf_context" );
+    BOOST_CHECK( context.at( "visible_objects_deferred" ) == true );
+    BOOST_CHECK( !context.contains( "visible_object_count" ) );
+    BOOST_CHECK( packet.m_ContextSnapshot.AsPromptText().Contains( "visible objects: not observed" ) );
+
+    int reads = 0;
+    tools.SetInspectionReader( [&]( const AI_NEXT_ACTION_CONTEXT_VERSION& expected )
+            -> std::shared_ptr<const AI_CONTEXT_SNAPSHOT>
+    {
+        ++reads;
+        if( expected.m_DocumentId != "test-board" )
+            return {};
+        auto full = std::make_shared<AI_CONTEXT_SNAPSHOT>();
+        full->m_EditorKind = AI_EDITOR_KIND::Pcb;
+        full->m_VisibleObjects.emplace_back( KIID(), PCB_FOOTPRINT_T, "U1" );
+        return full;
+    } );
+    AI_TOOL_CALL_RECORD call;
+    call.m_ArgumentsJson = "{}";
+    call.m_ToolName = "observation_read";
+    BOOST_CHECK_EQUAL( reads, 0 );
+    auto result = tools.HandleToolCall( {}, call, packet );
+    BOOST_REQUIRE( result.m_Executed );
+    auto data = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    BOOST_CHECK_EQUAL( data["observation"]["editor_state"]["visible_count"], 1 );
+    call.m_ToolName = "kisurf_query_candidates";
+    BOOST_CHECK( tools.HandleToolCall( {}, call, packet ).m_Executed );
+    BOOST_CHECK_EQUAL( reads, 1 );
+    BOOST_CHECK( packetJson()["editor_state"]["visible_count"].is_null() );
+
+    AI_OBSERVATION_PACKET newer;
+    newer.m_ContextSnapshot.m_CanvasItemsDeferred = true;
+    newer.m_ContextVersion.m_DocumentId = "different-board";
+    auto missing = tools.HandleToolCall( {}, call, newer );
+    BOOST_CHECK( !missing.m_Executed );
+    BOOST_CHECK_EQUAL( missing.m_ErrorCode, "canvas_observation_unavailable" );
+}
+
+
+BOOST_AUTO_TEST_CASE( FixedRoutingWorkAnchorIgnoresPointerButNotNewLeg )
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::RoutingTrack;
+    auto identify = [&]( int start, int end, const char* layer )
+    {
+        nlohmann::json mode = { { "start", { { "x", start }, { "y", 0 } } },
+            { "current_end", { { "x", end }, { "y", 0 } } }, { "layer", layer }, { "net", "GND" } };
+        snapshot.m_ToolState.m_ModeContextJson = wxString::FromUTF8( mode.dump() );
+        return AiNextActionContextVersionFromSnapshot( snapshot, 1 ).DependencyFingerprint();
+    };
+    const auto leg = identify( 1, 2, "F.Cu" );
+    BOOST_CHECK_EQUAL( leg, identify( 1, 3, "F.Cu" ) );
+    BOOST_CHECK_NE( leg, identify( 3, 4, "F.Cu" ) );
+    BOOST_CHECK_NE( leg, identify( 1, 2, "B.Cu" ) );
+}
 
 BOOST_AUTO_TEST_SUITE_END()

@@ -213,8 +213,21 @@ release; the old HTTP request disconnected, and its persisted step recorded
 `cancelled`, zero published suggestions. Cancelling Board Setup left the PCB
 file byte-identical. A separate positive/negative runtime test changes focus
 only after successful script, render, validation and LLM review; only the
-unchanged focus may publish. Canvas placement/routing still take the full
-index path and are not covered by these focused-surface timings.
+unchanged focus may publish.
+
+**Canvas events on the same board.** PCB placement and routing now capture
+the native selection and current tool without enumerating or hashing the
+board. A Release run measured 18 us median / 22 us p95 for 100 selected-
+footprint adapter captures; these numbers exclude the panel and provider.
+Publication and acceptance sample the same dependencies. An explicit
+observation or candidate call may still need a full, synchronous editor
+inspection, reused within that event. In a Visual Studio GUI run on a
+temporary video board, finding R1 sent a placement event with unknown
+visible count. The loopback provider called `observation_read` and received
+14,247 indexed objects (count, not an unbounded object list) in the next
+turn, about 2.2 seconds later. The board file remained byte-identical.
+This run verifies selection-triggered placement and on-demand reads, not
+commercial model quality or the free-standing via tool activation.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

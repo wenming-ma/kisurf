@@ -26,6 +26,7 @@
 #include <project/net_settings.h>
 #include <project.h>
 #include <project/project_local_settings.h>
+#include <tool/selection.h>
 #include <zone.h>
 
 #include <map>
@@ -3263,11 +3264,38 @@ AI_CONTEXT_SNAPSHOT KISURF_AI_PCB_CONTEXT_ADAPTER::BuildWorkspaceSnapshot(
         snapshot = BuildIndex().BuildSnapshot();
     }
 
-    snapshot.m_DocumentId = m_Board.GetFileName();
-    if( snapshot.m_DocumentId.empty() )
-        snapshot.m_DocumentId = m_Board.m_Uuid.AsString();
-    if( m_Board.GetProject() )
-        snapshot.m_ProjectId = m_Board.GetProject()->GetProjectFullName();
-    snapshot.m_Version.m_DocumentRevision = m_Board.GetTimeStamp();
+    stampDocument( snapshot );
     return snapshot;
+}
+
+
+AI_CONTEXT_SNAPSHOT KISURF_AI_PCB_CONTEXT_ADAPTER::BuildCanvasEventSnapshot(
+        const SELECTION* aSelection ) const
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_CanvasItemsDeferred = true;
+    stampDocument( snapshot );
+    if( aSelection )
+    {
+        for( EDA_ITEM* item : *aSelection )
+        {
+            if( item->Type() == PCB_FOOTPRINT_T )
+                snapshot.m_SelectedObjects.push_back( makeFootprintRef( *static_cast<FOOTPRINT*>( item ) ) );
+            else
+                snapshot.m_SelectedObjects.emplace_back( item->m_Uuid, item->Type(), item->m_Uuid.AsString() );
+        }
+    }
+    return snapshot;
+}
+
+
+void KISURF_AI_PCB_CONTEXT_ADAPTER::stampDocument( AI_CONTEXT_SNAPSHOT& aSnapshot ) const
+{
+    aSnapshot.m_DocumentId = m_Board.GetFileName();
+    if( aSnapshot.m_DocumentId.empty() )
+        aSnapshot.m_DocumentId = m_Board.m_Uuid.AsString();
+    if( m_Board.GetProject() )
+        aSnapshot.m_ProjectId = m_Board.GetProject()->GetProjectFullName();
+    aSnapshot.m_Version.m_DocumentRevision = m_Board.GetTimeStamp();
 }

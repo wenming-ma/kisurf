@@ -79,6 +79,7 @@ struct KICOMMON_API AI_NEXT_ACTION_CONTEXT_VERSION
     uint64_t           m_ActivitySequence = 0;
     wxString           m_ViewportFingerprint;
     wxString           m_CursorRegionFingerprint;
+    wxString           m_WorkAnchorFingerprint;
 
     bool     IsValid() const;
     wxString AsJsonText() const;
@@ -113,6 +114,8 @@ struct KICOMMON_API AI_OBSERVATION_PACKET
     AI_CONTEXT_SNAPSHOT            m_ContextSnapshot;
     AI_ACTIVITY_RECORD             m_Activity;
     wxString                       m_ObservationJson;
+    // Immutable facts from an explicit inspection; never serialized into the event.
+    mutable std::shared_ptr<const AI_CONTEXT_SNAPSHOT> m_InspectedCanvas;
 
     wxString AsJsonText() const;
 };
@@ -488,6 +491,9 @@ private:
     uint64_t m_LastActivitySequence = 0;
 };
 
+using AI_NEXT_ACTION_INSPECTION_READER = std::function<std::shared_ptr<const AI_CONTEXT_SNAPSHOT>(
+        const AI_NEXT_ACTION_CONTEXT_VERSION& )>;
+
 class KICOMMON_API AI_NEXT_ACTION_TOOL_REGISTRY
 {
 public:
@@ -498,6 +504,7 @@ public:
     void SetServices( AI_SESSION_VALIDATION_SERVICE* aValidationService,
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
     void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
+    void SetInspectionReader( AI_NEXT_ACTION_INSPECTION_READER aReader ) { m_InspectionReader = std::move( aReader ); }
 
     bool HasHiddenAttemptServices() const;
     std::optional<std::vector<AI_OBJECT_REF>> BoardPreviewObjects( const AI_EXECUTION_SESSION& aSession ) const;
@@ -521,6 +528,7 @@ public:
             AI_EXECUTION_SESSION* aAttemptSession = nullptr ) const;
 
 private:
+    AI_NEXT_ACTION_INSPECTION_READER m_InspectionReader;
     AI_SESSION_VALIDATION_SERVICE* m_ValidationService = nullptr;
     AI_SESSION_PREVIEW_SERVICE*    m_PreviewService = nullptr;
     AI_PYTHON_WORKER*              m_PythonWorker = nullptr;
@@ -588,6 +596,7 @@ public:
     void SetServices( AI_SESSION_VALIDATION_SERVICE* aValidationService,
                       AI_SESSION_PREVIEW_SERVICE* aPreviewService );
     void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
+    void SetInspectionReader( AI_NEXT_ACTION_INSPECTION_READER aReader ) { m_Tools.SetInspectionReader( std::move( aReader ) ); }
     void SetCurrentContextSampler(
             std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> aSampler );
     void SetPromptTraceStore( AI_PROMPT_TRACE_STORE* aStore );

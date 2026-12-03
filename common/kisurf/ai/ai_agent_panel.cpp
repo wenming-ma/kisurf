@@ -2221,7 +2221,7 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     auto sampleCurrentContext =
             [this]()
             {
-                AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
+                AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Event );
                 uint64_t latestActivitySequence = 0;
 
                 for( const AI_ACTIVITY_RECORD& activity : m_Model->ActivityRecords() )
@@ -2233,50 +2233,50 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
             };
     std::shared_ptr<NEXT_ACTION_UPDATE_STATE> nextActionLife =
             m_NextActionUpdateState;
-    m_Model->ConfigureNextActionCurrentContextSampler(
-            [this, nextActionLife,
-             sampleCurrentContext = std::move( sampleCurrentContext )]()
-            {
-                if( !nextActionLife || !nextActionLife->m_Alive.load() )
-                    return AI_NEXT_ACTION_CONTEXT_VERSION();
+    auto onEditor = [nextActionLife]( auto read, std::chrono::seconds timeout )
+    {
+        using RESULT = decltype( read() );
+        if( !nextActionLife || !nextActionLife->m_Alive.load() )
+            return RESULT{};
+        if( wxThread::IsMain() )
+            return read();
 
-                if( wxThread::IsMain() )
-                    return sampleCurrentContext();
-
-                auto promise = std::make_shared<
-                        std::promise<AI_NEXT_ACTION_CONTEXT_VERSION>>();
-                std::future<AI_NEXT_ACTION_CONTEXT_VERSION> future =
-                        promise->get_future();
-
-                CallAfter(
-                        [nextActionLife, promise, sampleCurrentContext]()
-                        {
-                            if( !nextActionLife->m_Alive.load() )
-                            {
-                                promise->set_value(
-                                        AI_NEXT_ACTION_CONTEXT_VERSION() );
-                                return;
-                            }
-
-                            try
-                            {
-                                promise->set_value( sampleCurrentContext() );
-                            }
-                            catch( ... )
-                            {
-                                promise->set_exception(
-                                        std::current_exception() );
-                            }
-                        } );
-
-                if( future.wait_for( std::chrono::seconds( 2 ) )
-                    != std::future_status::ready )
-                {
-                    return AI_NEXT_ACTION_CONTEXT_VERSION();
-                }
-
-                return future.get();
-            } );
+        const auto generation = nextActionLife->m_Generation.load();
+        const auto deadline = std::chrono::steady_clock::now() + timeout;
+        auto current = [nextActionLife, generation, deadline]()
+        {
+            return nextActionLife->m_Alive.load() && generation == nextActionLife->m_Generation.load()
+                   && std::chrono::steady_clock::now() < deadline;
+        };
+        auto promise = std::make_shared<std::promise<RESULT>>();
+        auto future = promise->get_future();
+        wxTheApp->CallAfter( [current, promise, read = std::move( read )]()
+        {
+            try { promise->set_value( current() ? read() : RESULT{} ); }
+            catch( ... ) { promise->set_exception( std::current_exception() ); }
+        } );
+        while( current() )
+        {
+            if( future.wait_for( std::chrono::milliseconds( 50 ) ) == std::future_status::ready )
+                return current() ? future.get() : RESULT{};
+        }
+        return RESULT{};
+    };
+    m_Model->ConfigureNextActionCurrentContextSampler( [sampleCurrentContext, onEditor]()
+    {
+        return onEditor( sampleCurrentContext, std::chrono::seconds( 2 ) );
+    } );
+    m_Model->ConfigureNextActionInspectionReader( [this, sampleCurrentContext, onEditor](
+            const AI_NEXT_ACTION_CONTEXT_VERSION& expected )
+    {
+        return onEditor( [this, sampleCurrentContext, expected]() -> std::shared_ptr<const AI_CONTEXT_SNAPSHOT>
+        {
+            if( sampleCurrentContext().DependencyFingerprint() != expected.DependencyFingerprint() )
+                return {};
+            return std::make_shared<AI_CONTEXT_SNAPSHOT>(
+                    contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Inspection ) );
+        }, std::chrono::seconds( 30 ) );
+    } );
     m_ToolExecutor.reset();
     m_ToolRegistry.reset();
     m_RuntimeToolCallHandler.reset();
@@ -2445,7 +2445,7 @@ AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
 
     if( view.m_HasProviderRecovery )
     {
-        AI_CONTEXT_SNAPSHOT snapshot = baseContextSnapshot();
+        AI_CONTEXT_SNAPSHOT snapshot = baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event );
         AI_PROVIDER_RECOVERY_PREFLIGHT_CONTEXT recoveryContext;
         recoveryContext.m_DocumentRevision = snapshot.m_Version.m_DocumentRevision;
 
@@ -2486,12 +2486,12 @@ AI_PANEL_STATE_RECORD AI_AGENT_PANEL::SemanticPanelStateRecord() const
 }
 
 
-AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::baseContextSnapshot() const
+AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::baseContextSnapshot( AI_WORKSPACE_CAPTURE aCapture ) const
 {
     AI_CONTEXT_SNAPSHOT snapshot;
 
     if( m_ContextProvider )
-        snapshot = m_ContextProvider();
+        snapshot = m_ContextProvider( aCapture );
 
     if( snapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
         snapshot.m_EditorKind = m_EditorKind;
@@ -2500,9 +2500,9 @@ AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::baseContextSnapshot() const
 }
 
 
-AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::contextSnapshotWithPanelState() const
+AI_CONTEXT_SNAPSHOT AI_AGENT_PANEL::contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE aCapture ) const
 {
-    AI_CONTEXT_SNAPSHOT snapshot = baseContextSnapshot();
+    AI_CONTEXT_SNAPSHOT snapshot = baseContextSnapshot( aCapture );
 
     AiUpsertPanelStateRecord( snapshot, SemanticPanelStateRecord() );
     return snapshot;
@@ -2672,7 +2672,7 @@ bool AI_AGENT_PANEL::AcceptLatestSuggestion()
     if( !m_AcceptSuggestionHandler )
         return false;
 
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
+    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Event );
     uint64_t latestActivitySequence = 0;
 
     for( const AI_ACTIVITY_RECORD& activity : m_Model->ActivityRecords() )
@@ -2781,7 +2781,7 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
         return false;
     }
 
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
+    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Event );
     if( !AiAgentSnapshotNeedsNextActionTick( snapshot ) )
     {
         m_LastNextActionTickFingerprint.Clear();

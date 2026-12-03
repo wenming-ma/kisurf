@@ -252,7 +252,7 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     m_selectionFilterPanel = new PANEL_SCH_SELECTION_FILTER( this );
     m_designBlocksPane = new SCH_DESIGN_BLOCK_PANE( this, nullptr, m_designBlockHistoryList );
     m_agentPanel = new AI_AGENT_PANEL( this, AI_EDITOR_KIND::Schematic,
-            [this]()
+            [this]( AI_WORKSPACE_CAPTURE )
             {
                 AI_CONTEXT_INDEX index( AI_EDITOR_KIND::Schematic );
 

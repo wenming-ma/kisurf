@@ -355,7 +355,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     refreshAiPcbSessionServices();
 
     m_agentPanel = new AI_AGENT_PANEL( this, AI_EDITOR_KIND::Pcb,
-            [this]()
+            [this]( AI_WORKSPACE_CAPTURE aCapture )
             {
                 BOARD* board = GetBoard();
                 if( !board )
@@ -365,14 +365,17 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
                     return adapter.BuildWorkspaceSnapshot( m_boardSetupDlg->SemanticPanelStateRecord() );
 
-                AI_CONTEXT_SNAPSHOT snapshot = adapter.BuildWorkspaceSnapshot();
+                auto* selection = GetToolManager() ? GetToolManager()->GetTool<PCB_SELECTION_TOOL>() : nullptr;
+                AI_CONTEXT_SNAPSHOT snapshot = aCapture == AI_WORKSPACE_CAPTURE::Event
+                        ? adapter.BuildCanvasEventSnapshot( selection ? &selection->GetSelection() : nullptr )
+                        : adapter.BuildWorkspaceSnapshot();
                 if( m_aiToolStateProvider )
                 {
-                    snapshot.m_ToolState = m_aiToolStateProvider->BuildToolState( snapshot.m_Version );
+                    snapshot.m_ToolState = m_aiToolStateProvider->BuildToolState( snapshot.m_Version, aCapture );
                     AppendAiToolStateAnchors( snapshot );
                 }
 
-                if( GetToolManager() )
+                if( aCapture == AI_WORKSPACE_CAPTURE::Inspection && GetToolManager() )
                 {
                     snapshot.m_Actions = AI_ACTION_CATALOG::Build(
                             GetToolManager()->GetActionManager(), AI_EDITOR_KIND::Pcb, 128 );

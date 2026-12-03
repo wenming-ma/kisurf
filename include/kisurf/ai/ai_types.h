@@ -241,6 +241,8 @@ struct KICOMMON_API AI_PANEL_STATE_RECORD
     bool HasState() const;
 };
 
+enum class AI_WORKSPACE_CAPTURE { Event, Inspection };
+
 struct KICOMMON_API AI_CONTEXT_SNAPSHOT
 {
     AI_EDITOR_KIND                    m_EditorKind = AI_EDITOR_KIND::Unknown;
@@ -256,6 +258,7 @@ struct KICOMMON_API AI_CONTEXT_SNAPSHOT
     std::vector<AI_CONTEXT_ANCHOR>     m_Anchors;
     std::vector<AI_PANEL_STATE_RECORD> m_PanelStates;
     wxString                          m_Summary;
+    bool                              m_CanvasItemsDeferred = false;
 
     bool HasContext() const;
     wxString AsPromptText( size_t aMaxObjects = 25, size_t aMaxActions = 25,

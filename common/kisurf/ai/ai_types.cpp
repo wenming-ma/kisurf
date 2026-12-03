@@ -801,7 +801,10 @@ wxString AI_CONTEXT_SNAPSHOT::AsPromptText( size_t aMaxObjects, size_t aMaxActio
     if( m_ToolState.HasToolState() )
         text << wxS( "current tool state:\n" ) << m_ToolState.AsPromptText();
 
-    appendObjectList( text, wxS( "visible objects" ), m_VisibleObjects, aMaxObjects );
+    if( m_CanvasItemsDeferred )
+        text << wxS( "visible objects: not observed\n" );
+    else
+        appendObjectList( text, wxS( "visible objects" ), m_VisibleObjects, aMaxObjects );
     appendObjectList( text, wxS( "selected objects" ), m_SelectedObjects, aMaxObjects );
 
     text << wxS( "available actions: " ) << m_Actions.size() << wxS( "\n" );
@@ -959,8 +962,13 @@ wxString AI_CONTEXT_SNAPSHOT::AsJsonText( size_t aMaxObjects, size_t aMaxActions
                            { "text", toUtf8String( m_Version.AsString() ) } };
     context["summary"] = toUtf8String( m_Summary );
     context["dynamic_context"] = dynamicContextJson( *this );
-    context["visible_object_count"] = m_VisibleObjects.size();
-    context["visible_objects"] = objectRefsJson( m_VisibleObjects, aMaxObjects );
+    if( m_CanvasItemsDeferred )
+        context["visible_objects_deferred"] = true;
+    else
+    {
+        context["visible_object_count"] = m_VisibleObjects.size();
+        context["visible_objects"] = objectRefsJson( m_VisibleObjects, aMaxObjects );
+    }
     context["selected_object_count"] = m_SelectedObjects.size();
     context["selected_objects"] = objectRefsJson( m_SelectedObjects, aMaxObjects );
     context["action_count"] = m_Actions.size();

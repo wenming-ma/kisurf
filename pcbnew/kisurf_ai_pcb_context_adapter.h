@@ -14,6 +14,7 @@
 #include <optional>
 
 class BOARD;
+class SELECTION;
 
 class KISURF_AI_PCB_CONTEXT_ADAPTER
 {
@@ -21,9 +22,11 @@ public:
     explicit KISURF_AI_PCB_CONTEXT_ADAPTER( BOARD& aBoard );
 
     AI_CONTEXT_INDEX BuildIndex() const;
+    AI_CONTEXT_SNAPSHOT BuildCanvasEventSnapshot( const SELECTION* aSelection ) const;
     AI_CONTEXT_SNAPSHOT BuildWorkspaceSnapshot(
             std::optional<AI_PANEL_STATE_RECORD> aFocusedSurface = std::nullopt ) const;
 
 private:
+    void stampDocument( AI_CONTEXT_SNAPSHOT& aSnapshot ) const;
     BOARD& m_Board;
 };

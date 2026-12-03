@@ -24,6 +24,7 @@
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf_ai_pcb_object_resolver.h>
 #include <kisurf_ai_pcb_context_adapter.h>
+#include <tools/pcb_selection.h>
 #include <kisurf_ai_pcb_preview_adapter.h>
 #include <kisurf_ai_pcb_session_apply_adapter.h>
 #include <kisurf_ai_pcb_session_preview_service.h>
@@ -487,6 +488,44 @@ BOOST_AUTO_TEST_CASE( VideoBoardSetupObservesOnlyTheFocusedSurface )
     BOOST_CHECK_NE( changedCell, fingerprint( adapter.BuildWorkspaceSnapshot( page ) ) );
 }
 
+
+BOOST_AUTO_TEST_CASE( VideoPlacementEventReadsOnlyNativeSelection )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "video/video.kicad_pcb" ) );
+    BOOST_REQUIRE( board && board->Tracks().size() > 8000 && board->Footprints().size() >= 2 );
+    KISURF_AI_PCB_CONTEXT_ADAPTER adapter( *board );
+    auto it = board->Footprints().begin();
+    auto* first = *it++;
+    auto* second = *it;
+    PCB_SELECTION selection;
+    selection.Add( first );
+    auto capture = [&]() { return adapter.BuildCanvasEventSnapshot( &selection ); };
+    auto identify = [&]() { return AiNextActionContextVersionFromSnapshot( capture(), 1 ).DependencyFingerprint(); };
+    const auto before = identify();
+    std::vector<double> us;
+    for( int i = 0; i < 100; ++i )
+    {
+        auto start = std::chrono::steady_clock::now();
+        auto event = capture();
+        us.push_back( std::chrono::duration<double, std::micro>( std::chrono::steady_clock::now() - start ).count() );
+        BOOST_REQUIRE( event.m_CanvasItemsDeferred && event.m_VisibleObjects.empty() && event.m_Anchors.empty() );
+        BOOST_REQUIRE_EQUAL( event.m_SelectedObjects.size(), 1u );
+        BOOST_CHECK( event.m_SelectedObjects.front().m_Uuid == first->m_Uuid );
+        BOOST_CHECK_EQUAL( event.m_Version.m_DocumentRevision, board->GetTimeStamp() );
+    }
+    std::sort( us.begin(), us.end() );
+    BOOST_TEST_MESSAGE( "video PCB placement event: median " << us[49] << " us, p95 " << us[94]
+                        << " us (100 native selected-footprint captures; no provider)" );
+    selection.Clear();
+    selection.Add( second );
+    BOOST_CHECK_NE( before, identify() );
+    selection.Add( first );
+    const auto both = identify();
+    selection.Clear();
+    selection.Add( first );
+    selection.Add( second );
+    BOOST_CHECK_EQUAL( both, identify() );
+}
 
 BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )
 {

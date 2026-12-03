@@ -974,6 +974,15 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 ## 12. Source Spike Status And Remaining Verification
 
+On the PCB canvas, an event captures the document revision, native selection
+and current tool, not a board index or content hash. A routing suggestion is
+bound to the fixed start, net and layer, never the moving end. Selection
+identity is the unordered set of selected UUIDs. The same event capture is
+used for publication and acceptance. A deferred inventory is unknown, not
+empty. Only an explicit observation or candidate tool may request the
+detailed canvas index; it must read on the editor thread and refuse a
+different event context. The detailed index is not part of the event history.
+
 While Board Setup owns the workspace, the suspended canvas tool is not the
 current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published
