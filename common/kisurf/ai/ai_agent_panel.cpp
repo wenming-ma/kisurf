@@ -911,11 +911,10 @@ private:
         m_BaseUrl->SetValue( profile.m_BaseUrl );
         m_Model->SetValue( profile.m_Model );
         m_ApiKey->SetValue( profile.m_ApiKey );
-        m_ContextLength->SetValue(
-                wxString::Format(
-                        wxS( "%llu" ),
-                        static_cast<unsigned long long>(
-                                profile.m_ContextLengthTokens ) ) );
+        m_ContextLength->SetHint( _( "Automatic (200,000 if unavailable)" ) );
+        m_ContextLength->SetValue( profile.m_ContextLengthTokens
+                ? wxString::Format( wxS( "%llu" ), static_cast<unsigned long long>( profile.m_ContextLengthTokens ) )
+                : wxString() );
         m_DeleteProfileButton->Enable( m_Config.m_Profiles.size() > 1 );
     }
 
@@ -933,7 +932,9 @@ private:
 
         unsigned long long contextLength = 0;
 
-        if( m_ContextLength->GetValue().ToULongLong( &contextLength ) )
+        if( m_ContextLength->GetValue().empty() )
+            profile.m_ContextLengthTokens = 0;
+        else if( m_ContextLength->GetValue().ToULongLong( &contextLength ) )
         {
             profile.m_ContextLengthTokens =
                     static_cast<size_t>( contextLength );
@@ -1864,7 +1865,7 @@ AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
     m_NextActionAgentToggle->SetValue( m_Model->NextActionAgentEnabled() );
 
     AI_MODEL_PROFILE profile = AI_MODEL_CONFIG_STORE::LoadActiveUserProfile();
-    m_Model->SetModelContextLengthTokens( profile.m_ContextLengthTokens );
+    m_Model->SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( profile ) );
 
     m_TimelineHistory = AiAgentTimelineItemsFromMessages( m_Model->Messages() );
     updateModeControls();
@@ -2410,7 +2411,7 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
     if( !activeProfile )
         return false;
 
-    m_Model->SetModelContextLengthTokens( activeProfile->m_ContextLengthTokens );
+    m_Model->SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( *activeProfile ) );
     m_Model->SetProvider( MakeAiProviderFromProfile( *activeProfile ) );
     m_Model->SetNextActionProvider( MakeAiProviderFromProfile( *activeProfile ) );
     updateComposerStatus();

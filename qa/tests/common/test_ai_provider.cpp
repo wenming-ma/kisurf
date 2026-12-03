@@ -3,6 +3,7 @@
 #include <kisurf/ai/ai_provider_input_compiler.h>
 #include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_provider.h>
+#include <thread_pool.h>
 
 #include "ai_test_provider_context.h"
 
@@ -94,13 +95,13 @@ public:
             WSACleanup();
     }
 
-    bool Start( const std::string& aSseBody )
+    bool Start( const std::string& aSseBody, const std::string& aContentType = "text/event-stream" )
     {
         if( !m_WsaStarted )
             return false;
 
         m_Response = "HTTP/1.1 200 OK\r\n"
-                     "Content-Type: text/event-stream\r\n"
+                     "Content-Type: " + aContentType + "\r\n"
                      "Connection: close\r\n"
                      "Content-Length: "
                      + std::to_string( aSseBody.size() )
@@ -567,6 +568,68 @@ size_t countSubstring( const std::string& aText, const std::string& aNeedle )
 } // namespace
 
 BOOST_AUTO_TEST_SUITE( AiNativeProvider )
+
+
+BOOST_AUTO_TEST_CASE( ContextDiscoveryIsSharedNonblockingAndBoundToItsProfile )
+{
+    ENV_GUARD guard( "KISURF_AI_PROVIDER" );
+    wxUnsetEnv( "KISURF_AI_PROVIDER" );
+    AI_MODEL_PROFILE profile;
+    profile.m_BaseUrl = "http://localhost/v1";
+    profile.m_ApiKey = "test-key";
+    profile.m_Model = "route/model";
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    std::atomic_int calls = 0;
+    AI_HTTP_HANDLER http = [&]( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE& r, wxString& )
+    {
+        ++calls;
+        gate.wait_for( std::chrono::seconds( 4 ) );
+        r.m_StatusCode = 200;
+        r.m_Body = R"({"data":[{"id":"route/model-large","context_length":999},{"id":"route/model","context_length":32000}]})";
+        return true;
+    };
+    auto discovered = AI_MODEL_CONTEXT_WINDOW::ForProfile( profile, http );
+    AI_AGENT_SESSION_RUNTIME first, second;
+    first.SetModelContextWindow( discovered );
+    second.SetModelContextWindow( discovered );
+    BOOST_CHECK_EQUAL( first.ContextOutputTokenLimit(), 160000u );
+    profile.m_ContextLengthTokens = 10000;
+    first.SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( profile, http ) );
+    release.set_value();
+    GetKiCadThreadPool().wait();
+    BOOST_CHECK_EQUAL( first.ContextOutputTokenLimit(), 8000u );
+    BOOST_CHECK_EQUAL( second.ContextOutputTokenLimit(), 25600u );
+    BOOST_CHECK_EQUAL( calls.load(), 1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ContextDiscoveryIgnoresInvalidMetadataAndOutputLimits )
+{
+    ENV_GUARD guard( "KISURF_AI_PROVIDER" );
+    wxUnsetEnv( "KISURF_AI_PROVIDER" );
+    AI_MODEL_PROFILE profile;
+    profile.m_BaseUrl = "http://localhost/v1";
+    profile.m_Model = "x";
+    profile.m_ApiKey = "test-key";
+    auto check = [&]( int status, const char* body, size_t expected )
+    {
+        auto window = AI_MODEL_CONTEXT_WINDOW::ForProfile( profile,
+                [=]( const AI_HTTP_REQUEST&, AI_HTTP_RESPONSE& r, wxString& )
+                {
+                    r.m_StatusCode = status;
+                    r.m_Body = body;
+                    return true;
+                } );
+        GetKiCadThreadPool().wait();
+        BOOST_CHECK_EQUAL( window.Tokens(), expected );
+    };
+    check( 502, R"({"data":[{"id":"x","context_length":7000}]})", 200000 );
+    check( 200, "<html>", 200000 );
+    check( 200, R"({"data":[{"id":"x","max_output_tokens":4000},{"id":"xy","context_length":32000}]})", 200000 );
+    check( 200, R"({"data":[{"id":"x","context_length":-2,"max_model_len":"32000"}]})", 200000 );
+    check( 200, R"({"data":[{"id":"x","context_length":0,"max_model_len":65536}]})", 65536 );
+}
 
 
 BOOST_AUTO_TEST_CASE( OpenAiAdapterMapsCanonicalContextAtWireBoundary )
@@ -1059,7 +1122,7 @@ BOOST_AUTO_TEST_CASE( OpenAiDefaultHttpHandlerUsesTotalTimeout )
             "bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aResponse,",
             "AI_PROVIDER_RESPONSE providerError(" );
 
-    const size_t connectTimeout = httpBody.find( "curl.SetConnectTimeout( 20 )" );
+    const size_t connectTimeout = httpBody.find( "curl.SetConnectTimeout(" );
     const size_t totalTimeout = httpBody.find( "curl.SetTimeout(" );
     const size_t perform = httpBody.find( "curl.Perform()" );
 
@@ -1244,6 +1307,31 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderSeparatesReasoningFromAnswerDeltas )
 
 
 #ifdef _WIN32
+BOOST_AUTO_TEST_CASE( ProfileContextDiscoveryReadsCatalogOverRealHttp )
+{
+    ENV_GUARD guard( "KISURF_AI_PROVIDER" );
+    wxUnsetEnv( "KISURF_AI_PROVIDER" );
+    LOOPBACK_SSE_SERVER server;
+    BOOST_REQUIRE( server.Start( R"({"data":[{"id":"a/b","context_length":96000}]})", "application/json" ) );
+    AI_MODEL_PROFILE profile;
+    profile.m_BaseUrl = wxString::Format( "http://127.0.0.1:%u/v1/", server.Port() );
+    profile.m_Model = "a/b";
+    profile.m_ApiKey = "local-test";
+    auto window = AI_MODEL_CONTEXT_WINDOW::ForProfile( profile );
+    GetKiCadThreadPool().wait();
+    server.Join();
+    BOOST_CHECK_EQUAL( window.Tokens(), 96000u );
+    BOOST_CHECK( server.RequestText().starts_with( "GET /v1/models HTTP/" ) );
+    const std::string& wire = server.RequestText();
+    const std::string header = "\r\nAuthorization:";
+    auto pos = wire.find( header );
+    BOOST_REQUIRE_NE( pos, std::string::npos );
+    auto value = wire.find_first_not_of( " \t", pos + header.size() );
+    BOOST_REQUIRE_NE( value, std::string::npos );
+    BOOST_CHECK_EQUAL( wire.substr( value, wire.find( "\r\n", value ) - value ), "Bearer local-test" );
+    BOOST_CHECK( server.RequestText().ends_with( "\r\n\r\n" ) );
+}
+
 BOOST_AUTO_TEST_CASE( OpenAiProviderDefaultHttpHandlerStreamsFromLoopbackSse )
 {
     LOOPBACK_SSE_SERVER server;
@@ -3338,7 +3426,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
             registry.ProjectModelTools( AI_AGENT_PROFILE_KIND::NextAction );
     BOOST_CHECK_LE( AiTestOpenAiToolsJson( request.m_Context.m_Tools ).length()
                     + AiChatAgentSystemPrompt().length(),
-            settings.ContextOutputTokenLimit() );
+            request.m_ContextOutputTokenLimit );
 
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 

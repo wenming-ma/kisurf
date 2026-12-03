@@ -1,6 +1,7 @@
 #pragma once
 
 #include <kicommon.h>
+#include <kisurf/ai/ai_model_context_window.h>
 #include <kisurf/ai/ai_types.h>
 
 #include <cstddef>
@@ -33,7 +34,8 @@ public:
     wxString TranscriptSummary() const;
     AI_CHAT_TRANSCRIPT_ARCHIVE BuildTranscriptArchive() const;
 
-    void SetModelContextLengthTokens( size_t aContextLengthTokens );
+    void SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow ) { m_Window = std::move( aWindow ); }
+    const AI_MODEL_CONTEXT_WINDOW& ModelContextWindow() const { return m_Window; }
     size_t EffectiveContextLengthTokens() const;
     size_t ContextOutputTokenLimit() const;
     bool ShouldCompactMessages() const;
@@ -65,9 +67,7 @@ public:
     void StartNewConversation( uint64_t aConversationId );
 
 private:
-    static constexpr size_t DEFAULT_CONTEXT_LENGTH_TOKENS = 200000;
-
     uint64_t                      m_ActiveConversationId = 1;
-    size_t                        m_ContextLengthTokens = 0;
+    AI_MODEL_CONTEXT_WINDOW       m_Window;
     std::vector<AI_AGENT_MESSAGE> m_Messages;
 };

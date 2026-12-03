@@ -70,7 +70,7 @@ public:
     }
     void SetProvider( std::unique_ptr<AI_PROVIDER> aProvider );
     void SetNextActionProvider( std::unique_ptr<AI_PROVIDER> aProvider );
-    void SetModelContextLengthTokens( size_t aContextLengthTokens );
+    void SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow );
     void SetPromptTraceStore( AI_PROMPT_TRACE_STORE* aStore );
     const wxString& PromptTraceStorePath() const;
     void SetMemoryStore( AI_MEMORY_STORE* aStore );
@@ -211,7 +211,6 @@ private:
     bool                                    m_NextActionAgentEnabled = false;
     uint64_t                                m_LastRequestId = 0;
     uint64_t                                m_ChatActivityBoundarySequence = 0;
-    size_t                                  m_ContextOutputTokenLimit = 160000;
     wxString                                m_LastChatProjectId;
     wxString                                m_LastChatDocumentId;
     wxString                                m_LastNextActionProjectId;

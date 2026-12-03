@@ -309,7 +309,9 @@ Configure the provider from inside the editor:
 1. Open `AI -> Model Settings...`.
 2. Alternatively, open `AI -> Agent` and click `Model...` in the Agent pane.
 3. Choose `OpenAI-compatible`.
-4. Set the base URL, model, API key, and optional research folder.
+4. Set the base URL, model, and API key. Leave **Context length** empty for
+   automatic discovery, or enter a positive token count to override it. Clear a
+   previously saved number to switch that profile to automatic discovery.
 5. Press OK; the Agent reloads the model provider for the next chat or
    Next Action suggestion.
 
@@ -320,9 +322,10 @@ Normal Agent runtime configuration is loaded from Model Settings; OpenAI API
 key, base URL, and model environment variables are not used as default runtime
 credentials. Use `KISURF_AI_PROVIDER=stub` only when you deliberately want the
 offline deterministic provider.
-If a research folder is configured, `.md`, `.txt`, `.text`, `.markdown`, and
-`.rst` files are loaded as local text memory for the current project/document
-and can be retrieved by both Chat Agent and Next Action provider requests.
+Automatic discovery reads the configured endpoint's model catalog once on
+profile activation. Both agents use 200,000 tokens until an exact model match
+reports a window; an unavailable catalog is not a chat error. Compaction
+starts at 80% of the window, counting model output tokens only.
 The `Anthropic-compatible` option is visible for future switching, but this
 developer-preview branch only implements OpenAI-compatible runtime calls.
 

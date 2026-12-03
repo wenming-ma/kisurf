@@ -73,11 +73,8 @@ struct KICOMMON_API AI_PROVIDER_SETTINGS
     wxString m_BaseUrl;
     wxString m_ApiKey;
     wxString m_Model;
-    size_t   m_ContextLengthTokens = 0;
 
     bool   HasApiKey() const;
-    size_t EffectiveContextLengthTokens() const;
-    size_t ContextOutputTokenLimit() const;
 
     static wxString DefaultBaseUrl();
     static wxString DefaultModel();

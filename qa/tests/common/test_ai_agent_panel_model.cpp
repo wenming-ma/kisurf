@@ -1882,7 +1882,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReusesImmediatelyRecordedUserMessage )
 BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelOutputTokenLimit )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    model.SetModelContextLengthTokens( 100000 );
+    model.SetModelContextWindow( 100000 );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -1904,7 +1904,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestUsesConfiguredModelOutputTokenLimit )
 BOOST_AUTO_TEST_CASE( PreparedChatRequestKeepsCompleteHistoryBelowContextBudget )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
-    model.SetModelContextLengthTokens( 100000 );
+    model.SetModelContextWindow( 100000 );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -1956,7 +1956,7 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestReportsOmittedHistoryWhenContextBudgetR
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
     provider->m_OutputTokens = 900;
     AI_AGENT_PANEL_MODEL model( std::move( provider ) );
-    model.SetModelContextLengthTokens( 1000 );
+    model.SetModelContextWindow( 1000 );
 
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;

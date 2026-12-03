@@ -184,7 +184,6 @@ AI_MODEL_PROFILE AiDefaultModelProfile()
     profile.m_ProviderKind = AI_MODEL_PROVIDER_KIND::OpenAiCompatible;
     profile.m_BaseUrl = AI_PROVIDER_SETTINGS::DefaultBaseUrl();
     profile.m_Model = AI_PROVIDER_SETTINGS::DefaultModel();
-    profile.m_ContextLengthTokens = AI_PROVIDER_SETTINGS::DefaultContextLengthTokens();
     return profile;
 }
 
@@ -210,9 +209,6 @@ void AI_MODEL_PROFILE::Normalize()
 
     if( m_Model.IsEmpty() )
         m_Model = defaultModel( m_ProviderKind );
-
-    if( m_ContextLengthTokens == 0 )
-        m_ContextLengthTokens = AI_PROVIDER_SETTINGS::DefaultContextLengthTokens();
 
     m_ApiKey.Trim( true ).Trim( false );
 }

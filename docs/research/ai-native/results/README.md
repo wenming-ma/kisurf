@@ -56,6 +56,14 @@ The only current compaction threshold is cumulative model-generated output
 tokens: 80% of the configured model context length, or 160K when the context
 length is unknown and the 200K default applies. User/system text, tool catalogs,
 tool execution results, and typed images do not count toward that threshold.
+With a blank context length, both agents share the same nonblocking model
+catalog lookup for that profile activation. A Visual Studio GUI test on a
+temporary PIC programmer board observed one loopback catalog request reporting
+12,500 tokens and six consecutive Chat provider turns with a 10,000-token
+threshold. The scripted provider queried the board, created, moved and deleted
+a test via, then queried again. The saved board still had its original six
+vias and 370 segments. This is a transport/editor test, not a commercial-model
+quality measurement.
 There are no separate Chat/Next Action, tool-result, visual, activity, or memory
 context budgets. Oversized JSON tool results use bounded delivery, independently
 of history compaction: the continuation receives a preview and, if storage

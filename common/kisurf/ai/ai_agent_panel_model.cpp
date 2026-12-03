@@ -407,7 +407,7 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     request.m_EditorKind = aEditorKind;
     request.m_ContextSnapshot = std::move( aContextSnapshot );
-    request.m_ContextOutputTokenLimit = m_ContextOutputTokenLimit;
+    request.m_ContextOutputTokenLimit = m_ChatSessionRuntime.ContextOutputTokenLimit();
     request.m_ContextOutputTokens = m_ChatSessionRuntime.ModelOutputTokens();
 
     if( request.m_ContextSnapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
@@ -437,10 +437,9 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
 
     request.m_Context.m_Messages =
             AI_AGENT_SESSION_RUNTIME::BuildModelMessages( priorMessages,
+                                                          request.m_ContextOutputTokenLimit );
 
-    request.m_ContextOutputTokenLimit );
-
-    if( m_ChatSessionRuntime.ShouldCompactMessages() )
+    if( request.m_ContextOutputTokens >= request.m_ContextOutputTokenLimit )
     {
         request.m_Context.m_HistorySummary =
             AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
@@ -1012,8 +1011,7 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
         if( m_NextActionSessionStore )
             m_NextActionRuntime->SetSessionStore( m_NextActionSessionStore );
 
-        m_NextActionRuntime->SetModelContextLengthTokens(
-                m_ChatSessionRuntime.EffectiveContextLengthTokens() );
+        m_NextActionRuntime->SetModelContextWindow( m_ChatSessionRuntime.ModelContextWindow() );
 
         if( m_NextActionPythonWorker )
             m_NextActionRuntime->SetPythonWorker( m_NextActionPythonWorker.get() );
@@ -1025,13 +1023,12 @@ void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> a
 }
 
 
-void AI_AGENT_PANEL_MODEL::SetModelContextLengthTokens( size_t aContextLengthTokens )
+void AI_AGENT_PANEL_MODEL::SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow )
 {
-    m_ChatSessionRuntime.SetModelContextLengthTokens( aContextLengthTokens );
-    m_ContextOutputTokenLimit = m_ChatSessionRuntime.ContextOutputTokenLimit();
+    m_ChatSessionRuntime.SetModelContextWindow( aWindow );
 
     if( m_NextActionRuntime )
-        m_NextActionRuntime->SetModelContextLengthTokens( aContextLengthTokens );
+        m_NextActionRuntime->SetModelContextWindow( std::move( aWindow ) );
 }
 
 
@@ -1147,7 +1144,7 @@ std::optional<wxString> AI_AGENT_PANEL_MODEL::ActiveDocumentWriteOwnerNamespace(
 void AI_AGENT_PANEL_MODEL::ReloadDefaultProviders()
 {
     AI_MODEL_PROFILE profile = AI_MODEL_CONFIG_STORE::LoadActiveUserProfile();
-    SetModelContextLengthTokens( profile.m_ContextLengthTokens );
+    SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( profile ) );
     SetProvider( MakeAiProviderFromProfile( profile ) );
     SetNextActionProvider( MakeAiProviderFromProfile( profile ) );
 }

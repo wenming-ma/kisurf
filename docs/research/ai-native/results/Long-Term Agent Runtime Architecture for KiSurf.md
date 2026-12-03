@@ -902,6 +902,7 @@ Observation 工具必须是 scoped、filterable、bounded 的，不应变成“�
 
 - 能从模型配置读取 context length 时，以其 80% 作为累计模型输出 token 的压缩阈值；
 - 读取不到模型 context length 时，按 200K 处理，阈值为 160K 模型输出 token；
+- Profile 的正整数窗口是手动覆盖值；留空（持久化为 0）表示自动。在激活自动 Profile 时只向该 Base URL 异步读取一次模型目录，按精确模型 ID 取已报告的上下文窗口，不把最大生成长度当作窗口。Chat 和 Next Action 共享本次激活的结果；每次组装请求时取一次值。目录不可用、尚未返回或没有窗口时立即使用 200K，不阻塞编辑器，不把旧 Profile 的响应套到新模型，也不把目录放入模型上下文。
 - 不要每次 provider call 都压缩；
 - provider usage 中的 completion/output token 是首选计数；缺失时才估算 assistant text 和模型生成的 tool-call 内容；
 - user/system text、tool catalog、tool execution result 和类型化图像当前都不计入这个阈值；

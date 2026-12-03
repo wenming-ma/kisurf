@@ -11009,7 +11009,7 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredOutputTokenLimitForNextActionEpisodes
             { wxS( "{\"decision_kind\":\"abandon\","
                    "\"reason_code\":\"budget_probe\"}" ) } );
     AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
-    runtime.SetModelContextLengthTokens( 300000 );
+    runtime.SetModelContextWindow( 300000 );
 
     BOOST_CHECK( !runtime.Update( makeViaTrigger() ).has_value() );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );

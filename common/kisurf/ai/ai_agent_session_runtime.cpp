@@ -158,22 +158,15 @@ AI_CHAT_TRANSCRIPT_ARCHIVE AI_AGENT_SESSION_RUNTIME::BuildTranscriptArchive(
 }
 
 
-void AI_AGENT_SESSION_RUNTIME::SetModelContextLengthTokens( size_t aContextLengthTokens )
-{
-    m_ContextLengthTokens = aContextLengthTokens;
-}
-
-
 size_t AI_AGENT_SESSION_RUNTIME::EffectiveContextLengthTokens() const
 {
-    return m_ContextLengthTokens > 0 ? m_ContextLengthTokens
-                                     : DEFAULT_CONTEXT_LENGTH_TOKENS;
+    return m_Window.Tokens();
 }
 
 
 size_t AI_AGENT_SESSION_RUNTIME::ContextOutputTokenLimit() const
 {
-    return std::max<size_t>( 1, ( EffectiveContextLengthTokens() * 8 ) / 10 );
+    return AI_PROVIDER_SETTINGS::OutputTokenLimitForContextLength( EffectiveContextLengthTokens() );
 }
 
 

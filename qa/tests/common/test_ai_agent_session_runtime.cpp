@@ -54,7 +54,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeOwnsDefaultContextOutputTokenPolicy )
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeStartsCompactionOnlyNearBudget )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
-    runtime.SetModelContextLengthTokens( 100 );
+    runtime.SetModelContextWindow( 100 );
 
     BOOST_CHECK_EQUAL( runtime.EffectiveContextLengthTokens(), 100 );
     BOOST_CHECK_EQUAL( runtime.ContextOutputTokenLimit(), 80 );

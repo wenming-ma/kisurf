@@ -14330,16 +14330,9 @@ void AI_NEXT_ACTION_RUNTIME::SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aSto
 }
 
 
-void AI_NEXT_ACTION_RUNTIME::SetModelContextLengthTokens(
-        size_t aContextLengthTokens )
+void AI_NEXT_ACTION_RUNTIME::SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow )
 {
-    m_ModelContextLengthTokens = aContextLengthTokens;
-
-    for( auto& [conversationId, session] : m_ConversationSessions )
-    {
-        wxUnusedVar( conversationId );
-        session.SetModelContextLengthTokens( aContextLengthTokens );
-    }
+    m_ModelContextWindow = std::move( aWindow );
 }
 
 
@@ -14791,7 +14784,7 @@ AI_AGENT_SESSION_RUNTIME& AI_NEXT_ACTION_RUNTIME::sessionRuntimeForConversation(
     if( inserted )
         it->second.StartNewConversation( aConversationId );
 
-    it->second.SetModelContextLengthTokens( m_ModelContextLengthTokens );
+    it->second.SetModelContextWindow( m_ModelContextWindow );
     return it->second;
 }
 
@@ -14809,7 +14802,7 @@ void AI_NEXT_ACTION_RUNTIME::prepareProviderMessageContext(
             AI_AGENT_SESSION_RUNTIME::BuildModelMessages(
                     priorMessages, aRequest.m_ContextOutputTokenLimit );
 
-    if( session.ShouldCompactMessages() )
+    if( aRequest.m_ContextOutputTokens >= aRequest.m_ContextOutputTokenLimit )
     {
         aRequest.m_Context.m_HistorySummary =
                 AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(

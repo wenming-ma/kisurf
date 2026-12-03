@@ -102,7 +102,7 @@ BOOST_AUTO_TEST_CASE( DefaultsCreateOneActiveOpenAiProfile )
     BOOST_CHECK( profile->m_ProviderKind == AI_MODEL_PROVIDER_KIND::OpenAiCompatible );
     BOOST_CHECK_EQUAL( profile->m_BaseUrl, wxString( wxS( "https://sub2api.wenming-dev.org/v1" ) ) );
     BOOST_CHECK_EQUAL( profile->m_Model, AI_PROVIDER_SETTINGS::DefaultModel() );
-    BOOST_CHECK_EQUAL( profile->m_ContextLengthTokens, AI_PROVIDER_SETTINGS::DefaultContextLengthTokens() );
+    BOOST_CHECK_EQUAL( profile->m_ContextLengthTokens, 0u );
     BOOST_CHECK( profile->m_ApiKey.IsEmpty() );
 }
 
@@ -138,6 +138,7 @@ BOOST_AUTO_TEST_CASE( StorePersistsMultipleProfilesAndIndependentSecrets )
                           makeProfile( wxS( "router" ), wxS( "OpenRouter" ), wxS( "https://openrouter.ai/api/v1/" ),
                                        wxS( "router-model" ), wxS( "router-key" ) ) };
     config.m_ActiveProfileId = wxS( "router" );
+    config.m_Profiles[1].m_ContextLengthTokens = 0;
 
     wxString              error;
     AI_MODEL_CONFIG_STORE saveStore( path, std::make_unique<MEMORY_SECRET_BACKEND>( secrets ) );
@@ -159,6 +160,8 @@ BOOST_AUTO_TEST_CASE( StorePersistsMultipleProfilesAndIndependentSecrets )
     BOOST_REQUIRE_EQUAL( loaded.m_Profiles.size(), 2 );
     BOOST_REQUIRE( loaded.ActiveProfile() );
     BOOST_CHECK_EQUAL( loaded.ActiveProfile()->m_Name, wxString( wxS( "OpenRouter" ) ) );
+    BOOST_CHECK_EQUAL( loaded.m_Profiles[0].m_ContextLengthTokens, 128000u );
+    BOOST_CHECK_EQUAL( loaded.ActiveProfile()->m_ContextLengthTokens, 0u );
     BOOST_CHECK_EQUAL( loaded.m_Profiles.at( 0 ).m_ApiKey, wxString( wxS( "official-key" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_Profiles.at( 1 ).m_ApiKey, wxString( wxS( "router-key" ) ) );
     BOOST_CHECK_EQUAL( loaded.m_Profiles.at( 1 ).m_BaseUrl, wxString( wxS( "https://openrouter.ai/api/v1" ) ) );

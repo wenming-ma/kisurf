@@ -1,4 +1,5 @@
 #include <kisurf/ai/ai_provider.h>
+#include <kisurf/ai/ai_model_context_window.h>
 
 #include <kisurf/ai/ai_openai_compat_adapter.h>
 
@@ -7,8 +8,11 @@
 #include <curl/curl.h>
 #include <kicad_curl/kicad_curl_easy.h>
 #include <nlohmann/json.hpp>
+#include <thread_pool.h>
 
 #include <algorithm>
+#include <chrono>
+#include <limits>
 #include <map>
 #include <string>
 #include <utility>
@@ -75,6 +79,7 @@ struct PROVIDER_STREAM_WRITE_CONTEXT
 {
     std::string*                  m_Buffer = nullptr;
     const AI_HTTP_STREAM_HANDLER* m_Handler = nullptr;
+    size_t                        m_ByteLimit = 0;
 };
 
 
@@ -84,6 +89,9 @@ size_t providerStreamWriteCallback( char* aContents, size_t aSize,
     const size_t realSize = aSize * aNmemb;
     auto* context =
             static_cast<PROVIDER_STREAM_WRITE_CONTEXT*>( aUserp );
+    if( context && context->m_ByteLimit && realSize > context->m_ByteLimit - context->m_Buffer->size() )
+        return 0;
+
     std::string chunk( aContents, realSize );
 
     if( context && context->m_Buffer )
@@ -108,10 +116,11 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
                          wxString& aError )
 {
     KICAD_CURL_EASY curl;
+    const bool catalog = aRequest.m_Method == wxS( "GET" );
     curl.SetUserAgent( "KiSurf-AI/1.0" );
-    curl.SetFollowRedirects( true );
-    curl.SetConnectTimeout( 20 );
-    curl.SetTimeout( AI_PROVIDER_HTTP_TOTAL_TIMEOUT_SECONDS );
+    curl.SetFollowRedirects( !catalog );
+    curl.SetConnectTimeout( catalog ? 3 : 20 );
+    curl.SetTimeout( catalog ? 5 : AI_PROVIDER_HTTP_TOTAL_TIMEOUT_SECONDS );
 
     if( !curl.SetURL( aRequest.m_Url.ToStdString() ) )
     {
@@ -124,10 +133,10 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
 
     std::string streamBuffer;
     PROVIDER_STREAM_WRITE_CONTEXT streamContext{
-        &streamBuffer, &aRequest.m_StreamHandler
+        &streamBuffer, &aRequest.m_StreamHandler, catalog ? 4u * 1024 * 1024 : 0u
     };
 
-    if( aRequest.m_StreamHandler )
+    if( catalog || aRequest.m_StreamHandler )
     {
         curl_easy_setopt( curl.GetCurl(), CURLOPT_WRITEFUNCTION,
                           providerStreamWriteCallback );
@@ -163,7 +172,7 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
     }
 
     aResponse.m_StatusCode = curl.GetResponseStatusCode();
-    aResponse.m_Body = aRequest.m_StreamHandler
+    aResponse.m_Body = ( catalog || aRequest.m_StreamHandler )
                                ? wxString::FromUTF8( streamBuffer.c_str() )
                                : wxString::FromUTF8( curl.GetBuffer().c_str() );
     return true;
@@ -818,6 +827,97 @@ std::vector<AI_TOOL_CALL_RECORD> streamToolCallRecords(
 } // namespace
 
 
+size_t AI_MODEL_CONTEXT_WINDOW::Tokens() const
+{
+    if( m_ManualTokens )
+        return m_ManualTokens;
+
+    if( m_Discovery.valid() && m_Discovery.wait_for( std::chrono::seconds( 0 ) ) == std::future_status::ready )
+    {
+        try
+        {
+            if( size_t reported = m_Discovery.get() )
+                return reported;
+        }
+        catch( const std::future_error& )
+        {
+            // The application's task pool can discard pending work during shutdown.
+        }
+    }
+
+    return AI_PROVIDER_SETTINGS::DefaultContextLengthTokens();
+}
+
+
+AI_MODEL_CONTEXT_WINDOW AI_MODEL_CONTEXT_WINDOW::ForProfile( const AI_MODEL_PROFILE& aProfile,
+                                                             AI_HTTP_HANDLER aHttp )
+{
+    AI_MODEL_CONTEXT_WINDOW window( aProfile.m_ContextLengthTokens );
+    wxString mode;
+    const wxString base = normalizedUrl( aProfile.m_BaseUrl );
+    if( window.m_ManualTokens || aProfile.m_ProviderKind != AI_MODEL_PROVIDER_KIND::OpenAiCompatible
+        || aProfile.m_Model.empty() || aProfile.m_ApiKey.empty()
+        || !( base.StartsWith( "https://" ) || base.StartsWith( "http://" ) )
+        || ( wxGetEnv( "KISURF_AI_PROVIDER", &mode ) && mode.CmpNoCase( "stub" ) == 0 ) )
+    {
+        return window;
+    }
+
+    AI_HTTP_REQUEST request;
+    request.m_Method = "GET";
+    request.m_Url = joinUrl( base, "/models" );
+    request.m_Headers.push_back( { "Accept", "application/json" } );
+    if( !aProfile.m_ApiKey.empty() )
+        request.m_Headers.push_back( { "Authorization", wxS( "Bearer " ) + aProfile.m_ApiKey } );
+
+    if( !aHttp )
+        aHttp = defaultHttpHandler;
+
+    window.m_Discovery = GetKiCadThreadPool().submit_task(
+            [request = std::move( request ), model = aProfile.m_Model.ToStdString( wxConvUTF8 ),
+             http = std::move( aHttp )]() -> size_t
+            {
+                try
+                {
+                    AI_HTTP_RESPONSE response;
+                    wxString error;
+                    if( !http( request, response, error ) || response.m_StatusCode != 200 )
+                        return 0;
+
+                    auto catalog = nlohmann::json::parse( response.m_Body.ToStdString( wxConvUTF8 ),
+                                                          nullptr, false );
+                    auto data = catalog.find( "data" );
+                    if( data == catalog.end() || !data->is_array() )
+                        return 0;
+
+                    for( const auto& item : *data )
+                    {
+                        auto id = item.find( "id" );
+                        if( id == item.end() || *id != model )
+                            continue;
+
+                        for( auto key : { "context_length", "max_model_len" } )
+                        {
+                            auto length = item.find( key );
+                            if( length != item.end() && length->is_number_unsigned() )
+                            {
+                                auto n = length->get<uint64_t>();
+                                if( n > 0 && n <= std::numeric_limits<size_t>::max() )
+                                    return static_cast<size_t>( n );
+                            }
+                        }
+                    }
+                }
+                catch( const std::exception& )
+                {
+                    // Metadata is optional; never fail a generation request on discovery.
+                }
+                return 0;
+            } ).share();
+    return window;
+}
+
+
 wxString AiChatAgentSystemPrompt()
 {
     return wxS( "You are KiSurf's native KiCad assistant. Use the "
@@ -913,19 +1013,6 @@ bool AI_PROVIDER_SETTINGS::HasApiKey() const
 }
 
 
-size_t AI_PROVIDER_SETTINGS::EffectiveContextLengthTokens() const
-{
-    return m_ContextLengthTokens > 0 ? m_ContextLengthTokens
-                                     : DefaultContextLengthTokens();
-}
-
-
-size_t AI_PROVIDER_SETTINGS::ContextOutputTokenLimit() const
-{
-    return OutputTokenLimitForContextLength( EffectiveContextLengthTokens() );
-}
-
-
 wxString AI_PROVIDER_SETTINGS::DefaultBaseUrl()
 {
     return wxS( "https://sub2api.wenming-dev.org/v1" );
@@ -950,7 +1037,7 @@ size_t AI_PROVIDER_SETTINGS::OutputTokenLimitForContextLength(
     const size_t contextLength =
             aContextLengthTokens > 0 ? aContextLengthTokens
                                      : DefaultContextLengthTokens();
-    return std::max<size_t>( 1, ( contextLength * 8 ) / 10 );
+    return std::max<size_t>( 1, ( contextLength / 5 ) * 4 + ( contextLength % 5 ) * 4 / 5 );
 }
 
 
@@ -1040,9 +1127,6 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
 
     if( requestForCompile.m_Context.m_SystemPrompt.IsEmpty() )
         requestForCompile.m_Context.m_SystemPrompt = AiChatAgentSystemPrompt();
-
-    requestForCompile.m_ContextOutputTokenLimit =
-            m_Settings.ContextOutputTokenLimit();
 
     AI_PROVIDER_REQUEST compiledRequest = AiCompileProviderInput( requestForCompile );
 
@@ -1338,7 +1422,6 @@ std::unique_ptr<AI_PROVIDER> MakeAiProviderFromProfile(
     settings.m_BaseUrl = profile.m_BaseUrl;
     settings.m_ApiKey = profile.m_ApiKey;
     settings.m_Model = profile.m_Model;
-    settings.m_ContextLengthTokens = profile.m_ContextLengthTokens;
 
     if( aHandler )
         return std::make_unique<AI_OPENAI_COMPAT_PROVIDER>( std::move( settings ),
