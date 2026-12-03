@@ -15,11 +15,13 @@
 #include <board.h>
 #include <board_design_settings.h>
 #include <callback_gal.h>
+#include <footprint.h>
 #include <gal/gal_display_options.h>
 #include <json_common.h>
 #include <pcb_track.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
+#include <tools/pcb_selection_tool.h>
 #include <view/view.h>
 
 #include <fstream>
@@ -288,6 +290,50 @@ BOOST_AUTO_TEST_CASE( ObservesToolManagerEvents )
     BOOST_REQUIRE( snapshot.m_HasCursorBoardPosition );
     BOOST_CHECK_EQUAL( snapshot.m_CursorBoardPosition.x, 12 );
     BOOST_CHECK_EQUAL( snapshot.m_CursorBoardPosition.y, 34 );
+}
+
+
+BOOST_AUTO_TEST_CASE( CanvasAdmissionReadsSelectionAndToolStateWithoutHashingBoardGeometry )
+{
+    struct COUNTING_TRACK : public PCB_TRACK
+    {
+        using PCB_TRACK::PCB_TRACK;
+        const BOX2I GetBoundingBox() const override
+        {
+            ++reads;
+            return PCB_TRACK::GetBoundingBox();
+        }
+        mutable unsigned reads = 0;
+    };
+
+    BOARD board;
+    auto* track = new COUNTING_TRACK( &board );
+    auto* footprint = new FOOTPRINT( &board );
+    board.Add( track );
+    board.Add( footprint );
+    KIGFX::VIEW view;
+    TOOL_MANAGER manager;
+    manager.SetEnvironment( &board, &view, nullptr, nullptr, nullptr );
+    auto* selection = new PCB_SELECTION_TOOL();
+    manager.RegisterTool( selection );
+    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
+    track->reads = 0;
+
+    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveSelection" ) );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    selection->GetSelection().Add( track );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    selection->GetSelection().Add( footprint );
+    BOOST_CHECK( provider.HasNextActionCanvasWork() );
+    selection->GetSelection().Clear();
+
+    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" ) );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing.via" ) );
+    BOOST_CHECK( provider.HasNextActionCanvasWork() );
+    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_CANCEL_TOOL ) );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    BOOST_CHECK_EQUAL( track->reads, 0u );
 }
 
 

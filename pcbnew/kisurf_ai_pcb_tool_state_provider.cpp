@@ -27,6 +27,7 @@
 #include <tool/tool_base.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
+#include <tools/pcb_selection_tool.h>
 #include <view/view.h>
 #include <zone.h>
 
@@ -623,6 +624,36 @@ void KISURF_AI_PCB_TOOL_STATE_PROVIDER::RecordToolEvent( const TOOL_EVENT& aEven
     {
         m_LastCursorBoardPosition = toVector2I( aEvent.Position() );
         m_HasLastCursorBoardPosition = true;
+    }
+}
+
+
+bool KISURF_AI_PCB_TOOL_STATE_PROVIDER::HasNextActionCanvasWork() const
+{
+    switch( classifyActiveState() )
+    {
+    case AI_TOOL_STATE_KIND::RoutingTrack:
+    {
+        ROUTER_TOOL* tool = m_ToolManager ? m_ToolManager->GetTool<ROUTER_TOOL>() : nullptr;
+        // Arming the routing tool is not a fixed starting point.
+        return tool && tool->Router() && tool->Router()->RoutingInProgress() && tool->Router()->Placer();
+    }
+    case AI_TOOL_STATE_KIND::Selecting:
+    {
+        auto* tool = m_ToolManager ? m_ToolManager->GetTool<PCB_SELECTION_TOOL>() : nullptr;
+        if( !tool )
+            return false;
+
+        const PCB_SELECTION& selection = tool->GetSelection();
+        return std::any_of( selection.begin(), selection.end(),
+                            []( const EDA_ITEM* item ) { return item->Type() == PCB_FOOTPRINT_T; } );
+    }
+    case AI_TOOL_STATE_KIND::PlacingVia:
+    case AI_TOOL_STATE_KIND::PlacingFootprint:
+    case AI_TOOL_STATE_KIND::DrawingZone:
+        return true;
+    default:
+        return false;
     }
 }
 

@@ -32,6 +32,7 @@ public:
             const AI_CONTEXT_VERSION& aContextVersion ) const override;
 
     void RecordToolEvent( const TOOL_EVENT& aEvent );
+    bool HasNextActionCanvasWork() const;
 
 private:
     AI_TOOL_STATE_KIND classifyActiveState() const;

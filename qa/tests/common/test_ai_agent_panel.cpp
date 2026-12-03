@@ -818,6 +818,25 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresCursorEndAndView
 }
 
 
+BOOST_AUTO_TEST_CASE( FootprintSelectionFingerprintIgnoresPointerAndUsesObjectIdentity )
+{
+    AI_CONTEXT_SNAPSHOT first;
+    first.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    first.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::Selecting;
+    first.m_ToolState.m_ActiveActionName = wxS( "common.Interactive.selected" );
+    first.m_SelectedObjects.emplace_back( KIID(), PCB_FOOTPRINT_T, wxS( "U3" ) );
+    first.m_ToolState.m_ModeContextJson = wxS( R"({"mode":"selecting","cursor":{"x":1}})" );
+    auto same = first;
+    same.m_ToolState.m_ActiveActionName = wxS( "pcbnew.InteractiveRouter.SingleTrack" );
+    same.m_ToolState.m_ModeContextJson = wxS( R"({"mode":"selecting","cursor_region":{"x":2}})" );
+    const wxString original = AiAgentNextActionTickFingerprint( first );
+    BOOST_REQUIRE( !original.empty() );
+    BOOST_CHECK_EQUAL( original, AiAgentNextActionTickFingerprint( same ) );
+    same.m_SelectedObjects.front().m_Uuid = KIID();
+    BOOST_CHECK( original != AiAgentNextActionTickFingerprint( same ) );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresViewRevision )
 {
     AI_CONTEXT_SNAPSHOT first;

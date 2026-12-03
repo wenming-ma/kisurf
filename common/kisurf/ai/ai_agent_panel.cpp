@@ -1759,7 +1759,8 @@ nlohmann::json stableSemanticModeContext( const AI_TOOL_STATE_SNAPSHOT& aToolSta
 
     modeContext.erase( "viewport" );
 
-    if( aToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack
+    if( aToolState.m_Kind == AI_TOOL_STATE_KIND::Selecting
+        || aToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack
         || aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingVia
         || aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint
         || aToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone )
@@ -1811,6 +1812,21 @@ wxString AiAgentNextActionTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot 
         { "panel_states", toUtf8String( semanticPanelFingerprintJson( aSnapshot ) ) }
     };
 
+    if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::Selecting && snapshotHasSelectedFootprint( aSnapshot ) )
+    {
+        // Tool notifications and the cursor can change while the same
+        // footprints stay selected. A different footprint is a new boundary.
+        std::vector<std::string> footprints;
+        for( const AI_OBJECT_REF& item : aSnapshot.m_SelectedObjects )
+        {
+            if( item.m_Type == PCB_FOOTPRINT_T )
+                footprints.push_back( item.m_Uuid.AsStdString() );
+        }
+        std::sort( footprints.begin(), footprints.end() );
+        fingerprint.erase( "active_action" );
+        fingerprint["selected_footprints"] = std::move( footprints );
+    }
+
     return fromUtf8String( fingerprint.dump() );
 }
 
@@ -1832,10 +1848,11 @@ bool AiAgentShouldQueueNextActionTick(
 
 
 AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
-                                CONTEXT_PROVIDER aContextProvider ) :
+                                CONTEXT_PROVIDER aContextProvider, std::function<bool()> aHasNextActionWork ) :
         AI_AGENT_PANEL_BASE( aParent ),
         m_EditorKind( aEditorKind ),
         m_ContextProvider( std::move( aContextProvider ) ),
+        m_HasNextActionWork( std::move( aHasNextActionWork ) ),
         m_Model( std::make_shared<AI_AGENT_PANEL_MODEL>( MakeDefaultAiProvider() ) ),
         m_NextActionUpdateState( std::make_shared<NEXT_ACTION_UPDATE_STATE>() ),
         m_ChatSendState( std::make_shared<CHAT_SEND_STATE>() ),
@@ -2753,10 +2770,20 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
         return false;
     }
 
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
-
-    if( !AiAgentSnapshotNeedsNextActionTick( snapshot ) )
+    // The editor can inspect its tool, selection and active dialog without
+    // building a board index or computing a board hash on the UI thread.
+    if( m_HasNextActionWork && !m_HasNextActionWork() )
+    {
+        m_LastNextActionTickFingerprint.Clear();
         return false;
+    }
+
+    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
+    if( !AiAgentSnapshotNeedsNextActionTick( snapshot ) )
+    {
+        m_LastNextActionTickFingerprint.Clear();
+        return false;
+    }
 
     uint64_t latestActivitySequence = 0;
 

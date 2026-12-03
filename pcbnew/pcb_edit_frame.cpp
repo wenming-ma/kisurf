@@ -381,6 +381,11 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                               m_boardSetupDlg->SemanticPanelStateRecord() );
 
                 return snapshot;
+            },
+            [this]()
+            {
+                return ( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
+                       || ( m_aiToolStateProvider && m_aiToolStateProvider->HasNextActionCanvasWork() );
             } );
 
     configureAiAgentPanelToolCalls();

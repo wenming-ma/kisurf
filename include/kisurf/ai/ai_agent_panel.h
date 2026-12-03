@@ -121,7 +121,7 @@ public:
             std::function<bool( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )>;
 
     AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
-                    CONTEXT_PROVIDER aContextProvider = CONTEXT_PROVIDER() );
+                    CONTEXT_PROVIDER aContextProvider = {}, std::function<bool()> aHasNextActionWork = {} );
     ~AI_AGENT_PANEL() override;
 
     void SendCurrentText();
@@ -201,6 +201,7 @@ private:
 
     AI_EDITOR_KIND                            m_EditorKind;
     CONTEXT_PROVIDER                          m_ContextProvider;
+    std::function<bool()>                     m_HasNextActionWork;
     std::shared_ptr<AI_AGENT_PANEL_MODEL>     m_Model;
     AI_ACTIVITY_LOG                           m_ToolActivityLog;
     std::unique_ptr<AI_TOOL_CALL_HANDLER>     m_ToolCallHandler;
