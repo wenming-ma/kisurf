@@ -182,8 +182,15 @@ provider moved P5 by 0.5 mm and refilled zones in the hidden attempt. Script,
 board view and validation tools succeeded and the editor reported
 `Preview ready`. Native PCB preview references now come from the reviewed
 shadow geometry, independently of the journal used for replay. Pressing Tab
-cleared the ready status, but reselecting P5 still showed X = 123.19 mm, not
-123.69 mm. Shortcut acceptance of this edit has not passed GUI verification.
+initially cleared the ready status without moving P5. The accept gate reported
+that only the cursor region fingerprint had changed. The pointer position is
+now observation data, not a lease dependency; publication, expiry and native
+accept use the same dependency projection. With the fix, pressing Tab moved
+P5 from X = 123.19 to 123.69 mm. The saved temporary board contained that
+position for the original UUID and an independent CLI DRC reload reported
+zero errors and zero unconnected items. A second published proposal was
+dismissed by clicking blank canvas: selection cleared, and Tab did not dirty
+the board. These GUI checks used a loopback provider, not a commercial model.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

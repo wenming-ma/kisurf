@@ -621,6 +621,9 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowObject( uint64_t aPreviewId,
                 buildFootprintTransformPreview( m_Resolver, aObject ) )
     {
         m_View.AddToPreview( footprintPreview, true );
+        footprintPreview->RunOnChildren(
+                [this]( BOARD_ITEM* child ) { m_View.AddToPreview( child, false ); },
+                RECURSE_MODE::NO_RECURSE );
         m_PreviewedItems.push_back( footprintPreview );
         m_PreviewedItemLabels.push_back( aObject.m_Label );
         return;

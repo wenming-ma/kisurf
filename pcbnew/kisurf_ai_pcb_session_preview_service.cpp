@@ -1473,7 +1473,7 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
 
     EDA_DRAW_PANEL_GAL* canvas = m_CanvasProvider ? m_CanvasProvider() : nullptr;
 
-    if( !canvas )
+    if( !canvas && !( aHiddenSession && m_PreviewFrameCaptureProvider ) )
     {
         result.m_ErrorCode = wxS( "board_view_canvas_unavailable" );
         result.m_Message = wxS( "PCB board-view capture cannot access the active canvas." );

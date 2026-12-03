@@ -82,6 +82,7 @@ struct KICOMMON_API AI_NEXT_ACTION_CONTEXT_VERSION
 
     bool     IsValid() const;
     wxString AsJsonText() const;
+    wxString DependencyFingerprint() const;
     bool     SameSuggestionContext( const AI_CONTEXT_VERSION& aVersion ) const;
 };
 

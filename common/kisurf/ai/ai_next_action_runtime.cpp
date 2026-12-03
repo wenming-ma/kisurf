@@ -2116,26 +2116,6 @@ bool decisionOpportunityMatchesCandidate(
 }
 
 
-wxString dependencyFingerprint( const AI_NEXT_ACTION_CONTEXT_VERSION& aVersion )
-{
-    nlohmann::json fingerprint =
-            { { "board_base_hash", toUtf8String( aVersion.m_BoardBaseHash ) },
-              { "document_revision",
-                aVersion.m_ContextVersion.m_DocumentRevision },
-              { "selection_revision",
-                aVersion.m_ContextVersion.m_SelectionRevision },
-              { "view_revision", aVersion.m_ContextVersion.m_ViewRevision },
-              { "tool_mode_version", aVersion.m_ToolModeVersion },
-              { "ui_focus_version", aVersion.m_UiFocusVersion },
-              { "activity_sequence", aVersion.m_ActivitySequence },
-              { "viewport_fingerprint",
-                toUtf8String( aVersion.m_ViewportFingerprint ) },
-              { "cursor_region_fingerprint",
-                toUtf8String( aVersion.m_CursorRegionFingerprint ) } };
-
-    return fromUtf8String( fingerprint.dump() );
-}
-
 
 nlohmann::json parseObjectBody( const wxString& aBody );
 nlohmann::json objectFromJsonText( const wxString& aJsonText );
@@ -2278,7 +2258,7 @@ bool runtimeAcceptTokenMatchesDependency(
 
     const nlohmann::json& token = provenance["accept_token"];
     return token.value( "dependency_fingerprint", std::string() )
-           == toUtf8String( dependencyFingerprint( aCurrentContextVersion ) );
+           == toUtf8String( aCurrentContextVersion.DependencyFingerprint() );
 }
 
 
@@ -9444,6 +9424,15 @@ wxString AI_NEXT_ACTION_CONTEXT_VERSION::AsJsonText() const
 }
 
 
+wxString AI_NEXT_ACTION_CONTEXT_VERSION::DependencyFingerprint() const
+{
+    // Cursor motion is observational. Only a new semantic action changes the work slot.
+    auto fields = parseObjectBody( AsJsonText() );
+    fields.erase( "cursor_region_fingerprint" );
+    return fromUtf8String( fields.dump() );
+}
+
+
 bool AI_NEXT_ACTION_CONTEXT_VERSION::SameSuggestionContext(
         const AI_CONTEXT_VERSION& aVersion ) const
 {
@@ -15675,8 +15664,8 @@ size_t AI_NEXT_ACTION_RUNTIME::ExpireStale(
         if( step.m_Status != AI_NEXT_ACTION_STEP_STATUS::Published )
             continue;
 
-        if( dependencyFingerprint( step.m_ContextVersion )
-            != dependencyFingerprint( aCurrentVersion ) )
+        if( step.m_ContextVersion.DependencyFingerprint()
+            != aCurrentVersion.DependencyFingerprint() )
         {
             step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Expired;
         }
@@ -15708,7 +15697,7 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
               { "reason", boundedUtf8String( aEvent.m_Reason, 512 ) },
               { "reason_truncated", aEvent.m_Reason.length() > 512 },
               { "dependency_fingerprint",
-                toUtf8String( dependencyFingerprint( aEvent.m_ContextVersion ) ) },
+                toUtf8String( aEvent.m_ContextVersion.DependencyFingerprint() ) },
               { "viewport_fingerprint",
                 toUtf8String( aEvent.m_ContextVersion.m_ViewportFingerprint ) },
               { "cursor_region_fingerprint",
@@ -16218,8 +16207,8 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
     {
         const AI_NEXT_ACTION_CONTEXT_VERSION current = m_CurrentContextSampler();
 
-        if( dependencyFingerprint( current )
-            != dependencyFingerprint( aStep.m_ContextVersion ) )
+        if( current.DependencyFingerprint()
+            != aStep.m_ContextVersion.DependencyFingerprint() )
         {
             appendGateReason( publish.m_GateResult, wxS( "context_drift" ) );
         }
@@ -16248,7 +16237,7 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
     publish.m_AcceptToken.m_OwnerNamespace = publish.m_PreviewLease.m_OwnerNamespace;
     publish.m_AcceptToken.m_ContextVersion = aStep.m_ContextVersion;
     publish.m_AcceptToken.m_DependencyFingerprint =
-            dependencyFingerprint( aStep.m_ContextVersion );
+            aStep.m_ContextVersion.DependencyFingerprint();
     publish.m_AcceptToken.m_TouchedObjectSetFingerprint =
             fnv1a64Fingerprint( aAttempt.m_BudgetCounters.m_TouchedObjectSetJson );
     publish.m_AcceptToken.m_AttemptId = aAttempt.m_Id;

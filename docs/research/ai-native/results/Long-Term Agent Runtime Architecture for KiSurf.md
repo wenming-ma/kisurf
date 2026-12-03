@@ -1074,6 +1074,13 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
    - 当前已补语义 UI 递归防回归：`SemanticUiTree()` 不能调用 `contextSnapshotWithPanelState()`。后者会插入 panel state，而 panel state 又需要 `SemanticUiTree()`；当 provider recovery artifact 存在时会造成启动期 stack overflow。实现上改为 `baseContextSnapshot()` 读取不带 panel-state 的 editor context，`contextSnapshotWithPanelState()` 再统一 upsert panel state。
    - 当前已补真实 board 级 provider / preview / accept E2E：`AiPcbActualProjectE2E/PicProgrammerNextActionProviderPreviewAndAcceptAddsVia` 加载 `demos/pic_programmer/pic_programmer.kicad_pcb`，使用 scripted Next Action provider 生成 placement suggestion，经过 hidden render / validation / review gate，调用 `model.PreviewSuggestion()` 将 published preview object materialize 到 `KISURF_AI_PCB_PREVIEW_ADAPTER`，再通过 `AcceptAiPcbSuggestion()` replay attempt journal 到真实 board，验证 GND via 数量增加且 suggestion 进入 Accepted 状态。该测试覆盖真实 board 上 provider-generated suggestion、native preview object materialization、accept replay 和 commit boundary；真实 GUI 人工快捷键 Accept 仍作为 GUI smoke / manual validation 项，而不是当前 headless QA 的 blocker。
 
+PCB Placement has since passed a native GUI Tab-accept test on a copy of ECC83:
+moving P5 and refilling zones was observed in the editor and persisted on disk.
+Cursor motion alone is not a publish, expiry or accept dependency. Document,
+selection, tool and semantic-event changes remain dependencies. The same GUI
+test rejected a second published proposal without modifying the board. This
+does not establish routing, in-flight supersession or table-fill acceptance.
+
 ## 14. Final Architecture Rule
 
 后续任何新功能都按这条规则判断：

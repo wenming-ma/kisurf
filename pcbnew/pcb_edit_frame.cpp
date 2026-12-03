@@ -413,7 +413,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                             aModel, aSuggestionId, &adapter );
 
                 AI_PREVIEW_MANAGER            session( adapter );
-                return aModel.PreviewSuggestion( aSuggestionId, session );
+                const bool shown = aModel.PreviewSuggestion( aSuggestionId, session );
+                if( shown )
+                    GetCanvas()->Refresh();
+                return shown;
             },
             [this]( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
                     const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion )
@@ -422,16 +425,17 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                     return false;
 
                 bool accepted = false;
+                wxString failure;
 
                 if( m_aiSessionApplyAdapter && m_aiSessionValidationService )
                 {
                     accepted = AcceptAiPcbSuggestion( aModel, aSuggestionId,
                                                       *m_aiSessionApplyAdapter,
                                                       *m_aiSessionValidationService,
-                                                      aCurrentContextVersion );
+                                                      aCurrentContextVersion, &failure );
                 }
 
-                if( !accepted )
+                if( !accepted && failure.empty() )
                 {
                     BOARD_COMMIT commit( GetToolManager(), true, false );
                     KISURF_AI_PCB_OBJECT_RESOLVER resolver( *GetBoard() );
@@ -439,8 +443,19 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                                       commit, aCurrentContextVersion );
                 }
 
-                if( accepted && GetCanvas() && GetCanvas()->GetView() )
+                if( !failure.empty() )
+                {
+                    m_infoBar->RemoveAllButtons();
+                    m_infoBar->AddCloseButton();
+                    m_infoBar->ShowMessage( wxString::Format( _( "Suggestion not applied: %s" ), failure ),
+                                            wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::GENERIC );
+                }
+
+                if( ( accepted || !failure.empty() ) && GetCanvas() && GetCanvas()->GetView() )
+                {
                     GetCanvas()->GetView()->ClearPreview();
+                    GetCanvas()->Refresh();
+                }
 
                 if( accepted && m_boardSetupDlg )
                     m_boardSetupDlg->ClearAiSuggestionPreview();

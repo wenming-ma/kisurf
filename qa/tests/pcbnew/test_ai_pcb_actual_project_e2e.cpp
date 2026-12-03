@@ -593,6 +593,92 @@ BOOST_AUTO_TEST_CASE( Ecc83HiddenMoveAndRefillRespectProjectDrcRules )
     BOOST_CHECK( errorKeys().empty() );
     BOOST_CHECK( p5->GetPosition() == before );
     BOOST_CHECK( board->GetDesignSettings().m_DRCEngine == liveEngine );
+
+    // Exercise the serialized publish/accept path, not just the in-memory shadow session.
+    class PLACEMENT_PROVIDER : public AI_PROVIDER
+    {
+    public:
+        wxString m_ScriptArgs;
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& req ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = req.m_RequestId;
+            if( req.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+                response.m_Body = wxS( R"({"decision_kind":"attempt","opportunity_type":"placement"})" );
+            else
+            {
+                const size_t turn = req.m_ToolResults.size();
+                if( turn )
+                {
+                    const auto& result = req.m_ToolResults.back();
+                    BOOST_REQUIRE_MESSAGE( result.m_Executed && result.m_ErrorCode.IsEmpty(),
+                                           result.m_Message.ToStdString() );
+                }
+                if( turn < 3 )
+                {
+                    AI_TOOL_CALL_RECORD call;
+                    call.m_RequestId = req.m_RequestId;
+                    call.m_ToolCallId = wxString::Format( wxS( "p5_%zu" ), turn );
+                    call.m_ToolName = turn == 0 ? wxS( "kisurf_run_script" )
+                                        : turn == 1 ? wxS( "kisurf_get_board_view" )
+                                                    : wxS( "validate_hidden_attempt" );
+                    call.m_ArgumentsJson = turn == 0 ? m_ScriptArgs : wxString( wxS( "{}" ) );
+                    response.m_ToolCalls.push_back( std::move( call ) );
+                }
+                else
+                    response.m_Body = wxS( R"({"decision_kind":"publish","review_basis":{"render_valid":true,"validation_passed":true,"budget_within_limits":true,"self_review_passed":true}})" );
+            }
+            return response;
+        }
+    };
+    auto provider = std::make_unique<PLACEMENT_PROVIDER>();
+    provider->m_ScriptArgs = wxString::FromUTF8( nlohmann::json{ { "script",
+            "with session.step('move and refill'):\n    session.move_items(handles=['live:"
+            + p5->m_Uuid.AsString().ToStdString()
+            + "'], delta={'x':500000,'y':0})\n    session.refill_zones(all=True)" } }.dump().c_str() );
+    KIGFX::VIEW view;
+    KISURF_AI_PCB_SESSION_PREVIEW_SERVICE preview( *board, view );
+    // Only pixel acquisition is substituted here; geometry and DRC use the actual board.
+    preview.SetPreviewFrameCaptureProvider( []( uint64_t id, const AI_EXECUTION_SESSION& )
+    {
+        wxImage image( 8, 8 );
+        AI_VISUAL_CONTEXT_FRAME_REQUEST request;
+        request.m_FrameId = wxString::Format( wxS( "ecc83_%llu" ), static_cast<unsigned long long>( id ) );
+        request.m_FrameKind = wxS( "preview_after" );
+        request.m_Source = wxS( "qa.ecc83_frame" );
+        return BuildAiVisualContextFrameFromImage( image, request ).m_Snapshot;
+    } );
+    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+    model.SetNextActionProvider( std::move( provider ) );
+    model.ConfigureNextActionServices( &preview, &validator, &seeder );
+    model.ConfigureNextActionPythonWorker( AI_PYTHON_LOCAL_WORKER::CreateDefault() );
+    model.SetNextActionAgentEnabled( true );
+    auto context = actualProjectViaNextActionContext();
+    context.m_DocumentId = board->GetFileName();
+    context.m_VisibleObjects.clear();
+    context.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingFootprint;
+    const auto activity = actualProjectSuggestionActivity();
+    const auto proposal = model.UpdateNextActionSuggestionsIfEnabled( context, activity, wxS( "placing footprint" ) );
+    BOOST_REQUIRE( proposal );
+    KISURF_AI_PCB_OBJECT_RESOLVER resolver( *board );
+    KISURF_AI_PCB_PREVIEW_ADAPTER adapter( resolver, view );
+    AI_PREVIEW_MANAGER manager( adapter );
+    BOOST_REQUIRE( model.PreviewSuggestion( proposal->m_Id, manager ) );
+    BOOST_REQUIRE( !adapter.PreviewedItems().empty() );
+    auto* ghost = dynamic_cast<FOOTPRINT*>( adapter.PreviewedItems().front() );
+    BOOST_REQUIRE( ghost && ghost != p5 );
+    BOOST_CHECK( ghost->GetPosition() == before + VECTOR2I( 500000, 0 ) );
+    BOOST_CHECK( p5->GetPosition() == before );
+    TOOL_MANAGER toolManager;
+    toolManager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER apply( *board, toolManager );
+    auto current = AiNextActionContextVersionFromSnapshot( context, activity.m_Sequence );
+    current.m_CursorRegionFingerprint = wxS( "pointer_after_tab" );
+    const bool accepted = AcceptAiPcbSuggestion( model, proposal->m_Id, apply, validator, current );
+    const auto provenance = nlohmann::json::parse(
+            model.FindSuggestion( proposal->m_Id )->m_RuntimeProvenanceJson.ToStdString() );
+    BOOST_REQUIRE_MESSAGE( accepted, provenance.at( "accept_gate_result" ).dump() );
+    BOOST_CHECK( p5->GetPosition() == before + VECTOR2I( 500000, 0 ) );
 }
 
 

@@ -321,26 +321,6 @@ bool runtimeAttemptAcceptValidationSufficient(
 }
 
 
-wxString dependencyFingerprint( const AI_NEXT_ACTION_CONTEXT_VERSION& aVersion )
-{
-    nlohmann::json fingerprint =
-            { { "board_base_hash", toUtf8String( aVersion.m_BoardBaseHash ) },
-              { "document_revision",
-                aVersion.m_ContextVersion.m_DocumentRevision },
-              { "selection_revision",
-                aVersion.m_ContextVersion.m_SelectionRevision },
-              { "view_revision", aVersion.m_ContextVersion.m_ViewRevision },
-              { "tool_mode_version", aVersion.m_ToolModeVersion },
-              { "ui_focus_version", aVersion.m_UiFocusVersion },
-              { "activity_sequence", aVersion.m_ActivitySequence },
-              { "viewport_fingerprint",
-                toUtf8String( aVersion.m_ViewportFingerprint ) },
-              { "cursor_region_fingerprint",
-                toUtf8String( aVersion.m_CursorRegionFingerprint ) } };
-
-    return jsonText( fingerprint );
-}
-
 
 bool runtimeAcceptTokenMatchesDependency(
         const AI_SUGGESTION_RECORD& aSuggestion,
@@ -356,7 +336,7 @@ bool runtimeAcceptTokenMatchesDependency(
 
     return provenance["accept_token"].value( "dependency_fingerprint",
                                              std::string() )
-           == toUtf8String( dependencyFingerprint( aCurrentContextVersion ) );
+           == toUtf8String( aCurrentContextVersion.DependencyFingerprint() );
 }
 
 
@@ -610,8 +590,19 @@ bool runAcceptGateValidation( AI_EXECUTION_SESSION& aSession,
 bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
                             AI_ACCEPT_APPLY_ADAPTER& aSessionApplyAdapter,
                             AI_SESSION_VALIDATION_SERVICE& aValidationService,
-                            const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion )
+                            const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion,
+                            wxString* aFailure )
 {
+    if( aFailure )
+        aFailure->clear();
+    auto refuse = [&]( std::initializer_list<wxString> reasons, const wxString& detail )
+    {
+        recordAcceptGateResult( aModel, aSuggestionId, false, reasons );
+        aModel.ExpireSuggestion( aSuggestionId );
+        if( aFailure )
+            *aFailure = detail;
+        return false;
+    };
     std::optional<AI_SUGGESTION_RECORD> suggestion =
             aModel.FindSuggestion( aSuggestionId );
 
@@ -622,9 +613,7 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
     {
         if( isNextActionRuntimeSuggestion( *suggestion ) )
         {
-            recordAcceptGateResult( aModel, aSuggestionId, false,
-                                    { wxS( "session_journal_missing" ) } );
-            aModel.ExpireSuggestion( aSuggestionId );
+            return refuse( { wxS( "session_journal_missing" ) }, _( "The edit journal is missing." ) );
         }
 
         return false;
@@ -632,10 +621,7 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
 
     if( !aModel.CanAcceptSuggestion( aSuggestionId ) )
     {
-        recordAcceptGateResult( aModel, aSuggestionId, false,
-                                { wxS( "accept_not_available" ) } );
-        aModel.ExpireSuggestion( aSuggestionId );
-        return false;
+        return refuse( { wxS( "accept_not_available" ) }, _( "The suggestion is no longer available." ) );
     }
 
     if( !sameContextVersion( suggestion->m_ContextVersion,
@@ -643,18 +629,26 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
         || !runtimeAcceptTokenMatchesDependency( *suggestion,
                                                  aCurrentContextVersion ) )
     {
-        recordAcceptGateResult( aModel, aSuggestionId, false,
-                                { wxS( "context_drift" ) } );
-        aModel.ExpireSuggestion( aSuggestionId );
-        return false;
+        const auto token = parseObject( suggestion->m_RuntimeProvenanceJson ).at( "accept_token" );
+        const auto expected = parseObject( fromUtf8String( token.value( "dependency_fingerprint", std::string() ) ) );
+        const auto current = parseObject( aCurrentContextVersion.DependencyFingerprint() );
+        wxString fields;
+        for( const auto& [key, value] : current.items() )
+        {
+            if( !expected.contains( key ) || expected.at( key ) != value )
+            {
+                if( !fields.empty() )
+                    fields += wxS( ", " );
+                fields += fromUtf8String( key );
+            }
+        }
+        return refuse( { wxS( "context_drift" ) }, fields.empty() ? _( "The editor state changed." ) :
+                       wxString::Format( _( "The editor state changed: %s." ), fields ) );
     }
 
     if( !runtimeAttemptAcceptValidationSufficient( *suggestion ) )
     {
-        recordAcceptGateResult( aModel, aSuggestionId, false,
-                                { wxS( "accept_validation_failed" ) } );
-        aModel.ExpireSuggestion( aSuggestionId );
-        return false;
+        return refuse( { wxS( "accept_validation_failed" ) }, _( "The reviewed edit did not pass validation." ) );
     }
 
     wxString error;
@@ -664,18 +658,12 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
 
     if( !session )
     {
-        recordAcceptGateResult( aModel, aSuggestionId, false,
-                                { wxS( "session_journal_invalid" ) } );
-        aModel.ExpireSuggestion( aSuggestionId );
-        return false;
+        return refuse( { wxS( "session_journal_invalid" ) }, error );
     }
 
     if( !runAcceptGateValidation( *session, aValidationService, error ) )
     {
-        recordAcceptGateResult( aModel, aSuggestionId, false,
-                                { wxS( "accept_validation_failed" ) } );
-        aModel.ExpireSuggestion( aSuggestionId );
-        return false;
+        return refuse( { wxS( "accept_validation_failed" ) }, error );
     }
 
     AI_ACCEPT_APPLY_RESULT result = AI_ACCEPT_APPLIER::Apply(
@@ -684,11 +672,7 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
 
     if( !result.m_Ok )
     {
-        recordAcceptGateResult( aModel, aSuggestionId, false,
-                                { wxS( "edit_apply_failed" ),
-                                  result.m_ErrorCode } );
-        aModel.ExpireSuggestion( aSuggestionId );
-        return false;
+        return refuse( { wxS( "edit_apply_failed" ), result.m_ErrorCode }, result.m_Message );
     }
 
     recordAcceptGateResult( aModel, aSuggestionId, true, {} );

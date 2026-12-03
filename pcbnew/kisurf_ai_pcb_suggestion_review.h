@@ -13,6 +13,7 @@
 #include <cstdint>
 
 class AI_AGENT_PANEL_MODEL;
+class wxString;
 class AI_ACCEPT_APPLY_ADAPTER;
 class AI_SESSION_VALIDATION_SERVICE;
 struct AI_NEXT_ACTION_CONTEXT_VERSION;
@@ -22,7 +23,8 @@ class KISURF_AI_PCB_OBJECT_RESOLVER;
 bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
                             AI_ACCEPT_APPLY_ADAPTER& aSessionApplyAdapter,
                             AI_SESSION_VALIDATION_SERVICE& aValidationService,
-                            const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion );
+                            const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion,
+                            wxString* aFailure = nullptr );
 
 bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
                             KISURF_AI_PCB_OBJECT_RESOLVER& aResolver,

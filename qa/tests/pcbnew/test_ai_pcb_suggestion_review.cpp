@@ -488,26 +488,6 @@ AI_NEXT_ACTION_CONTEXT_VERSION runtimeAcceptContext()
 }
 
 
-wxString dependencyFingerprintFor( const AI_NEXT_ACTION_CONTEXT_VERSION& aContext )
-{
-    nlohmann::json fingerprint =
-            { { "board_base_hash", toUtf8String( aContext.m_BoardBaseHash ) },
-              { "document_revision",
-                aContext.m_ContextVersion.m_DocumentRevision },
-              { "selection_revision",
-                aContext.m_ContextVersion.m_SelectionRevision },
-              { "view_revision", aContext.m_ContextVersion.m_ViewRevision },
-              { "tool_mode_version", aContext.m_ToolModeVersion },
-              { "ui_focus_version", aContext.m_UiFocusVersion },
-              { "activity_sequence", aContext.m_ActivitySequence },
-              { "viewport_fingerprint",
-                toUtf8String( aContext.m_ViewportFingerprint ) },
-              { "cursor_region_fingerprint",
-                toUtf8String( aContext.m_CursorRegionFingerprint ) } };
-
-    return jsonText( fingerprint );
-}
-
 
 AI_SUGGESTION_RECORD nextActionTrackGeometrySuggestion(
         const PCB_TRACK& aTrack,
@@ -582,14 +562,14 @@ AI_SUGGESTION_RECORD nextActionTrackGeometrySuggestion(
               { "attempt_id", attemptId },
               { "context_version", contextJson },
               { "dependency_fingerprint",
-                toUtf8String( dependencyFingerprintFor( aContext ) ) },
+                toUtf8String( aContext.DependencyFingerprint() ) },
               { "touched_object_set_fingerprint", "seeded-track" } };
     nlohmann::json provenance =
             { { "runtime", "next_action" },
               { "runtime_step_id", 1 },
               { "attempt_id", attemptId },
               { "dependency_fingerprint",
-                toUtf8String( dependencyFingerprintFor( aContext ) ) },
+                toUtf8String( aContext.DependencyFingerprint() ) },
               { "preview_lease", previewLease },
               { "accept_token", acceptToken },
               { "attempt",

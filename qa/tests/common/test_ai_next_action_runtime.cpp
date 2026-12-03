@@ -7482,6 +7482,25 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesViewportAndCursorRegionF
 }
 
 
+BOOST_AUTO_TEST_CASE( CursorMotionIsObservableButOnlySemanticChangesInvalidateTheLease )
+{
+    const auto trigger = makeViewportBoundViaTrigger();
+    const auto initial = AiNextActionContextVersionFromSnapshot( trigger.m_ContextSnapshot, 42 );
+    auto current = initial;
+    current.m_CursorRegionFingerprint = wxS( "different_position" );
+    BOOST_CHECK( current.AsJsonText() != initial.AsJsonText() );
+    BOOST_CHECK( current.DependencyFingerprint() == initial.DependencyFingerprint() );
+    current.m_ActivitySequence++;
+    BOOST_CHECK( current.DependencyFingerprint() != initial.DependencyFingerprint() );
+    current = initial;
+    current.m_ContextVersion.m_SelectionRevision++;
+    BOOST_CHECK( current.DependencyFingerprint() != initial.DependencyFingerprint() );
+    current = initial;
+    current.m_BoardBaseHash += wxS( "different_board" );
+    BOOST_CHECK( current.DependencyFingerprint() != initial.DependencyFingerprint() );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
