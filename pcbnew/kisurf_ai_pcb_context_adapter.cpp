@@ -9,6 +9,7 @@
 #include <drc/drc_engine.h>
 #include <drc/drc_rule.h>
 #include <footprint.h>
+#include <kisurf/ai/ai_agent_panel_semantic.h>
 #include <netclass.h>
 #include <netinfo.h>
 #include <pad.h>
@@ -3241,4 +3242,32 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
     index.SetSummary( makeBoardSummaryJson( m_Board ) );
 
     return index;
+}
+
+
+AI_CONTEXT_SNAPSHOT KISURF_AI_PCB_CONTEXT_ADAPTER::BuildWorkspaceSnapshot(
+        std::optional<AI_PANEL_STATE_RECORD> aFocusedSurface ) const
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    if( aFocusedSurface )
+    {
+        snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+        snapshot.m_Summary = wxString::Format(
+                wxS( "{\"kind\":\"pcb_focused_surface\",\"layer_context\":%s,"
+                     "\"constraint_facts\":{\"source\":\"board\",\"minimums\":%s}}" ),
+                makeLayerContextJson( m_Board ), makeConstraintMinimumsJson( m_Board.GetDesignSettings() ) );
+        AiUpsertPanelStateRecord( snapshot, std::move( *aFocusedSurface ) );
+    }
+    else
+    {
+        snapshot = BuildIndex().BuildSnapshot();
+    }
+
+    snapshot.m_DocumentId = m_Board.GetFileName();
+    if( snapshot.m_DocumentId.empty() )
+        snapshot.m_DocumentId = m_Board.m_Uuid.AsString();
+    if( m_Board.GetProject() )
+        snapshot.m_ProjectId = m_Board.GetProject()->GetProjectFullName();
+    snapshot.m_Version.m_DocumentRevision = m_Board.GetTimeStamp();
+    return snapshot;
 }

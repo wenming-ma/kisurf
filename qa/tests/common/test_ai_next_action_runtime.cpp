@@ -12924,6 +12924,47 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesWhenPublishTimeContextStillMatches )
 }
 
 
+BOOST_AUTO_TEST_CASE( ReviewedSurfaceCannotPublishAfterAnotherCellTakesFocus )
+{
+    class REVIEW_PROVIDER : public SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER
+    {
+    public:
+        AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
+        {
+            auto response = SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER::Respond( aRequest );
+            if( response.m_Body == publishReview() )
+                reviewed = true;
+            return response;
+        }
+
+        bool reviewed = false;
+    };
+
+    for( bool changeCell : { false, true } )
+    {
+        auto* provider = new REVIEW_PROVIDER;
+        PUBLISH_READY_NEXT_ACTION_SERVICES services;
+        AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
+                                        &services.m_Validation, &services.m_Preview };
+        attachDefaultNextActionScriptWorker( runtime );
+        auto trigger = makePanelFillTriggerWithTargetScope();
+        runtime.SetCurrentContextSampler( [&]()
+        {
+            auto snapshot = trigger.m_ContextSnapshot;
+            if( changeCell && provider->reviewed )
+                snapshot.m_PanelStates.front().m_FocusedControlId = "clearance.rules.row.power.class";
+
+            return AiNextActionContextVersionFromSnapshot( snapshot, trigger.m_Activity.m_Sequence );
+        } );
+
+        auto published = runtime.Update( trigger );
+        BOOST_REQUIRE( provider->reviewed );
+        BOOST_CHECK_EQUAL( published.has_value(), !changeCell );
+        BOOST_CHECK_EQUAL( runtime.Suggestions().empty(), changeCell );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeRejectsAcceptWhenCurrentContextDrifted )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(

@@ -357,17 +357,16 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
     m_agentPanel = new AI_AGENT_PANEL( this, AI_EDITOR_KIND::Pcb,
             [this]()
             {
-                AI_CONTEXT_INDEX index( AI_EDITOR_KIND::Pcb );
+                BOARD* board = GetBoard();
+                if( !board )
+                    return AI_CONTEXT_INDEX( AI_EDITOR_KIND::Pcb ).BuildSnapshot();
 
-                if( GetBoard() )
-                    index = KISURF_AI_PCB_CONTEXT_ADAPTER( *GetBoard() ).BuildIndex();
-
-                AI_CONTEXT_SNAPSHOT snapshot = index.BuildSnapshot();
-
-                // A quasi-modal Board Setup suspends the canvas selection/router.
+                KISURF_AI_PCB_CONTEXT_ADAPTER adapter( *board );
                 if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
-                    AiUpsertPanelStateRecord( snapshot, m_boardSetupDlg->SemanticPanelStateRecord() );
-                else if( m_aiToolStateProvider )
+                    return adapter.BuildWorkspaceSnapshot( m_boardSetupDlg->SemanticPanelStateRecord() );
+
+                AI_CONTEXT_SNAPSHOT snapshot = adapter.BuildWorkspaceSnapshot();
+                if( m_aiToolStateProvider )
                 {
                     snapshot.m_ToolState = m_aiToolStateProvider->BuildToolState( snapshot.m_Version );
                     AppendAiToolStateAnchors( snapshot );

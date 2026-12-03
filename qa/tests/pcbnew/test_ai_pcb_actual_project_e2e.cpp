@@ -23,6 +23,7 @@
 #include <kisurf/ai/ai_shadow_board.h>
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf_ai_pcb_object_resolver.h>
+#include <kisurf_ai_pcb_context_adapter.h>
 #include <kisurf_ai_pcb_preview_adapter.h>
 #include <kisurf_ai_pcb_session_apply_adapter.h>
 #include <kisurf_ai_pcb_session_preview_service.h>
@@ -45,6 +46,7 @@
 #include <view/view.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <utility>
@@ -427,6 +429,63 @@ nlohmann::json itemHandlesFromPayload( const nlohmann::json& aItemsPayload )
 
 
 BOOST_AUTO_TEST_SUITE( AiPcbActualProjectE2E )
+
+
+BOOST_AUTO_TEST_CASE( VideoBoardSetupObservesOnlyTheFocusedSurface )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "video/video.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    BOOST_REQUIRE_GT( board->Tracks().size(), 8000u );
+    board->BuildConnectivity();
+    KISURF_AI_PCB_CONTEXT_ADAPTER adapter( *board );
+    AI_PANEL_STATE_RECORD page;
+    page.m_Id = "pcb.board_setup";
+    page.m_FocusedControlId = "defaults";
+    page.m_StateJson = R"({"focus":{"row":0,"col":1}})";
+
+    using clock = std::chrono::steady_clock;
+    auto micros = []( auto t ){ return std::chrono::duration<double, std::micro>( clock::now() - t ).count(); };
+    auto start = clock::now();
+    auto canvas = adapter.BuildWorkspaceSnapshot();
+    double canvasUs = micros( start );
+    BOOST_CHECK_GT( canvas.m_VisibleObjects.size(), 8000u );
+
+    std::vector<double> times;
+    AI_CONTEXT_SNAPSHOT focused;
+    for( int i = 0; i < 100; ++i )
+    {
+        start = clock::now();
+        focused = adapter.BuildWorkspaceSnapshot( page );
+        times.push_back( micros( start ) );
+    }
+    std::sort( times.begin(), times.end() );
+    BOOST_TEST_MESSAGE( "video PCB: " << board->Tracks().size() << " routing objects, full canvas "
+                        << canvasUs << " us, focused capture median " << times[49]
+                        << " us, p95 " << times[94] << " us (100 captures; no provider)" );
+    BOOST_CHECK( focused.m_VisibleObjects.empty() );
+    BOOST_CHECK( focused.m_SelectedObjects.empty() );
+    BOOST_CHECK( focused.m_Anchors.empty() );
+    BOOST_REQUIRE_EQUAL( focused.m_PanelStates.size(), 1u );
+    BOOST_CHECK_EQUAL( focused.m_PanelStates.front().m_StateJson, page.m_StateJson );
+    BOOST_CHECK( !focused.m_DocumentId.empty() );
+    BOOST_CHECK_EQUAL( focused.m_DocumentId, canvas.m_DocumentId );
+    auto summary = nlohmann::json::parse( focused.m_Summary.ToStdString() );
+    BOOST_CHECK_EQUAL( summary["kind"], "pcb_focused_surface" );
+    BOOST_CHECK( summary.contains( "layer_context" ) && summary["constraint_facts"].contains( "minimums" ) );
+    BOOST_CHECK( !summary.contains( "track_count" ) && !summary.contains( "net_facts" ) );
+
+    auto fingerprint = [&]( const AI_CONTEXT_SNAPSHOT& s )
+    {
+        return AiNextActionContextVersionFromSnapshot( s, 1 ).DependencyFingerprint();
+    };
+    auto previous = fingerprint( focused );
+    BOOST_CHECK_EQUAL( previous, fingerprint( adapter.BuildWorkspaceSnapshot( page ) ) );
+    page.m_StateJson = R"({"focus":{"row":0,"col":2}})";
+    auto changedCell = fingerprint( adapter.BuildWorkspaceSnapshot( page ) );
+    BOOST_CHECK_NE( previous, changedCell );
+    board->IncrementTimeStamp();
+    BOOST_CHECK_NE( changedCell, fingerprint( adapter.BuildWorkspaceSnapshot( page ) ) );
+}
 
 
 BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )

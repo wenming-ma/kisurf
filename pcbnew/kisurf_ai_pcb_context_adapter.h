@@ -11,6 +11,7 @@
 #pragma once
 
 #include <kisurf/ai/ai_context_index.h>
+#include <optional>
 
 class BOARD;
 
@@ -20,6 +21,8 @@ public:
     explicit KISURF_AI_PCB_CONTEXT_ADAPTER( BOARD& aBoard );
 
     AI_CONTEXT_INDEX BuildIndex() const;
+    AI_CONTEXT_SNAPSHOT BuildWorkspaceSnapshot(
+            std::optional<AI_PANEL_STATE_RECORD> aFocusedSurface = std::nullopt ) const;
 
 private:
     BOARD& m_Board;

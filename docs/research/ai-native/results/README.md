@@ -200,6 +200,22 @@ zero errors and zero unconnected items. A second published proposal was
 dismissed by clicking blank canvas: selection cleared, and Tab did not dirty
 the board. These GUI checks used a loopback provider, not a commercial model.
 
+**Board Setup on a large board.** On the tracked `video` demo (7,932 segments
+and 808 vias), one Release run of
+`AiPcbActualProjectE2E/VideoBoardSetupObservesOnlyTheFocusedSurface` measured
+1.45 s for a full canvas snapshot versus a 41 us median / 47 us p95 for 100
+focused-surface captures. These are adapter timings, not click-to-preview or
+model inference timings. The table path omits canvas geometry while retaining
+the observed page, document revision, layer context and design minimums.
+In the Visual Studio editor on a temporary copy, a local provider held the
+first grid decision open. Switching cells started the second decision before
+release; the old HTTP request disconnected, and its persisted step recorded
+`cancelled`, zero published suggestions. Cancelling Board Setup left the PCB
+file byte-identical. A separate positive/negative runtime test changes focus
+only after successful script, render, validation and LLM review; only the
+unchanged focus may publish. Canvas placement/routing still take the full
+index path and are not covered by these focused-surface timings.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

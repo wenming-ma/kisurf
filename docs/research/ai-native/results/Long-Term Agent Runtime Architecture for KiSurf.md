@@ -979,6 +979,11 @@ current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published
 proposal is bound to the focused table/cell and its observed values. A later
 semantic event must check that binding before deciding to keep the proposal.
+Capture the focused dialog before considering the canvas. A table event or a
+publish/accept check in Board Setup must not enumerate board geometry, hash
+items, evaluate DRC or build the canvas action catalog. Keep the document
+identity and revision, enabled layers, design minimums and observed table
+state. Unobserved geometry is not evidence of an empty board.
 Tab applies only the displayed, reviewed cells to the dialog, not to the
 project. Board Setup's own OK and Cancel retain their native meanings.
 
