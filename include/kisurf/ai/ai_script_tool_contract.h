@@ -15,6 +15,7 @@
 #include <cstdint>
 
 #include <nlohmann/json_fwd.hpp>
+#include <wx/string.h>
 
 namespace KISURF_AI_SCRIPT_TOOL_CONTRACT
 {
@@ -23,6 +24,7 @@ KICOMMON_API nlohmann::json AtomicOperationEntriesJson();
 KICOMMON_API nlohmann::json OperationContractsJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryItemTypeFilterEnumJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryFilterSchemaJson();
+KICOMMON_API bool ValidateDeleteFilter( const nlohmann::json& aFilter, wxString& aError );
 KICOMMON_API nlohmann::json RuntimeContractJson(
         const char* aExecutionTarget,
         bool        aAllowQueryPrefetch );

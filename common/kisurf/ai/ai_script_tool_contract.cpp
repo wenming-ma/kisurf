@@ -12,6 +12,8 @@
 
 #include <cstdint>
 
+#include <remote_provider_utils.h>
+#include <nlohmann/json-schema.hpp>
 #include <nlohmann/json.hpp>
 
 namespace KISURF_AI_SCRIPT_TOOL_CONTRACT
@@ -352,16 +354,17 @@ nlohmann::json operationScopeSchema( const char* aDescription )
 }
 
 
-nlohmann::json queryItemsFilterSchema()
+nlohmann::json deleteFilterSchema()
 {
     return { { "type", "object" },
-             { "description", "Optional current-board item filter." },
+             { "description", "Delete all items matching these predicates. Query pagination does not apply." },
+             { "minProperties", 1 },
              { "additionalProperties", false },
              { "properties",
                { { "type",
                    currentBoardItemTypeFilterSchemaJson() },
                  { "net", { { "type", "string" } } },
-                 { "layer", { { "type", "string" } } },
+                 { "layer", { { "type", "string" }, { "minLength", 1 } } },
                  { "alias", { { "type", "string" } } },
                  { "selection", { { "type", "boolean" } } },
                  { "bbox",
@@ -668,7 +671,7 @@ nlohmann::json OperationContractsJson()
                       "{\"type\":\"routing\"} for deleting all routed objects, "
                       "or {\"type\":\"track_segment\"} for track segments only, "
                       "instead of enumerating every handle." },
-                    { "allOf", nlohmann::json::array( { queryItemsFilterSchema() } ) } } } } },
+                    { "allOf", nlohmann::json::array( { deleteFilterSchema() } ) } } } } },
             { "required", nlohmann::json::array() } } },
         { "pcb.update_item_geometry",
           { { "type", "object" },
@@ -1005,6 +1008,19 @@ nlohmann::json runScriptExamplesJson( bool aAllowQueryPrefetch )
 nlohmann::json CurrentBoardQueryFilterSchemaJson()
 {
     return currentBoardQueryFilterSchemaJson();
+}
+
+
+bool ValidateDeleteFilter( const nlohmann::json& aFilter, wxString& aError )
+{
+    static const nlohmann::json_schema::json_validator validator( deleteFilterSchema() );
+    COLLECTING_JSON_ERROR_HANDLER errors;
+    validator.validate( aFilter, errors );
+    if( !errors.HasErrors() )
+        return true;
+
+    aError = wxS( "DeleteItems filter" ) + errors.FirstError();
+    return false;
 }
 
 

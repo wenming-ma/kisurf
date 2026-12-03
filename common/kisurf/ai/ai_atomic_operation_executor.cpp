@@ -1,4 +1,5 @@
 #include <kisurf/ai/ai_atomic_operation_executor.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_shadow_board.h>
 
 #include <nlohmann/json.hpp>
@@ -1368,6 +1369,12 @@ std::optional<nlohmann::json> normalizedHandleMutationArgs(
             aError = wxString::Format(
                     wxS( "DeleteItems does not accept '%s'; use handles[] or filter." ),
                     forbiddenKey );
+            return std::nullopt;
+        }
+
+        if( normalized.contains( "filter" )
+            && !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateDeleteFilter( normalized["filter"], aError ) )
+        {
             return std::nullopt;
         }
 

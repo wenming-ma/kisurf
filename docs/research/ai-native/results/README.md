@@ -64,6 +64,12 @@ threshold. The scripted provider queried the board, created, moved and deleted
 a test via, then queried again. The saved board still had its original six
 vias and 370 segments. This is a transport/editor test, not a commercial-model
 quality measurement.
+On the PIC programmer board, `AiPcbActualProjectE2E/PicProgrammerDeleteFilterCannotWidenLayerScope`
+checks that a Python deletion scoped to F.Cu track segments removes all 65
+matching segments, preserving the UUIDs of the 305 bottom segments and six
+vias. Unknown fields, wrong layer types, an empty layer, pagination, and an
+empty predicate all fail without changing the board or the hidden journal.
+This checks execution of a supplied script, not commercial inference.
 There are no separate Chat/Next Action, tool-result, visual, activity, or memory
 context budgets. Oversized JSON tool results use bounded delivery, independently
 of history compaction: the continuation receives a preview and, if storage

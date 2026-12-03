@@ -50,6 +50,7 @@
 #include <chrono>
 #include <filesystem>
 #include <nlohmann/json.hpp>
+#include <set>
 #include <utility>
 
 namespace
@@ -2032,6 +2033,73 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllRoutingObjectsByFil
     BOOST_CHECK_EQUAL( boardRoutingItemCount( *board ), 0 );
     BOOST_CHECK_EQUAL( boardTrackSegmentCount( *board ), 0 );
     BOOST_CHECK_EQUAL( boardVias( *board ).size(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerDeleteFilterCannotWidenLayerScope )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    auto routingIds = [&]
+    {
+        std::set<KIID> ids;
+        for( const PCB_TRACK* track : board->Tracks() )
+            ids.insert( track->m_Uuid );
+        return ids;
+    };
+    const auto initial = routingIds();
+    std::set<KIID> retained = initial;
+    for( const PCB_TRACK* track : board->Tracks() )
+    {
+        if( track->Type() == PCB_TRACE_T && track->GetLayer() == F_Cu )
+            retained.erase( track->m_Uuid );
+    }
+    BOOST_REQUIRE_LT( retained.size(), initial.size() );
+    BOOST_REQUIRE( !retained.empty() );
+
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+    auto runLive = [&]( const nlohmann::json& filter )
+    {
+        return handler.HandleToolCall( liveToolRequest(), liveScriptOperationCall(
+                { { "kind", "pcb.delete_items" }, { "arguments", { { "filter", filter } } } } ) );
+    };
+    auto session = makeActualProjectSession();
+    seeder.Seed( session );
+    session.BeginStep( "Delete top tracks" );
+    const auto count = session.ShadowBoard().LiveItemCount();
+    const auto entries = session.Journal().Operations().size();
+
+    for( const auto& filter : nlohmann::json::array( {
+            { { "type", "track_segment" }, { "layers", "F.Cu" } },
+            { { "type", "track_segment" }, { "layer", 0 } },
+            { { "type", "track_segment" }, { "layer", "" } },
+            { { "type", "track_segment" }, { "max_items", 1 } }, nlohmann::json::object() } ) )
+    {
+        BOOST_TEST_CONTEXT( filter.dump() )
+        {
+            const auto hidden = executeJson( session, AI_SESSION_OPERATION_KIND::DeleteItems,
+                                             { { "filter", filter } } );
+            BOOST_REQUIRE( !hidden.m_Ok );
+            BOOST_CHECK_EQUAL( hidden.m_ErrorCode, "invalid_arguments" );
+            BOOST_CHECK_EQUAL( session.ShadowBoard().LiveItemCount(), count );
+            BOOST_CHECK_EQUAL( session.Journal().Operations().size(), entries );
+            const auto live = runLive( filter );
+            BOOST_REQUIRE_MESSAGE( live.m_ResultJson.Contains( "invalid_arguments" ), live.m_ResultJson );
+            BOOST_CHECK( routingIds() == initial );
+        }
+    }
+
+    const nlohmann::json top{ { "type", "track_segment" }, { "layer", "F.Cu" } };
+    BOOST_REQUIRE( executeJson( session, AI_SESSION_OPERATION_KIND::DeleteItems,
+                                { { "filter", top } } ).m_Ok );
+    BOOST_CHECK_EQUAL( count - session.ShadowBoard().LiveItemCount(), initial.size() - retained.size() );
+    BOOST_CHECK( routingIds() == initial );
+    const auto live = runLive( top );
+    BOOST_REQUIRE_MESSAGE( live.m_Allowed && live.m_ErrorCode.IsEmpty(), live.m_ResultJson );
+    BOOST_CHECK( routingIds() == retained );
 }
 
 

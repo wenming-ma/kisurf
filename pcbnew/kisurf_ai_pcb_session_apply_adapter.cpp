@@ -6,6 +6,7 @@
 #include <eda_shape.h>
 #include <footprint.h>
 #include <kiid.h>
+#include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_shadow_board.h>
 #include <lset.h>
 #include <netinfo.h>
@@ -3693,8 +3694,11 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
             appendDirectHandlesArray( board, args["handles"], items );
         }
 
-        if( args.contains( "filter" ) && args["filter"].is_object() )
+        if( args.contains( "filter" ) )
         {
+            if( !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateDeleteFilter( args["filter"], error ) )
+                return fail( wxS( "invalid_arguments" ), error );
+
             std::vector<BOARD_ITEM*> filtered = queryDirectBoardItems( board, args["filter"] );
 
             for( BOARD_ITEM* item : filtered )

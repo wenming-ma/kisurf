@@ -225,6 +225,8 @@ Tool 模块必须始终区分三种视图，不能混写：
 
 Executor 的 policy check 只能检查结构化事实，例如工具是否被当前 profile 投影、参数是否符合 schema、目标是否仍有效。编辑器 busy、目标存在性和写入条件可以由具体工具的 editor adapter 返回。Executor 不能扫描用户原句来判断删除是否合法，也不能扫描 assistant 正文来判断回答是否与工具结果矛盾。Chat 请求中的 `DeleteItems` 可以是重新布线、替换布局或其他复合任务的正常内部步骤。
 
+脚本内的批量删除同样受原子操作契约约束。Chat 与 Next Action 在解析目标前校验同一份筛选条件；不能忽略未知字段、类型错误或空条件，扩大为整层或整板删除。读取结果的分页参数不是删除条件。失败返回具体参数错误，该次原子操作不改板；显式按类型、层或网络批量删除不需要额外确认。
+
 当前实现状态补充：executor 不只检查工具是否注册以及是否支持当前 profile，还会检查该工具是否实际出现在当前 profile 的 model projection 中。注册但未投影的 runtime helper 会返回事实性的 `tool_not_projected_for_profile` / `no_state_change`，不会进入工具实现；返回的 valid tool facts 也只列当前模型真正可调用的投影。Next Action 已直接删除 `placement_create_via`、`placement_move_items`、`placement_set_footprint_orientation`、`routing_create_segment`、`routing_create_polyline`、`surface_apply_patch` 六个重复 model-facing wrapper，也删除了单原子顶层入口；对应能力统一由 `kisurf_run_script` 调用 `session.*` SDK 方法，再 lowering 为 typed atomic operations。`routing_create_bus_segments` 因为封装了稳定的多 lane lowering 语义，继续作为克制保留的 reusable wrapper。候选事实只给出 `suggested_atomic_arguments`（SDK method + arguments），不能产生已经删除的顶层工具名。
 
 当前实现状态：PCB live-board adapter 在每个具体编辑工具开始自身操作前检查 editor command-acceptance gate；PCB frame 路径默认绑定 `PCB_EDIT_FRAME::CanAcceptApiCommands()`，测试路径可注入 gate。gate 拒绝时工具返回结构化 blocked / no-state-change result，也不修改当前 board。Executor 只负责把该工具事实包装成统一 envelope。
@@ -368,7 +370,7 @@ Chat profile：
 - 工具和脚本仍分别返回 execution id，但 execution id 不是 Undo grouping key；
 - 不需要 Show / Accept / Reject；
 - 用户回退使用 KiCad Undo 或显式 rollback/undo 工具。
-- 对“删除 / 创建 / 移动 / 修改 / 放置 / 绘制 / 排列 / 排序 / 对齐”等 live-board mutation 请求，query-only 工具调用不能作为完成条件。Chat policy 必须在工具回合中要求执行 `kisurf_run_script` 或明确保留的 mutation wrapper；如果 provider 在已观察板子后仍不给 mutation tool，runtime 返回 `Required mutation tool missing`，不能把纯文字结论放行。
+- Chat 模型应根据工具返回的实际修改结果向用户报告完成情况；只查询过板子就不能声称已完成修改。这是系统提示词对模型的要求，不是根据自然语言强制调用工具、拦截或改写回答的程序规则。
 
 Next Action profile：
 
