@@ -249,6 +249,16 @@ std::optional<AI_SHADOW_ITEM> shadowItemFromJson(
     item.m_PropertiesJson = jsonValueText( aItem.value( "properties", nlohmann::json::object() ) );
     item.m_Metadata = metadataFromJson( aItem.value( "metadata", nlohmann::json::object() ) );
     item.m_CreatedEpoch = aItem.value( "created_epoch", uint64_t( 0 ) );
+    if( aItem.contains( "owner_handle" ) )
+    {
+        auto owner = handleFromJson( aItem["owner_handle"] );
+        if( !owner || owner->m_SessionId != item.m_Handle.m_SessionId )
+        {
+            aError = wxS( "Invalid owner handle in Next Action shadow item." );
+            return std::nullopt;
+        }
+        item.m_OwnerHandle = *owner;
+    }
     item.m_UpdatedEpoch = aItem.value( "updated_epoch", uint64_t( 0 ) );
     item.m_Deleted = aItem.value( "deleted", false );
     return item;

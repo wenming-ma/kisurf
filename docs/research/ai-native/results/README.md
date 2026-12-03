@@ -70,6 +70,14 @@ matching segments, preserving the UUIDs of the 305 bottom segments and six
 vias. Unknown fields, wrong layer types, an empty layer, pagination, and an
 empty predicate all fail without changing the board or the hidden journal.
 This checks execution of a supplied script, not commercial inference.
+On the same real project, `PicProgrammerDeletesOwnedPadsExactlyOnce`
+checks deleting one U3 pad and deleting U3 with its pads: the speculative
+inventory, native replay on a private copy and direct Chat execution agree
+on the removed UUIDs. Checkpoint rollback restores the speculative pad count;
+the direct test uses a native commit without a GUI undo stack.
+`PicProgrammerHiddenScriptPreservesPadOwnerInReviewJournal` runs a real
+Python cell against this board and checks that the pad's recorded owner is
+the exact footprint handle in the reviewed journal, not its own handle.
 There are no separate Chat/Next Action, tool-result, visual, activity, or memory
 context budgets. Oversized JSON tool results use bounded delivery, independently
 of history compaction: the continuation receives a preview and, if storage

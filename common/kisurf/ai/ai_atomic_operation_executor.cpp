@@ -1437,6 +1437,9 @@ AI_ATOMIC_EXECUTION_RESULT mutateHandles( AI_EXECUTION_SESSION& aSession,
 
     std::vector<AI_SESSION_HANDLE> handles = resolveHandles( aSession, args );
 
+    if( aKind == AI_SESSION_OPERATION_KIND::DeleteItems )
+        aSession.ShadowBoard().IncludeOwnedDeletionTargets( handles );
+
     if( handles.empty() )
         return errorResult( wxS( "invalid_handle" ), wxS( "No live handle resolved." ) );
 

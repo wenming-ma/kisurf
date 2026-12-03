@@ -13,6 +13,7 @@
 #include <kisurf/ai/ai_accept_applier.h>
 #include <kisurf/ai/ai_tool_execution.h>
 #include <layer_ids.h>
+#include <nlohmann/json_fwd.hpp>
 
 #include <map>
 #include <functional>
@@ -125,7 +126,7 @@ private:
     bool canOpenLiveBoardTransaction( wxString& aError ) const;
     void stageModify( BOARD_ITEM* aItem );
     void addCreatedItem( BOARD_ITEM* aItem );
-    void removeItem( BOARD_ITEM* aItem );
+    void removeItems( const std::vector<BOARD_ITEM*>& aItems, nlohmann::json* aReceipt = nullptr );
 
     PCB_EDIT_FRAME*                   m_Frame = nullptr;
     BOARD*                            m_Board = nullptr;

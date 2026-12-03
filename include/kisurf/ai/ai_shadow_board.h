@@ -20,6 +20,7 @@
 struct KICOMMON_API AI_SHADOW_ITEM
 {
     AI_SESSION_HANDLE          m_Handle;
+    AI_SESSION_HANDLE          m_OwnerHandle;
     AI_SESSION_OPERATION_KIND  m_CreatedBy = AI_SESSION_OPERATION_KIND::Unknown;
     wxString                   m_Type;
     wxString                   m_Alias;
@@ -56,6 +57,7 @@ public:
     bool MoveItemTo( const AI_SESSION_HANDLE& aHandle, const wxString& aTargetJson,
                      uint64_t aEpoch );
     bool DeleteItem( const AI_SESSION_HANDLE& aHandle, uint64_t aEpoch );
+    void IncludeOwnedDeletionTargets( std::vector<AI_SESSION_HANDLE>& aHandles ) const;
     bool SetItemNet( const AI_SESSION_HANDLE& aHandle, wxString aNet, uint64_t aEpoch );
     bool SetItemLayer( const AI_SESSION_HANDLE& aHandle, wxString aLayer, uint64_t aEpoch );
     bool SetItemLayers( const AI_SESSION_HANDLE& aHandle, std::vector<wxString> aLayers,

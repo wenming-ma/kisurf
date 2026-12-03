@@ -2860,6 +2860,8 @@ uint64_t maxHandleIdInAttemptJournal( const nlohmann::json& aJournal )
         {
             if( item.is_object() && item.contains( "handle" ) )
                 maxHandleId = maxHandleIdInJsonHandle( item["handle"], maxHandleId );
+            if( item.is_object() && item.contains( "owner_handle" ) )
+                maxHandleId = maxHandleIdInJsonHandle( item["owner_handle"], maxHandleId );
         }
     }
 
@@ -2965,6 +2967,16 @@ void remapScriptJournalHandles(
                                 aNextHandleId, aTargetSessionId );
     remapScriptJsonHandleArray( aOperation, "resolved_handles", aHandleRemap,
                                 aNextHandleId, aTargetSessionId );
+    if( aOperation.contains( "result" ) && aOperation["result"].contains( "resolved_items" )
+        && aOperation["result"]["resolved_items"].is_array() )
+    {
+        for( auto& item : aOperation["result"]["resolved_items"] )
+        {
+            if( item.contains( "handle" ) )
+                item["handle"] = remapScriptJsonHandle( item["handle"], aHandleRemap, aNextHandleId,
+                                                       aTargetSessionId );
+        }
+    }
 }
 
 
@@ -3564,6 +3576,11 @@ void attachReviewProviderToolResultsToAttempt(
                     mergedItem["handle"] = remapScriptJsonHandle(
                             mergedItem["handle"], handleRemap, nextHandleId,
                             aAttempt.m_HiddenSessionId );
+                }
+                if( mergedItem.contains( "owner_handle" ) )
+                {
+                    mergedItem["owner_handle"] = remapScriptJsonHandle(
+                            mergedItem["owner_handle"], handleRemap, nextHandleId, aAttempt.m_HiddenSessionId );
                 }
                 mergedItem["merged_from_tool"] = resultTool;
                 mergedItem["merged_from_tool_call_id"] = toolCallId;
@@ -8082,6 +8099,8 @@ AI_SHADOW_ITEM shadowItemFromJson( const nlohmann::json& aItem )
         item.m_Metadata = stringMapFromJson( aItem["metadata"] );
 
     item.m_CreatedEpoch = unsignedField( aItem, "created_epoch" );
+    if( aItem.contains( "owner_handle" ) )
+        item.m_OwnerHandle = sessionHandleFromJson( aItem["owner_handle"] );
     item.m_UpdatedEpoch = unsignedField( aItem, "updated_epoch" );
     item.m_Deleted = aItem.value( "deleted", false );
     return item;
@@ -8546,7 +8565,7 @@ nlohmann::json metadataJson( const std::map<wxString, wxString>& aMetadata )
 
 nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
 {
-    return {
+    nlohmann::json result = {
         { "handle", sessionHandleJson( aItem.m_Handle ) },
         { "created_by", toUtf8String( AiSessionOperationKindId( aItem.m_CreatedBy ) ) },
         { "type", toUtf8String( aItem.m_Type ) },
@@ -8561,6 +8580,9 @@ nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
         { "updated_epoch", aItem.m_UpdatedEpoch },
         { "deleted", aItem.m_Deleted }
     };
+    if( aItem.m_OwnerHandle.IsValid() )
+        result["owner_handle"] = sessionHandleJson( aItem.m_OwnerHandle );
+    return result;
 }
 
 

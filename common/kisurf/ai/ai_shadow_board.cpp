@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <optional>
+#include <unordered_set>
 #include <string>
 #include <utility>
 
@@ -735,6 +736,29 @@ bool AI_SHADOW_BOARD::MoveItemTo( const AI_SESSION_HANDLE& aHandle,
 }
 
 
+void AI_SHADOW_BOARD::IncludeOwnedDeletionTargets( std::vector<AI_SESSION_HANDLE>& aHandles ) const
+{
+    std::unordered_set<uint64_t> owners;
+    std::unordered_set<uint64_t> selected;
+    for( const auto& handle : aHandles )
+    {
+        selected.insert( handle.m_HandleId );
+        if( const auto* item = FindItem( handle ); item && item->m_Type == wxS( "footprint" ) )
+            owners.insert( handle.m_HandleId );
+    }
+
+    if( !owners.empty() )
+    {
+        for( const auto& [id, item] : m_Items )
+        {
+            if( !item.m_Deleted && owners.contains( item.m_OwnerHandle.m_HandleId )
+                && !selected.contains( id ) && FindItem( item.m_OwnerHandle ) )
+                aHandles.push_back( item.m_Handle );
+        }
+    }
+}
+
+
 bool AI_SHADOW_BOARD::DeleteItem( const AI_SESSION_HANDLE& aHandle, uint64_t aEpoch )
 {
     AI_SHADOW_ITEM* item = FindMutableItem( aHandle );
@@ -744,6 +768,21 @@ bool AI_SHADOW_BOARD::DeleteItem( const AI_SESSION_HANDLE& aHandle, uint64_t aEp
 
     item->m_Deleted = true;
     item->m_UpdatedEpoch = aEpoch;
+    if( auto* owner = FindMutableItem( item->m_OwnerHandle ); owner && item->m_Type == wxS( "pad" ) )
+    {
+        auto& fp = *owner;
+        auto geometry = nlohmann::json::parse( toUtf8String( fp.m_GeometryJson ), nullptr, false );
+        if( geometry.is_object() && geometry.contains( "pad_count" ) && geometry["pad_count"].is_number_unsigned() )
+        {
+            size_t count = geometry["pad_count"].get<size_t>();
+            if( count > 0 )
+                --count;
+            geometry["pad_count"] = count;
+            fp.m_Metadata[wxS( "pad_count" )] = wxString::Format( "%zu", count );
+            fp.m_GeometryJson = fromJson( geometry );
+            fp.m_UpdatedEpoch = aEpoch;
+        }
+    }
     return true;
 }
 

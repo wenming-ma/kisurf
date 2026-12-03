@@ -104,11 +104,11 @@ void applyNet( AI_SHADOW_ITEM& aShadowItem, const BOARD_ITEM& aItem )
 }
 
 
-void upsertLiveItem( AI_EXECUTION_SESSION& aSession, BOARD_ITEM& aItem,
+AI_SESSION_HANDLE upsertLiveItem( AI_EXECUTION_SESSION& aSession, BOARD_ITEM& aItem,
                      const wxString& aType, const nlohmann::json& aGeometry,
                      const wxString& aLayer = wxEmptyString,
                      const std::vector<wxString>& aLayers = {},
-                     const std::map<wxString, wxString>& aMetadata = {} )
+                     const std::map<wxString, wxString>& aMetadata = {}, const AI_SESSION_HANDLE& aOwner = {} )
 {
     wxString alias;
 
@@ -122,6 +122,7 @@ void upsertLiveItem( AI_EXECUTION_SESSION& aSession, BOARD_ITEM& aItem,
 
     AI_SHADOW_ITEM shadowItem;
     shadowItem.m_Handle = handle;
+    shadowItem.m_OwnerHandle = aOwner;
     shadowItem.m_Type = aType;
     shadowItem.m_Alias = handle.m_Alias;
     shadowItem.m_Layer = aLayer;
@@ -136,6 +137,7 @@ void upsertLiveItem( AI_EXECUTION_SESSION& aSession, BOARD_ITEM& aItem,
         shadowItem.m_Metadata[key] = value;
 
     aSession.ShadowBoard().UpsertItem( std::move( shadowItem ) );
+    return handle;
 }
 
 
@@ -360,7 +362,7 @@ void KISURF_AI_PCB_SESSION_SHADOW_SEEDER::Seed( AI_EXECUTION_SESSION& aSession )
                   wxString::Format( wxS( "%zu" ), footprint->Pads().size() ) }
             };
 
-            upsertLiveItem( aSession, *footprint, wxS( "footprint" ),
+            const auto owner = upsertLiveItem( aSession, *footprint, wxS( "footprint" ),
                             footprintGeometry( *footprint ),
                             LSET::Name( footprint->GetLayer() ),
                             footprintLayers, footprintMetadata );
@@ -387,7 +389,7 @@ void KISURF_AI_PCB_SESSION_SHADOW_SEEDER::Seed( AI_EXECUTION_SESSION& aSession )
 
                 upsertLiveItem( aSession, *pad, wxS( "pad" ),
                                 padGeometry( *pad, primaryLayer ),
-                                LSET::Name( primaryLayer ), padLayers, padMetadata );
+                                LSET::Name( primaryLayer ), padLayers, padMetadata, owner );
             }
         };
         FOOTPRINT* attached = m_attached && !aSession.AttachedItemUuid().empty() ? m_attached() : nullptr;

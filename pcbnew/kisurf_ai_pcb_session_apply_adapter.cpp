@@ -3,6 +3,7 @@
 #include <board.h>
 #include <board_commit.h>
 #include <board_item.h>
+#include <connectivity/connectivity_data.h>
 #include <eda_shape.h>
 #include <footprint.h>
 #include <kiid.h>
@@ -13,6 +14,7 @@
 #include <pad.h>
 #include <nlohmann/json.hpp>
 #include <pcb_edit_frame.h>
+#include <pcb_group.h>
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <kisurf_ai_pcb_session_shadow_seeder.h>
@@ -27,6 +29,7 @@
 #include <optional>
 #include <string>
 #include <type_traits>
+#include <unordered_set>
 #include <vector>
 #include <wx/event.h>
 
@@ -2833,20 +2836,58 @@ void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::addCreatedItem( BOARD_ITEM* aItem )
 }
 
 
-void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::removeItem( BOARD_ITEM* aItem )
+void KISURF_AI_PCB_SESSION_APPLY_ADAPTER::removeItems( const std::vector<BOARD_ITEM*>& aItems,
+                                                      nlohmann::json* aReceipt )
 {
-    if( m_Board && aItem )
-        KisurfAiPcbForgetLiveItemAlias( *m_Board, *aItem );
+    std::unordered_set<BOARD_ITEM*> affected;
+    std::vector<BOARD_ITEM*> ordered;
+    if( aReceipt )
+        *aReceipt = nlohmann::json::array();
 
-    if( m_DirectBoardApply )
+    auto collect = [&]( BOARD_ITEM* item )
     {
-        m_Board->Remove( aItem );
-        delete aItem;
-        m_DirectBoardMutated = true;
-        return;
+        if( !affected.insert( item ).second )
+            return;
+        ordered.push_back( item );
+        if( aReceipt )
+            aReceipt->push_back( directItemJson( *m_Board, *item ) );
+        KisurfAiPcbForgetLiveItemAlias( *m_Board, *item );
+    };
+    for( BOARD_ITEM* item : aItems )
+    {
+        collect( item );
+        if( auto* fp = dynamic_cast<FOOTPRINT*>( item ) )
+        {
+            for( PAD* pad : fp->Pads() )
+                collect( pad );
+        }
     }
 
-    m_Commit->Remove( aItem );
+    // Remove only roots, deciding ownership before any pointer is invalidated.
+    std::erase_if( ordered, [&]( BOARD_ITEM* item ) { return affected.contains( item->GetParentFootprint() ); } );
+    std::erase_if( m_ItemsByHandle, [&]( const auto& entry ) { return affected.contains( entry.second ); } );
+    for( BOARD_ITEM* item : ordered )
+    {
+        if( !m_DirectBoardApply )
+        {
+            m_Commit->Remove( item );
+            continue;
+        }
+
+        if( FOOTPRINT* fp = item->GetParentFootprint() )
+        {
+            if( EDA_GROUP* group = item->GetParentGroup() )
+                group->RemoveItem( item );
+            m_Board->GetConnectivity()->Remove( item );
+            fp->Remove( item );
+        }
+        else
+        {
+            m_Board->Remove( item );
+        }
+        delete item;
+        m_DirectBoardMutated = true;
+    }
 }
 
 
@@ -2978,6 +3019,8 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::ApplyOperation(
     }
 
     case AI_SESSION_OPERATION_KIND::DeleteItems:
+    {
+        std::vector<BOARD_ITEM*> items;
         for( const AI_SESSION_HANDLE& handle : aOperation.m_ResolvedHandles )
         {
             auto it = m_ItemsByHandle.find( keyForHandle( handle ) );
@@ -2988,11 +3031,12 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::ApplyOperation(
                 return false;
             }
 
-            removeItem( it->second );
-            m_ItemsByHandle.erase( it );
+            items.push_back( it->second );
         }
 
+        removeItems( items );
         return true;
+    }
 
     case AI_SESSION_OPERATION_KIND::UpdateItemGeometry:
         if( !args.contains( "geometry_patch" ) || !args["geometry_patch"].is_object() )
@@ -3712,10 +3756,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
             return fail( wxS( "invalid_handle" ),
                          wxS( "DeleteItems did not resolve any current-board items." ) );
 
-        resolvedItems = directItemArrayJson( board, items );
-
-        for( BOARD_ITEM* item : items )
-            removeItem( item );
+        removeItems( items, &resolvedItems );
 
         appliedOperationCount = 1;
         break;

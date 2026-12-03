@@ -113,7 +113,7 @@ nlohmann::json metadataJson( const std::map<wxString, wxString>& aMetadata )
 
 nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
 {
-    return {
+    nlohmann::json result = {
         { "handle", sessionHandleJson( aItem.m_Handle ) },
         { "created_by", toUtf8String( AiSessionOperationKindId( aItem.m_CreatedBy ) ) },
         { "type", toUtf8String( aItem.m_Type ) },
@@ -128,6 +128,9 @@ nlohmann::json shadowItemJson( const AI_SHADOW_ITEM& aItem )
         { "updated_epoch", aItem.m_UpdatedEpoch },
         { "deleted", aItem.m_Deleted }
     };
+    if( aItem.m_OwnerHandle.IsValid() )
+        result["owner_handle"] = sessionHandleJson( aItem.m_OwnerHandle );
+    return result;
 }
 
 

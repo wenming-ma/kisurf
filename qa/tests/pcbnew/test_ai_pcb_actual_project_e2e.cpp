@@ -41,6 +41,7 @@
 #include <settings/settings_manager.h>
 #include <json_common.h>
 #include <netinfo.h>
+#include <pad.h>
 #include <pcb_track.h>
 #include <footprint.h>
 #include <tool/tool_manager.h>
@@ -815,7 +816,7 @@ BOOST_AUTO_TEST_CASE( DetachedFootprintHasPrivateAbsoluteLandingOnly )
 }
 
 
-BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
+static void checkHiddenFootprintScript( bool aTouchPad )
 {
     auto board = KI_TEST::ReadBoardFromFileOrStream(
             demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
@@ -824,6 +825,8 @@ BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
     BOOST_REQUIRE( footprint );
     const VECTOR2I before = footprint->GetPosition();
     const std::string uuid = footprint->m_Uuid.AsString().ToStdString();
+    BOOST_REQUIRE( !footprint->Pads().empty() );
+    const std::string padUuid = footprint->Pads().front()->m_Uuid.AsString().ToStdString();
 
     class MOVE_PROVIDER : public AI_PROVIDER
     {
@@ -857,9 +860,11 @@ BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
 
     auto provider = std::make_unique<MOVE_PROVIDER>();
     auto* probe = provider.get();
-    probe->m_ScriptArgs = wxString::FromUTF8( nlohmann::json{
-            { "script", "with session.step('move U3'):\n    session.move_items(handles=['live:"
-                        + uuid + "'], delta={'x':1000000,'y':0})" } }.dump().c_str() );
+    std::string script = "with session.step('move U3'):\n    session.move_items(handles=['live:"
+                         + uuid + "'], delta={'x':1000000,'y':0})";
+    if( aTouchPad )
+        script += "\n    session.set_metadata(handle='live:" + padUuid + "', key_values={'role':'test'})";
+    probe->m_ScriptArgs = wxString::FromUTF8( nlohmann::json{ { "script", script } }.dump() );
     KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
     auto worker = AI_PYTHON_LOCAL_WORKER::CreateDefault();
     KIGFX::VIEW view;
@@ -883,11 +888,39 @@ BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
                            probe->m_Result.m_Message.ToStdString() );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
     const auto journal = nlohmann::json::parse( runtime.Attempts().front().m_JournalJson.ToStdString() );
-    BOOST_REQUIRE_EQUAL( journal.at( "shadow_items" ).size(), 1 );
-    const auto& item = journal.at( "shadow_items" ).at( 0 );
-    BOOST_CHECK_EQUAL( item.at( "metadata" ).at( "live_uuid" ).get<std::string>(), uuid );
-    BOOST_CHECK_EQUAL( item.at( "geometry" ).at( "position" ).at( "x" ).get<int>(), before.x + 1000000 );
+    const auto& items = journal.at( "shadow_items" );
+    BOOST_REQUIRE_EQUAL( items.size(), aTouchPad ? 2 : 1 );
+    auto findById = [&]( const std::string& id )
+    {
+        return std::find_if( items.begin(), items.end(), [&]( const auto& item )
+        {
+            return item.at( "metadata" ).at( "live_uuid" ) == id;
+        } );
+    };
+    const auto parent = findById( uuid );
+    BOOST_REQUIRE( parent != items.end() );
+    BOOST_CHECK( !parent->contains( "owner_handle" ) );
+    BOOST_CHECK_EQUAL( parent->at( "geometry" ).at( "position" ).at( "x" ).get<int>(), before.x + 1000000 );
+    if( aTouchPad )
+    {
+        const auto pad = findById( padUuid );
+        BOOST_REQUIRE( pad != items.end() );
+        BOOST_CHECK( pad->at( "owner_handle" ) == parent->at( "handle" ) );
+        BOOST_CHECK( pad->at( "owner_handle" ) != pad->at( "handle" ) );
+    }
     BOOST_CHECK( footprint->GetPosition() == before );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
+{
+    checkHiddenFootprintScript( false );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptPreservesPadOwnerInReviewJournal )
+{
+    checkHiddenFootprintScript( true );
 }
 
 
@@ -2033,6 +2066,104 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatDirectLiveCanDeleteAllRoutingObjectsByFil
     BOOST_CHECK_EQUAL( boardRoutingItemCount( *board ), 0 );
     BOOST_CHECK_EQUAL( boardTrackSegmentCount( *board ), 0 );
     BOOST_CHECK_EQUAL( boardVias( *board ).size(), 0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( PicProgrammerDeletesOwnedPadsExactlyOnce )
+{
+    const auto path = demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" );
+    for( bool padOnly : { true, false } )
+    {
+        auto board = KI_TEST::ReadBoardFromFileOrStream( path );
+        BOOST_REQUIRE( board );
+        FOOTPRINT* fp = board->FindFootprintByReference( "U3" );
+        BOOST_REQUIRE( fp && fp->Pads().size() > 1 );
+        const KIID fpId = fp->m_Uuid;
+        const KIID padId = fp->Pads().front()->m_Uuid;
+        const auto padCount = fp->Pads().size();
+        auto inventory = []( BOARD& b )
+        {
+            std::set<KIID> ids;
+            for( FOOTPRINT* footprint : b.Footprints() )
+            {
+                ids.insert( footprint->m_Uuid );
+                for( PAD* pad : footprint->Pads() )
+                    ids.insert( pad->m_Uuid );
+            }
+            return ids;
+        };
+        auto expected = inventory( *board );
+        std::set<KIID> removed{ padId };
+        if( !padOnly )
+        {
+            removed.insert( fpId );
+            for( PAD* pad : fp->Pads() )
+                removed.insert( pad->m_Uuid );
+        }
+        for( const KIID& id : removed )
+            expected.erase( id );
+
+        auto session = makeActualProjectSession();
+        KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+        seeder.Seed( session );
+        auto fpHandle = session.ResolveAlias( "live:" + fpId.AsString() );
+        BOOST_REQUIRE( fpHandle );
+        const auto checkpoint = session.Checkpoint( "before removal" );
+        const auto initialCount = session.ShadowBoard().LiveItemCount();
+        nlohmann::json targets = { { "handles", { "live:" + ( padOnly ? padId : fpId ).AsString().ToStdString() } } };
+        session.BeginStep( "delete" );
+        auto result = executeJson( session, AI_SESSION_OPERATION_KIND::DeleteItems, targets );
+        BOOST_REQUIRE( result.m_Ok );
+        BOOST_CHECK_EQUAL( result.m_ResolvedHandles.size(), removed.size() );
+        BOOST_CHECK_EQUAL( session.ShadowBoard().LiveItemCount(), initialCount - removed.size() );
+        if( padOnly )
+        {
+            const auto* item = session.ShadowBoard().FindItem( *fpHandle );
+            BOOST_REQUIRE( item );
+            BOOST_CHECK( nlohmann::json::parse( item->m_GeometryJson.ToStdString() ).at( "pad_count" ) == padCount - 1 );
+        }
+        BOOST_CHECK_EQUAL( fp->Pads().size(), padCount );
+        for( const auto& id : removed )
+        {
+            auto h = session.ResolveAlias( "live:" + id.AsString() );
+            BOOST_REQUIRE( h );
+            BOOST_CHECK( !session.ShadowBoard().FindItem( *h ) );
+        }
+
+        auto trialBoard = KI_TEST::ReadBoardFromFileOrStream( path );
+        BOOST_REQUIRE( trialBoard );
+        KISURF_AI_PCB_SESSION_APPLY_ADAPTER replay( *trialBoard );
+        wxString error;
+        BOOST_REQUIRE( replay.BeginTransaction( session, error ) );
+        BOOST_REQUIRE_MESSAGE( replay.ApplyOperation( session.Journal().Operations().back(), error ), error );
+        BOOST_REQUIRE( replay.CommitTransaction( error ) );
+        BOOST_CHECK( inventory( *trialBoard ) == expected );
+        BOOST_REQUIRE( session.RollbackTo( checkpoint ) );
+        BOOST_CHECK_EQUAL( session.ShadowBoard().LiveItemCount(), initialCount );
+        BOOST_REQUIRE( session.ShadowBoard().FindItem( *fpHandle ) );
+        BOOST_CHECK( nlohmann::json::parse( session.ShadowBoard().FindItem( *fpHandle )->m_GeometryJson.ToStdString() )
+                             .at( "pad_count" ) == padCount );
+
+        nlohmann::json ids = { padId.AsString().ToStdString() };
+        if( !padOnly )
+            ids.push_back( fpId.AsString().ToStdString() );
+        TOOL_MANAGER manager;
+        manager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+        KISURF_AI_PCB_SESSION_APPLY_ADAPTER live( *board, manager );
+        const auto applied = live.RunCurrentBoardAtomicOperation( AI_SESSION_OPERATION_KIND::DeleteItems,
+                wxString::FromUTF8( nlohmann::json{ { "handles", ids } }.dump() ) );
+        BOOST_REQUIRE_MESSAGE( applied.m_Ok, applied.m_Message );
+        auto receipt = nlohmann::json::parse( applied.m_ResultJson.ToStdString() ).at( "resolved_items" );
+        BOOST_REQUIRE_EQUAL( receipt.size(), removed.size() );
+        std::set<KIID> reported;
+        for( const auto& row : receipt )
+            reported.emplace( wxString::FromUTF8( row.at( "uuid" ).get<std::string>() ) );
+        BOOST_CHECK( reported == removed );
+        BOOST_CHECK( inventory( *board ) == expected );
+        for( const auto& id : removed )
+            BOOST_CHECK( !board->ResolveItem( id, true ) );
+        board->BuildConnectivity();
+    }
 }
 
 
