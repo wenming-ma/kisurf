@@ -1145,6 +1145,12 @@ AI_ATOMIC_EXECUTION_RESULT createSimpleItem( AI_EXECUTION_SESSION& aSession,
                                       ? args[aGeometryField]
                                       : args;
 
+    if( aKind == AI_SESSION_OPERATION_KIND::CreateShape && geometry.is_object()
+        && args.contains( "width" ) )
+    {
+        geometry["width"] = args["width"];
+    }
+
     appendRecord( aSession, result, aKind, args, {}, { handle } );
     aSession.ShadowBoard().UpsertItem(
             makeCreateItem( handle, aKind, args, aType, geometry, aSession.Epoch() ) );

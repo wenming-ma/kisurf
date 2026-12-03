@@ -301,6 +301,34 @@ BOOST_AUTO_TEST_CASE( CreateZoneRejectsInvalidTypedPropertiesBeforeJournalAppend
 }
 
 
+BOOST_AUTO_TEST_CASE( HiddenGraphicStrokeReadsTheLastEditInEitherProjection )
+{
+    auto session = makeSession();
+    session.BeginStep( wxS( "adjust a circle" ) );
+    auto shape = AI_ATOMIC_OPERATION_EXECUTOR::Execute( session, AI_SESSION_OPERATION_KIND::CreateShape,
+            wxS( R"({"alias":"ring","shape_type":"circle","layer":"F.SilkS","width":120000,"geometry":{"center":{"x":0,"y":0},"radius":500000}})" ) );
+    BOOST_REQUIRE( shape.m_Ok );
+    auto check = [&]( int width )
+    {
+        auto item = session.ShadowBoard().FindItem( shape.m_CreatedHandles.front() );
+        BOOST_REQUIRE( item );
+        auto geometry = nlohmann::json::parse( item->m_GeometryJson.ToStdString() );
+        auto props = nlohmann::json::parse( item->m_PropertiesJson.ToStdString() );
+        BOOST_CHECK_EQUAL( geometry.at( "width" ).get<int>(), width );
+        BOOST_CHECK_EQUAL( props.at( "width" ).get<int>(), width );
+        BOOST_CHECK_EQUAL( geometry.at( "radius" ).get<int>(), 500000 );
+        BOOST_CHECK_EQUAL( props.at( "shape_type" ).get<std::string>(), "circle" );
+    };
+    check( 120000 );
+    BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute( session, AI_SESSION_OPERATION_KIND::UpdateItemGeometry,
+            wxS( R"({"handle":"ring","geometry_patch":{"width":240000}})" ) ).m_Ok );
+    check( 240000 );
+    BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute( session, AI_SESSION_OPERATION_KIND::SetItemProperties,
+            wxS( R"({"handle":"ring","typed_props":{"width":180000}})" ) ).m_Ok );
+    check( 180000 );
+}
+
+
 BOOST_AUTO_TEST_CASE( SetItemPropertiesMergesTypedPropertyPatchInShadowBoard )
 {
     AI_EXECUTION_SESSION session = makeSession();

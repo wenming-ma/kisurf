@@ -405,6 +405,40 @@ void mergeObjectPatch( nlohmann::json& aTarget, const nlohmann::json& aPatch )
         }
     }
 }
+
+
+// Native items expose these dimensions through both geometry and typed properties.
+void projectPatchedDimensions( const wxString& aType, const nlohmann::json& aPatch,
+                               wxString& aOtherProjection )
+{
+    nlohmann::json changed = nlohmann::json::object();
+    auto copy = [&]( const char* key )
+    {
+        if( const auto it = aPatch.find( key ); it != aPatch.end() )
+            changed[key] = *it;
+    };
+
+    if( aType == wxS( "via" ) )
+    {
+        copy( "diameter" );
+        copy( "drill" );
+    }
+    else if( aType == wxS( "track_segment" ) || aType == wxS( "shape" ) )
+    {
+        copy( "width" );
+    }
+
+    if( changed.empty() )
+        return;
+
+    auto other = nlohmann::json::parse( toUtf8String( aOtherProjection ), nullptr, false );
+
+    if( !other.is_object() )
+        other = nlohmann::json::object();
+
+    other.update( changed );
+    aOtherProjection = fromJson( other );
+}
 } // namespace
 
 
@@ -678,6 +712,7 @@ bool AI_SHADOW_BOARD::UpdateGeometry( const AI_SESSION_HANDLE& aHandle,
 
     mergeObjectPatch( existing, patch );
 
+    projectPatchedDimensions( item->m_Type, patch, item->m_PropertiesJson );
     item->m_GeometryJson = fromJson( existing );
     item->m_UpdatedEpoch = aEpoch;
     return true;
@@ -918,6 +953,7 @@ bool AI_SHADOW_BOARD::SetItemProperties( const AI_SESSION_HANDLE& aHandle,
     for( const auto& [key, value] : patch.items() )
         existing[key] = value;
 
+    projectPatchedDimensions( item->m_Type, patch, item->m_GeometryJson );
     item->m_PropertiesJson = fromJson( existing );
     item->m_UpdatedEpoch = aEpoch;
     return true;

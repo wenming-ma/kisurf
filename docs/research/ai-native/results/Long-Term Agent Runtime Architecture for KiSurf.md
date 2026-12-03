@@ -757,6 +757,13 @@ Errors identify the target type and offending property; do not report a
 successful edit for ignored input. For a valid layer-scoped operation, a fresh
 query and the saved board must agree on which objects and widths changed.
 
+Routing cross-sections (track width and via diameter/drill) and graphic
+stroke width are the same native dimensions whether edited through a
+geometry patch or a typed property patch. A hidden attempt must expose the
+last write in both projections, including the dimensions used for preview
+objects and observation bounds. Rollback restores that state in both;
+neither editing nor observing it mutates the live board before acceptance.
+
 工具是模型影响 KiSurf 的唯一正式入口。工具描述只描述能力和参数，不写模型策略。
 
 工具定义需要表达：

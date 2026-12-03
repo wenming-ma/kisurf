@@ -376,6 +376,21 @@ judgment. The native wxGrid suite also checks that targeting the cell being
 edited is refused and that reopening with identical values changes the
 review dependency.
 
+**Hidden routing dimensions.** On the PIC programmer fixture, changing track
+width and via diameter/drill through either a property or geometry patch now
+updates both hidden representations and the dimensions of the actual KIGFX
+preview objects. The regression checks a second edit, checkpoint rollback,
+unchanged live objects during review and replay of only the accepted widths.
+Before the fix the same fixture failed 15 assertions, including a 0.8 mm
+preview trace after a successful hidden change to 0.222 mm.
+In a Visual Studio-launched ECC83 copy, selecting P5 with
+`next_action_via_accept_probe.py <temporary-board> --patch-in-trial` created a
+0.65/0.3 mm trial via, patched it, rendered it and ran hidden validation.
+The canvas displayed the proposal. After Tab and save the board contained
+one GND via at (135.64, 95.4) mm, diameter 0.8 mm and drill 0.4 mm.
+Independent CLI DRC reported zero errors and zero unconnected items. The
+provider used here is a loopback fixture, not a test of model judgment.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

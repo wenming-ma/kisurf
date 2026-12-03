@@ -2295,6 +2295,110 @@ BOOST_AUTO_TEST_CASE( PicProgrammerTypedTrackWidthsRejectInvalidPatchesAndRespec
 }
 
 
+BOOST_AUTO_TEST_CASE( PicProgrammerHiddenRoutingDimensionsMatchGhostsRollbackAndReplay )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream(
+            demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    auto session = makeActualProjectSession();
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER( *board ).Seed( session );
+    PCB_TRACK* trace = nullptr;
+    for( PCB_TRACK* track : board->Tracks() )
+    {
+        if( track->Type() == PCB_TRACE_T && track->GetLayer() == F_Cu )
+        {
+            trace = track;
+            break;
+        }
+    }
+    const auto vias = boardVias( *board );
+    BOOST_REQUIRE( trace && !vias.empty() );
+    PCB_VIA* via = vias.front();
+    const auto originalWidth = trace->GetWidth();
+    const auto originalDiameter = via->GetFrontWidth();
+    const auto originalDrill = via->GetDrillValue();
+    const auto traceHandle = session.ResolveAlias( "live:" + trace->m_Uuid.AsString() );
+    const auto viaHandle = session.ResolveAlias( "live:" + via->m_Uuid.AsString() );
+    BOOST_REQUIRE( traceHandle && viaHandle );
+
+    KIGFX::VIEW view;
+    KISURF_AI_PCB_SESSION_PREVIEW_SERVICE service( *board, view );
+    KISURF_AI_PCB_OBJECT_RESOLVER resolver( *board );
+    KISURF_AI_PCB_PREVIEW_ADAPTER preview( resolver, view );
+    auto checkTrial = [&]( int width, int diameter, int drill )
+    {
+        auto checkItem = [&]( const AI_SESSION_HANDLE& handle, const char* key, int value )
+        {
+            const auto* item = session.ShadowBoard().FindItem( handle );
+            BOOST_REQUIRE( item );
+            for( const auto* json : { &item->m_GeometryJson, &item->m_PropertiesJson } )
+                BOOST_CHECK_EQUAL( nlohmann::json::parse( json->ToStdString() ).at( key ).get<int>(), value );
+        };
+        checkItem( *traceHandle, "width", width );
+        checkItem( *viaHandle, "diameter", diameter );
+        checkItem( *viaHandle, "drill", drill );
+
+        auto refs = service.BoardPreviewObjects( session );
+        BOOST_REQUIRE( refs && refs->size() == 2 );
+        preview.BeginPreview( 1 );
+        for( const auto& ref : *refs )
+            preview.ShowObject( 1, ref );
+        BOOST_REQUIRE_EQUAL( preview.PreviewedItems().size(), 2 );
+        bool sawTrace = false, sawVia = false;
+        for( BOARD_ITEM* ghost : preview.PreviewedItems() )
+        {
+            BOOST_REQUIRE( ghost != trace && ghost != via );
+            if( const auto* hole = dynamic_cast<const PCB_VIA*>( ghost ) )
+            {
+                BOOST_CHECK_EQUAL( hole->GetFrontWidth(), diameter );
+                BOOST_CHECK_EQUAL( hole->GetDrillValue(), drill );
+                sawVia = true;
+            }
+            else if( const auto* segment = dynamic_cast<const PCB_TRACK*>( ghost ) )
+            {
+                BOOST_CHECK_EQUAL( segment->GetWidth(), width );
+                sawTrace = true;
+            }
+        }
+        BOOST_CHECK( sawTrace && sawVia );
+        preview.ClearPreview( 1 );
+        BOOST_CHECK_EQUAL( trace->GetWidth(), originalWidth );
+        BOOST_CHECK_EQUAL( via->GetFrontWidth(), originalDiameter );
+        BOOST_CHECK_EQUAL( via->GetDrillValue(), originalDrill );
+    };
+    auto patch = [&]( AI_SESSION_OPERATION_KIND kind, const AI_SESSION_HANDLE& handle,
+                      const nlohmann::json& values )
+    {
+        const char* key = kind == AI_SESSION_OPERATION_KIND::SetItemProperties ? "typed_props" : "geometry_patch";
+        const auto result = executeJson( session, kind, { { "handle", handleJson( handle ) }, { key, values } } );
+        BOOST_REQUIRE_MESSAGE( result.m_Ok, result.m_Message );
+    };
+    auto step = session.BeginStep( "Patch dimensions as properties" );
+    patch( AI_SESSION_OPERATION_KIND::SetItemProperties, *traceHandle, { { "width", 222000 } } );
+    patch( AI_SESSION_OPERATION_KIND::SetItemProperties, *viaHandle, { { "diameter", 810000 }, { "drill", 410000 } } );
+    session.EndStep( step );
+    checkTrial( 222000, 810000, 410000 );
+    const auto checkpoint = session.Checkpoint( "first widths" );
+    step = session.BeginStep( "Adjust geometry" );
+    patch( AI_SESSION_OPERATION_KIND::UpdateItemGeometry, *traceHandle, { { "width", 333000 } } );
+    patch( AI_SESSION_OPERATION_KIND::UpdateItemGeometry, *viaHandle, { { "diameter", 920000 }, { "drill", 420000 } } );
+    session.EndStep( step );
+    checkTrial( 333000, 920000, 420000 );
+    BOOST_REQUIRE( session.RollbackTo( checkpoint ) );
+    checkTrial( 222000, 810000, 410000 );
+
+    TOOL_MANAGER manager;
+    manager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER apply( *board, manager );
+    const auto accepted = AI_ACCEPT_APPLIER::Apply( session, "actual-project-demo-hash",
+                                                   session.ContextVersion(), apply );
+    BOOST_REQUIRE( accepted.m_Ok && accepted.m_BoardMutated );
+    BOOST_CHECK_EQUAL( trace->GetWidth(), 222000 );
+    BOOST_CHECK_EQUAL( via->GetFrontWidth(), 810000 );
+    BOOST_CHECK_EQUAL( via->GetDrillValue(), 410000 );
+}
+
+
 BOOST_AUTO_TEST_CASE( PicProgrammerDeleteFilterCannotWidenLayerScope )
 {
     auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
