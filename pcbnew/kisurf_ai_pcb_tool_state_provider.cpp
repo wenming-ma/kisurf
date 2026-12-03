@@ -28,6 +28,7 @@
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
 #include <tools/pcb_selection_tool.h>
+#include <tools/drawing_tool.h>
 #include <view/view.h>
 #include <zone.h>
 
@@ -61,6 +62,10 @@ AI_TOOL_STATE_KIND classifyName( const wxString& aName )
     {
         return AI_TOOL_STATE_KIND::PlacingVia;
     }
+
+    if( aName == PCB_ACTIONS::drawLine.GetName() || aName == PCB_ACTIONS::drawRectangle.GetName()
+        || aName == PCB_ACTIONS::drawCircle.GetName() )
+        return AI_TOOL_STATE_KIND::DrawingShape;
 
     if( contains( aName, wxS( "placeFootprint" ) ) )
         return AI_TOOL_STATE_KIND::PlacingFootprint;
@@ -495,6 +500,24 @@ nlohmann::json buildModeContextJson( const AI_TOOL_STATE_SNAPSHOT& aSnapshot, co
         addCursorIfPresent( modeContext, aSnapshot );
         break;
 
+    case AI_TOOL_STATE_KIND::DrawingShape:
+    {
+        auto* drawing = aToolManager ? aToolManager->GetTool<DRAWING_TOOL>() : nullptr;
+        modeContext = { { "mode", "drawing_shape" }, { "layer", toUtf8String( activeLayerName ) },
+                        { "shape_type", aSnapshot.m_ActiveActionName == PCB_ACTIONS::drawLine.GetName()
+                                ? "segment" : aSnapshot.m_ActiveActionName == PCB_ACTIONS::drawCircle.GetName()
+                                ? "circle" : "rectangle" } };
+        if( drawing && drawing->ActiveShapeGesture() )
+        {
+            modeContext["gesture"] = drawing->ActiveShapeGesture();
+            modeContext["width"] = drawing->CurrentStrokeWidth();
+            if( drawing->GetDrawingMode() == DRAWING_TOOL::MODE::LINE )
+                modeContext["angle_step_degrees"] = drawing->Is90Limited() ? 90 : drawing->Is45Limited() ? 45 : 0;
+            if( const auto& origin = drawing->FixedShapeOrigin() )
+                modeContext["fixed_start"] = pointJson( *origin );
+        }
+        break;
+    }
     case AI_TOOL_STATE_KIND::DrawingZone:
         modeContext = {
             { "mode", "drawing_zone" },
@@ -622,6 +645,11 @@ bool KISURF_AI_PCB_TOOL_STATE_PROVIDER::HasNextActionCanvasWork() const
         const PCB_SELECTION& selection = tool->GetSelection();
         return std::any_of( selection.begin(), selection.end(),
                             []( const EDA_ITEM* item ) { return item->Type() == PCB_FOOTPRINT_T; } );
+    }
+    case AI_TOOL_STATE_KIND::DrawingShape:
+    {
+        auto* drawing = m_ToolManager ? m_ToolManager->GetTool<DRAWING_TOOL>() : nullptr;
+        return drawing && drawing == m_ToolManager->GetCurrentTool() && drawing->ActiveShapeGesture();
     }
     case AI_TOOL_STATE_KIND::PlacingVia:
     case AI_TOOL_STATE_KIND::PlacingFootprint:

@@ -969,6 +969,8 @@ wxString AiAgentWorkspaceContextTitle( AI_AGENT_WORKSPACE_CONTEXT_KIND aMode )
 
     case AI_AGENT_WORKSPACE_CONTEXT_KIND::ZoneCreation:
         return wxS( "Zone creation" );
+    case AI_AGENT_WORKSPACE_CONTEXT_KIND::ShapeCreation:
+        return wxS( "Graphic placement" );
 
     case AI_AGENT_WORKSPACE_CONTEXT_KIND::SelectionEdit:
         return wxS( "Selection edit" );
@@ -993,6 +995,8 @@ AI_AGENT_WORKSPACE_CONTEXT_KIND AiAgentWorkspaceContextForToolState( AI_TOOL_STA
 
     case AI_TOOL_STATE_KIND::DrawingZone:
         return AI_AGENT_WORKSPACE_CONTEXT_KIND::ZoneCreation;
+    case AI_TOOL_STATE_KIND::DrawingShape:
+        return AI_AGENT_WORKSPACE_CONTEXT_KIND::ShapeCreation;
 
     case AI_TOOL_STATE_KIND::MovingSelection:
         return AI_AGENT_WORKSPACE_CONTEXT_KIND::SelectionEdit;
@@ -1677,7 +1681,8 @@ bool activeToolStateNeedsNextActionTick( AI_TOOL_STATE_KIND aKind )
     return aKind == AI_TOOL_STATE_KIND::RoutingTrack
            || aKind == AI_TOOL_STATE_KIND::PlacingVia
            || aKind == AI_TOOL_STATE_KIND::PlacingFootprint
-           || aKind == AI_TOOL_STATE_KIND::DrawingZone;
+           || aKind == AI_TOOL_STATE_KIND::DrawingZone
+           || aKind == AI_TOOL_STATE_KIND::DrawingShape;
 }
 
 
@@ -1764,7 +1769,8 @@ nlohmann::json stableSemanticModeContext( const AI_TOOL_STATE_SNAPSHOT& aToolSta
         || aToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack
         || aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingVia
         || aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint
-        || aToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone )
+        || aToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone
+        || aToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingShape )
     {
         for( const char* volatileKey : { "cursor", "cursor_region" } )
             modeContext.erase( volatileKey );

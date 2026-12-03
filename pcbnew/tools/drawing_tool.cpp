@@ -92,6 +92,7 @@
 const unsigned int DRAWING_TOOL::COORDS_PADDING = pcbIUScale.mmToIU( 20 );
 
 using SCOPED_DRAW_MODE = SCOPED_SET_RESET<DRAWING_TOOL::MODE>;
+static constexpr char finishReviewedGraphic[] = "pcbnew.InteractiveDrawing.finishReviewedGraphic";
 
 
 class VIA_SIZE_MENU : public ACTION_MENU
@@ -2391,6 +2392,50 @@ static void updateSegmentFromGeometryMgr( const KIGFX::PREVIEW::TWO_POINT_GEOMET
 }
 
 
+bool DRAWING_TOOL::FinishReviewedShape( std::unique_ptr<PCB_SHAPE> aShape, wxString& aError )
+{
+    const bool matchingTool = aShape && ( ( m_mode == MODE::LINE && aShape->GetShape() == SHAPE_T::SEGMENT )
+                || ( m_mode == MODE::RECTANGLE && aShape->GetShape() == SHAPE_T::RECTANGLE )
+                || ( m_mode == MODE::CIRCLE && aShape->GetShape() == SHAPE_T::CIRCLE ) );
+    if( !ActiveShapeGesture() || !matchingTool || m_toolMgr->GetCurrentTool() != this
+        || m_reviewedShape || aShape->GetLayer() != m_frame->GetActiveLayer()
+        || aShape->GetWidth() != m_stroke.GetWidth()
+        || ( m_fixedShapeOrigin && *m_fixedShapeOrigin != aShape->GetStart() ) )
+    {
+        aError = _( "The reviewed graphic does not match the active drawing gesture." );
+        return false;
+    }
+
+    const VECTOR2I start = aShape->GetStart();
+    const VECTOR2I end = aShape->GetEnd();
+    if( start == end || ( m_mode == MODE::RECTANGLE && ( start.x == end.x || start.y == end.y ) )
+        || start != GetClampedCoords( start, COORDS_PADDING ) || end != GetClampedCoords( end, COORDS_PADDING )
+        || end != ( m_mode == MODE::CIRCLE ? getClampedRadiusEnd( start, end )
+                                           : getClampedDifferenceEnd( start, end ) ) )
+    {
+        aError = _( "The reviewed graphic is empty or exceeds the drawing coordinate limits." );
+        return false;
+    }
+
+    if( m_mode == MODE::LINE && Is45Limited() && start.x != end.x && start.y != end.y
+        && ( Is90Limited() || std::abs( int64_t( end.x ) - start.x ) != std::abs( int64_t( end.y ) - start.y ) ) )
+    {
+        aError = _( "The reviewed line does not follow the current angle constraint." );
+        return false;
+    }
+
+    // Only the suspended drawing loop can consume this shape. No pointer is queued in the event.
+    m_reviewedShape = std::move( aShape );
+    m_toolMgr->ProcessEvent( TOOL_EVENT( TC_COMMAND, TA_ACTION, finishReviewedGraphic ) );
+    if( !m_reviewedShape )
+        return true;
+
+    m_reviewedShape.reset();
+    aError = _( "The active drawing tool did not finish the reviewed graphic." );
+    return false;
+}
+
+
 bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
                               std::optional<VECTOR2D> aStartingPoint,
                               std::stack<PCB_SHAPE*>* aCommittedGraphics )
@@ -2404,6 +2449,13 @@ bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
     EDA_UNITS                    userUnits = m_frame->GetUserUnits();
     PCB_GRID_HELPER              grid( m_toolMgr, m_frame->GetMagneticItemsSettings() );
     PCB_SHAPE*&                  graphic = *aGraphic;
+    const bool twoPointGraphic = aTool.IsAction( &PCB_ACTIONS::drawLine )
+                                 || aTool.IsAction( &PCB_ACTIONS::drawRectangle )
+                                 || aTool.IsAction( &PCB_ACTIONS::drawCircle );
+    SCOPED_SET_RESET<bool> gestureScope( m_shapeGestureActive, twoPointGraphic );
+    SCOPED_SET_RESET<std::optional<VECTOR2I>> originScope( m_fixedShapeOrigin, std::nullopt );
+    if( twoPointGraphic )
+        ++m_shapeGesture;
 
     if( m_layer != m_frame->GetActiveLayer() )
     {
@@ -2510,7 +2562,14 @@ bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
                                       COORDS_PADDING );
         m_controls->ForceCursorPosition( true, cursorPos );
 
-        if( evt->IsCancelInteractive() || ( started && evt->IsAction( &ACTIONS::undo ) ) )
+        if( evt->CommandString() == finishReviewedGraphic && twoPointGraphic && m_reviewedShape )
+        {
+            m_preview.Clear();
+            delete graphic;
+            graphic = m_reviewedShape.release();
+            break; // The outer draw command owns normalization, native commit and line continuation.
+        }
+        else if( evt->IsCancelInteractive() || ( started && evt->IsAction( &ACTIONS::undo ) ) )
         {
             cleanup();
 
@@ -2623,6 +2682,7 @@ bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
                 grid.SetSkipPoint( cursorPos );
 
                 twoPointMgr.SetOrigin( cursorPos );
+                m_fixedShapeOrigin = cursorPos;
                 twoPointMgr.SetEnd( cursorPos );
 
                 if( !isLocalOriginSet )
@@ -2773,6 +2833,7 @@ bool DRAWING_TOOL::drawShape( const TOOL_EVENT& aTool, PCB_SHAPE** aGraphic,
             if( aCommittedGraphics && !aCommittedGraphics->empty() )
             {
                 twoPointMgr.SetOrigin( aCommittedGraphics->top()->GetStart() );
+                m_fixedShapeOrigin = aCommittedGraphics->top()->GetStart();
                 twoPointMgr.SetEnd( aCommittedGraphics->top()->GetEnd() );
                 aCommittedGraphics->pop();
 

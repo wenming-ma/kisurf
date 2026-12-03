@@ -26,21 +26,22 @@ class PCB_EDIT_FRAME;
 class PCB_VIA;
 class TOOL_MANAGER;
 
-class KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER final : public AI_ACCEPT_APPLY_ADAPTER
+template<typename T>
+class KISURF_AI_PLACEMENT_APPLY_ADAPTER final : public AI_ACCEPT_APPLY_ADAPTER
 {
 public:
-    using PLACE_VIA = std::function<bool( std::unique_ptr<PCB_VIA>, wxString& )>;
-    KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER( BOARD& aBoard, PLACE_VIA aPlace );
-    ~KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER() override;
+    using PLACE = std::function<bool( std::unique_ptr<T>, wxString& )>;
+    KISURF_AI_PLACEMENT_APPLY_ADAPTER( BOARD& aBoard, PLACE aPlace );
+    ~KISURF_AI_PLACEMENT_APPLY_ADAPTER() override;
     bool BeginTransaction( const AI_EXECUTION_SESSION&, wxString& ) override;
     bool ApplyOperation( const AI_SESSION_OPERATION_RECORD&, wxString& ) override;
     bool CommitTransaction( wxString& ) override;
     void AbortTransaction() override;
 
 private:
-    BOARD&                   m_board;
-    PLACE_VIA                m_place;
-    std::unique_ptr<PCB_VIA> m_via;
+    BOARD&             m_board;
+    PLACE              m_place;
+    std::unique_ptr<T> m_item;
 };
 
 // Stages a reviewed journal as one native router gesture. Never writes to BOARD.

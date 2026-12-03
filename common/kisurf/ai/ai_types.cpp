@@ -79,6 +79,8 @@ std::string toolStateKindJsonName( AI_TOOL_STATE_KIND aKind )
 
     case AI_TOOL_STATE_KIND::DrawingZone:
         return "drawing_zone";
+    case AI_TOOL_STATE_KIND::DrawingShape:
+        return "drawing_shape";
 
     case AI_TOOL_STATE_KIND::MovingSelection:
         return "moving_selection";
@@ -105,6 +107,8 @@ std::string agentWorkspaceContextJsonName( AI_AGENT_WORKSPACE_CONTEXT_KIND aMode
 
     case AI_AGENT_WORKSPACE_CONTEXT_KIND::ZoneCreation:
         return "zone_creation";
+    case AI_AGENT_WORKSPACE_CONTEXT_KIND::ShapeCreation:
+        return "shape_creation";
 
     case AI_AGENT_WORKSPACE_CONTEXT_KIND::SelectionEdit:
         return "selection_edit";
@@ -126,6 +130,7 @@ std::string dynamicContextKindForToolState( AI_TOOL_STATE_KIND aKind )
     case AI_TOOL_STATE_KIND::PlacingVia:
     case AI_TOOL_STATE_KIND::PlacingFootprint:
     case AI_TOOL_STATE_KIND::DrawingZone:
+    case AI_TOOL_STATE_KIND::DrawingShape:
     case AI_TOOL_STATE_KIND::MovingSelection:
         return "layout";
 

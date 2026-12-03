@@ -3741,6 +3741,7 @@ wxString contextKindForObservation( const AI_CONTEXT_SNAPSHOT& aContext )
         return wxS( "placement" );
 
     case AI_TOOL_STATE_KIND::DrawingZone:
+    case AI_TOOL_STATE_KIND::DrawingShape:
         return wxS( "placement" );
 
     default:
@@ -4215,6 +4216,8 @@ std::string placeableKindForToolState( AI_TOOL_STATE_KIND aToolState )
 
     case AI_TOOL_STATE_KIND::DrawingZone:
         return "zone";
+    case AI_TOOL_STATE_KIND::DrawingShape:
+        return "graphic";
 
     default:
         return "unknown";
@@ -4233,6 +4236,7 @@ std::string packetKindForContext( const AI_CONTEXT_SNAPSHOT& aContext,
     case AI_TOOL_STATE_KIND::PlacingVia:
     case AI_TOOL_STATE_KIND::PlacingFootprint:
     case AI_TOOL_STATE_KIND::DrawingZone:
+    case AI_TOOL_STATE_KIND::DrawingShape:
         return "placement";
 
     default:
@@ -7572,9 +7576,19 @@ nlohmann::json workStatePacketJson( const wxString& aKind,
         packet["placement_active"] =
                 context.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingVia
                 || context.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint
-                || context.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone;
+                || context.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone
+                || context.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingShape;
         packet["placeable_kind"] =
                 placeableKindForToolState( context.m_ToolState.m_Kind );
+        if( context.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingShape )
+        {
+            packet["planning_target"] = parseObjectBody( context.m_ToolState.m_ModeContextJson );
+            packet["planning_target"].erase( "viewport" );
+            packet["planning_target"].erase( "cursor_region" );
+            packet["interaction_semantics"] = { { "planning_target", "finish_graphic" },
+                                                { "manual_click_supersedes_attempt", true } };
+            return boundedWorkStatePacketJson( std::move( packet ) );
+        }
         packet["interaction_semantics"] =
                 { { "mode", "active_interactive_placement" },
                   { "planning_target", "place_current_item" },
@@ -9514,6 +9528,14 @@ AI_NEXT_ACTION_CONTEXT_VERSION AiNextActionContextVersionFromSnapshot(
         {
             const auto mode = parseObjectBody( aSnapshot.m_ToolState.m_ModeContextJson );
             for( const char* key : { "start", "net", "layer", "width", "placing_via" } )
+                if( mode.contains( key ) )
+                    work[key] = mode[key];
+        }
+        else if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingShape )
+        {
+            const auto mode = parseObjectBody( aSnapshot.m_ToolState.m_ModeContextJson );
+            for( const char* key : { "shape_type", "gesture", "fixed_start", "layer", "width",
+                                     "angle_step_degrees" } )
                 if( mode.contains( key ) )
                     work[key] = mode[key];
         }
@@ -11729,7 +11751,8 @@ bool isActiveNextActionToolState( AI_TOOL_STATE_KIND aToolState )
     return aToolState == AI_TOOL_STATE_KIND::RoutingTrack
            || aToolState == AI_TOOL_STATE_KIND::PlacingVia
            || aToolState == AI_TOOL_STATE_KIND::PlacingFootprint
-           || aToolState == AI_TOOL_STATE_KIND::DrawingZone;
+           || aToolState == AI_TOOL_STATE_KIND::DrawingZone
+           || aToolState == AI_TOOL_STATE_KIND::DrawingShape;
 }
 
 

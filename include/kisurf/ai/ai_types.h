@@ -61,7 +61,8 @@ enum class AI_TOOL_STATE_KIND
     PlacingVia,
     PlacingFootprint,
     DrawingZone,
-    MovingSelection
+    MovingSelection,
+    DrawingShape
 };
 
 enum class AI_AGENT_WORKSPACE_CONTEXT_KIND
@@ -71,7 +72,8 @@ enum class AI_AGENT_WORKSPACE_CONTEXT_KIND
     ViaPlacement,
     FootprintPlacement,
     ZoneCreation,
-    SelectionEdit
+    SelectionEdit,
+    ShapeCreation
 };
 
 struct KICOMMON_API AI_CONTEXT_VERSION

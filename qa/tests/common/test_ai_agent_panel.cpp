@@ -980,6 +980,28 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresPlacementCursorR
 }
 
 
+BOOST_AUTO_TEST_CASE( DrawingGestureBindsSchedulingAndAcceptanceToFixedPointsNotMotion )
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_Version.m_DocumentRevision = 17;
+    snapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::DrawingShape;
+    auto keys = [&]( const wxString& mode )
+    {
+        snapshot.m_ToolState.m_ModeContextJson = mode;
+        return std::make_pair( AiAgentNextActionTickFingerprint( snapshot ),
+                AiNextActionContextVersionFromSnapshot( snapshot, 11 ).DependencyFingerprint() );
+    };
+    auto armed = keys( wxS( R"({"gesture":8,"shape_type":"rectangle","width":100,"layer":"F.SilkS"})" ) );
+    BOOST_REQUIRE( !armed.first.empty() );
+    BOOST_CHECK( keys( wxS( R"({"gesture":8,"shape_type":"rectangle","width":100,"layer":"F.SilkS","cursor_region":{"x":94}})" ) ) == armed );
+    auto fixed = keys( wxS( R"({"gesture":8,"shape_type":"rectangle","width":100,"layer":"F.SilkS","fixed_start":{"x":10,"y":20}})" ) );
+    BOOST_CHECK( fixed.first != armed.first && fixed.second != armed.second );
+    auto next = keys( wxS( R"({"gesture":9,"shape_type":"rectangle","width":100,"layer":"F.SilkS","fixed_start":{"x":10,"y":20}})" ) );
+    BOOST_CHECK( next.first != fixed.first && next.second != fixed.second );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
 {
     AI_CONTEXT_SNAPSHOT routing;

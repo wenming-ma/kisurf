@@ -453,6 +453,19 @@ the suggestion, restart the one-shot probe and enter Place Via again. Click a
 different legal point instead of pressing Tab; only the manual via should exist.
 GET `/finish` to stop the loopback server.
 
+For **Next Action graphic placement**, launch a disposable ECC83 project from
+Visual Studio and use the loopback profile with
+`python qa/tools/pcbnew_tools/next_action_graphic_probe.py <temporary-ecc83-pp_v2.kicad_pcb>`.
+On User.Drawings, activate Circle, Line, or Rectangle and wait for `ARMED`.
+Click the first point. The probe reads the fixed point and stroke width with
+the observation tool, runs a hidden script, obtains its view, and validates.
+When the editor shows `Preview ready`, Tab finishes the native shape. Escape,
+save, and compare to an independently upgraded original. Only the reviewed
+graphic should be new. Native Undo and save should restore the complete board.
+For a negative test restart the probe, draw a different second point instead
+of pressing Tab, then press Tab: only the manually drawn graphic should exist.
+Use GET `/finish` to stop the one-shot probe between runs.
+
 For **Chat script CRUD**, start `python qa/tools/pcbnew_tools/chat_via_array_probe.py`
 and open a disposable copy of the `video` project in the Visual Studio-launched
 editor. Use the printed loopback URL, model `qa`, dummy key `local-qa`, and

@@ -999,6 +999,14 @@ or expiring a lease. Pointer movement (including keyboard nudges) must not
 cancel the response or invalidate acceptance. Bind inspection, publication
 and acceptance to the initiating semantic tick, not the newest log entry.
 
+For native two-point graphic placement (line, rectangle, circle), a gesture
+starts when the drawing tool is armed. Fixing the first point changes the
+slot; pointer motion does not. Finishing, cancelling, or starting another
+gesture at the same coordinates invalidates the previous slot. A reviewed
+shape must match the active tool, layer, stroke width, and any fixed origin.
+Only the native drawing loop may finish it; acceptance must not leave an
+unfinished duplicate under the cursor or bypass another tool's busy state.
+
 While Board Setup owns the workspace, the suspended canvas tool is not the
 current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published

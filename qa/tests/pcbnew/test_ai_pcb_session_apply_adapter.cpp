@@ -326,7 +326,7 @@ BOOST_AUTO_TEST_CASE( StandalonePlacementReceivesOnlyOneReviewedViaAfterTheEntir
         session.AppendOperation( std::move( validation ) );
         session.EndStep( step );
         int calls = 0;
-        KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER adapter( board,
+        KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_VIA> adapter( board,
                 [&]( std::unique_ptr<PCB_VIA> item, wxString& )
                 {
                     ++calls;
@@ -342,6 +342,42 @@ BOOST_AUTO_TEST_CASE( StandalonePlacementReceivesOnlyOneReviewedViaAfterTheEntir
         BOOST_CHECK_EQUAL( result.m_BoardMutated, scenario == 0 );
         BOOST_CHECK_EQUAL( calls, scenario == 0 || scenario == 4 ? 1 : 0 );
         BOOST_CHECK( board.Tracks().empty() );
+    }
+}
+
+BOOST_AUTO_TEST_CASE( GraphicPlacementStagesOnlyOneReviewedShapeBeforeFinishingTheNativeGesture )
+{
+    BOARD board;
+    const auto args = wxS( R"({"shape_type":"rectangle","layer":"F.SilkS","width":150000,"geometry":{"start":{"x":100,"y":200},"end":{"x":1000100,"y":2000200}}})" );
+    for( int count : { 0, 1, 2 } )
+    {
+        AI_EXECUTION_SESSION session = makeSession();
+        auto step = session.BeginStep( wxS( "review graphic" ) );
+        for( int i = 0; i < count; ++i )
+            BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::CreateShape, args ).m_Ok );
+        AI_SESSION_OPERATION_RECORD validation;
+        validation.m_Kind = AI_SESSION_OPERATION_KIND::RunValidation;
+        validation.m_ResultJson = wxS( R"({"validation":{"preview_state_exact":true,"accept_validation_sufficient":true}})" );
+        session.AppendOperation( std::move( validation ) );
+        session.EndStep( step );
+        int calls = 0;
+        KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_SHAPE> adapter( board,
+                [&]( std::unique_ptr<PCB_SHAPE> item, wxString& )
+                {
+                    ++calls;
+                    BOOST_CHECK( item->GetShape() == SHAPE_T::RECTANGLE );
+                    BOOST_CHECK( item->GetStart() == VECTOR2I( 100, 200 ) );
+                    BOOST_CHECK( item->GetEnd() == VECTOR2I( 1000100, 2000200 ) );
+                    BOOST_CHECK_EQUAL( item->GetWidth(), 150000 );
+                    BOOST_CHECK( item->GetLayer() == F_SilkS );
+                    return true;
+                } );
+        const auto result = AI_ACCEPT_APPLIER::Apply( session, wxS( "board-hash-a" ),
+                                                      session.ContextVersion(), adapter );
+        BOOST_CHECK_EQUAL( result.m_Ok, count == 1 );
+        BOOST_CHECK_EQUAL( calls, count == 1 ? 1 : 0 );
+        BOOST_CHECK( board.Drawings().empty() );
     }
 }
 

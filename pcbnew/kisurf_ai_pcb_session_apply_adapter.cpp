@@ -22,8 +22,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
 #include <optional>
 #include <string>
+#include <type_traits>
 #include <vector>
 #include <wx/event.h>
 
@@ -614,7 +616,7 @@ std::optional<ZONE_FILL_MODE> zoneFillModeFromName( const wxString& aFillMode )
 std::vector<VECTOR2I> pointsFromJsonArray( const nlohmann::json& aPoints );
 
 
-BOARD_ITEM* buildShape( BOARD& aBoard, const nlohmann::json& aArgs, wxString& aError )
+PCB_SHAPE* buildShape( BOARD& aBoard, const nlohmann::json& aArgs, wxString& aError )
 {
     const nlohmann::json geometry =
             aArgs.contains( "geometry" ) && aArgs["geometry"].is_object()
@@ -648,9 +650,10 @@ BOARD_ITEM* buildShape( BOARD& aBoard, const nlohmann::json& aArgs, wxString& aE
 
     if( *shapeType == SHAPE_T::CIRCLE )
     {
-        if( !center || !radius || *radius <= 0 )
+        if( !center || !radius || *radius <= 0
+            || int64_t( center->x ) + *radius > std::numeric_limits<int>::max() )
         {
-            aError = wxS( "CreateShape circle requires center and positive radius." );
+            aError = wxS( "CreateShape circle requires center and a positive radius within the board coordinate range." );
             return nullptr;
         }
     }
@@ -2432,50 +2435,65 @@ nlohmann::json directItemArrayJson( const BOARD& aBoard,
 } // namespace
 
 
-KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER(
-        BOARD& aBoard, PLACE_VIA aPlace ) : m_board( aBoard ), m_place( std::move( aPlace ) )
+template<typename T>
+KISURF_AI_PLACEMENT_APPLY_ADAPTER<T>::KISURF_AI_PLACEMENT_APPLY_ADAPTER(
+        BOARD& aBoard, PLACE aPlace ) : m_board( aBoard ), m_place( std::move( aPlace ) )
 {
 }
 
-KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::~KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER() = default;
+template<typename T>
+KISURF_AI_PLACEMENT_APPLY_ADAPTER<T>::~KISURF_AI_PLACEMENT_APPLY_ADAPTER() = default;
 
-bool KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )
+template<typename T>
+bool KISURF_AI_PLACEMENT_APPLY_ADAPTER<T>::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )
 {
-    m_via.reset();
+    m_item.reset();
     return true;
 }
 
-bool KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::ApplyOperation(
+template<typename T>
+bool KISURF_AI_PLACEMENT_APPLY_ADAPTER<T>::ApplyOperation(
         const AI_SESSION_OPERATION_RECORD& aOp, wxString& aError )
 {
     if( aOp.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
         return true;
 
-    if( m_via || aOp.m_Kind != AI_SESSION_OPERATION_KIND::CreateVia )
+    constexpr bool isVia = std::is_same_v<T, PCB_VIA>;
+    if( m_item || aOp.m_Kind != ( isVia ? AI_SESSION_OPERATION_KIND::CreateVia
+                                         : AI_SESSION_OPERATION_KIND::CreateShape ) )
     {
-        aError = _( "Standalone via placement accepts exactly one reviewed via." );
+        aError = isVia ? _( "Standalone via placement accepts exactly one reviewed via." )
+                       : _( "Graphic placement accepts exactly one reviewed shape." );
         return false;
     }
 
     const auto args = nlohmann::json::parse( toUtf8String( aOp.m_ArgumentsJson ), nullptr, false );
-    m_via.reset( buildVia( m_board, args, aError ) );
-    return m_via != nullptr;
+    if constexpr( isVia )
+        m_item.reset( buildVia( m_board, args, aError ) );
+    else
+        m_item.reset( buildShape( m_board, args, aError ) );
+    return m_item != nullptr;
 }
 
-bool KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::CommitTransaction( wxString& aError )
+template<typename T>
+bool KISURF_AI_PLACEMENT_APPLY_ADAPTER<T>::CommitTransaction( wxString& aError )
 {
-    if( !m_via )
+    if( !m_item )
     {
-        aError = _( "The review contains no via to place." );
+        aError = _( "The review contains no item to place." );
         return false;
     }
-    return m_place( std::move( m_via ), aError );
+    return m_place( std::move( m_item ), aError );
 }
 
-void KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::AbortTransaction()
+template<typename T>
+void KISURF_AI_PLACEMENT_APPLY_ADAPTER<T>::AbortTransaction()
 {
-    m_via.reset();
+    m_item.reset();
 }
+
+template class KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_VIA>;
+template class KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_SHAPE>;
 
 
 bool KISURF_AI_ROUTING_APPLY_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )

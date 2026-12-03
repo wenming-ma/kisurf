@@ -277,6 +277,23 @@ The remote desktop capture showed editor status but not the GPU canvas
 pixels; these are geometry, ownership and interaction checks, not a visual
 appearance assessment.
 
+**Two-point graphics.** Visual Studio GUI runs on a temporary ECC83 project
+used the loopback graphic probe on User.Drawings. The tool returned its
+armed gesture, then its fixed point without relying on pointer motion.
+After hidden script, board-view and validation calls and review, Tab added
+exactly one circle at (141, 109.5) mm, radius 1 mm and width 0.381 mm. One
+native Undo and save restored the entire independently upgraded original.
+For a rectangle the probe proposed (140, 105) to (142, 106) mm; the
+engineer's second click and a subsequent Tab left only (140, 105) to
+(147, 113) mm. Finally Tab fixed a graphic line from (140.5, 115.5) to
+(142.5, 115.5) mm. The next manual segment started at that exact endpoint
+and ended at (149.5, 120) mm. With matching project settings, all three
+saved results had zero CLI DRC errors and zero unconnected items. For the
+file comparisons the control went through the same number of native
+load/save cycles as the tested copy. These checks cover board geometry,
+gesture ownership and user override, not commercial inference quality,
+GPU preview appearance or multi-point arcs/polygons.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

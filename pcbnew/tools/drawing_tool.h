@@ -97,6 +97,11 @@ public:
      */
     MODE GetDrawingMode() const;
 
+    uint64_t ActiveShapeGesture() const { return m_shapeGestureActive ? m_shapeGesture : 0; }
+    const std::optional<VECTOR2I>& FixedShapeOrigin() const { return m_fixedShapeOrigin; }
+    int CurrentStrokeWidth() const { return m_stroke.GetWidth(); }
+    bool FinishReviewedShape( std::unique_ptr<PCB_SHAPE> aShape, wxString& aError );
+
     /**
      */
     std::vector<BOARD_ITEM*> DrawSpecificationStackup( const VECTOR2I& origin, PCB_LAYER_ID aLayer,
@@ -410,6 +415,10 @@ private:
     PCB_BASE_EDIT_FRAME*      m_frame;
     MODE                      m_mode;
     bool                      m_inDrawingTool;     // Re-entrancy guard
+    uint64_t                  m_shapeGesture = 0;
+    bool                      m_shapeGestureActive = false;
+    std::optional<VECTOR2I>   m_fixedShapeOrigin;
+    std::unique_ptr<PCB_SHAPE> m_reviewedShape;
 
     PCB_LAYER_ID              m_layer;             // The layer we last drew on
     STROKE_PARAMS             m_stroke;            // Current stroke for multi-segment drawing

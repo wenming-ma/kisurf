@@ -444,15 +444,17 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                 return router->FixReviewedPath( points, netCode, layer, width, error );
                             } );
                     DRAWING_TOOL* drawing = GetToolManager()->GetTool<DRAWING_TOOL>();
-                    KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER viaAdapter( *GetBoard(),
-                            [this, drawing, router]( std::unique_ptr<PCB_VIA> via, wxString& error )
+                    const auto drawingAvailable = [this, drawing, router]()
+                    {
+                        auto* filler = GetToolManager()->GetTool<ZONE_FILLER_TOOL>();
+                        return drawing && drawing == GetToolManager()->GetCurrentTool()
+                               && EDA_BASE_FRAME::CanAcceptApiCommands() && !UndoRedoBlocked()
+                               && !( filler && filler->IsBusy() ) && !( router && router->RoutingInProgress() );
+                    };
+                    KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_VIA> viaAdapter( *GetBoard(),
+                            [this, drawing, &drawingAvailable]( std::unique_ptr<PCB_VIA> via, wxString& error )
                             {
-                                auto* filler = GetToolManager()->GetTool<ZONE_FILLER_TOOL>();
-                                if( !drawing || drawing != GetToolManager()->GetCurrentTool()
-                                    || drawing->GetDrawingMode() != DRAWING_TOOL::MODE::VIA
-                                    || !EDA_BASE_FRAME::CanAcceptApiCommands() || UndoRedoBlocked()
-                                    || ( filler && filler->IsBusy() )
-                                    || ( router && router->RoutingInProgress() ) )
+                                if( !drawingAvailable() || drawing->GetDrawingMode() != DRAWING_TOOL::MODE::VIA )
                                 {
                                     error = _( "The standalone via tool is no longer ready to place the reviewed via." );
                                     return false;
@@ -462,11 +464,23 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                 commit.Push( _( "Place reviewed via" ) );
                                 return true;
                             } );
+                    KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_SHAPE> shapeAdapter( *GetBoard(),
+                            [drawing, &drawingAvailable]( std::unique_ptr<PCB_SHAPE> shape, wxString& error )
+                            {
+                                if( !drawingAvailable() )
+                                {
+                                    error = _( "The drawing tool is no longer ready." );
+                                    return false;
+                                }
+                                return drawing->FinishReviewedShape( std::move( shape ), error );
+                            } );
                     AI_ACCEPT_APPLY_ADAPTER* target = m_aiSessionApplyAdapter.get();
                     if( router && router->RoutingInProgress() )
                         target = &routeAdapter;
                     else if( drawing && drawing->GetDrawingMode() == DRAWING_TOOL::MODE::VIA )
                         target = &viaAdapter;
+                    else if( drawing && drawing->ActiveShapeGesture() )
+                        target = &shapeAdapter;
                     accepted = AcceptAiPcbSuggestion( aModel, aSuggestionId,
                                                       *target,
                                                       *m_aiSessionValidationService,

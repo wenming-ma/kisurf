@@ -108,6 +108,8 @@ std::string toolStateKindJsonName( AI_TOOL_STATE_KIND aKind )
 
     case AI_TOOL_STATE_KIND::DrawingZone:
         return "drawing_zone";
+    case AI_TOOL_STATE_KIND::DrawingShape:
+        return "drawing_shape";
 
     case AI_TOOL_STATE_KIND::MovingSelection:
         return "moving_selection";

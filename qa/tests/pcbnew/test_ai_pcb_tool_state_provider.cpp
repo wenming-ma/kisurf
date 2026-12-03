@@ -173,6 +173,9 @@ BOOST_AUTO_TEST_CASE( MapsNativeStackActionsIntoWorkStates )
     for( const auto& [name, expected] : std::vector<std::pair<std::string, AI_TOOL_STATE_KIND>>{
             { "pcbnew.InteractiveRouter.SingleTrack", AI_TOOL_STATE_KIND::RoutingTrack },
             { "pcbnew.EditorControl.placeFootprint", AI_TOOL_STATE_KIND::PlacingFootprint },
+            { "pcbnew.InteractiveDrawing.line", AI_TOOL_STATE_KIND::DrawingShape },
+            { "pcbnew.InteractiveDrawing.rectangle", AI_TOOL_STATE_KIND::DrawingShape },
+            { "pcbnew.InteractiveDrawing.circle", AI_TOOL_STATE_KIND::DrawingShape },
             { "pcbnew.InteractiveDrawing.zone", AI_TOOL_STATE_KIND::DrawingZone },
             { "pcbnew.InteractiveDrawing.ruleArea", AI_TOOL_STATE_KIND::DrawingZone },
             { "pcbnew.InteractiveDrawing.zoneCutout", AI_TOOL_STATE_KIND::DrawingZone },
