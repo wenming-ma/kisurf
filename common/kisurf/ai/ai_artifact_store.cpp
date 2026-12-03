@@ -16,7 +16,7 @@
 #include <wx/ffile.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
-#include <wx/stdpaths.h>
+#include "ai_runtime_storage_dir.h"
 #include <wx/textfile.h>
 
 namespace
@@ -754,17 +754,7 @@ AI_ARTIFACT_STORE::AI_ARTIFACT_STORE(
 
 wxString AI_ARTIFACT_STORE::DefaultManifestPath()
 {
-    wxString base = wxStandardPaths::Get().GetUserLocalDataDir();
-
-    if( base.IsEmpty() )
-        base = wxStandardPaths::Get().GetUserDataDir();
-
-    if( base.IsEmpty() )
-        base = wxStandardPaths::Get().GetTempDir();
-
-    wxFileName path;
-    path.AssignDir( base );
-    path.AppendDir( wxS( "ai" ) );
+    wxFileName path = AiRuntimeStorageDir();
     path.SetFullName( wxS( "artifacts.jsonl" ) );
     return path.GetFullPath();
 }

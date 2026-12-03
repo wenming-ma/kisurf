@@ -30,6 +30,7 @@
 #include <settings/settings_manager.h>
 #include <pcbnew_settings.h>
 #include <qa_utils/error_handlers.h>
+#include <qa_utils/scoped_ai_data_home.h>
 
 #include <wx/image.h>
 #include <wx/init.h>
@@ -68,6 +69,7 @@ bool init_unit_test()
 
 int main( int argc, char* argv[] )
 {
+    KI_TEST::SCOPED_AI_DATA_HOME aiData;
     int ret = boost::unit_test::unit_test_main( &init_unit_test, argc, argv );
 
     // This causes some glib warnings on GTK3 (http://trac.wxwidgets.org/ticket/18274)

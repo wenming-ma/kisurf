@@ -9,7 +9,7 @@
 #include <wx/ffile.h>
 #include <wx/filefn.h>
 #include <wx/filename.h>
-#include <wx/stdpaths.h>
+#include "ai_runtime_storage_dir.h"
 
 namespace
 {
@@ -158,17 +158,7 @@ AI_PROMPT_TRACE_STORE::AI_PROMPT_TRACE_STORE(
 
 wxString AI_PROMPT_TRACE_STORE::DefaultPath()
 {
-    wxString base = wxStandardPaths::Get().GetUserLocalDataDir();
-
-    if( base.IsEmpty() )
-        base = wxStandardPaths::Get().GetUserDataDir();
-
-    if( base.IsEmpty() )
-        base = wxStandardPaths::Get().GetTempDir();
-
-    wxFileName path;
-    path.AssignDir( base );
-    path.AppendDir( wxS( "ai" ) );
+    wxFileName path = AiRuntimeStorageDir();
     path.SetFullName( wxS( "prompt_trace.jsonl" ) );
     return path.GetFullPath();
 }

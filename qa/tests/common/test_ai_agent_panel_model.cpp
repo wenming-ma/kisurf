@@ -17,6 +17,7 @@
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_tool_result_materializer.h>
+#include <qa_utils/scoped_ai_data_home.h>
 
 #include "ai_test_provider_context.h"
 
@@ -2744,6 +2745,38 @@ BOOST_AUTO_TEST_CASE( PanelModelUsesDefaultPromptTraceStorePath )
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
 
     BOOST_CHECK_EQUAL( model.PromptTraceStorePath(), AI_PROMPT_TRACE_STORE::DefaultPath() );
+}
+
+
+BOOST_AUTO_TEST_CASE( IsolatedDataHomeOwnsAllDefaultStoresAndRestoresTheCaller )
+{
+    wxString outerHome, innerHome;
+    BOOST_REQUIRE( wxGetEnv( "KISURF_AI_DATA_HOME", &outerHome ) );
+    {
+        KI_TEST::SCOPED_AI_DATA_HOME isolated;
+        BOOST_REQUIRE( wxGetEnv( "KISURF_AI_DATA_HOME", &innerHome ) );
+        BOOST_REQUIRE_NE( innerHome, outerHome );
+        wxFileName root = wxFileName::DirName( innerHome );
+        root.AppendDir( "ai" );
+        auto file = [&]( const wxString& name ) { return wxFileName( root.GetPath(), name ).GetFullPath(); };
+        auto directory = [&]( const wxString& name )
+        {
+            wxFileName path = root;
+            path.AppendDir( name );
+            return path.GetFullPath();
+        };
+        AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+        BOOST_CHECK_EQUAL( model.PromptTraceStorePath(), file( "prompt_trace.jsonl" ) );
+        BOOST_CHECK_EQUAL( model.MemoryStorePath(), file( "memory.jsonl" ) );
+        BOOST_CHECK_EQUAL( model.ArtifactStorePath(), file( "artifacts.jsonl" ) );
+        BOOST_CHECK_EQUAL( model.ChatSessionStoreDirectory(), directory( "chat_sessions" ) );
+        BOOST_CHECK_EQUAL( model.NextActionSessionStoreDirectory(), directory( "next_action_sessions" ) );
+        AI_PROMPT_TRACE_STORE explicitStore( wxFileName( outerHome, "explicit.jsonl" ).GetFullPath() );
+        BOOST_CHECK_EQUAL( wxFileName( explicitStore.Path() ).GetPath(), outerHome );
+    }
+    wxString restored;
+    BOOST_CHECK( wxGetEnv( "KISURF_AI_DATA_HOME", &restored ) && restored == outerHome );
+    BOOST_CHECK( !wxDirExists( innerHome ) && wxDirExists( outerHome ) );
 }
 
 

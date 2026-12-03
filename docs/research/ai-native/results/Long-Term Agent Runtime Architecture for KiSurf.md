@@ -793,6 +793,15 @@ KiSurf 的 provider context 不是巨大 board packet。上下文主干是 messa
 
 ### 8.1 Runtime Records
 
+The desktop default data location is unchanged. An isolated run may set
+`KISURF_AI_DATA_HOME` to an absolute data home: traces, memory, artifacts
+and both agents' session stores then share its `ai` subdirectory. Explicit
+store paths and provider profiles/credentials are outside that override.
+Common and PCB QA processes must each allocate a fresh private temporary home
+before any test can instantiate an agent, even if a home was inherited. They
+must not read, modify, or clean up an engineer's existing AI data. Parallel
+runs must not see each other's transcripts or compete for the same trace file.
+
 `AI_SESSION_ENTRY` 是持久化记录，可包含：
 
 - user message；
