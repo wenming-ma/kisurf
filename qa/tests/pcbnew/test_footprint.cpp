@@ -27,6 +27,7 @@
 #include <board.h>
 #include <geometry/shape_utils.h>
 #include <footprint.h>
+#include <pcb_field.h>
 #include <pcb_shape.h>
 
 
@@ -47,6 +48,24 @@ static bool CourtyardEqualPredicate( const SHAPE_POLY_SET& a, const SHAPE_POLY_S
 
 
 BOOST_AUTO_TEST_SUITE( Footprint )
+
+BOOST_AUTO_TEST_CASE( UndoSnapshotPreservesMandatoryFieldIdsButDuplicateRenewsThem )
+{
+    BOARD board;
+    FOOTPRINT original( &board );
+    std::unique_ptr<FOOTPRINT> snapshot( static_cast<FOOTPRINT*>( original.Clone() ) );
+    std::unique_ptr<FOOTPRINT> duplicate( static_cast<FOOTPRINT*>( original.Duplicate( false ) ) );
+
+    for( FIELD_T id : { FIELD_T::REFERENCE, FIELD_T::VALUE, FIELD_T::DATASHEET, FIELD_T::DESCRIPTION } )
+    {
+        PCB_FIELD* field = original.GetField( id );
+        PCB_FIELD* saved = snapshot->GetField( id );
+        BOOST_CHECK( saved != field );
+        BOOST_CHECK( saved->GetParent() == snapshot.get() );
+        BOOST_CHECK( saved->m_Uuid == field->m_Uuid );
+        BOOST_CHECK( duplicate->GetField( id )->m_Uuid != field->m_Uuid );
+    }
+}
 
 
 BOOST_AUTO_TEST_CASE( FootprintCourtyardAndHull )

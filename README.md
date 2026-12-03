@@ -474,8 +474,11 @@ Export placement CSVs before the edit and after saving the board, using
 `kicad-cli pcb export pos --format csv --units mm --side both`. Run
 `qa/tools/pcbnew_tools/verify_chat_footprint_sort.py ORIGINAL_BOARD BEFORE_CSV AFTER_CSV`
 with KiCad's Python. It checks every physical footprint box and the exact
-1 mm gaps. This is a staging row, not a finished layout or reroute. One
-native Undo should restore the original placement CSV. GET `/finish` to stop.
+1 mm gaps. This is a staging row, not a finished layout or reroute. After one
+native Undo and save, compare the entire board with a second, untouched copy
+upgraded by the same build's `kicad-cli pcb upgrade`. They must be byte-identical;
+placement CSVs alone cannot detect changes to footprint field UUIDs.
+GET `/finish` to stop.
 
 ## Relationship to KiCad
 

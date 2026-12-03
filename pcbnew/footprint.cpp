@@ -179,19 +179,9 @@ FOOTPRINT::FOOTPRINT( const FOOTPRINT& aFootprint ) :
     // Copy fields
     for( PCB_FIELD* field : aFootprint.m_fields )
     {
-        if( field->IsMandatory() )
-        {
-            PCB_FIELD* existingField = GetField( field->GetId() );
-            ptrMap[field] = existingField;
-            *existingField = *field;
-            existingField->SetParent( this );
-        }
-        else
-        {
-            PCB_FIELD* newField = static_cast<PCB_FIELD*>( field->Clone() );
-            ptrMap[field] = newField;
-            Add( newField );
-        }
+        PCB_FIELD* newField = field->CloneField();
+        ptrMap[field] = newField;
+        Add( newField );
     }
 
     // Copy pads
