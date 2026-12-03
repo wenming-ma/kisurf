@@ -78,6 +78,12 @@ the direct test uses a native commit without a GUI undo stack.
 `PicProgrammerHiddenScriptPreservesPadOwnerInReviewJournal` runs a real
 Python cell against this board and checks that the pad's recorded owner is
 the exact footprint handle in the reviewed journal, not its own handle.
+`PicProgrammerHiddenFootprintTranslationMatchesNativePadPositions` compares
+all 247 pad positions by UUID against native replay after moving U3, both by
+delta and to an absolute target. Each move journals just the footprint;
+rollback restores the original pad positions. Before the fix, all four U3
+pads were at their old positions in each trial while unrelated pads matched.
+This tests translation, not rotation or a layer change.
 There are no separate Chat/Next Action, tool-result, visual, activity, or memory
 context budgets. Oversized JSON tool results use bounded delivery, independently
 of history compaction: the continuation receives a preview and, if storage

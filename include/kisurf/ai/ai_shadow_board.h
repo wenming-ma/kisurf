@@ -14,6 +14,7 @@
 #include <kisurf/ai/ai_execution_session.h>
 
 #include <map>
+#include <optional>
 #include <vector>
 #include <wx/string.h>
 
@@ -71,6 +72,9 @@ public:
     bool RollbackTo( const AI_SESSION_CHECKPOINT& aCheckpoint );
 
 private:
+    std::vector<AI_SESSION_HANDLE> ownedItems( const AI_SESSION_HANDLE& aOwner ) const;
+    bool translateOwnedPads( const AI_SESSION_HANDLE& aOwner, long long aDx, long long aDy,
+                             uint64_t aEpoch );
     struct CHECKPOINT_STATE
     {
         AI_SESSION_CHECKPOINT m_Checkpoint;
@@ -78,6 +82,7 @@ private:
     };
 
     std::map<uint64_t, AI_SHADOW_ITEM> m_Items;
+    mutable std::optional<std::multimap<uint64_t, uint64_t>> m_ChildrenByOwner;
     std::vector<wxString>              m_Nets;
     std::vector<CHECKPOINT_STATE>      m_Checkpoints;
 };

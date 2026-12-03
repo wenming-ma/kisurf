@@ -229,6 +229,8 @@ Executor 的 policy check 只能检查结构化事实，例如工具是否被当
 
 删除目标遵循 KiCad 的所有权：删除封装也删除其焊盘；同时指定父子对象不能产生两次删除。单独删除焊盘只影响该焊盘。隐藏会话的查询、日志、检查点回退和原生重放必须保持这种关系，不能根据可编辑的 metadata 推断父子归属。
 
+隐藏板对封装的相对平移或绝对定位，也必须同步改变所属焊盘的板坐标。模型下一次查询应看到与原生重放相同的位置；日志只记录模型指定的移动对象，不额外生成焊盘移动指令。
+
 当前实现状态补充：executor 不只检查工具是否注册以及是否支持当前 profile，还会检查该工具是否实际出现在当前 profile 的 model projection 中。注册但未投影的 runtime helper 会返回事实性的 `tool_not_projected_for_profile` / `no_state_change`，不会进入工具实现；返回的 valid tool facts 也只列当前模型真正可调用的投影。Next Action 已直接删除 `placement_create_via`、`placement_move_items`、`placement_set_footprint_orientation`、`routing_create_segment`、`routing_create_polyline`、`surface_apply_patch` 六个重复 model-facing wrapper，也删除了单原子顶层入口；对应能力统一由 `kisurf_run_script` 调用 `session.*` SDK 方法，再 lowering 为 typed atomic operations。`routing_create_bus_segments` 因为封装了稳定的多 lane lowering 语义，继续作为克制保留的 reusable wrapper。候选事实只给出 `suggested_atomic_arguments`（SDK method + arguments），不能产生已经删除的顶层工具名。
 
 当前实现状态：PCB live-board adapter 在每个具体编辑工具开始自身操作前检查 editor command-acceptance gate；PCB frame 路径默认绑定 `PCB_EDIT_FRAME::CanAcceptApiCommands()`，测试路径可注入 gate。gate 拒绝时工具返回结构化 blocked / no-state-change result，也不修改当前 board。Executor 只负责把该工具事实包装成统一 envelope。

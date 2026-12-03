@@ -924,6 +924,60 @@ BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptPreservesPadOwnerInReviewJournal 
 }
 
 
+BOOST_AUTO_TEST_CASE( PicProgrammerHiddenFootprintTranslationMatchesNativePadPositions )
+{
+    const auto path = demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" );
+    auto board = KI_TEST::ReadBoardFromFileOrStream( path );
+    BOOST_REQUIRE( board );
+    FOOTPRINT* fp = board->FindFootprintByReference( "U3" );
+    BOOST_REQUIRE( fp && fp->Pads().size() > 1 );
+    const VECTOR2I start = fp->GetPosition();
+    const VECTOR2I offset( 2000000, -3000000 );
+    auto session = makeActualProjectSession();
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER( *board ).Seed( session );
+    const auto checkpoint = session.Checkpoint( "before moving U3" );
+    auto checkPads = [&]( BOARD& expected )
+    {
+        for( FOOTPRINT* owner : expected.Footprints() )
+        {
+            for( PAD* pad : owner->Pads() )
+            {
+                const auto handle = session.ResolveAlias( "live:" + pad->m_Uuid.AsString() );
+                BOOST_REQUIRE( handle );
+                const auto* item = session.ShadowBoard().FindItem( *handle );
+                BOOST_REQUIRE( item );
+                const auto pos = nlohmann::json::parse( item->m_GeometryJson.ToStdString() ).at( "position" );
+                BOOST_CHECK_MESSAGE( pos.at( "x" ) == pad->GetPosition().x && pos.at( "y" ) == pad->GetPosition().y,
+                                     owner->GetReference() + " pad " + pad->GetNumber() );
+            }
+        }
+    };
+    for( bool absolute : { false, true } )
+    {
+        auto trial = KI_TEST::ReadBoardFromFileOrStream( path );
+        BOOST_REQUIRE( trial );
+        const auto target = absolute ? start + offset : offset;
+        nlohmann::json args = { { "handles", { "live:" + fp->m_Uuid.AsString().ToStdString() } },
+                                { absolute ? "target_positions" : "delta", { { "x", target.x }, { "y", target.y } } } };
+        session.BeginStep( "move" );
+        auto result = executeJson( session, AI_SESSION_OPERATION_KIND::MoveItems, args );
+        BOOST_REQUIRE( result.m_Ok );
+        BOOST_REQUIRE_EQUAL( result.m_ResolvedHandles.size(), 1 );
+        BOOST_REQUIRE_EQUAL( session.Journal().Operations().size(), 1 );
+        KISURF_AI_PCB_SESSION_APPLY_ADAPTER replay( *trial );
+        wxString error;
+        BOOST_REQUIRE( replay.BeginTransaction( session, error ) );
+        BOOST_REQUIRE_MESSAGE( replay.ApplyOperation( session.Journal().Operations().back(), error ), error );
+        BOOST_REQUIRE( replay.CommitTransaction( error ) );
+        BOOST_REQUIRE( trial->FindFootprintByReference( "U3" )->GetPosition() == start + offset );
+        checkPads( *trial );
+        BOOST_REQUIRE( session.RollbackTo( checkpoint ) );
+        checkPads( *board );
+        BOOST_CHECK( fp->GetPosition() == start );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( PicProgrammerNextActionProviderPreviewAndAcceptAddsVia )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(

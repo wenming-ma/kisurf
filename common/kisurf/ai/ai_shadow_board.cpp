@@ -413,6 +413,13 @@ void AI_SHADOW_BOARD::UpsertItem( AI_SHADOW_ITEM aItem )
     if( !aItem.m_Handle.IsValid() )
         return;
 
+    if( m_ChildrenByOwner )
+    {
+        auto prior = m_Items.find( aItem.m_Handle.m_HandleId );
+        const auto oldOwner = prior == m_Items.end() ? 0 : prior->second.m_OwnerHandle.m_HandleId;
+        if( oldOwner != aItem.m_OwnerHandle.m_HandleId )
+            m_ChildrenByOwner.reset();
+    }
     m_Items[aItem.m_Handle.m_HandleId] = std::move( aItem );
 }
 
@@ -699,6 +706,9 @@ bool AI_SHADOW_BOARD::MoveItem( const AI_SESSION_HANDLE& aHandle,
     const long long dx = delta["x"].get<long long>();
     const long long dy = delta["y"].get<long long>();
 
+    if( item->m_Type == wxS( "footprint" ) && !translateOwnedPads( aHandle, dx, dy, aEpoch ) )
+        return false;
+
     moveGeometryCoordinates( geometry, dx, dy );
 
     item->m_GeometryJson = fromJson( geometry );
@@ -729,6 +739,15 @@ bool AI_SHADOW_BOARD::MoveItemTo( const AI_SESSION_HANDLE& aHandle,
     if( !geometry.contains( "position" ) || !geometry["position"].is_object() )
         return false;
 
+    if( item->m_Type == wxS( "footprint" ) )
+    {
+        const auto from = pointFromJson( geometry["position"] );
+        const auto to = pointFromJson( target );
+        if( !from || !to || !translateOwnedPads( aHandle, to->first - from->first,
+                                                 to->second - from->second, aEpoch ) )
+            return false;
+    }
+
     geometry["position"] = target;
     item->m_GeometryJson = fromJson( geometry );
     item->m_UpdatedEpoch = aEpoch;
@@ -736,25 +755,70 @@ bool AI_SHADOW_BOARD::MoveItemTo( const AI_SESSION_HANDLE& aHandle,
 }
 
 
-void AI_SHADOW_BOARD::IncludeOwnedDeletionTargets( std::vector<AI_SESSION_HANDLE>& aHandles ) const
+std::vector<AI_SESSION_HANDLE> AI_SHADOW_BOARD::ownedItems( const AI_SESSION_HANDLE& aOwner ) const
 {
-    std::unordered_set<uint64_t> owners;
-    std::unordered_set<uint64_t> selected;
-    for( const auto& handle : aHandles )
+    if( !m_ChildrenByOwner )
     {
-        selected.insert( handle.m_HandleId );
-        if( const auto* item = FindItem( handle ); item && item->m_Type == wxS( "footprint" ) )
-            owners.insert( handle.m_HandleId );
-    }
-
-    if( !owners.empty() )
-    {
+        m_ChildrenByOwner.emplace();
         for( const auto& [id, item] : m_Items )
         {
-            if( !item.m_Deleted && owners.contains( item.m_OwnerHandle.m_HandleId )
-                && !selected.contains( id ) && FindItem( item.m_OwnerHandle ) )
-                aHandles.push_back( item.m_Handle );
+            if( item.m_OwnerHandle.IsValid() )
+                m_ChildrenByOwner->emplace( item.m_OwnerHandle.m_HandleId, id );
         }
+    }
+
+    std::vector<AI_SESSION_HANDLE> result;
+    const auto [first, last] = m_ChildrenByOwner->equal_range( aOwner.m_HandleId );
+    for( auto it = first; it != last; ++it )
+    {
+        const auto& item = m_Items.at( it->second );
+        if( !item.m_Deleted && sameHandle( aOwner, item.m_OwnerHandle ) )
+            result.push_back( item.m_Handle );
+    }
+    return result;
+}
+
+
+bool AI_SHADOW_BOARD::translateOwnedPads( const AI_SESSION_HANDLE& aOwner, long long aDx,
+                                          long long aDy, uint64_t aEpoch )
+{
+    std::vector<std::pair<AI_SHADOW_ITEM*, wxString>> changes;
+    for( const auto& handle : ownedItems( aOwner ) )
+    {
+        auto* pad = FindMutableItem( handle );
+        if( pad->m_Type != wxS( "pad" ) )
+            continue;
+
+        auto geometry = nlohmann::json::parse( toUtf8String( pad->m_GeometryJson ), nullptr, false );
+        if( !geometry.contains( "position" ) || !pointFromJson( geometry["position"] ) )
+            return false;
+        moveGeometryCoordinates( geometry, aDx, aDy );
+        changes.emplace_back( pad, fromJson( geometry ) );
+    }
+    for( auto& [pad, geometry] : changes )
+    {
+        pad->m_GeometryJson = std::move( geometry );
+        pad->m_UpdatedEpoch = aEpoch;
+    }
+    return true;
+}
+
+
+void AI_SHADOW_BOARD::IncludeOwnedDeletionTargets( std::vector<AI_SESSION_HANDLE>& aHandles ) const
+{
+    std::unordered_set<uint64_t> selected;
+    for( const auto& handle : aHandles )
+        selected.insert( handle.m_HandleId );
+
+    const size_t requested = aHandles.size();
+    for( size_t i = 0; i < requested; ++i )
+    {
+        const auto* item = FindItem( aHandles[i] );
+        if( !item || item->m_Type != wxS( "footprint" ) )
+            continue;
+        for( const auto& child : ownedItems( item->m_Handle ) )
+            if( selected.insert( child.m_HandleId ).second )
+                aHandles.push_back( child );
     }
 }
 
@@ -898,6 +962,7 @@ bool AI_SHADOW_BOARD::RollbackTo( const AI_SESSION_CHECKPOINT& aCheckpoint )
         return false;
 
     m_Items = it->m_Items;
+    m_ChildrenByOwner.reset();
     m_Checkpoints.erase(
             std::remove_if( m_Checkpoints.begin(), m_Checkpoints.end(),
                             [&]( const CHECKPOINT_STATE& aState )
