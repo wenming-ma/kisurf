@@ -980,8 +980,12 @@ bound to the fixed start, net and layer, never the moving end. Selection
 identity is the unordered set of selected UUIDs. The same event capture is
 used for publication and acceptance. A deferred inventory is unknown, not
 empty. Only an explicit observation or candidate tool may request the
-detailed canvas index; it must read on the editor thread and refuse a
-different event context. The detailed index is not part of the event history.
+detailed canvas index. Read native facts in separate editor callbacks; carry
+only IDs and owned observations between callbacks. Recheck the originating
+event and board revision before continuing. If either changes, discard the
+entire partial observation. Sort the assembled value data off the editor
+thread, then check the event again before returning it. The detailed index
+is not part of the event history.
 
 The PCB editor's user-level tool stack owns the active placement action.
 Clearing the selection, activating a generic drawing coroutine or moving the

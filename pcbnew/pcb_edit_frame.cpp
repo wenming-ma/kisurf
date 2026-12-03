@@ -1163,7 +1163,37 @@ void PCB_EDIT_FRAME::configureAiAgentPanelToolCalls()
             m_aiSessionApplyAdapter.get(),
             m_aiSessionPreviewService.get(),
             m_aiSessionShadowSeeder.get(),
-            m_aiSessionValidationService.get() );
+            m_aiSessionValidationService.get(),
+            [this]( const AI_AGENT_PANEL::EDITOR_READ& read ) -> std::shared_ptr<AI_CONTEXT_SNAPSHOT>
+            {
+                auto result = KISURF_AI_PCB_CONTEXT_ADAPTER::InspectCanvas(
+                        [this, &read]( std::function<void( BOARD& )> portion )
+                {
+                    return read( [this, part = std::move( portion )]
+                    {
+                        BOARD* board = GetBoard();
+                        if( !board || ( m_boardSetupDlg && m_boardSetupDlg->IsShown() ) )
+                            return false;
+                        part( *board );
+                        return true;
+                    } );
+                } );
+                if( !result || !read( [this, result]
+                {
+                    if( m_aiToolStateProvider )
+                    {
+                        result->m_ToolState = m_aiToolStateProvider->BuildToolState(
+                                result->m_Version, AI_WORKSPACE_CAPTURE::Inspection );
+                        AppendAiToolStateAnchors( *result );
+                    }
+                    if( GetToolManager() )
+                        result->m_Actions = AI_ACTION_CATALOG::Build(
+                                GetToolManager()->GetActionManager(), AI_EDITOR_KIND::Pcb, 128 );
+                    return true;
+                } ) )
+                    return {};
+                return result;
+            } );
 }
 
 

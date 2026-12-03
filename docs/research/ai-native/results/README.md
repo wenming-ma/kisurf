@@ -245,8 +245,20 @@ the full obstacle count and the per-net component membership matches across
 reports. A Visual Studio via-slot run returned 14,247 visible objects in
 2.125 s from releasing the tool call until the loopback provider received
 its result. This includes more than the editor capture; neither number is
-a UI input-latency measurement. Detailed inspection still reads the native
-board synchronously on the editor thread.
+a UI input-latency measurement.
+
+Next Action now dispatches the native inventory in slices. The video-board
+parity test compared the entire summary and every indexed object's and
+anchor's identity and detail data against the synchronous adapter. One run
+used 119 callbacks, 9.1 ms p95, 42.2 ms maximum. Individual items, nets and
+the final summary are indivisible; the 6 ms target is not a hard upper bound.
+In the Visual Studio editor, the first read returned all 14,247 objects to
+the loopback provider in 2.151 s. In the second episode the provider issued
+its read **before** Esc. The recorded tool result was
+`canvas_observation_unavailable`, the step was cancelled, nothing published
+and the provider saw no stale continuation. Re-entering placement opened
+the next episode. This establishes interactivity during Next Action inspection,
+not shorter provider latency or nonblocking behavior for every editor tool.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

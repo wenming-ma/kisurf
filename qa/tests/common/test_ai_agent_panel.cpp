@@ -624,7 +624,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesActionToolCallConfigurationSurface )
     BOOST_CHECK( ( std::is_invocable_v<
             decltype( &AI_AGENT_PANEL::ConfigureActionToolCalls ),
             AI_AGENT_PANEL*, AI_ACCEPT_APPLY_ADAPTER*, AI_SESSION_PREVIEW_SERVICE*,
-            AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*> ) );
+            AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*,
+            AI_AGENT_PANEL::CANVAS_INSPECTOR> ) );
 }
 
 

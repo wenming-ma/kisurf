@@ -11,6 +11,9 @@
 #pragma once
 
 #include <kisurf/ai/ai_context_index.h>
+#include <chrono>
+#include <functional>
+#include <memory>
 #include <optional>
 
 class BOARD;
@@ -22,6 +25,10 @@ public:
     explicit KISURF_AI_PCB_CONTEXT_ADAPTER( BOARD& aBoard );
 
     AI_CONTEXT_INDEX BuildIndex() const;
+    // The reader completes each callback on the editor thread or returns false.
+    using BOARD_READER = std::function<bool( std::function<void( BOARD& )> )>;
+    static std::shared_ptr<AI_CONTEXT_SNAPSHOT> InspectCanvas(
+            const BOARD_READER& aRead, std::chrono::milliseconds aSlice = std::chrono::milliseconds( 6 ) );
     AI_CONTEXT_SNAPSHOT BuildCanvasEventSnapshot( const SELECTION* aSelection ) const;
     AI_CONTEXT_SNAPSHOT BuildWorkspaceSnapshot(
             std::optional<AI_PANEL_STATE_RECORD> aFocusedSurface = std::nullopt ) const;

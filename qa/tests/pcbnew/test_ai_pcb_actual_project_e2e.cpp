@@ -545,6 +545,57 @@ BOOST_AUTO_TEST_CASE( VideoPlacementEventReadsOnlyNativeSelection )
     BOOST_CHECK_EQUAL( both, identify() );
 }
 
+BOOST_AUTO_TEST_CASE( VideoSlicedInspectionPreservesGeometryAndNeverReturnsMixedRevisions )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "video/video.kicad_pcb" ) );
+    BOOST_REQUIRE( board && board->Tracks().size() > 8000 );
+    board->BuildConnectivity();
+    const auto full = KISURF_AI_PCB_CONTEXT_ADAPTER( *board ).BuildWorkspaceSnapshot();
+    using clock = std::chrono::steady_clock;
+    std::vector<double> times;
+    auto inspected = KISURF_AI_PCB_CONTEXT_ADAPTER::InspectCanvas( [&]( auto portion )
+    {
+        auto start = clock::now();
+        portion( *board );
+        times.push_back( std::chrono::duration<double, std::milli>( clock::now() - start ).count() );
+        return true;
+    } );
+    BOOST_REQUIRE( inspected );
+    BOOST_REQUIRE_GT( times.size(), 2u );
+    std::sort( times.begin(), times.end() );
+    BOOST_TEST_MESSAGE( "video inspection: " << times.size() << " native callbacks; p95 "
+                        << times[(times.size()-1)*95/100] << " ms, max " << times.back() << " ms" );
+    BOOST_CHECK_EQUAL( inspected->m_DocumentId, full.m_DocumentId );
+    BOOST_CHECK_EQUAL( inspected->m_Version.m_DocumentRevision, full.m_Version.m_DocumentRevision );
+    BOOST_CHECK( inspected->m_Summary == full.m_Summary );
+    BOOST_REQUIRE_EQUAL( inspected->m_VisibleObjects.size(), full.m_VisibleObjects.size() );
+    BOOST_CHECK( std::equal( full.m_VisibleObjects.begin(), full.m_VisibleObjects.end(),
+        inspected->m_VisibleObjects.begin(), []( const auto& a, const auto& b )
+        { return a.m_Uuid == b.m_Uuid && a.m_DetailsJson == b.m_DetailsJson; } ) );
+    BOOST_REQUIRE_EQUAL( inspected->m_Anchors.size(), full.m_Anchors.size() );
+    BOOST_CHECK( std::equal( full.m_Anchors.begin(), full.m_Anchors.end(), inspected->m_Anchors.begin(),
+        []( const auto& a, const auto& b ){ return a.m_Id == b.m_Id && a.m_DetailsJson == b.m_DetailsJson; } ) );
+
+    unsigned calls = 0;
+    BOOST_CHECK( !KISURF_AI_PCB_CONTEXT_ADAPTER::InspectCanvas( [&]( auto portion )
+    {
+        if( ++calls == 3 )
+            board->IncrementTimeStamp();
+        portion( *board );
+        return true;
+    }, std::chrono::milliseconds( 0 ) ) );
+    BOOST_CHECK_EQUAL( calls, 3u );
+    calls = 0;
+    BOOST_CHECK( !KISURF_AI_PCB_CONTEXT_ADAPTER::InspectCanvas( [&]( auto portion )
+    {
+        if( ++calls == 3 )
+            return false;
+        portion( *board );
+        return true;
+    }, std::chrono::milliseconds( 0 ) ) );
+    BOOST_CHECK_EQUAL( calls, 3u );
+}
+
 BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )
 {
     std::unique_ptr<BOARD> board = KI_TEST::ReadBoardFromFileOrStream(

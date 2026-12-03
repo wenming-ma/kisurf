@@ -2153,8 +2153,10 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
         AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter,
         AI_SESSION_PREVIEW_SERVICE* aPreviewService,
         AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder,
-        AI_SESSION_VALIDATION_SERVICE* aValidationService )
+        AI_SESSION_VALIDATION_SERVICE* aValidationService, CANVAS_INSPECTOR aInspectCanvas )
 {
+    if( m_NextActionUpdateState )
+        m_NextActionUpdateState->m_Generation.fetch_add( 1 );
     m_Model->SetToolExecutor( nullptr );
     m_Model->SetToolRegistry( nullptr, AI_AGENT_PROFILE_KIND::Chat );
     m_ToolExecutor.reset();
@@ -2256,9 +2258,34 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     {
         return onEditor( sampleCurrentContext, std::chrono::seconds( 2 ) );
     } );
-    m_Model->ConfigureNextActionInspectionReader( [this, sampleCurrentContext, onEditor](
+    m_Model->ConfigureNextActionInspectionReader( [this, sampleCurrentContext, onEditor, nextActionLife,
+                                                   inspect = std::move( aInspectCanvas )](
             const AI_NEXT_ACTION_CONTEXT_VERSION& expected )
+            -> std::shared_ptr<const AI_CONTEXT_SNAPSHOT>
     {
+        if( inspect )
+        {
+            const auto fingerprint = expected.DependencyFingerprint();
+            const auto generation = nextActionLife->m_Generation.load();
+            const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds( 30 );
+            EDITOR_READ read = [=]( std::function<bool()> portion )
+            {
+                return onEditor( [=, part = std::move( portion )]()
+                {
+                    return generation == nextActionLife->m_Generation.load()
+                           && std::chrono::steady_clock::now() < deadline
+                           && sampleCurrentContext().DependencyFingerprint() == fingerprint && part();
+                }, std::chrono::seconds( 30 ) );
+            };
+            auto result = inspect( read );
+            if( !result || !read( [this, result]
+            {
+                AiUpsertPanelStateRecord( *result, SemanticPanelStateRecord() );
+                return true;
+            } ) )
+                return {};
+            return result;
+        }
         return onEditor( [this, sampleCurrentContext, expected]() -> std::shared_ptr<const AI_CONTEXT_SNAPSHOT>
         {
             if( sampleCurrentContext().DependencyFingerprint() != expected.DependencyFingerprint() )

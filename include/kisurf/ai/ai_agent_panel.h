@@ -112,6 +112,8 @@ class KICOMMON_API AI_AGENT_PANEL : public AI_AGENT_PANEL_BASE
 {
 public:
     using CONTEXT_PROVIDER = std::function<AI_CONTEXT_SNAPSHOT( AI_WORKSPACE_CAPTURE )>;
+    using EDITOR_READ = std::function<bool( std::function<bool()> )>;
+    using CANVAS_INSPECTOR = std::function<std::shared_ptr<AI_CONTEXT_SNAPSHOT>( const EDITOR_READ& )>;
     using SUGGESTION_PREVIEW_HANDLER =
             std::function<bool( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )>;
     using SUGGESTION_ACCEPT_HANDLER =
@@ -140,7 +142,8 @@ public:
             AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter = nullptr,
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr,
             AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder = nullptr,
-            AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr );
+            AI_SESSION_VALIDATION_SERVICE* aValidationService = nullptr,
+            CANVAS_INSPECTOR aInspectCanvas = {} );
     void ConfigureSuggestionReview( SUGGESTION_PREVIEW_HANDLER aPreviewHandler,
                                     SUGGESTION_ACCEPT_HANDLER aAcceptHandler,
                                     SUGGESTION_REJECT_HANDLER aRejectHandler =

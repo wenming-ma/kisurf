@@ -422,6 +422,12 @@ temporary profile setup and its printed URL. From the PCB canvas:
    must exit zero with three distinct increasing events, no stale tool
    continuation and no timeout. No via is placed or removed by this check.
 
+To exercise cancellation *during* inspection on the large video board,
+release the second reply **before** pressing Esc. Then re-enter placement;
+the persisted second step must be cancelled with no published suggestion or
+stale provider continuation. A recorded `canvas_observation_unavailable`
+for that read distinguishes an interrupted tool from a cancelled HTTP turn.
+
 To verify **Tab acceptance during interactive routing**, run
 `python qa/tools/pcbnew_tools/next_action_route_accept_probe.py <temporary-ecc83-board-path>`
 instead of the supersession probe. From Visual Studio, open that copy of

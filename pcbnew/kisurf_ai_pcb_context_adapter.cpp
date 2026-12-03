@@ -1923,35 +1923,37 @@ wxString makeLayerContextJson( const BOARD& aBoard )
 }
 
 
-wxString makeConnectivitySummaryJson( const BOARD& aBoard, std::vector<wxString>& aNetFacts )
+struct INSPECTED_NETS
 {
-    std::shared_ptr<CONNECTIVITY_DATA> connectivity = aBoard.GetConnectivity();
-
+    std::vector<wxString> netFacts;
     std::vector<wxString> componentSummaryEntries, componentGraphNodeEntries, componentGraphEdgeEntries;
     bool componentSummaryTruncated = false, graphNodeSampleTruncated = false, graphEdgeSampleTruncated = false;
 
-    // All four projections describe the same native clusters. Release each net's
-    // item pointers before inspecting the next net; never cache them across edits.
-    for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
+    void Append( const BOARD& aBoard, const NETINFO_ITEM& net )
     {
-        if( !net || net->GetNetCode() == NETINFO_LIST::UNCONNECTED )
-            continue;
-
-        const NET_COMPONENT_FACTS facts = makeNetComponentFacts( connectivity, net->GetNetCode() );
-        aNetFacts.push_back( netFactJson( aBoard, connectivity, *net, facts ) );
+        const auto connectivity = aBoard.GetConnectivity();
+        const NET_COMPONENT_FACTS facts = makeNetComponentFacts( connectivity, net.GetNetCode() );
+        netFacts.push_back( netFactJson( aBoard, connectivity, net, facts ) );
         if( !connectivity )
-            continue;
+            return;
 
         if( componentSummaryEntries.size() < 32 )
-            componentSummaryEntries.push_back( netComponentSummaryJson( connectivity, *net, facts ) );
+            componentSummaryEntries.push_back( netComponentSummaryJson( connectivity, net, facts ) );
         else
             componentSummaryTruncated = true;
         if( !graphNodeSampleTruncated )
-            appendGraphNodes( *net, facts, componentGraphNodeEntries, graphNodeSampleTruncated );
+            appendGraphNodes( net, facts, componentGraphNodeEntries, graphNodeSampleTruncated );
         if( !graphEdgeSampleTruncated )
-            appendGraphEdges( *net, facts, connectivity, componentGraphEdgeEntries, graphEdgeSampleTruncated );
+            appendGraphEdges( net, facts, connectivity, componentGraphEdgeEntries, graphEdgeSampleTruncated );
     }
 
+    wxString ConnectivitySummary( const BOARD& aBoard ) const;
+};
+
+
+wxString INSPECTED_NETS::ConnectivitySummary( const BOARD& aBoard ) const
+{
+    const auto connectivity = aBoard.GetConnectivity();
     if( !connectivity )
     {
         return wxS( "{\"source\":\"board_connectivity\",\"present\":false,"
@@ -2848,7 +2850,7 @@ wxString makePlacementFactsJson( const BOARD& aBoard )
 }
 
 
-wxString makeBoardSummaryJson( const BOARD& aBoard )
+wxString makeBoardSummaryJson( const BOARD& aBoard, const INSPECTED_NETS& aNets )
 {
     size_t netCount = 0;
 
@@ -2904,8 +2906,6 @@ wxString makeBoardSummaryJson( const BOARD& aBoard )
             ++keepoutCount;
     }
 
-    std::vector<wxString> netFacts;
-    const wxString connectivitySummary = makeConnectivitySummaryJson( aBoard, netFacts );
     return wxString::Format(
             wxS( "{\"kind\":\"pcb_board_summary\",\"net_count\":%zu,"
                  "\"footprint_count\":%zu,\"pad_count\":%zu,\"track_count\":%zu,"
@@ -2921,7 +2921,7 @@ wxString makeBoardSummaryJson( const BOARD& aBoard )
             boxDetailsJson( aBoard.GetBoardEdgesBoundingBox() ),
             makeClearanceSourcesJson( aBoard ), makeConstraintFactsJson( aBoard ),
             makeObstacleFactsJson( aBoard ), makePlacementFactsJson( aBoard ),
-            jsonArray( netFacts ), makeLayerContextJson( aBoard ), connectivitySummary );
+            jsonArray( aNets.netFacts ), makeLayerContextJson( aBoard ), aNets.ConnectivitySummary( aBoard ) );
 }
 
 
@@ -2934,14 +2934,22 @@ KISURF_AI_PCB_CONTEXT_ADAPTER::KISURF_AI_PCB_CONTEXT_ADAPTER( BOARD& aBoard ) :
 }
 
 
-AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
+namespace
 {
-    AI_CONTEXT_INDEX          index( AI_EDITOR_KIND::Pcb );
+struct INDEX_ITEMS
+{
     std::vector<AI_OBJECT_REF> visibleObjects;
     std::vector<AI_OBJECT_REF> selectedObjects;
     std::vector<AI_CONTEXT_ANCHOR> anchors;
 
-    for( FOOTPRINT* footprint : m_Board.Footprints() )
+    void Append( BOARD_ITEM& aItem );
+    AI_CONTEXT_INDEX Finish( wxString aSummary );
+};
+
+
+void INDEX_ITEMS::Append( BOARD_ITEM& aItem )
+{
+    if( auto* footprint = dynamic_cast<FOOTPRINT*>( &aItem ) )
     {
         AI_OBJECT_REF footprintRef = makeFootprintRef( *footprint );
 
@@ -3014,10 +3022,10 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
         }
     }
 
-    for( PCB_TRACK* track : m_Board.Tracks() )
+    else if( auto* track = dynamic_cast<PCB_TRACK*>( &aItem ) )
     {
         if( !isRoutingObject( *track ) )
-            continue;
+            return;
 
         AI_OBJECT_REF ref = makeRoutingRef( *track );
 
@@ -3028,8 +3036,18 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
             selectedObjects.push_back( ref );
     }
 
-    for( BOARD_ITEM* drawing : m_Board.Drawings() )
+    else if( auto* zone = dynamic_cast<ZONE*>( &aItem ) )
     {
+        AI_OBJECT_REF ref = makeZoneRef( *zone );
+
+        visibleObjects.push_back( ref );
+
+        if( zone->IsSelected() )
+            selectedObjects.push_back( ref );
+    }
+    else
+    {
+        BOARD_ITEM* drawing = &aItem;
         if( drawing->Type() == PCB_SHAPE_T )
         {
             const PCB_SHAPE& shape = static_cast<const PCB_SHAPE&>( *drawing );
@@ -3041,7 +3059,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
             if( shape.IsSelected() )
                 selectedObjects.push_back( ref );
 
-            continue;
+            return;
         }
 
         if( drawing->Type() == PCB_TEXT_T )
@@ -3054,7 +3072,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
             if( text.IsSelected() )
                 selectedObjects.push_back( ref );
 
-            continue;
+            return;
         }
 
         if( drawing->Type() == PCB_TEXTBOX_T )
@@ -3067,7 +3085,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
             if( textbox.IsSelected() )
                 selectedObjects.push_back( ref );
 
-            continue;
+            return;
         }
 
         if( drawing->Type() == PCB_TARGET_T )
@@ -3080,7 +3098,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
             if( target.IsSelected() )
                 selectedObjects.push_back( ref );
 
-            continue;
+            return;
         }
 
         if( drawing->Type() == PCB_BARCODE_T )
@@ -3093,7 +3111,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
             if( barcode.IsSelected() )
                 selectedObjects.push_back( ref );
 
-            continue;
+            return;
         }
 
         if( drawing->Type() == PCB_TABLE_T )
@@ -3116,7 +3134,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
                     selectedObjects.push_back( cellRef );
             }
 
-            continue;
+            return;
         }
 
         if( BaseType( drawing->Type() ) == PCB_DIMENSION_T )
@@ -3131,26 +3149,127 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
                 selectedObjects.push_back( ref );
         }
     }
+}
 
-    for( ZONE* zone : m_Board.Zones() )
+
+AI_CONTEXT_INDEX INDEX_ITEMS::Finish( wxString aSummary )
+{
+    AI_CONTEXT_INDEX index( AI_EDITOR_KIND::Pcb );
+    index.SetVisibleObjects( std::move( visibleObjects ) );
+    index.SetSelectedObjects( std::move( selectedObjects ) );
+    if( !anchors.empty() )
+        index.SetAnchors( std::move( anchors ) );
+    index.SetSummary( std::move( aSummary ) );
+    return index;
+}
+
+
+template<typename F>
+void visitCanvasRoots( const BOARD& aBoard, F visit )
+{
+    for( auto* item : aBoard.Footprints() )
+        visit( *item );
+    for( auto* item : aBoard.Tracks() )
+        visit( *item );
+    for( auto* item : aBoard.Drawings() )
+        visit( *item );
+    for( auto* item : aBoard.Zones() )
+        visit( *item );
+}
+} // namespace
+
+
+AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
+{
+    INDEX_ITEMS items;
+    visitCanvasRoots( m_Board, [&]( BOARD_ITEM& item ) { items.Append( item ); } );
+    INSPECTED_NETS nets;
+    for( auto* net : m_Board.GetNetInfo() )
+        if( net && net->GetNetCode() != NETINFO_LIST::UNCONNECTED )
+            nets.Append( m_Board, *net );
+    return items.Finish( makeBoardSummaryJson( m_Board, nets ) );
+}
+
+
+std::shared_ptr<AI_CONTEXT_SNAPSHOT> KISURF_AI_PCB_CONTEXT_ADAPTER::InspectCanvas(
+        const BOARD_READER& aRead, std::chrono::milliseconds aSlice )
+{
+    struct CAPTURE
     {
-        AI_OBJECT_REF ref = makeZoneRef( *zone );
+        INDEX_ITEMS items;
+        INSPECTED_NETS nets;
+        std::vector<KIID> ids;
+        std::vector<int> codes;
+        size_t nextItem = 0, nextNet = 0;
+        KIID boardId;
+        AI_CONTEXT_SNAPSHOT identity;
+        wxString summary;
+        bool stale = false;
+    };
+    auto state = std::make_shared<CAPTURE>();
+    if( !aRead( [state]( BOARD& board )
+    {
+        state->boardId = board.m_Uuid;
+        KISURF_AI_PCB_CONTEXT_ADAPTER( board ).stampDocument( state->identity );
+        visitCanvasRoots( board, [&]( BOARD_ITEM& item ) { state->ids.push_back( item.m_Uuid ); } );
+        for( auto* net : board.GetNetInfo() )
+            if( net && net->GetNetCode() != NETINFO_LIST::UNCONNECTED )
+                state->codes.push_back( net->GetNetCode() );
+    } ) )
+        return {};
 
-        visibleObjects.push_back( ref );
-
-        if( zone->IsSelected() )
-            selectedObjects.push_back( ref );
+    // Only UUIDs, net codes and owned observations survive an editor dispatch.
+    // Re-resolve on each slice; missing objects invalidate the entire read.
+    while( state->summary.empty() )
+    {
+        if( !aRead( [state, aSlice]( BOARD& board )
+        {
+            if( board.m_Uuid != state->boardId
+                || board.GetTimeStamp() != state->identity.m_Version.m_DocumentRevision )
+            {
+                state->stale = true;
+                return;
+            }
+            const auto deadline = std::chrono::steady_clock::now() + aSlice;
+            do
+            {
+                if( state->nextItem < state->ids.size() )
+                {
+                    auto* item = board.ResolveItem( state->ids[state->nextItem++], true );
+                    if( !item )
+                    {
+                        state->stale = true;
+                        return;
+                    }
+                    state->items.Append( *item );
+                }
+                else if( state->nextNet < state->codes.size() )
+                {
+                    auto* net = board.FindNet( state->codes[state->nextNet++] );
+                    if( !net )
+                    {
+                        state->stale = true;
+                        return;
+                    }
+                    state->nets.Append( board, *net );
+                }
+                else
+                {
+                    state->summary = makeBoardSummaryJson( board, state->nets );
+                    return;
+                }
+            } while( std::chrono::steady_clock::now() < deadline );
+        } ) || state->stale )
+            return {};
     }
 
-    index.SetVisibleObjects( visibleObjects );
-    index.SetSelectedObjects( selectedObjects );
-
-    if( !anchors.empty() )
-        index.SetAnchors( anchors );
-
-    index.SetSummary( makeBoardSummaryJson( m_Board ) );
-
-    return index;
+    // Sorting and assembling the immutable index no longer need the editor.
+    auto result = std::make_shared<AI_CONTEXT_SNAPSHOT>(
+            state->items.Finish( std::move( state->summary ) ).BuildSnapshot() );
+    result->m_DocumentId = state->identity.m_DocumentId;
+    result->m_ProjectId = state->identity.m_ProjectId;
+    result->m_Version.m_DocumentRevision = state->identity.m_Version.m_DocumentRevision;
+    return result;
 }
 
 
