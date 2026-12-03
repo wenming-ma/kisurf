@@ -484,7 +484,7 @@ wxString makeRoutingDetailsJson( const PCB_TRACK& aTrack )
 }
 
 
-AI_OBJECT_REF makeRoutingRef( const PCB_TRACK& aTrack )
+wxString routingLabel( const PCB_TRACK& aTrack )
 {
     wxString label;
 
@@ -505,15 +505,20 @@ AI_OBJECT_REF makeRoutingRef( const PCB_TRACK& aTrack )
                 + formatPoint( aTrack.GetEnd() );
     }
 
-    return AI_OBJECT_REF( aTrack.m_Uuid, aTrack.Type(), label,
+    return label;
+}
+
+
+AI_OBJECT_REF makeRoutingRef( const PCB_TRACK& aTrack )
+{
+    return AI_OBJECT_REF( aTrack.m_Uuid, aTrack.Type(), routingLabel( aTrack ),
                           makeRoutingDetailsJson( aTrack ) );
 }
 
 
-void appendRoutingAnchors( const PCB_TRACK& aTrack, std::vector<AI_CONTEXT_ANCHOR>& aAnchors )
+void appendRoutingAnchors( const PCB_TRACK& aTrack, const wxString& sourceLabel,
+                           std::vector<AI_CONTEXT_ANCHOR>& aAnchors )
 {
-    const wxString sourceLabel = makeRoutingRef( aTrack ).m_Label;
-
     if( aTrack.Type() == PCB_VIA_T )
     {
         const VECTOR2I position = aTrack.GetPosition();
@@ -1169,7 +1174,7 @@ wxString connectedItemLabel( const BOARD_CONNECTED_ITEM& aItem )
     }
 
     if( const PCB_TRACK* track = dynamic_cast<const PCB_TRACK*>( &aItem ) )
-        return makeRoutingRef( *track ).m_Label;
+        return routingLabel( *track );
 
     if( const ZONE* zone = dynamic_cast<const ZONE*>( &aItem ) )
         return makeZoneRef( *zone ).m_Label;
@@ -1567,7 +1572,7 @@ std::vector<wxString> makeRatsnestComponentEdgeEntries(
 
 wxString makeNetTopologyJson( const BOARD& aBoard,
                               const std::shared_ptr<CONNECTIVITY_DATA>& aConnectivity,
-                              int aNetCode )
+                              int aNetCode, const NET_COMPONENT_FACTS& componentFacts )
 {
     if( !aConnectivity )
         return wxS( "null" );
@@ -1582,7 +1587,6 @@ wxString makeNetTopologyJson( const BOARD& aBoard,
             makeNetItemGraphEntries( aBoard, aNetCode, itemSampleTruncated );
     std::vector<wxString> edgeEntries =
             makeNetUnconnectedEdgeEntries( aConnectivity, aNetCode, edgeSampleTruncated );
-    NET_COMPONENT_FACTS componentFacts = makeNetComponentFacts( aConnectivity, aNetCode );
     std::vector<wxString> componentEdgeEntries =
             makeRatsnestComponentEdgeEntries( aConnectivity, aNetCode,
                                               componentFacts.m_ItemToComponent,
@@ -1683,32 +1687,19 @@ wxString routedLayerLengthsJson( const BOARD& aBoard,
 }
 
 
-wxString makeNetFactsJson( const BOARD& aBoard )
+wxString netFactJson( const BOARD& aBoard, const std::shared_ptr<CONNECTIVITY_DATA>& connectivity,
+                      const NETINFO_ITEM& net, const NET_COMPONENT_FACTS& componentFacts )
 {
-    std::shared_ptr<CONNECTIVITY_DATA> connectivity = aBoard.GetConnectivity();
-    std::vector<wxString>              netEntries;
+    const ROUTED_NET_LENGTH_FACTS lengthFacts = routedNetLengthFacts( aBoard, net.GetNetCode() );
 
-    for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
-    {
-        if( net->GetNetCode() == NETINFO_LIST::UNCONNECTED )
-            continue;
-
-        const ROUTED_NET_LENGTH_FACTS lengthFacts =
-                routedNetLengthFacts( aBoard, net->GetNetCode() );
-
-        netEntries.push_back( wxString::Format(
-                wxS( "{\"code\":%d,\"name\":%s,\"routed_track_length\":%d,"
-                     "\"routed_track_segment_count\":%d,\"routed_via_count\":%d,"
-                     "\"routed_layer_lengths\":%s,"
-                     "\"netclass\":%s,\"topology\":%s}" ),
-                net->GetNetCode(), quotedJson( net->GetNetname() ),
-                lengthFacts.m_TrackLength, lengthFacts.m_TrackSegmentCount,
-                lengthFacts.m_ViaCount, routedLayerLengthsJson( aBoard, lengthFacts ),
-                makeNetclassJson( net->GetNetClass() ),
-                makeNetTopologyJson( aBoard, connectivity, net->GetNetCode() ) ) );
-    }
-
-    return jsonArray( netEntries );
+    return wxString::Format( wxS( "{\"code\":%d,\"name\":%s,\"routed_track_length\":%d,"
+                                  "\"routed_track_segment_count\":%d,\"routed_via_count\":%d,"
+                                  "\"routed_layer_lengths\":%s,"
+                                  "\"netclass\":%s,\"topology\":%s}" ),
+                             net.GetNetCode(), quotedJson( net.GetNetname() ), lengthFacts.m_TrackLength,
+                             lengthFacts.m_TrackSegmentCount, lengthFacts.m_ViaCount,
+                             routedLayerLengthsJson( aBoard, lengthFacts ), makeNetclassJson( net.GetNetClass() ),
+                             makeNetTopologyJson( aBoard, connectivity, net.GetNetCode(), componentFacts ) );
 }
 
 
@@ -1758,10 +1749,8 @@ NET_COMPONENT_EDGE_COUNTS countRatsnestComponentEdges(
 
 
 wxString netComponentSummaryJson( const std::shared_ptr<CONNECTIVITY_DATA>& aConnectivity,
-                                  const NETINFO_ITEM& aNet )
+                                  const NETINFO_ITEM& aNet, const NET_COMPONENT_FACTS& componentFacts )
 {
-    NET_COMPONENT_FACTS componentFacts =
-            makeNetComponentFacts( aConnectivity, aNet.GetNetCode() );
     NET_COMPONENT_EDGE_COUNTS edgeCounts =
             countRatsnestComponentEdges( aConnectivity, aNet.GetNetCode(),
                                          componentFacts.m_ItemToComponent );
@@ -1777,34 +1766,6 @@ wxString netComponentSummaryJson( const std::shared_ptr<CONNECTIVITY_DATA>& aCon
             jsonArray( componentFacts.m_ComponentEntries ),
             boolJson( componentFacts.m_ComponentSampleTruncated ),
             edgeCounts.m_Total, edgeCounts.m_Visible );
-}
-
-
-std::vector<wxString> makeNetComponentSummaryEntries(
-        const BOARD& aBoard, const std::shared_ptr<CONNECTIVITY_DATA>& aConnectivity,
-        bool& aTruncated )
-{
-    constexpr size_t      maxNetComponentSummarySample = 32;
-    std::vector<wxString> entries;
-
-    if( !aConnectivity )
-        return entries;
-
-    for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
-    {
-        if( !net || net->GetNetCode() == NETINFO_LIST::UNCONNECTED )
-            continue;
-
-        if( entries.size() >= maxNetComponentSummarySample )
-        {
-            aTruncated = true;
-            break;
-        }
-
-        entries.push_back( netComponentSummaryJson( aConnectivity, *net ) );
-    }
-
-    return entries;
 }
 
 
@@ -1848,117 +1809,66 @@ wxString componentGraphNodeJson( const NETINFO_ITEM& aNet, int aComponentIndex,
 }
 
 
-std::vector<wxString> makeBoardComponentGraphNodeEntries(
-        const BOARD& aBoard, const std::shared_ptr<CONNECTIVITY_DATA>& aConnectivity,
-        bool& aTruncated )
+void appendGraphNodes( const NETINFO_ITEM& aNet, const NET_COMPONENT_FACTS& aFacts,
+                       std::vector<wxString>& aEntries, bool& aTruncated )
 {
-    constexpr size_t      maxGraphNodeSample = 64;
-    std::vector<wxString> entries;
-
-    if( !aConnectivity )
-        return entries;
-
-    for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
+    for( const auto& [index, items] : aFacts.m_ComponentItems )
     {
-        if( !net || net->GetNetCode() == NETINFO_LIST::UNCONNECTED )
-            continue;
-
-        NET_COMPONENT_FACTS componentFacts =
-                makeNetComponentFacts( aConnectivity, net->GetNetCode() );
-
-        for( const auto& [componentIndex, componentItems] : componentFacts.m_ComponentItems )
+        if( aEntries.size() >= 64 )
         {
-            if( entries.size() >= maxGraphNodeSample )
-            {
-                aTruncated = true;
-                return entries;
-            }
-
-            entries.push_back( componentGraphNodeJson( *net, componentIndex,
-                                                       componentItems ) );
+            aTruncated = true;
+            return;
         }
+        aEntries.push_back( componentGraphNodeJson( aNet, index, items ) );
     }
-
-    return entries;
 }
 
 
-std::vector<wxString> makeBoardComponentGraphEdgeEntries(
-        const BOARD& aBoard, const std::shared_ptr<CONNECTIVITY_DATA>& aConnectivity,
-        bool& aTruncated )
+void appendGraphEdges( const NETINFO_ITEM& net, const NET_COMPONENT_FACTS& componentFacts,
+                       const std::shared_ptr<CONNECTIVITY_DATA>& aConnectivity, std::vector<wxString>& entries,
+                       bool& aTruncated )
 {
-    constexpr size_t      maxGraphEdgeSample = 64;
-    std::vector<wxString> entries;
+    constexpr size_t maxGraphEdgeSample = 64;
+    int              edgeIndex = 0;
 
-    if( !aConnectivity )
-        return entries;
-
-    for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
-    {
-        if( !net || net->GetNetCode() == NETINFO_LIST::UNCONNECTED )
-            continue;
-
-        NET_COMPONENT_FACTS componentFacts =
-                makeNetComponentFacts( aConnectivity, net->GetNetCode() );
-        int edgeIndex = 0;
-
-        aConnectivity->RunOnUnconnectedEdges(
-                [&]( CN_EDGE& aEdge ) -> bool
-                {
-                    if( edgeNetCode( aEdge ) != net->GetNetCode() )
-                        return true;
-
-                    const std::shared_ptr<const CN_ANCHOR> sourceNode =
-                            aEdge.GetSourceNode();
-                    const std::shared_ptr<const CN_ANCHOR> targetNode =
-                            aEdge.GetTargetNode();
-                    const int sourceComponent =
-                            componentIndexForAnchor( sourceNode,
-                                                     componentFacts.m_ItemToComponent );
-                    const int targetComponent =
-                            componentIndexForAnchor( targetNode,
-                                                     componentFacts.m_ItemToComponent );
-
-                    if( sourceComponent < 0 || targetComponent < 0
-                        || sourceComponent == targetComponent )
-                    {
-                        return true;
-                    }
-
-                    if( entries.size() >= maxGraphEdgeSample )
-                    {
-                        aTruncated = true;
-                        return false;
-                    }
-
-                    entries.push_back( wxString::Format(
-                            wxS( "{\"id\":%s,\"net_code\":%d,\"net_name\":%s,"
-                                 "\"kind\":\"ratsnest\",\"from\":%s,\"to\":%s,"
-                                 "\"visible\":%s,\"estimated_manhattan_length\":%d,"
-                                 "\"source_component\":%d,\"target_component\":%d,"
-                                 "\"source\":%s,\"target\":%s}" ),
-                            quotedJson( wxString::Format( wxS( "net:%d:ratsnest:%d" ),
-                                                          net->GetNetCode(),
-                                                          edgeIndex++ ) ),
-                            net->GetNetCode(), quotedJson( net->GetNetname() ),
-                            quotedJson( componentGraphNodeId( net->GetNetCode(),
-                                                              sourceComponent ) ),
-                            quotedJson( componentGraphNodeId( net->GetNetCode(),
-                                                              targetComponent ) ),
-                            boolJson( aEdge.IsVisible() ),
-                            anchorManhattanLength( sourceNode, targetNode ),
-                            sourceComponent, targetComponent,
-                            connectivityEndpointJson( sourceNode ),
-                            connectivityEndpointJson( targetNode ) ) );
-
+    aConnectivity->RunOnUnconnectedEdges(
+            [&]( CN_EDGE& aEdge ) -> bool
+            {
+                if( edgeNetCode( aEdge ) != net.GetNetCode() )
                     return true;
-                } );
 
-        if( aTruncated )
-            return entries;
-    }
+                const std::shared_ptr<const CN_ANCHOR> sourceNode = aEdge.GetSourceNode();
+                const std::shared_ptr<const CN_ANCHOR> targetNode = aEdge.GetTargetNode();
+                const int sourceComponent = componentIndexForAnchor( sourceNode, componentFacts.m_ItemToComponent );
+                const int targetComponent = componentIndexForAnchor( targetNode, componentFacts.m_ItemToComponent );
 
-    return entries;
+                if( sourceComponent < 0 || targetComponent < 0 || sourceComponent == targetComponent )
+                {
+                    return true;
+                }
+
+                if( entries.size() >= maxGraphEdgeSample )
+                {
+                    aTruncated = true;
+                    return false;
+                }
+
+                entries.push_back( wxString::Format(
+                        wxS( "{\"id\":%s,\"net_code\":%d,\"net_name\":%s,"
+                             "\"kind\":\"ratsnest\",\"from\":%s,\"to\":%s,"
+                             "\"visible\":%s,\"estimated_manhattan_length\":%d,"
+                             "\"source_component\":%d,\"target_component\":%d,"
+                             "\"source\":%s,\"target\":%s}" ),
+                        quotedJson( wxString::Format( wxS( "net:%d:ratsnest:%d" ), net.GetNetCode(), edgeIndex++ ) ),
+                        net.GetNetCode(), quotedJson( net.GetNetname() ),
+                        quotedJson( componentGraphNodeId( net.GetNetCode(), sourceComponent ) ),
+                        quotedJson( componentGraphNodeId( net.GetNetCode(), targetComponent ) ),
+                        boolJson( aEdge.IsVisible() ), anchorManhattanLength( sourceNode, targetNode ), sourceComponent,
+                        targetComponent, connectivityEndpointJson( sourceNode ),
+                        connectivityEndpointJson( targetNode ) ) );
+
+                return true;
+            } );
 }
 
 
@@ -2013,9 +1923,34 @@ wxString makeLayerContextJson( const BOARD& aBoard )
 }
 
 
-wxString makeConnectivitySummaryJson( const BOARD& aBoard )
+wxString makeConnectivitySummaryJson( const BOARD& aBoard, std::vector<wxString>& aNetFacts )
 {
     std::shared_ptr<CONNECTIVITY_DATA> connectivity = aBoard.GetConnectivity();
+
+    std::vector<wxString> componentSummaryEntries, componentGraphNodeEntries, componentGraphEdgeEntries;
+    bool componentSummaryTruncated = false, graphNodeSampleTruncated = false, graphEdgeSampleTruncated = false;
+
+    // All four projections describe the same native clusters. Release each net's
+    // item pointers before inspecting the next net; never cache them across edits.
+    for( NETINFO_ITEM* net : aBoard.GetNetInfo() )
+    {
+        if( !net || net->GetNetCode() == NETINFO_LIST::UNCONNECTED )
+            continue;
+
+        const NET_COMPONENT_FACTS facts = makeNetComponentFacts( connectivity, net->GetNetCode() );
+        aNetFacts.push_back( netFactJson( aBoard, connectivity, *net, facts ) );
+        if( !connectivity )
+            continue;
+
+        if( componentSummaryEntries.size() < 32 )
+            componentSummaryEntries.push_back( netComponentSummaryJson( connectivity, *net, facts ) );
+        else
+            componentSummaryTruncated = true;
+        if( !graphNodeSampleTruncated )
+            appendGraphNodes( *net, facts, componentGraphNodeEntries, graphNodeSampleTruncated );
+        if( !graphEdgeSampleTruncated )
+            appendGraphEdges( *net, facts, connectivity, componentGraphEdgeEntries, graphEdgeSampleTruncated );
+    }
 
     if( !connectivity )
     {
@@ -2037,17 +1972,6 @@ wxString makeConnectivitySummaryJson( const BOARD& aBoard )
     constexpr size_t       maxUnconnectedEdgeSample = 32;
     std::vector<wxString>  edgeEntries;
     bool                   edgeSampleTruncated = false;
-    bool                   componentSummaryTruncated = false;
-    bool                   graphNodeSampleTruncated = false;
-    bool                   graphEdgeSampleTruncated = false;
-    std::vector<wxString>  componentSummaryEntries =
-            makeNetComponentSummaryEntries( aBoard, connectivity, componentSummaryTruncated );
-    std::vector<wxString>  componentGraphNodeEntries =
-            makeBoardComponentGraphNodeEntries( aBoard, connectivity,
-                                                graphNodeSampleTruncated );
-    std::vector<wxString>  componentGraphEdgeEntries =
-            makeBoardComponentGraphEdgeEntries( aBoard, connectivity,
-                                                graphEdgeSampleTruncated );
 
     auto endpointJson =
             []( const std::shared_ptr<const CN_ANCHOR>& aAnchor ) -> wxString
@@ -2611,23 +2535,6 @@ wxString makeConstraintFactsJson( const BOARD& aBoard )
 }
 
 
-void appendObstacleEntry( std::vector<wxString>& aEntries, bool& aTruncated, size_t& aCount,
-                          const wxString& aEntry )
-{
-    constexpr size_t maxObstacleSample = 128;
-
-    ++aCount;
-
-    if( aEntries.size() >= maxObstacleSample )
-    {
-        aTruncated = true;
-        return;
-    }
-
-    aEntries.push_back( aEntry );
-}
-
-
 wxString makeFootprintObstacleJson( const FOOTPRINT& aFootprint )
 {
     return wxString::Format(
@@ -2663,7 +2570,7 @@ wxString makePadObstacleJson( const FOOTPRINT& aFootprint, const PAD& aPad )
 wxString makeRoutingObstacleJson( const PCB_TRACK& aTrack )
 {
     const wxString kind = connectedItemKindToken( aTrack );
-    const wxString label = makeRoutingRef( aTrack ).m_Label;
+    const wxString label = routingLabel( aTrack );
 
     wxString geometry;
 
@@ -2730,18 +2637,20 @@ wxString makeZoneObstacleJson( const ZONE& aZone )
 wxString makeObstacleFactsJson( const BOARD& aBoard )
 {
     std::vector<wxString> obstacleEntries;
-    bool                  obstacleSampleTruncated = false;
     size_t                obstacleCount = 0;
+    auto sample = [&]( auto format, const auto&... items )
+    {
+        if( ++obstacleCount <= 128 )
+            obstacleEntries.push_back( format( items... ) );
+    };
 
     for( FOOTPRINT* footprint : aBoard.Footprints() )
     {
-        appendObstacleEntry( obstacleEntries, obstacleSampleTruncated, obstacleCount,
-                             makeFootprintObstacleJson( *footprint ) );
+        sample( makeFootprintObstacleJson, *footprint );
 
         for( PAD* pad : footprint->Pads() )
         {
-            appendObstacleEntry( obstacleEntries, obstacleSampleTruncated, obstacleCount,
-                                 makePadObstacleJson( *footprint, *pad ) );
+            sample( makePadObstacleJson, *footprint, *pad );
         }
     }
 
@@ -2749,19 +2658,17 @@ wxString makeObstacleFactsJson( const BOARD& aBoard )
     {
         if( isRoutingObject( *track ) )
         {
-            appendObstacleEntry( obstacleEntries, obstacleSampleTruncated, obstacleCount,
-                                 makeRoutingObstacleJson( *track ) );
+            sample( makeRoutingObstacleJson, *track );
         }
     }
 
     for( ZONE* zone : aBoard.Zones() )
-        appendObstacleEntry( obstacleEntries, obstacleSampleTruncated, obstacleCount,
-                             makeZoneObstacleJson( *zone ) );
+        sample( makeZoneObstacleJson, *zone );
 
     return wxString::Format(
             wxS( "{\"source\":\"board\",\"obstacle_count\":%zu,"
                  "\"obstacles\":%s,\"obstacle_sample_truncated\":%s}" ),
-            obstacleCount, jsonArray( obstacleEntries ), boolJson( obstacleSampleTruncated ) );
+            obstacleCount, jsonArray( obstacleEntries ), boolJson( obstacleCount > obstacleEntries.size() ) );
 }
 
 
@@ -2997,6 +2904,8 @@ wxString makeBoardSummaryJson( const BOARD& aBoard )
             ++keepoutCount;
     }
 
+    std::vector<wxString> netFacts;
+    const wxString connectivitySummary = makeConnectivitySummaryJson( aBoard, netFacts );
     return wxString::Format(
             wxS( "{\"kind\":\"pcb_board_summary\",\"net_count\":%zu,"
                  "\"footprint_count\":%zu,\"pad_count\":%zu,\"track_count\":%zu,"
@@ -3012,8 +2921,7 @@ wxString makeBoardSummaryJson( const BOARD& aBoard )
             boxDetailsJson( aBoard.GetBoardEdgesBoundingBox() ),
             makeClearanceSourcesJson( aBoard ), makeConstraintFactsJson( aBoard ),
             makeObstacleFactsJson( aBoard ), makePlacementFactsJson( aBoard ),
-            makeNetFactsJson( aBoard ), makeLayerContextJson( aBoard ),
-            makeConnectivitySummaryJson( aBoard ) );
+            jsonArray( netFacts ), makeLayerContextJson( aBoard ), connectivitySummary );
 }
 
 
@@ -3114,7 +3022,7 @@ AI_CONTEXT_INDEX KISURF_AI_PCB_CONTEXT_ADAPTER::BuildIndex() const
         AI_OBJECT_REF ref = makeRoutingRef( *track );
 
         visibleObjects.push_back( ref );
-        appendRoutingAnchors( *track, anchors );
+        appendRoutingAnchors( *track, ref.m_Label, anchors );
 
         if( track->IsSelected() )
             selectedObjects.push_back( ref );

@@ -3,6 +3,7 @@
 import argparse
 import json
 import threading
+import time
 from http.server import ThreadingHTTPServer
 
 from next_action_supersession_probe import Handler
@@ -12,7 +13,10 @@ class ViaHandler(Handler):
     def do_GET(self):
         probe = self.server
         if self.path in ("/release/1", "/release/2"):
-            probe.release[int(self.path[-1]) - 1].set()
+            with probe.lock:
+                if self.path == "/release/1" and probe.started is None:
+                    probe.started = time.monotonic()
+                probe.release[int(self.path[-1]) - 1].set()
         elif self.path != "/status":
             return super().do_GET()
         with probe.lock:
@@ -29,7 +33,9 @@ class ViaProbe(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), ViaHandler)
         self.lock = threading.Lock()
         self.release = [threading.Event(), threading.Event()]
-        self.status = {"events": [], "first_read": False, "stale_read": False, "timeout": False}
+        self.started = None
+        self.status = {"events": [], "first_read": False, "stale_read": False, "timeout": False,
+                       "visible_count": None, "read_roundtrip_ms": None}
 
     def response(self, messages):
         wait = {"role": "assistant", "content": '{"decision_kind":"wait"}'}
@@ -52,6 +58,11 @@ class ViaProbe(ThreadingHTTPServer):
                     result = envelope["result"]
                     self.status["first_read"] = (envelope["provenance"]["executed"]
                                                  and result["ok"] and result["status"] == "success")
+                    if self.status["first_read"]:
+                        payload = result["payload"]
+                        observed = payload.get("preview", payload)["observation"]
+                        self.status["visible_count"] = observed["editor_state"]["visible_count"]
+                        self.status["read_roundtrip_ms"] = round((time.monotonic() - self.started) * 1000)
             return wait
         packet, _ = json.JSONDecoder().raw_decode(raw.removeprefix("User request:\n").lstrip())
         observation = packet["observation"]

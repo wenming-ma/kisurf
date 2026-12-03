@@ -236,6 +236,18 @@ The PCB file remained byte-identical. These tests verify native activation,
 observation, and cancellation, not commercial model quality or the geometry
 of a published via. See the root README for the reproducible via-slot probe.
 
+**Cost of a detailed inspection.** On the same video project, the Release
+adapter benchmark measured 1.489 s before sharing native connectivity
+clusters between the net and board reports and skipping formatting outside
+the obstacle sample. Afterward it measured 1.161 s in the first run, then
+0.904 / 0.898 / 0.911 s in three independent runs. The sample still reports
+the full obstacle count and the per-net component membership matches across
+reports. A Visual Studio via-slot run returned 14,247 visible objects in
+2.125 s from releasing the tool call until the loopback provider received
+its result. This includes more than the editor capture; neither number is
+a UI input-latency measurement. Detailed inspection still reads the native
+board synchronously on the editor thread.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

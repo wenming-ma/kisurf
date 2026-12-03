@@ -450,6 +450,24 @@ BOOST_AUTO_TEST_CASE( VideoBoardSetupObservesOnlyTheFocusedSurface )
     auto canvas = adapter.BuildWorkspaceSnapshot();
     double canvasUs = micros( start );
     BOOST_CHECK_GT( canvas.m_VisibleObjects.size(), 8000u );
+    const auto facts = nlohmann::json::parse( canvas.m_Summary.ToStdString() );
+    const auto& obstacles = facts.at( "obstacle_facts" );
+    BOOST_CHECK_EQUAL( obstacles.at( "obstacles" ).size(), 128u );
+    BOOST_CHECK( obstacles.at( "obstacle_sample_truncated" ) == true );
+    BOOST_CHECK_EQUAL( obstacles.at( "obstacle_count" ).get<size_t>(),
+                       board->Footprints().size() + facts.at( "pad_count" ).get<size_t>()
+                       + board->Tracks().size() + board->Zones().size() );
+    const auto& nets = facts.at( "net_facts" );
+    const auto& connectivity = facts.at( "connectivity_summary" );
+    BOOST_REQUIRE_EQUAL( nets.size(), facts.at( "net_count" ).get<size_t>() );
+    BOOST_REQUIRE( connectivity.at( "net_component_summary_sample_truncated" ) == true );
+    for( const auto& net : connectivity.at( "net_component_summaries" ) )
+    {
+        auto match = std::find_if( nets.begin(), nets.end(), [&]( const auto& n )
+                                   { return n.at( "code" ) == net.at( "net_code" ); } );
+        BOOST_REQUIRE( match != nets.end() );
+        BOOST_CHECK( match->at( "topology" ).at( "components" ) == net.at( "components" ) );
+    }
 
     std::vector<double> times;
     AI_CONTEXT_SNAPSHOT focused;
