@@ -408,6 +408,20 @@ To verify that a new **fixed route point supersedes an in-flight request**:
 This exercises real editor events and HTTP cancellation using a controlled
 provider. It does not test model quality or accepting a route preview with Tab.
 
+To check **standalone via placement without clicking the board**, use
+`python qa/tools/pcbnew_tools/next_action_via_slot_probe.py` with the same
+temporary profile setup and its printed URL. From the PCB canvas:
+
+1. Enter Place Via (Ctrl+Shift+X). Once `/status` shows one event, nudge the
+   cursor with Right and GET `/release/1`. Wait for `first_read: true` with
+   exactly one event: the current episode must still be able to read the board.
+2. Press Esc and enter Place Via again. Once the second event arrives, press
+   Esc and re-enter Place Via. A third event must arrive before releasing
+   the second reply.
+3. GET `/release/2`, exit placement with Esc, then GET `/finish`. The probe
+   must exit zero with three distinct increasing events, no stale tool
+   continuation and no timeout. No via is placed or removed by this check.
+
 To verify **Tab acceptance during interactive routing**, run
 `python qa/tools/pcbnew_tools/next_action_route_accept_probe.py <temporary-ecc83-board-path>`
 instead of the supersession probe. From Visual Studio, open that copy of

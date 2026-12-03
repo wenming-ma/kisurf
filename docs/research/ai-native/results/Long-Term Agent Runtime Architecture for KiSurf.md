@@ -989,6 +989,12 @@ cursor does not replace that action. Once the native tool is popped, a prior
 command name must not resurrect a via placement. A routing tool must also
 have a fixed start before opening a routing episode.
 
+The activity timeline is an audit trail, not an episode clock. Compare the
+current native work slot to the dispatched slot before cancelling a request
+or expiring a lease. Pointer movement (including keyboard nudges) must not
+cancel the response or invalidate acceptance. Bind inspection, publication
+and acceptance to the initiating semantic tick, not the newest log entry.
+
 While Board Setup owns the workspace, the suspended canvas tool is not the
 current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published

@@ -234,6 +234,7 @@ private:
     std::shared_ptr<CHAT_SEND_STATE>         m_ChatSendState;
     wxTimer                                  m_ChatStartTimer;
     wxString                                 m_LastNextActionTickFingerprint;
+    uint64_t                                 m_NextActionTickSequence = 0;
     wxString                                 m_DeferredNextActionReason;
     bool                                     m_NextActionSemanticTickPending = false;
     bool                                     m_NextActionDispatchQueued = false;
@@ -281,6 +282,6 @@ KICOMMON_API bool AiAgentSnapshotNeedsNextActionTick(
         const AI_CONTEXT_SNAPSHOT& aSnapshot );
 KICOMMON_API wxString AiAgentNextActionTickFingerprint(
         const AI_CONTEXT_SNAPSHOT& aSnapshot );
-KICOMMON_API bool AiAgentShouldQueueNextActionTick(
-        const AI_CONTEXT_SNAPSHOT& aSnapshot,
-        const wxString& aLastNextActionTickFingerprint );
+enum class AI_NEXT_ACTION_SLOT_CHANGE { Unchanged, Supersede, Withdraw, Dispatch };
+KICOMMON_API AI_NEXT_ACTION_SLOT_CHANGE AiAgentNextActionSlotChange(
+        const wxString& aPrevious, const wxString& aCurrent, bool aInFlight );

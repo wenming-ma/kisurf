@@ -1803,6 +1803,8 @@ wxString AiAgentNextActionTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot 
 
     nlohmann::json fingerprint = {
         { "editor", static_cast<int>( aSnapshot.m_EditorKind ) },
+        { "document", toUtf8String( aSnapshot.m_DocumentId ) },
+        { "project", toUtf8String( aSnapshot.m_ProjectId ) },
         { "document_revision", aSnapshot.m_Version.m_DocumentRevision },
         { "selection_revision", aSnapshot.m_Version.m_SelectionRevision },
         { "dynamic_context", toUtf8String( AiDynamicContextKind( aSnapshot ) ) },
@@ -1832,19 +1834,14 @@ wxString AiAgentNextActionTickFingerprint( const AI_CONTEXT_SNAPSHOT& aSnapshot 
 }
 
 
-bool AiAgentShouldQueueNextActionTick(
-        const AI_CONTEXT_SNAPSHOT& aSnapshot,
-        const wxString& aLastNextActionTickFingerprint )
+AI_NEXT_ACTION_SLOT_CHANGE AiAgentNextActionSlotChange(
+        const wxString& aPrevious, const wxString& aCurrent, bool aInFlight )
 {
-    const wxString fingerprint = AiAgentNextActionTickFingerprint( aSnapshot );
-
-    if( fingerprint.IsEmpty() )
-        return false;
-
-    if( fingerprint != aLastNextActionTickFingerprint )
-        return true;
-
-    return false;
+    if( aCurrent == aPrevious )
+        return AI_NEXT_ACTION_SLOT_CHANGE::Unchanged;
+    if( aInFlight )
+        return AI_NEXT_ACTION_SLOT_CHANGE::Supersede;
+    return aCurrent.empty() ? AI_NEXT_ACTION_SLOT_CHANGE::Withdraw : AI_NEXT_ACTION_SLOT_CHANGE::Dispatch;
 }
 
 
@@ -2221,15 +2218,8 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     auto sampleCurrentContext =
             [this]()
             {
-                AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Event );
-                uint64_t latestActivitySequence = 0;
-
-                for( const AI_ACTIVITY_RECORD& activity : m_Model->ActivityRecords() )
-                    latestActivitySequence =
-                            std::max( latestActivitySequence, activity.m_Sequence );
-
                 return AiNextActionContextVersionFromSnapshot(
-                        snapshot, latestActivitySequence );
+                        baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event ), m_NextActionTickSequence );
             };
     std::shared_ptr<NEXT_ACTION_UPDATE_STATE> nextActionLife =
             m_NextActionUpdateState;
@@ -2672,14 +2662,9 @@ bool AI_AGENT_PANEL::AcceptLatestSuggestion()
     if( !m_AcceptSuggestionHandler )
         return false;
 
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Event );
-    uint64_t latestActivitySequence = 0;
-
-    for( const AI_ACTIVITY_RECORD& activity : m_Model->ActivityRecords() )
-        latestActivitySequence = std::max( latestActivitySequence, activity.m_Sequence );
-
     AI_NEXT_ACTION_CONTEXT_VERSION contextVersion =
-            AiNextActionContextVersionFromSnapshot( snapshot, latestActivitySequence );
+            AiNextActionContextVersionFromSnapshot( baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event ),
+                                                    m_NextActionTickSequence );
     bool handled = m_AcceptSuggestionHandler( *m_Model, *suggestionId,
                                               contextVersion );
     if( handled )
@@ -2701,9 +2686,6 @@ bool AI_AGENT_PANEL::RejectLatestSuggestion()
     bool handled = m_RejectSuggestionHandler
                          ? m_RejectSuggestionHandler( *m_Model, *suggestionId )
                          : m_Model->RejectSuggestion( *suggestionId );
-
-    if( handled )
-        m_LastNextActionTickFingerprint.Clear();
 
     RefreshSuggestions();
     updateComposerStatus();
@@ -2763,51 +2745,33 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
     if( !NextActionAgentEnabled() || !m_ContextProvider )
         return false;
 
-    if( nextActionSuggestionUpdateInFlight() )
-    {
-        if( m_NextActionUpdateState )
-            m_NextActionUpdateState->m_Generation.fetch_add( 1 );
-
-        m_DeferredNextActionReason = aReason;
-        m_NextActionSemanticTickPending = true;
-        return false;
-    }
-
-    // The editor can inspect its tool, selection and active dialog without
-    // building a board index or computing a board hash on the UI thread.
-    if( m_HasNextActionWork && !m_HasNextActionWork() )
-    {
-        m_LastNextActionTickFingerprint.Clear();
-        return false;
-    }
-
-    AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState( AI_WORKSPACE_CAPTURE::Event );
-    if( !AiAgentSnapshotNeedsNextActionTick( snapshot ) )
-    {
-        m_LastNextActionTickFingerprint.Clear();
-        return false;
-    }
-
-    uint64_t latestActivitySequence = 0;
-
-    for( const AI_ACTIVITY_RECORD& activity : m_Model->ActivityRecords() )
-        latestActivitySequence = std::max( latestActivitySequence,
-                                           activity.m_Sequence );
-
-    m_Model->ExpireSuggestions(
-            AiNextActionContextVersionFromSnapshot( snapshot,
-                                                    latestActivitySequence ) );
-
-    if( m_Model->LatestActiveSuggestionId().has_value() )
-        return false;
+    AI_CONTEXT_SNAPSHOT snapshot;
+    if( !m_HasNextActionWork || m_HasNextActionWork() )
+        snapshot = baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event );
 
     const wxString fingerprint = AiAgentNextActionTickFingerprint( snapshot );
-
-    if( !AiAgentShouldQueueNextActionTick( snapshot,
-                                           m_LastNextActionTickFingerprint ) )
+    switch( AiAgentNextActionSlotChange( m_LastNextActionTickFingerprint, fingerprint,
+                                         nextActionSuggestionUpdateInFlight() ) )
+    {
+    case AI_NEXT_ACTION_SLOT_CHANGE::Unchanged:
         return false;
-
-    m_LastNextActionTickFingerprint = fingerprint;
+    case AI_NEXT_ACTION_SLOT_CHANGE::Supersede:
+        if( !m_NextActionSemanticTickPending )
+            m_NextActionUpdateState->m_Generation.fetch_add( 1 );
+        m_NextActionSemanticTickPending = true;
+        m_DeferredNextActionReason = aReason;
+        m_LastNextActionTickFingerprint.Clear();
+        return false;
+    case AI_NEXT_ACTION_SLOT_CHANGE::Withdraw:
+        m_LastNextActionTickFingerprint.Clear();
+        m_Model->ExpireActiveSuggestions();
+        RefreshSuggestions();
+        return false;
+    case AI_NEXT_ACTION_SLOT_CHANGE::Dispatch:
+        m_LastNextActionTickFingerprint = fingerprint;
+        m_Model->ExpireActiveSuggestions();
+        break;
+    }
 
     nlohmann::json args = {
         { "schema", { { "name", "kisurf.ai.next_action_semantic_tick" },
@@ -2827,12 +2791,8 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
     record.m_Executed = true;
     record.m_Message = wxS( "Next Action Agent semantic tick." );
     AI_ACTIVITY_RECORD activity = m_Model->RecordActivity( std::move( record ) );
+    m_NextActionTickSequence = activity.m_Sequence;
     saveWorkspaceContextStateFromContext( snapshot, activity );
-
-    AI_NEXT_ACTION_CONTEXT_VERSION postTickContext =
-            AiNextActionContextVersionFromSnapshot( snapshot,
-                                                    activity.m_Sequence );
-    m_Model->ExpireSuggestions( postTickContext );
 
     queueNextActionSuggestionUpdate( std::move( snapshot ), std::move( activity ),
                                      aReason );
@@ -2953,9 +2913,7 @@ void AI_AGENT_PANEL::RecordActivity( AI_ACTIVITY_RECORD aRecord )
     if( m_ContextProvider && NextActionAgentEnabled()
         && AiAgentActivityIsNextActionSemanticBoundary( activity ) )
     {
-        m_Model->ExpireActiveSuggestions();
         QueueNextActionSemanticEvent( wxS( "activity" ) );
-        RefreshSuggestions();
     }
 
     updateComposerStatus();
@@ -3083,18 +3041,6 @@ void AI_AGENT_PANEL::QueueNextActionSemanticEvent( const wxString& aReason )
         return;
 
     m_DeferredNextActionReason = aReason;
-
-    if( nextActionSuggestionUpdateInFlight() )
-    {
-        if( m_NextActionUpdateState )
-            m_NextActionUpdateState->m_Generation.fetch_add( 1 );
-
-        m_NextActionSemanticTickPending = true;
-        updateComposerStatus();
-        return;
-    }
-
-    m_NextActionSemanticTickPending = false;
     if( m_NextActionDispatchQueued )
         return;
 

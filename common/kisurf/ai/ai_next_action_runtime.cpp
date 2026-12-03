@@ -9517,6 +9517,13 @@ AI_NEXT_ACTION_CONTEXT_VERSION AiNextActionContextVersionFromSnapshot(
                 if( mode.contains( key ) )
                     work[key] = mode[key];
         }
+        else if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingVia )
+        {
+            const auto mode = parseObjectBody( aSnapshot.m_ToolState.m_ModeContextJson );
+            for( const char* key : { "layer", "layer_pair", "diameter", "drill", "net" } )
+                if( mode.contains( key ) )
+                    work[key] = mode[key];
+        }
         version.m_WorkAnchorFingerprint = jsonFingerprint( work );
     }
     return version;

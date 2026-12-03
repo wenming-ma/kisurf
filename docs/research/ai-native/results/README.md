@@ -226,8 +226,15 @@ temporary video board, finding R1 sent a placement event with unknown
 visible count. The loopback provider called `observation_read` and received
 14,247 indexed objects (count, not an unbounded object list) in the next
 turn, about 2.2 seconds later. The board file remained byte-identical.
-This run verifies selection-triggered placement and on-demand reads, not
-commercial model quality or the free-standing via tool activation.
+In a separate Visual Studio GUI run on that board, standalone Place Via
+triggered before any placement click. A cursor nudge while decision 35 was
+held did not restart it, and its subsequent observation tool succeeded.
+Leaving placement during decision 42 cancelled it with zero tool results or
+published suggestions; re-entering started decision 47 before the held reply
+was released. Its stale tool call never reached the provider as a result.
+The PCB file remained byte-identical. These tests verify native activation,
+observation, and cancellation, not commercial model quality or the geometry
+of a published via. See the root README for the reproducible via-slot probe.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

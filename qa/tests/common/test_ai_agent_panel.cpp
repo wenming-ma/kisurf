@@ -19,6 +19,38 @@
 
 BOOST_AUTO_TEST_SUITE( AiAgentPanel )
 
+static bool wouldDispatch( const AI_CONTEXT_SNAPSHOT& aSnapshot, const wxString& aPrevious )
+{
+    return AiAgentNextActionSlotChange( aPrevious, AiAgentNextActionTickFingerprint( aSnapshot ), false )
+           == AI_NEXT_ACTION_SLOT_CHANGE::Dispatch;
+}
+
+BOOST_AUTO_TEST_CASE( OnlyAChangedNativeSlotCanCancelAnInFlightDecision )
+{
+    using CHANGE = AI_NEXT_ACTION_SLOT_CHANGE;
+    BOOST_CHECK( AiAgentNextActionSlotChange( "via", "via", true ) == CHANGE::Unchanged );
+    BOOST_CHECK( AiAgentNextActionSlotChange( "via", "", true ) == CHANGE::Supersede );
+    BOOST_CHECK( AiAgentNextActionSlotChange( "via", "route", true ) == CHANGE::Supersede );
+    BOOST_CHECK( AiAgentNextActionSlotChange( "via", "", false ) == CHANGE::Withdraw );
+    BOOST_CHECK( AiAgentNextActionSlotChange( "", "via", false ) == CHANGE::Dispatch );
+}
+
+BOOST_AUTO_TEST_CASE( ViaLeaseTracksLayerAndDimensionsButNotPointerPosition )
+{
+    AI_CONTEXT_SNAPSHOT event;
+    event.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    event.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingVia;
+    auto lease = [&]( const char* mode )
+    {
+        event.m_ToolState.m_ModeContextJson = wxString::FromUTF8( mode );
+        return AiNextActionContextVersionFromSnapshot( event, 15 ).DependencyFingerprint();
+    };
+    auto first = lease( R"({"layer":"F.Cu","diameter":600000,"cursor":{"x":10,"y":20}})" );
+    BOOST_CHECK_EQUAL( first, lease( R"({"layer":"F.Cu","diameter":600000,"cursor":{"x":30,"y":40}})" ) );
+    BOOST_CHECK_NE( first, lease( R"({"layer":"B.Cu","diameter":600000})" ) );
+    BOOST_CHECK_NE( first, lease( R"({"layer":"F.Cu","diameter":800000})" ) );
+}
+
 
 static std::string readAiAgentPanelSource()
 {
@@ -754,7 +786,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickTargetsActiveSemanticStates )
     agentPanel.m_PanelStates.push_back( agentPanelState );
     BOOST_CHECK( !AiAgentSnapshotNeedsNextActionTick( agentPanel ) );
     BOOST_CHECK( AiAgentNextActionTickFingerprint( agentPanel ).IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( agentPanel, wxEmptyString ) );
+    BOOST_CHECK( !wouldDispatch( agentPanel, wxEmptyString ) );
 
     AI_CONTEXT_SNAPSHOT idle;
     idle.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -813,7 +845,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresCursorEndAndView
     BOOST_REQUIRE( !AiAgentNextActionTickFingerprint( first ).IsEmpty() );
     BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( first ),
                        AiAgentNextActionTickFingerprint( second ) );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick(
+    BOOST_CHECK( !wouldDispatch(
             second, AiAgentNextActionTickFingerprint( first ) ) );
 }
 
@@ -856,7 +888,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresViewRevision )
     BOOST_REQUIRE( !fingerprint.IsEmpty() );
     BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( viewChanged ),
                        fingerprint );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( viewChanged, fingerprint ) );
+    BOOST_CHECK( !wouldDispatch( viewChanged, fingerprint ) );
 
     AI_CONTEXT_SNAPSHOT boardChanged = first;
     ++boardChanged.m_Version.m_DocumentRevision;
@@ -924,7 +956,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresPlacementCursorR
     BOOST_REQUIRE( !firstFingerprint.IsEmpty() );
     BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( second ),
                        firstFingerprint );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( second, firstFingerprint ) );
+    BOOST_CHECK( !wouldDispatch( second, firstFingerprint ) );
 
     AI_CONTEXT_SNAPSHOT zone = first;
     zone.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::DrawingZone;
@@ -960,7 +992,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
     const wxString routingFingerprint =
             AiAgentNextActionTickFingerprint( routing );
     BOOST_REQUIRE( !routingFingerprint.IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( routing,
+    BOOST_CHECK( !wouldDispatch( routing,
                                                     routingFingerprint ) );
 
     AI_CONTEXT_SNAPSHOT placing = routing;
@@ -971,7 +1003,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
     const wxString placingFingerprint =
             AiAgentNextActionTickFingerprint( placing );
     BOOST_REQUIRE( !placingFingerprint.IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( placing,
+    BOOST_CHECK( !wouldDispatch( placing,
                                                     placingFingerprint ) );
 
     AI_CONTEXT_SNAPSHOT panel;
@@ -988,7 +1020,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
 
     const wxString panelFingerprint = AiAgentNextActionTickFingerprint( panel );
     BOOST_REQUIRE( !panelFingerprint.IsEmpty() );
-    BOOST_CHECK( !AiAgentShouldQueueNextActionTick( panel,
+    BOOST_CHECK( !wouldDispatch( panel,
                                                     panelFingerprint ) );
 }
 
@@ -1427,8 +1459,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelRecordActivityOnlyQueuesSemanticBoundaryWork )
                  != std::string::npos );
     BOOST_CHECK( body.find( "QueueNextActionSemanticEvent" )
                  != std::string::npos );
-    BOOST_CHECK( body.find( "ExpireActiveSuggestions" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( body.find( "ExpireActiveSuggestions" ), std::string::npos );
 }
 
 
@@ -1444,12 +1475,9 @@ BOOST_AUTO_TEST_CASE( AgentPanelSamplesContextOnlyAfterSemanticEventDispatch )
 
     BOOST_CHECK_EQUAL( queueBody.find( "contextSnapshotWithPanelState" ),
                        std::string::npos );
-    BOOST_CHECK( queueBody.find( "m_Generation.fetch_add" )
-                 != std::string::npos );
-    BOOST_CHECK( queueBody.find( "m_NextActionSemanticTickPending" )
-                 != std::string::npos );
-    BOOST_CHECK( eventBody.find( "contextSnapshotWithPanelState" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( queueBody.find( "m_Generation.fetch_add" ), std::string::npos );
+    BOOST_CHECK( eventBody.find( "baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event" ) != std::string::npos );
+    BOOST_CHECK( eventBody.find( "AiAgentNextActionSlotChange" ) < eventBody.find( "m_Generation.fetch_add" ) );
 }
 
 
@@ -1504,27 +1532,27 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventQueuesRuntimeUpdate )
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventExpiresStaleSuggestionBeforeActiveGate )
+BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventWithdrawsPreviousSuggestionBeforeDispatch )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string eventBody = sourceFunctionBody(
             source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
             "void AI_AGENT_PANEL::RefreshTimeline()" );
 
-    const size_t expirePos = eventBody.find( "m_Model->ExpireSuggestions" );
-    const size_t activeGatePos = eventBody.find( "LatestActiveSuggestionId" );
+    const size_t expirePos = eventBody.find( "m_Model->ExpireActiveSuggestions" );
+    const size_t dispatchPos = eventBody.find( "queueNextActionSuggestionUpdate" );
     const std::string queue = sourceFunctionBody(
             source, "void AI_AGENT_PANEL::QueueNextActionSemanticEvent(",
             "void AI_AGENT_PANEL::resumeDeferredNextActionSemanticEvent(" );
     BOOST_CHECK_EQUAL( queue.find( "LatestActiveSuggestionId" ), std::string::npos );
 
     BOOST_REQUIRE( expirePos != std::string::npos );
-    BOOST_REQUIRE( activeGatePos != std::string::npos );
-    BOOST_CHECK_LT( expirePos, activeGatePos );
+    BOOST_REQUIRE( dispatchPos != std::string::npos );
+    BOOST_CHECK_LT( expirePos, dispatchPos );
 }
 
 
-BOOST_AUTO_TEST_CASE( AgentPanelResetsNextActionTickAfterSuggestionReview )
+BOOST_AUTO_TEST_CASE( AgentPanelDoesNotReopenARejectedSlot )
 {
     const std::string source = readAiAgentPanelSource();
     const std::string acceptBody = sourceFunctionBody(
@@ -1536,8 +1564,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelResetsNextActionTickAfterSuggestionReview )
 
     BOOST_CHECK( acceptBody.find( "m_LastNextActionTickFingerprint.Clear()" )
                  != std::string::npos );
-    BOOST_CHECK( rejectBody.find( "m_LastNextActionTickFingerprint.Clear()" )
-                 != std::string::npos );
+    BOOST_CHECK_EQUAL( rejectBody.find( "m_LastNextActionTickFingerprint.Clear()" ), std::string::npos );
     BOOST_CHECK_EQUAL( acceptBody.find( "QueueNextActionSemanticEvent" ),
                        std::string::npos );
     BOOST_CHECK_EQUAL( rejectBody.find( "QueueNextActionSemanticEvent" ),
