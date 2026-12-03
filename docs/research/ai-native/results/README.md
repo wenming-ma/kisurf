@@ -348,6 +348,17 @@ only the new UUID at the manual (140, 124.5) mm position was saved, not a
 duplicate at the proposed location. These are controlled loopback tests of
 editor behavior, not measurements of model placement quality or GPU pixels.
 
+**Chat layer-scoped width edits.** On a marked PIC programmer copy in the
+Visual Studio-launched PCB editor, the loopback provider submitted a patch
+containing both `width` and `line_width`. The live script returned
+`invalid_arguments` with the offending field and item type, and a fresh
+query confirmed the previous width. One subsequent script set the 65 F.Cu
+segments to 222,000 nm. A separate query saw the new width. After saving,
+the whole board was byte-identical to a control made independently with
+KiCad Python from the same fixture and upgraded with the matching CLI.
+This checks scope, failure semantics and live readback, not a commercial
+model's ability to generate the script. See `chat_track_width_probe.py`.
+
 **PCB Table Properties.** On a Visual Studio-launched copy of the
 `issue24525` PCB project, opening the horizontal table did not call the
 loopback provider. Moving from A to B issued one reviewed episode. While B

@@ -2221,6 +2221,80 @@ BOOST_AUTO_TEST_CASE( PicProgrammerDeletesOwnedPadsExactlyOnce )
 }
 
 
+BOOST_AUTO_TEST_CASE( PicProgrammerTypedTrackWidthsRejectInvalidPatchesAndRespectTheLayer )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( *board );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( makeLocalPythonWorker(), &adapter, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+    auto hidden = makeActualProjectSession();
+    seeder.Seed( hidden );
+    hidden.BeginStep( "Patch a track width" );
+    const auto journalSize = hidden.Journal().Operations().size();
+    std::map<KIID, int> expected;
+    auto width = []( const PCB_TRACK* item )
+    {
+        const auto* via = dynamic_cast<const PCB_VIA*>( item );
+        return via ? via->GetFrontWidth() : item->GetWidth();
+    };
+    std::string handle;
+    std::set<std::string> top;
+    for( const PCB_TRACK* item : board->Tracks() )
+    {
+        if( item->Type() == PCB_TRACE_T && item->GetLayer() == F_Cu )
+        {
+            auto id = item->m_Uuid.AsString().ToStdString();
+            top.insert( id );
+            handle = "live:" + id;
+        }
+        expected[item->m_Uuid] = width( item );
+    }
+    BOOST_REQUIRE( !handle.empty() && top.size() < expected.size() );
+    for( const auto& patch : nlohmann::json::array( {
+                 nlohmann::json::object(), { { "width", 222000 }, { "line_width", 1 } },
+                 { { "drill", 100000 } }, { { "width", 0 } }, { { "width", 4294967297LL } } } ) )
+    {
+        BOOST_TEST_CONTEXT( patch.dump() )
+        {
+            const nlohmann::json args = { { "handle", handle }, { "typed_props", patch } };
+            auto result = executeJson( hidden, AI_SESSION_OPERATION_KIND::SetItemProperties, args );
+            BOOST_CHECK( !result.m_Ok && result.m_ErrorCode == "invalid_arguments" );
+            BOOST_CHECK_EQUAL( hidden.Journal().Operations().size(), journalSize );
+            const auto live = handler.HandleToolCall( liveToolRequest(), liveScriptOperationCall(
+                    { { "kind", "pcb.set_item_properties" }, { "arguments", args } } ) );
+            BOOST_REQUIRE_MESSAGE( live.m_ResultJson.Contains( "invalid_arguments" ), live.m_ResultJson );
+            if( patch.contains( "line_width" ) )
+                BOOST_CHECK( live.m_ResultJson.Contains( "line_width" ) && live.m_ResultJson.Contains( "track_segment" ) );
+            for( const PCB_TRACK* item : board->Tracks() )
+                BOOST_CHECK_EQUAL( width( item ), expected.at( item->m_Uuid ) );
+        }
+    }
+
+    const nlohmann::json filter{ { "type", "track_segment" }, { "layer", "F.Cu" }, { "max_items", 1000 } };
+    const nlohmann::json script = {
+        { "queries", { { { "kind", "query.items" }, { "filter", filter } } } },
+        { "script", "rows = session.query_items(filter=" + pythonLiteral( filter ) + ")['items']\n"
+                    "for row in rows:\n"
+                    "    session.set_item_properties(handle=row['handle'], typed_props={'width':222000})" }
+    };
+    const auto edit = handler.HandleToolCall( liveToolRequest(), liveToolCall( "kisurf_run_script", script ) );
+    BOOST_REQUIRE_MESSAGE( edit.m_ErrorCode.empty() && edit.m_Executed, edit.m_ResultJson );
+    for( const PCB_TRACK* item : board->Tracks() )
+        BOOST_CHECK_EQUAL( width( item ), top.contains( item->m_Uuid.AsString().ToStdString() )
+                                                 ? 222000 : expected.at( item->m_Uuid ) );
+    const auto read = handler.HandleToolCall( liveToolRequest(), liveToolCall( "kisurf_query_items", { { "filter", filter } } ) );
+    const auto rows = resultPayload( read ).at( "items" );
+    BOOST_REQUIRE_EQUAL( rows.size(), top.size() );
+    for( const auto& row : rows )
+    {
+        BOOST_CHECK_EQUAL( top.erase( row.at( "uuid" ).get<std::string>() ), 1 );
+        BOOST_CHECK_EQUAL( row.at( "geometry" ).at( "width" ).get<int>(), 222000 );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( PicProgrammerDeleteFilterCannotWidenLayerScope )
 {
     auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "pic_programmer/pic_programmer.kicad_pcb" ) );

@@ -25,6 +25,8 @@ KICOMMON_API nlohmann::json OperationContractsJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryItemTypeFilterEnumJson();
 KICOMMON_API nlohmann::json CurrentBoardQueryFilterSchemaJson();
 KICOMMON_API bool ValidateDeleteFilter( const nlohmann::json& aFilter, wxString& aError );
+KICOMMON_API bool ValidateTypedProperties( const wxString& aItemType, const nlohmann::json& aPatch,
+                                           wxString& aError );
 KICOMMON_API nlohmann::json RuntimeContractJson(
         const char* aExecutionTarget,
         bool        aAllowQueryPrefetch );

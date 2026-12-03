@@ -849,72 +849,6 @@ std::optional<AI_ATOMIC_EXECUTION_RESULT> validateCreateZoneTypedProperties(
 }
 
 
-std::optional<AI_ATOMIC_EXECUTION_RESULT> validateTypedPropertyPatch(
-        const AI_SHADOW_ITEM& aItem, const nlohmann::json& aProps )
-{
-    if( !aProps.is_object() )
-    {
-        return errorResult( wxS( "invalid_arguments" ),
-                            wxS( "typed_props must be a JSON object." ) );
-    }
-
-    if( aItem.m_Type == wxS( "zone" ) )
-        return validateCreateZoneTypedProperties( aProps );
-
-    if( aItem.m_Type == wxS( "via" ) )
-    {
-        for( const char* key : { "diameter", "drill" } )
-        {
-            if( aProps.contains( key )
-                && ( !aProps[key].is_number() || aProps[key].get<double>() <= 0.0 ) )
-            {
-                return errorResult(
-                        wxS( "invalid_arguments" ),
-                        wxString::Format( wxS( "Via %s must be a positive number." ),
-                                          wxString::FromUTF8( key ) ) );
-            }
-        }
-    }
-    else if( aItem.m_Type == wxS( "track_segment" ) )
-    {
-        if( aProps.contains( "width" )
-            && ( !aProps["width"].is_number() || aProps["width"].get<double>() <= 0.0 ) )
-        {
-            return errorResult( wxS( "invalid_arguments" ),
-                                wxS( "Track width must be a positive number." ) );
-        }
-    }
-    else if( aItem.m_Type == wxS( "shape" ) )
-    {
-        if( aProps.contains( "width" )
-            && ( !aProps["width"].is_number() || aProps["width"].get<double>() < 0.0 ) )
-        {
-            return errorResult( wxS( "invalid_arguments" ),
-                                wxS( "Shape width must be a non-negative number." ) );
-        }
-
-        if( aProps.contains( "fill" ) && !aProps["fill"].is_boolean() )
-        {
-            return errorResult( wxS( "invalid_arguments" ),
-                                wxS( "Shape fill must be a boolean." ) );
-        }
-    }
-    else if( aItem.m_Type == wxS( "footprint" ) )
-    {
-        for( const char* key : { "reference", "value" } )
-        {
-            if( aProps.contains( key ) && !aProps[key].is_string() )
-            {
-                return errorResult(
-                        wxS( "invalid_arguments" ),
-                        wxString::Format( wxS( "Footprint %s must be a string." ),
-                                          wxString::FromUTF8( key ) ) );
-            }
-        }
-    }
-
-    return std::nullopt;
-}
 
 
 std::vector<wxString> layerPairFromJson( const nlohmann::json& aArgs )
@@ -1466,10 +1400,11 @@ AI_ATOMIC_EXECUTION_RESULT mutateHandles( AI_EXECUTION_SESSION& aSession,
 
             if( item )
             {
-                if( std::optional<AI_ATOMIC_EXECUTION_RESULT> error =
-                            validateTypedPropertyPatch( *item, args["typed_props"] ) )
+                wxString error;
+                if( !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateTypedProperties(
+                            item->m_Type, args["typed_props"], error ) )
                 {
-                    return *error;
+                    return errorResult( wxS( "invalid_arguments" ), error );
                 }
             }
         }

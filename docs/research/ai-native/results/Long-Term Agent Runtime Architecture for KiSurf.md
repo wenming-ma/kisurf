@@ -749,6 +749,14 @@ Wrapper 的准入标准必须严格。只有当一个能力提供以下至少一
 
 ## 7. Tool Contract
 
+For `pcb.set_item_properties`, the resolved PCB item type determines the
+writable keys. Chat live edits, hidden attempts and native replay must reject
+empty patches, unknown keys and keys belonging to a different item type before
+changing the target. A mixed valid/invalid patch is not a partial write.
+Errors identify the target type and offending property; do not report a
+successful edit for ignored input. For a valid layer-scoped operation, a fresh
+query and the saved board must agree on which objects and widths changed.
+
 工具是模型影响 KiSurf 的唯一正式入口。工具描述只描述能力和参数，不写模型策略。
 
 工具定义需要表达：

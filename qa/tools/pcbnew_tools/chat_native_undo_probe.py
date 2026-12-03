@@ -168,7 +168,7 @@ class Probe(ThreadingHTTPServer):
                     reply = next((m for m in reversed(messages) if m.get("tool_call_id") == self.pending), None)
                     require(reply is not None, "Missing expected receipt; no repeat execution")
                     receipt = json.loads(reply["content"])["result"]
-                    require(receipt.get("ok") is True, f"{receipt.get('error_code')}: {receipt.get('message')}")
+                    self.check_receipt(receipt)
                     name, args = self.actions.send(receipt)
                 self.seq += 1
                 self.pending = f"{self.run_id}-{self.seq}"
@@ -187,6 +187,9 @@ class Probe(ThreadingHTTPServer):
     @property
     def check_prompt(self):
         return ("MOVE " if self.target == "move" else "CHECK ") + self.marker
+
+    def check_receipt(self, receipt):
+        require(receipt.get("ok") is True, f"{receipt.get('error_code')}: {receipt.get('message')}")
 
 
 if __name__ == "__main__":

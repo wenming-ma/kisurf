@@ -11,6 +11,8 @@
 #include <kisurf/ai/ai_script_tool_contract.h>
 
 #include <cstdint>
+#include <climits>
+#include <map>
 
 #include <remote_provider_utils.h>
 #include <nlohmann/json-schema.hpp>
@@ -477,29 +479,43 @@ nlohmann::json zoneOutlineSchema()
 }
 
 
+const std::map<std::string, nlohmann::json>& typedPropertySchemas()
+{
+    using JSON = nlohmann::json;
+    static const auto schemas = []()
+    {
+        const JSON positive = { { "type", "integer" }, { "minimum", 1 }, { "maximum", INT_MAX } };
+        const JSON nonnegative = { { "type", "integer" }, { "minimum", 0 }, { "maximum", INT_MAX } };
+        const JSON string = { { "type", "string" } };
+        std::map<std::string, JSON> fields = {
+            { "via", { { "diameter", positive }, { "drill", positive } } },
+            { "track_segment", { { "width", positive } } },
+            { "shape", { { "width", nonnegative }, { "fill", { { "type", "boolean" } } } } },
+            { "zone", { { "clearance", nonnegative }, { "priority", nonnegative },
+                        { "fill_mode", { { "enum", { "solid", "hatch_pattern", "copper_thieving" } } } } } },
+            { "footprint", { { "reference", string }, { "value", string },
+                             { "side", { { "enum", { "F.Cu", "B.Cu" } } } },
+                             { "orientation_degrees", { { "type", "number" } } } } }
+        };
+        for( auto& [type, schema] : fields )
+        {
+            JSON properties = std::move( schema );
+            schema = { { "type", "object" }, { "title", type }, { "minProperties", 1 },
+                       { "additionalProperties", false }, { "properties", std::move( properties ) } };
+        }
+        return fields;
+    }();
+    return schemas;
+}
+
+
 nlohmann::json typedPropertiesSchema()
 {
-    return { { "type", "object" },
-             { "additionalProperties", true },
-             { "description",
-               "Typed property patch for existing PCB items. Supported fields are "
-               "applied according to the target item type." },
-             { "properties",
-               { { "diameter", { { "type", "integer" }, { "minimum", 1 } } },
-                 { "drill", { { "type", "integer" }, { "minimum", 1 } } },
-                 { "width", { { "type", "integer" }, { "minimum", 0 } } },
-                 { "fill", { { "type", "boolean" } } },
-                 { "clearance", { { "type", "integer" }, { "minimum", 0 } } },
-                 { "priority", { { "type", "integer" }, { "minimum", 0 } } },
-                 { "fill_mode",
-                   { { "type", "string" },
-                     { "enum",
-                       nlohmann::json::array( { "solid", "hatch_pattern",
-                                                 "copper_thieving" } ) } } },
-                 { "reference", { { "type", "string" } } },
-                 { "value", { { "type", "string" } } },
-                 { "side", { { "type", "string" } } },
-                 { "orientation_degrees", { { "type", "number" } } } } } };
+    nlohmann::json alternatives = nlohmann::json::array();
+    for( const auto& entry : typedPropertySchemas() )
+        alternatives.push_back( entry.second );
+    return { { "description", "Writable properties by resolved PCB item type. Lengths are in nm." },
+             { "anyOf", std::move( alternatives ) } };
 }
 
 } // namespace
@@ -1020,6 +1036,46 @@ bool ValidateDeleteFilter( const nlohmann::json& aFilter, wxString& aError )
         return true;
 
     aError = wxS( "DeleteItems filter" ) + errors.FirstError();
+    return false;
+}
+
+
+bool ValidateTypedProperties( const wxString& aItemType, const nlohmann::json& aPatch,
+                              wxString& aError )
+{
+    const std::string type = aItemType.ToStdString();
+    const auto& schemas = typedPropertySchemas();
+    const auto found = schemas.find( type );
+    if( found == schemas.end() )
+    {
+        aError = wxS( "No writable typed properties for " ) + aItemType + wxS( "." );
+        return false;
+    }
+
+    const auto& fields = found->second.at( "properties" );
+    for( const auto& [key, value] : aPatch.items() )
+    {
+        if( aPatch.is_object() && !fields.contains( key ) )
+        {
+            aError = wxString::Format( wxS( "Property '%s' is not writable on %s." ),
+                                       wxString::FromUTF8( key ), aItemType );
+            return false;
+        }
+    }
+
+    static const auto validators = []()
+    {
+        std::map<std::string, nlohmann::json_schema::json_validator> result;
+        for( const auto& [key, schema] : typedPropertySchemas() )
+            result.try_emplace( key, schema );
+        return result;
+    }();
+    COLLECTING_JSON_ERROR_HANDLER errors;
+    validators.at( type ).validate( aPatch, errors );
+    if( !errors.HasErrors() )
+        return true;
+
+    aError = aItemType + wxS( " typed_props" ) + errors.FirstError();
     return false;
 }
 

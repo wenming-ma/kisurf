@@ -490,6 +490,17 @@ expect exit zero. To independently check the saved test board, normalize a
 second untouched copy with the same build's `kicad-cli pcb upgrade` and
 compare hashes. Never run the fixture on an engineering original.
 
+For **Chat property errors and layer-scoped edits**, run
+`qa/tools/pcbnew_tools/chat_track_width_probe.py` with KiCad Python. Open the
+printed disposable project in the Visual Studio-launched editor, use the
+loopback profile on port 55608 (dummy key `local-qa`), and send the printed
+INSPECT and WIDTH prompts in order. The probe checks the invalid-property
+receipt, reads back the unchanged item, sets the F.Cu track widths to
+0.222 mm and re-queries. Save the board and run the same probe with
+`--verify <saved-board> --cli <matching-kicad-cli.exe>` in the build
+runtime environment for an independent byte-for-byte check. Stop the
+loopback server with GET `/finish`.
+
 For **Chat edits and native Undo**, run
 `qa/tools/pcbnew_tools/chat_native_undo_probe.py --target footprint` with KiCad's
 Python. Open the printed temporary PCB in the Visual Studio-launched editor.

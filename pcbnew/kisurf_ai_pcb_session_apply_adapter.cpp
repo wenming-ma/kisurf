@@ -1217,16 +1217,7 @@ bool applyTypedProperties( BOARD_ITEM& aItem, const nlohmann::json& aProps,
                 return false;
             }
 
-            std::optional<PCB_LAYER_ID> side =
-                    resolveLayerName( *footprint->GetBoard(), stringField( aProps, "side" ) );
-
-            if( !side || ( *side != F_Cu && *side != B_Cu ) )
-            {
-                aError = wxS( "Footprint side property must resolve to F.Cu or B.Cu." );
-                return false;
-            }
-
-            footprint->SetLayerAndFlip( *side );
+            footprint->SetLayerAndFlip( aProps["side"] == "F.Cu" ? F_Cu : B_Cu );
         }
 
         if( aProps.contains( "orientation_degrees" ) )
@@ -3166,8 +3157,10 @@ bool KISURF_AI_PCB_SESSION_APPLY_ADAPTER::ApplyOperation(
                 return false;
             }
 
+            if( !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateTypedProperties(
+                        directItemType( *it->second ), args["typed_props"], aError ) )
+                return false;
             stageModify( it->second );
-
             if( !applyTypedProperties( *it->second, args["typed_props"], aError ) )
                 return false;
         }
@@ -3772,6 +3765,19 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
         if( items.empty() )
             return fail( wxS( "invalid_handle" ),
                          wxS( "Operation did not resolve any current-board items." ) );
+
+        if( aKind == AI_SESSION_OPERATION_KIND::SetItemProperties )
+        {
+            const auto props = args.find( "typed_props" );
+            if( props == args.end() )
+                return fail( wxS( "invalid_arguments" ), wxS( "SetItemProperties requires typed_props." ) );
+            for( BOARD_ITEM* item : items )
+            {
+                if( !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateTypedProperties(
+                            directItemType( *item ), *props, error ) )
+                    return fail( wxS( "invalid_arguments" ), error );
+            }
+        }
 
         for( BOARD_ITEM* item : items )
         {
