@@ -934,9 +934,9 @@ nlohmann::json queryResultShapesJson()
 }
 
 
-nlohmann::json runScriptExamplesJson()
+nlohmann::json runScriptExamplesJson( bool aAllowQueryPrefetch )
 {
-    return nlohmann::json::array(
+    auto examples = nlohmann::json::array(
             { { { "language", "python" },
                 { "metadata", { { "script_id", "create-via-grid" } } },
                 { "script",
@@ -946,8 +946,11 @@ nlohmann::json runScriptExamplesJson()
                   "            position={'x_mm': 100 + col * 2, "
                   "'y_mm': 80 + row * 2},\n"
                   "            net='GND', diameter=0.6, drill=0.3,\n"
-                  "            alias=f'via_{row}_{col}')" } },
-              { { "language", "python" },
+                  "            alias=f'via_{row}_{col}')" } } } );
+    if( !aAllowQueryPrefetch )
+        return examples;
+
+    examples.push_back( { { "language", "python" },
                 { "metadata", { { "script_id", "sort-footprints" } } },
                 { "queries",
                   nlohmann::json::array(
@@ -958,14 +961,24 @@ nlohmann::json runScriptExamplesJson()
                 { "script",
                   "query_filter = {'type': 'footprint', 'max_items': 1000}\n"
                   "payload = session.query_items(filter=query_filter)\n"
-                  "items = payload['items']\n"
-                  "ordered = sorted(items, key=lambda item: "
-                  "(item['geometry']['area'], item.get('reference', '')))\n"
-                  "session.move_items(\n"
-                  "    handles=[item['handle'] for item in ordered],\n"
-                  "    target_positions=[{'x_mm': 20 + index * 5, 'y_mm': 20} "
-                  "for index, item in enumerate(ordered)])" } },
-              { { "language", "python" },
+                  "if payload['truncated']:\n"
+                  "    raise ValueError('Footprint query is incomplete')\n"
+                  "ordered = sorted(payload['items'], key=lambda i: "
+                  "(i['geometry']['area'], i['reference'], i['uuid']))\n"
+                  "if ordered:\n"
+                  "    # Single staging row, 1 mm between physical bounding boxes.\n"
+                  "    left = min(i['geometry']['bbox']['x'] for i in ordered)\n"
+                  "    top = min(i['geometry']['bbox']['y'] for i in ordered)\n"
+                  "    targets = []\n"
+                  "    for item in ordered:\n"
+                  "        g = item['geometry']\n"
+                  "        box, anchor = g['bbox'], g['position']\n"
+                  "        targets.append({'x': left + anchor['x'] - box['x'], "
+                  "'y': top + anchor['y'] - box['y']})\n"
+                  "        left += box['width'] + 1000000\n"
+                  "    session.move_items(handles=[i['handle'] for i in ordered], "
+                  "target_positions=targets)" } } );
+    examples.push_back( { { "language", "python" },
                 { "metadata", { { "script_id", "replace-one-track" } } },
                 { "queries",
                   nlohmann::json::array(
@@ -982,7 +995,8 @@ nlohmann::json runScriptExamplesJson()
                   "session.create_track_segment(\n"
                   "    start=geometry['start'], end=geometry['end'],\n"
                   "    layer=track['layer'], net=track.get('net', ''),\n"
-                  "    width=geometry['width'], alias='replacement_track')" } } } );
+                  "    width=geometry['width'], alias='replacement_track')" } } );
+    return examples;
 }
 
 } // namespace
@@ -1059,7 +1073,7 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
                 "batch planning.";
     }
 
-    return {
+    nlohmann::json sdk = {
         { "entry_object", "session" },
         { "execution_target", aExecutionTarget ? aExecutionTarget : "" },
         { "script_lowers_to_atomic_ops", true },
@@ -1067,7 +1081,8 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
         { "execution_model",
           { { "python_phase", "build_typed_atomic_operation_list" },
             { "apply_phase", "validate_and_apply_after_python_finishes" },
-            { "query_snapshot", "prefetched_current_board_before_mutations" },
+            { "query_snapshot", aAllowQueryPrefetch ? "prefetched_current_board_before_mutations"
+                                                    : "query_operations_reported_after_execution" },
             { "intermediate_observation", "later_tool_call" },
             { "failed_script_operations_discarded", true } } },
         { "atomic_method_contracts", atomicPythonMethodContractsJson() },
@@ -1082,7 +1097,6 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
             { "handle",
               "Pass the item['handle'] object returned by query_items, a session alias, "
               "or a supported session-local handle id." } } },
-        { "query_result_shapes", queryResultShapesJson() },
         { "common_methods",
           nlohmann::json::array(
                   { "create_via",
@@ -1111,43 +1125,20 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
                     "query_viewport",
                     "query_activity_timeline" } ) },
         { "method_details",
-          { { "query_items",
-              { { "prefetch_kind", "query.items" },
-                { "same_filter_required", true },
-                { "returns_prefetched_fact", true },
-                { "items_path", "payload['items']" },
-                { "example",
-                  "query_filter = {'type': 'track_segment', 'max_items': 1000}\n"
-                  "payload = session.query_items(filter=query_filter)\n"
-                  "tracks = payload['items']" } } },
-            { "query_board_summary",
-              { { "prefetch_kind", "query.board_summary" },
-                { "returns_prefetched_fact", true },
-                { "summary_path", "payload['summary']" } } },
-            { "query_nets",
-              { { "prefetch_kind", "query.nets" },
-                { "returns_prefetched_fact", true } } },
-            { "move_items",
+          { { "move_items",
               { { "supports_handles", true },
                 { "supports_target_positions", true },
                 { "target_positions_shapes",
                   nlohmann::json::array(
                           { "single_point", "ordered_array", "keyed_map" } ) },
                 { "example",
-                  "session.move_items(handles=[item['handle'] for item in "
-                  "ordered], target_positions=[{'x': 10000000 + i * "
-                  "2000000, 'y': 7000000} for i, item in "
-                  "enumerate(ordered)])" } } },
+                  "session.move_items(handles=[item['handle']], "
+                  "target_positions=[{'x_mm': 20, 'y_mm': 7}])" } } },
             { "delete_items",
               { { "supports_handles", true },
                 { "supports_filter", true },
                 { "example",
-                  "session.delete_items(filter={'type':'routing'})" } } },
-            { "query_unplaced_footprints",
-              { { "prefetch_kind", "query.unplaced_footprints" },
-                { "returns_prefetched_fact", true },
-                { "example",
-                  "unplaced = session.query_unplaced_footprints()" } } } } },
+                  "session.delete_items(filter={'type':'routing'})" } } } } },
         { "example",
           "for row in range(3):\n"
           "    for col in range(3):\n"
@@ -1155,6 +1146,26 @@ nlohmann::json PythonSdkContractJson( const char* aExecutionTarget,
           "'y_mm': 80 + row * 2}, net='GND', diameter=0.6, "
           "drill=0.3, alias=f'via_{row}_{col}')" }
     };
+    if( aAllowQueryPrefetch )
+    {
+        sdk["query_result_shapes"] = queryResultShapesJson();
+        auto& methods = sdk["method_details"];
+        methods["query_items"] = {
+            { "prefetch_kind", "query.items" }, { "same_filter_required", true },
+            { "returns_prefetched_fact", true }, { "items_path", "payload['items']" },
+            { "example", "items = session.query_items(filter=query_filter)['items']" }
+        };
+        methods["query_board_summary"] = {
+            { "prefetch_kind", "query.board_summary" }, { "returns_prefetched_fact", true },
+            { "summary_path", "payload['summary']" }
+        };
+        methods["query_nets"] = { { "prefetch_kind", "query.nets" }, { "returns_prefetched_fact", true } };
+        methods["query_unplaced_footprints"] = {
+            { "prefetch_kind", "query.unplaced_footprints" }, { "returns_prefetched_fact", true },
+            { "example", "unplaced = session.query_unplaced_footprints()" }
+        };
+    }
+    return sdk;
 }
 
 
@@ -1245,7 +1256,7 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
                  { "python_sdk_contract",
                    PythonSdkContractJson( aExecutionTarget,
                                            aAllowQueryPrefetch ) } } },
-             { "examples", runScriptExamplesJson() },
+             { "examples", runScriptExamplesJson( aAllowQueryPrefetch ) },
              { "properties", properties },
              { "additionalProperties", false } };
 }

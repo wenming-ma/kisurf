@@ -63,6 +63,9 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
+    def assistant_message(self, request):
+        return self.server.response(request["messages"])
+
     def do_POST(self):
         if (self.path != "/v1/chat/completions"
                 or self.headers.get("Authorization") != "Bearer local-qa"):
@@ -72,7 +75,7 @@ class Handler(BaseHTTPRequestHandler):
             if not 0 < length <= 4 * 1024 * 1024:
                 return self.send_error(413)
             req = json.loads(self.rfile.read(length))
-            message = self.server.response(req["messages"])
+            message = self.assistant_message(req)
         except (ValueError, KeyError, TypeError):
             return self.send_error(400)
 

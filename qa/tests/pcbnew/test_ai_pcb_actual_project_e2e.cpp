@@ -1163,9 +1163,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptSortsAllFootprintsBySizeOnCurren
     BOOST_REQUIRE_GT( board->Footprints().size(), 3 );
 
     std::vector<FOOTPRINT*> sortedFootprints;
+    BOX2I originalBounds;
 
     for( FOOTPRINT* footprint : board->Footprints() )
+    {
         sortedFootprints.push_back( footprint );
+        originalBounds.Merge( footprint->GetBoundingBox( false ) );
+    }
 
     std::stable_sort( sortedFootprints.begin(), sortedFootprints.end(),
                       []( FOOTPRINT* aLeft, FOOTPRINT* aRight )
@@ -1206,27 +1210,17 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptSortsAllFootprintsBySizeOnCurren
     AI_ACTIVITY_LOG  activityLog( 32 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, activityLog );
 
-    const std::string cellText =
-            "payload = session.query_items(filter={'type': 'footprint', 'max_items': 1000})\n"
-            "items = payload['items']\n"
-            "ordered = sorted(items, key=lambda item: (item['geometry']['area'], "
-            "item.get('reference', '')))\n"
-            "handles = [item['handle'] for item in ordered]\n"
-            "targets = [\n"
-            "    {'x': 10000000 + index * 1500000, 'y': 7000000}\n"
-            "    for index, item in enumerate(ordered)\n"
-            "]\n"
-            "session.move_items(handles=handles, target_positions=targets)\n";
-
-    nlohmann::json args = {
-        { "script", cellText },
-        { "metadata", { { "script_id", "pic-programmer-sort-footprints-by-size" } } },
-        { "queries",
-          nlohmann::json::array(
-                  { { { "kind", "query.items" },
-                      { "filter",
-                        { { "type", "footprint" }, { "max_items", 1000 } } } } } ) }
-    };
+    nlohmann::json args;
+    for( const auto& tool : registry.ProjectModelTools( AI_AGENT_PROFILE_KIND::Chat ) )
+    {
+        if( tool.m_Name != wxS( "kisurf_run_script" ) )
+            continue;
+        const auto schema = nlohmann::json::parse( tool.m_ParametersSchemaJson.ToStdString() );
+        for( const auto& example : schema.at( "examples" ) )
+            if( example.at( "metadata" ).at( "script_id" ) == "sort-footprints" )
+                args = example;
+    }
+    BOOST_REQUIRE( args.is_object() );
 
     AI_TOOL_INVOCATION_RESULT result = executor.HandleToolCall(
             liveToolRequestWithText(
@@ -1237,11 +1231,13 @@ BOOST_AUTO_TEST_CASE( PicProgrammerChatRunScriptSortsAllFootprintsBySizeOnCurren
     BOOST_REQUIRE_MESSAGE( result.m_Executed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK( !handler.ActiveSession() );
 
-    for( size_t ii = 0; ii < sortedFootprints.size(); ++ii )
+    int nextLeft = originalBounds.GetX();
+    for( FOOTPRINT* footprint : sortedFootprints )
     {
-        BOOST_CHECK_EQUAL( sortedFootprints[ii]->GetPosition().x,
-                           10000000 + static_cast<int>( ii ) * 1500000 );
-        BOOST_CHECK_EQUAL( sortedFootprints[ii]->GetPosition().y, 7000000 );
+        const BOX2I box = footprint->GetBoundingBox( false );
+        BOOST_CHECK_EQUAL( box.GetX(), nextLeft );
+        BOOST_CHECK_EQUAL( box.GetY(), originalBounds.GetY() );
+        nextLeft += box.GetWidth() + 1000000;
     }
 
     nlohmann::json envelope =

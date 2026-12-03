@@ -465,6 +465,18 @@ expect exit zero. To independently check the saved test board, normalize a
 second untouched copy with the same build's `kicad-cli pcb upgrade` and
 compare hashes. Never run the fixture on an engineering original.
 
+For **Chat footprint sorting**, start
+`python qa/tools/pcbnew_tools/chat_footprint_sort_probe.py <temporary-pic_programmer.kicad_pcb>`
+on a disposable copy of the tracked PIC programmer project. Use its loopback
+profile and send the printed marker in Chat. It runs the example actually
+received in the OpenAI-compatible request, not a second copy of the script.
+Export placement CSVs before the edit and after saving the board, using
+`kicad-cli pcb export pos --format csv --units mm --side both`. Run
+`qa/tools/pcbnew_tools/verify_chat_footprint_sort.py ORIGINAL_BOARD BEFORE_CSV AFTER_CSV`
+with KiCad's Python. It checks every physical footprint box and the exact
+1 mm gaps. This is a staging row, not a finished layout or reroute. One
+native Undo should restore the original placement CSV. GET `/finish` to stop.
+
 ## Relationship to KiCad
 
 KiSurf is built on the idea of extending and evolving the KiCad experience toward an

@@ -4718,6 +4718,21 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptProjectionUsesCanonicalScriptArguments 
     BOOST_CHECK( !sdkQueryContract.contains( "run_script_queries_argument" ) );
     BOOST_CHECK( !sdkQueryContract.value( "synchronous_prefetched_facts", true ) );
     BOOST_CHECK( !runtimeQueryContract.value( "synchronous_prefetched_facts", true ) );
+    const auto& sdk = parameters.at( "$defs" ).at( "python_sdk_contract" );
+    BOOST_CHECK( !sdk.contains( "query_result_shapes" ) );
+    BOOST_CHECK( sdk.at( "method_details" ).dump().find( "returns_prefetched_fact" ) == std::string::npos );
+    BOOST_CHECK( sdk.at( "execution_model" ).at( "query_snapshot" )
+                 == "query_operations_reported_after_execution" );
+    BOOST_REQUIRE( !parameters.at( "examples" ).empty() );
+    for( const auto& example : parameters.at( "examples" ) )
+    {
+        BOOST_TEST_CONTEXT( example.at( "metadata" ).at( "script_id" ).dump() )
+        {
+            BOOST_CHECK( example.contains( "script" ) );
+            for( const auto& field : example.items() )
+                BOOST_CHECK( parameters.at( "properties" ).contains( field.key() ) );
+        }
+    }
     BOOST_CHECK_EQUAL( parameters.dump().find( "kisurf_run_script.queries[]" ),
                        std::string::npos );
 
