@@ -22,6 +22,11 @@
 
 class BOARD_ITEM;
 
+struct KISURF_AI_PREVIEW_ITEM_DELETER
+{
+    void operator()( BOARD_ITEM* aItem ) const;
+};
+
 namespace KIGFX
 {
 class VIEW;
@@ -52,7 +57,7 @@ private:
 
     KISURF_AI_PCB_OBJECT_RESOLVER  m_Resolver;
     KIGFX::VIEW&                   m_View;
-    std::vector<std::unique_ptr<BOARD_ITEM>> m_Owned;
+    std::vector<std::unique_ptr<BOARD_ITEM, KISURF_AI_PREVIEW_ITEM_DELETER>> m_Owned;
     KIGFX::VIEW_GROUP              m_Group;
     std::optional<VECTOR2I>         m_MoveDelta;
     uint64_t                       m_ActivePreviewId = 0;

@@ -2496,6 +2496,55 @@ template class KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_VIA>;
 template class KISURF_AI_PLACEMENT_APPLY_ADAPTER<PCB_SHAPE>;
 
 
+bool KISURF_AI_FOOTPRINT_LANDING_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION& aSession,
+                                                           wxString& aError )
+{
+    AbortTransaction();
+    if( aSession.AttachedItemUuid().empty() )
+    {
+        aError = _( "No attached footprint is bound to this review." );
+        return false;
+    }
+    m_session = &aSession;
+    return true;
+}
+
+
+bool KISURF_AI_FOOTPRINT_LANDING_ADAPTER::ApplyOperation( const AI_SESSION_OPERATION_RECORD& aOp,
+                                                         wxString& aError )
+{
+    if( aOp.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
+        return true;
+    if( m_session && aOp.m_Kind == AI_SESSION_OPERATION_KIND::MoveItems && aOp.m_ResolvedHandles.size() == 1 )
+    {
+        const auto& handle = aOp.m_ResolvedHandles.front();
+        const auto* item = m_session->ShadowBoard().FindItem( handle );
+        const auto args = nlohmann::json::parse( toUtf8String( aOp.m_ArgumentsJson ), nullptr, false );
+        if( item && !item->m_Deleted && item->m_Type == "footprint"
+            && handle.m_Alias == wxS( "live:" ) + m_session->AttachedItemUuid()
+            && !args.contains( "delta" ) && args.contains( "target_positions" ) )
+        {
+            m_landing = targetPositionForHandle( args["target_positions"], handle, 0, 1 );
+            if( m_landing )
+                return true;
+        }
+    }
+    aError = _( "Footprint placement requires an absolute move of the attached footprint only." );
+    return false;
+}
+
+
+bool KISURF_AI_FOOTPRINT_LANDING_ADAPTER::CommitTransaction( wxString& aError )
+{
+    if( !m_session || !m_landing )
+    {
+        aError = _( "The review contains no footprint landing position." );
+        return false;
+    }
+    return m_land( m_session->AttachedItemUuid(), *m_landing, aError );
+}
+
+
 bool KISURF_AI_ROUTING_APPLY_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )
 {
     m_points.clear();

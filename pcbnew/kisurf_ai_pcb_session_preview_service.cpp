@@ -1270,11 +1270,12 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::KISURF_AI_PCB_SESSION_PREVIEW_SERVICE(
 KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::KISURF_AI_PCB_SESSION_PREVIEW_SERVICE(
         BOARD_PROVIDER aBoardProvider, VIEW_PROVIDER aViewProvider,
         CANVAS_PROVIDER aCanvasProvider,
-        VIEW_STATE_CHANGED_HANDLER aViewStateChangedHandler ) :
+        VIEW_STATE_CHANGED_HANDLER aViewStateChangedHandler, std::function<FOOTPRINT*()> aAttached ) :
         m_BoardProvider( std::move( aBoardProvider ) ),
         m_ViewProvider( std::move( aViewProvider ) ),
         m_CanvasProvider( std::move( aCanvasProvider ) ),
-        m_ViewStateChangedHandler( std::move( aViewStateChangedHandler ) )
+        m_ViewStateChangedHandler( std::move( aViewStateChangedHandler ) ),
+        m_attached( std::move( aAttached ) )
 {
 }
 
@@ -1321,7 +1322,7 @@ bool KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::ensureBackend(
 
     m_CurrentBoard = board;
     m_CurrentView = view;
-    m_Resolver = std::make_unique<KISURF_AI_PCB_OBJECT_RESOLVER>( *m_CurrentBoard );
+    m_Resolver = std::make_unique<KISURF_AI_PCB_OBJECT_RESOLVER>( *m_CurrentBoard, m_attached );
     m_Adapter = std::make_unique<KISURF_AI_PCB_PREVIEW_ADAPTER>(
             *m_Resolver, *m_CurrentView );
     m_PreviewManager = std::make_unique<AI_PREVIEW_MANAGER>( *m_Adapter );

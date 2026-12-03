@@ -15,6 +15,7 @@
 #include <functional>
 
 class BOARD;
+class FOOTPRINT;
 
 class KISURF_AI_PCB_SESSION_VALIDATION_SERVICE : public AI_SESSION_VALIDATION_SERVICE
 {
@@ -24,7 +25,8 @@ public:
 
     explicit KISURF_AI_PCB_SESSION_VALIDATION_SERVICE( BOARD& aBoard );
     explicit KISURF_AI_PCB_SESSION_VALIDATION_SERVICE( BOARD_PROVIDER aBoardProvider,
-                                                        FIXED_ROUTE_PROVIDER aFixedRoute = {} );
+                                                        FIXED_ROUTE_PROVIDER aFixedRoute = {},
+                                                        std::function<FOOTPRINT*()> aAttached = {} );
 
     AI_SESSION_VALIDATION_RESULT RunValidation(
             const AI_EXECUTION_SESSION& aSession,
@@ -34,4 +36,5 @@ public:
 private:
     BOARD_PROVIDER m_BoardProvider;
     FIXED_ROUTE_PROVIDER m_FixedRoute;
+    std::function<FOOTPRINT*()> m_attached;
 };

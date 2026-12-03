@@ -314,6 +314,7 @@ bool AI_SESSION_JOURNAL::UpdateOperationResult(
 AI_EXECUTION_SESSION::AI_EXECUTION_SESSION( OPEN_OPTIONS aOptions ) :
         m_SessionId( aOptions.m_SessionId ),
         m_BoardId( std::move( aOptions.m_BoardId ) ),
+        m_AttachedItemUuid( std::move( aOptions.m_AttachedItemUuid ) ),
         m_BaseHash( std::move( aOptions.m_BaseHash ) ),
         m_EditorKind( aOptions.m_EditorKind ),
         m_ContextVersion( aOptions.m_ContextVersion ),

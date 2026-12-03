@@ -474,19 +474,7 @@ void mergeRouterContext( nlohmann::json& aModeContext, const BOARD* aBoard,
 const FOOTPRINT* pendingFootprint( TOOL_MANAGER* aManager )
 {
     auto* owner = aManager ? aManager->GetTool<BOARD_EDITOR_CONTROL>() : nullptr;
-    if( !owner || !owner->PlacingFootprint() )
-        return nullptr;
-
-    auto* selection = aManager->GetTool<PCB_SELECTION_TOOL>();
-    if( selection )
-    {
-        for( const EDA_ITEM* item : selection->GetSelection() )
-        {
-            if( item->Type() == PCB_FOOTPRINT_T && item->m_Uuid == owner->PlacingFootprintId() )
-                return static_cast<const FOOTPRINT*>( item );
-        }
-    }
-    return nullptr;
+    return owner ? owner->AttachedFootprint() : nullptr;
 }
 
 
@@ -557,6 +545,7 @@ nlohmann::json buildModeContextJson( const AI_TOOL_STATE_SNAPSHOT& aSnapshot, co
         {
             modeContext["pending_footprint"] = {
                 { "uuid", fp->m_Uuid.AsStdString() },
+                { "handle", "live:" + fp->m_Uuid.AsStdString() },
                 { "library_id", toUtf8String( fp->GetFPID().Format() ) },
                 { "reference", toUtf8String( fp->GetReference() ) },
                 { "layer", toUtf8String( LayerName( fp->GetLayer() ) ) },

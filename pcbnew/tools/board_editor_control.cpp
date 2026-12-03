@@ -97,6 +97,7 @@ namespace
 {
 
 using ZonePriorityMap = std::map<unsigned, std::vector<ZONE*>>;
+constexpr char finishReviewedFootprint[] = "pcbnew.EditorControl.finishReviewedFootprint";
 
 
 std::vector<ZONE*> getOverlappingZones( BOARD* aBoard, ZONE* aZone )
@@ -1329,6 +1330,40 @@ int BOARD_EDITOR_CONTROL::AutoTrackWidth( const TOOL_EVENT& aEvent )
 }
 
 
+FOOTPRINT* BOARD_EDITOR_CONTROL::AttachedFootprint() const
+{
+    if( !PlacingFootprint() )
+        return nullptr;
+
+    auto* tool = m_toolMgr->GetTool<PCB_SELECTION_TOOL>();
+    if( tool )
+        for( EDA_ITEM* item : tool->GetSelection() )
+            if( item->Type() == PCB_FOOTPRINT_T && item->m_Uuid == m_placingFootprintId )
+                return static_cast<FOOTPRINT*>( item );
+    return nullptr;
+}
+
+
+bool BOARD_EDITOR_CONTROL::FinishReviewedFootprint( const wxString& aUuid, const VECTOR2I& aPosition,
+                                                   wxString& aError )
+{
+    if( m_reviewedLanding || m_toolMgr->GetCurrentTool() != this || !AttachedFootprint()
+        || m_placingFootprintId.AsString() != aUuid )
+    {
+        aError = _( "The reviewed footprint is no longer attached to the placement tool." );
+        return false;
+    }
+    m_reviewedLanding = aPosition;
+    m_toolMgr->ProcessEvent( TOOL_EVENT( TC_COMMAND, TA_ACTION, finishReviewedFootprint ) );
+    if( !m_reviewedLanding )
+        return true;
+
+    m_reviewedLanding.reset();
+    aError = _( "The placement tool did not consume the reviewed landing." );
+    return false;
+}
+
+
 int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
 {
     if( m_inPlaceFootprint )
@@ -1441,7 +1476,8 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
                 break;
             }
         }
-        else if( evt->IsClick( BUT_LEFT ) )
+        else if( evt->IsClick( BUT_LEFT ) ||
+                 ( fp && m_reviewedLanding && evt->CommandString() == finishReviewedFootprint ) )
         {
             if( !fp )
             {
@@ -1498,6 +1534,13 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
             }
             else
             {
+                if( evt->CommandString() == finishReviewedFootprint && m_reviewedLanding )
+                {
+                    fp->SetPosition( *m_reviewedLanding );
+                    selection().SetReferencePoint( *m_reviewedLanding );
+                    getView()->Update( fp );
+                    m_reviewedLanding.reset();
+                }
                 m_toolMgr->RunAction( ACTIONS::selectionClear );
                 commit.Push( _( "Place Footprint" ) );
                 fp = nullptr;  // to indicate that there is no footprint that we currently modify

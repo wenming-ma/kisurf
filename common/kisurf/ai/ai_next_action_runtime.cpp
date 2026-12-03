@@ -8144,6 +8144,7 @@ std::unique_ptr<AI_EXECUTION_SESSION> attemptSessionFromJournal(
                                   ? aAttempt.m_Id
                                   : aAttempt.m_HiddenSessionId;
     options.m_BoardId = wxS( "next-action-hidden-rehydrated" );
+    options.m_AttachedItemUuid = fromUtf8String( journal.value( "attached_item_uuid", std::string() ) );
     options.m_BaseHash =
             fromUtf8String( journal.value( "base_hash", std::string() ) );
     options.m_EditorKind = AI_EDITOR_KIND::Pcb;
@@ -8675,6 +8676,9 @@ wxString sessionJournalJson( const AI_EXECUTION_SESSION& aSession,
                 nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
               { "shadow_items", shadowItemsJson( aSession ) },
               { "operations", operations } };
+
+    if( !aSession.AttachedItemUuid().empty() )
+        payload["attached_item_uuid"] = toUtf8String( aSession.AttachedItemUuid() );
 
     return fromUtf8String( payload.dump() );
 }
@@ -12170,7 +12174,9 @@ void RegisterNextActionRuntimeTools(
                   "a decision may select a returned index or use a hidden script instead."
                 : name == "observation_read"
                 ? "Read facts for this editor event. Use scope active_tool for the current gesture "
-                  "and attached item without reading board inventory; workspace includes board context."
+                  "and attached item without reading board inventory; workspace includes board context. "
+                  "For a pending footprint, its handle is the target of session.move_items("
+                  "handles=[handle], target_positions={'x':x_nm,'y':y_nm})."
                 : "KiSurf Next Action callable tool: " + name
                 + ". Use this tool inside the hidden-attempt observe, act, "
                   "render, validate, and review loop. Tool results are "
@@ -16144,6 +16150,14 @@ AI_NEXT_ACTION_RUNTIME::ATTEMPT_FRAME AI_NEXT_ACTION_RUNTIME::buildAttempt(
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = attempt.m_Id;
     options.m_BoardId = wxS( "next-action-hidden" );
+    const auto& toolState = aObservation.m_ContextSnapshot.m_ToolState;
+    if( toolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint )
+    {
+        const auto mode = parseObjectBody( toolState.m_ModeContextJson );
+        if( mode.contains( "pending_footprint" ) && mode["pending_footprint"].is_object() )
+            options.m_AttachedItemUuid = fromUtf8String(
+                    mode["pending_footprint"].value( "uuid", std::string() ) );
+    }
     options.m_BaseHash = aStep.m_ContextVersion.m_BoardBaseHash.IsEmpty()
                                   ? aStep.m_ContextVersion.m_ContextVersion.AsString()
                                   : aStep.m_ContextVersion.m_BoardBaseHash;
@@ -16337,6 +16351,11 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
             != aStep.m_ContextVersion.DependencyFingerprint() )
         {
             appendGateReason( publish.m_GateResult, wxS( "context_drift" ) );
+            const auto expected = parseObjectBody( aStep.m_ContextVersion.DependencyFingerprint() );
+            const auto actual = parseObjectBody( current.DependencyFingerprint() );
+            for( const auto& [key, value] : expected.items() )
+                if( !actual.contains( key ) || actual[key] != value )
+                    appendGateReason( publish.m_GateResult, wxS( "changed:" ) + fromUtf8String( key ) );
         }
     }
 

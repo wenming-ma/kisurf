@@ -13,14 +13,17 @@
 #include <kisurf/ai/ai_types.h>
 
 #include <vector>
+#include <functional>
 
 class BOARD;
 class BOARD_ITEM;
+class FOOTPRINT;
 
 class KISURF_AI_PCB_OBJECT_RESOLVER
 {
 public:
-    explicit KISURF_AI_PCB_OBJECT_RESOLVER( BOARD& aBoard );
+    explicit KISURF_AI_PCB_OBJECT_RESOLVER( BOARD& aBoard, std::function<FOOTPRINT*()> aAttached = {} );
+    const FOOTPRINT* ResolveFootprintForPreview( const AI_OBJECT_REF& aRef ) const;
 
     BOARD& Board() const { return m_Board; }
     BOARD_ITEM* Resolve( const AI_OBJECT_REF& aRef ) const;
@@ -28,4 +31,5 @@ public:
 
 private:
     BOARD& m_Board;
+    std::function<FOOTPRINT*()> m_attached;
 };

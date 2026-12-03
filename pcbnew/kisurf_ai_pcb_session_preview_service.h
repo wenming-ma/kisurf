@@ -49,7 +49,8 @@ public:
     KISURF_AI_PCB_SESSION_PREVIEW_SERVICE(
             BOARD_PROVIDER aBoardProvider, VIEW_PROVIDER aViewProvider,
             CANVAS_PROVIDER aCanvasProvider = CANVAS_PROVIDER(),
-            VIEW_STATE_CHANGED_HANDLER aViewStateChangedHandler = {} );
+            VIEW_STATE_CHANGED_HANDLER aViewStateChangedHandler = {},
+            std::function<FOOTPRINT*()> aAttached = {} );
 
     AI_SESSION_PREVIEW_RESULT RenderPreview(
             const AI_EXECUTION_SESSION& aSession,
@@ -85,4 +86,5 @@ private:
     uint64_t                       m_ActiveSessionId = 0;
     PREVIEW_FRAME_CAPTURE_PROVIDER m_PreviewFrameCaptureProvider;
     VIEW_STATE_CHANGED_HANDLER     m_ViewStateChangedHandler;
+    std::function<FOOTPRINT*()>    m_attached;
 };

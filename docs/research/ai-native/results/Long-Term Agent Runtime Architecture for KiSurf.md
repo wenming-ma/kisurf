@@ -1020,6 +1020,15 @@ An explicit `observation_read` with `scope: "active_tool"` reads the event's
 native tool facts without indexing the canvas. A full workspace read remains
 available independently; a tool-only read makes no claim about board contents.
 
+A footprint-placement attempt binds its attached UUID at session creation
+and retains it through journal rehydration. An absolute `move_items` of
+that instance is the landing instruction. Preview clones its actual library
+geometry; native DRC replays on a private board that contains that footprint
+exactly once, whether the original was staged by the picker or inserted by
+another command. Do not publish a placement gesture containing an unrelated
+edit or cursor-relative motion. Tab finishes the native placement of the
+same object at the reviewed position; a manual click or Esc wins instead.
+
 While Board Setup owns the workspace, the suspended canvas tool is not the
 current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published

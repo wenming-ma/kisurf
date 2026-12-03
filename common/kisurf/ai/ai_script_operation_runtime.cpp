@@ -186,7 +186,7 @@ nlohmann::json sessionJournalJson( const AI_EXECUTION_SESSION& aSession,
                   { "is_mutation", operation.IsMutation() } } );
     }
 
-    return {
+    nlohmann::json journal = {
         { "session_id", aSession.SessionId() },
         { "base_hash", toUtf8String( aSession.BaseHash() ) },
         { "checkpoint_count", aSession.Checkpoints().size() },
@@ -194,6 +194,9 @@ nlohmann::json sessionJournalJson( const AI_EXECUTION_SESSION& aSession,
         { "shadow_items", shadowItemsJson( aSession ) },
         { "operations", std::move( operations ) }
     };
+    if( !aSession.AttachedItemUuid().empty() )
+        journal["attached_item_uuid"] = toUtf8String( aSession.AttachedItemUuid() );
+    return journal;
 }
 
 

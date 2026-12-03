@@ -30,12 +30,14 @@
 #include <kiid.h>
 #include <tools/pcb_tool_base.h>
 #include <tool/tool_menu.h>
+#include <optional>
 
 namespace KIGFX {
     class ORIGIN_VIEWITEM;
 }
 
 class PCB_EDIT_FRAME;
+class FOOTPRINT;
 
 /**
  * Handle actions specific to the board editor in PcbNew.
@@ -140,7 +142,8 @@ public:
      * Re-entrancy checker for above.
      */
     bool PlacingFootprint() const { return m_placingFootprintId != niluuid; }
-    const KIID& PlacingFootprintId() const { return m_placingFootprintId; }
+    FOOTPRINT* AttachedFootprint() const;
+    bool FinishReviewedFootprint( const wxString& aUuid, const VECTOR2I& aPosition, wxString& aError );
 
     ///< Toggle 'lock' property for selected items.
     int ToggleLockSelected( const TOOL_EVENT& aEvent );
@@ -177,6 +180,7 @@ private:
     PCB_EDIT_FRAME*  m_frame;
     bool             m_inPlaceFootprint;      // Re-entrancy guard for tool.
     KIID             m_placingFootprintId;    // Non-owning identity, also guards the placement loop.
+    std::optional<VECTOR2I> m_reviewedLanding;
 
     std::unique_ptr<KIGFX::ORIGIN_VIEWITEM> m_placeOrigin;
 };

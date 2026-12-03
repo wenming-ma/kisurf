@@ -44,6 +44,23 @@ private:
     std::unique_ptr<T> m_item;
 };
 
+// Validate the full journal before placing the attached instance at its absolute landing point.
+class KISURF_AI_FOOTPRINT_LANDING_ADAPTER final : public AI_ACCEPT_APPLY_ADAPTER
+{
+public:
+    using LAND = std::function<bool( const wxString&, const VECTOR2I&, wxString& )>;
+    explicit KISURF_AI_FOOTPRINT_LANDING_ADAPTER( LAND aLand ) : m_land( std::move( aLand ) ) {}
+    bool BeginTransaction( const AI_EXECUTION_SESSION&, wxString& ) override;
+    bool ApplyOperation( const AI_SESSION_OPERATION_RECORD&, wxString& ) override;
+    bool CommitTransaction( wxString& ) override;
+    void AbortTransaction() override { m_session = nullptr; m_landing.reset(); }
+
+private:
+    LAND m_land;
+    const AI_EXECUTION_SESSION* m_session = nullptr;
+    std::optional<VECTOR2I> m_landing;
+};
+
 // Stages a reviewed journal as one native router gesture. Never writes to BOARD.
 class KISURF_AI_ROUTING_APPLY_ADAPTER : public AI_ACCEPT_APPLY_ADAPTER
 {

@@ -189,6 +189,7 @@ public:
         wxString           m_BaseHash;
         AI_EDITOR_KIND     m_EditorKind = AI_EDITOR_KIND::Pcb;
         AI_CONTEXT_VERSION m_ContextVersion;
+        wxString           m_AttachedItemUuid;
     };
 
     explicit AI_EXECUTION_SESSION( OPEN_OPTIONS aOptions );
@@ -222,6 +223,7 @@ public:
 
     uint64_t SessionId() const { return m_SessionId; }
     const wxString& BoardId() const { return m_BoardId; }
+    const wxString& AttachedItemUuid() const { return m_AttachedItemUuid; }
     const wxString& BaseHash() const { return m_BaseHash; }
     AI_EDITOR_KIND EditorKind() const { return m_EditorKind; }
     const AI_CONTEXT_VERSION& ContextVersion() const { return m_ContextVersion; }
@@ -256,6 +258,7 @@ private:
 
     uint64_t                    m_SessionId = 0;
     wxString                    m_BoardId;
+    wxString                    m_AttachedItemUuid;
     wxString                    m_BaseHash;
     AI_EDITOR_KIND              m_EditorKind = AI_EDITOR_KIND::Unknown;
     AI_CONTEXT_VERSION          m_ContextVersion;

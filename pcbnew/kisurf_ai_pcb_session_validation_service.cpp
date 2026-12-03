@@ -13,6 +13,8 @@
 #include <board.h>
 #include <board_design_settings.h>
 #include <board_item.h>
+#include <footprint.h>
+#include <board_connected_item.h>
 #include <drc/drc_engine.h>
 #include <drc/drc_item.h>
 #include <kisurf_ai_pcb_session_apply_adapter.h>
@@ -233,10 +235,55 @@ std::unique_ptr<BOARD> cloneBoardThroughKiCadSexpr( BOARD& aBoard )
 }
 
 
-bool replaySessionToPreviewBoard( const AI_EXECUTION_SESSION& aSession,
-                                  BOARD& aPreviewBoard, wxString& aError )
+bool replaySessionToPreviewBoard( const AI_EXECUTION_SESSION& aSession, BOARD& aPreviewBoard,
+                                  FOOTPRINT* aAttached, wxString& aError )
 {
-    KISURF_AI_PCB_SESSION_APPLY_ADAPTER adapter( aPreviewBoard );
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER boardAdapter( aPreviewBoard );
+    KISURF_AI_FOOTPRINT_LANDING_ADAPTER landing(
+            [&]( const wxString& uuid, const VECTOR2I& pos, wxString& error )
+            {
+                if( !aAttached || aAttached->m_Uuid.AsString() != uuid )
+                {
+                    error = _( "The footprint is no longer attached to the placement tool." );
+                    return false;
+                }
+                for( FOOTPRINT* fp : aPreviewBoard.Footprints() )
+                {
+                    if( fp->m_Uuid == aAttached->m_Uuid )
+                    {
+                        fp->SetPosition( pos );
+                        return true;
+                    }
+                }
+                // A library chooser stages its footprint outside the live board until the final click.
+                auto fp = std::make_unique<FOOTPRINT>( *aAttached );
+                fp->SetParent( &aPreviewBoard );
+                fp->ClearFlags();
+                bool netsResolved = true;
+                fp->RunOnChildren( [&]( BOARD_ITEM* child )
+                {
+                    if( auto* connected = dynamic_cast<BOARD_CONNECTED_ITEM*>( child ) )
+                    {
+                        const wxString name = connected->GetNetname();
+                        if( name.empty() )
+                            connected->SetNetCode( 0 );
+                        else if( auto* net = aPreviewBoard.FindNet( name ) )
+                            connected->SetNet( net );
+                        else
+                            netsResolved = false;
+                    }
+                }, RECURSE_MODE::RECURSE );
+                if( !netsResolved )
+                {
+                    error = _( "The private board cannot resolve the attached footprint's nets." );
+                    return false;
+                }
+                fp->SetPosition( pos );
+                aPreviewBoard.Add( fp.release() );
+                return true;
+            } );
+    AI_ACCEPT_APPLY_ADAPTER& adapter = aSession.AttachedItemUuid().empty()
+            ? static_cast<AI_ACCEPT_APPLY_ADAPTER&>( boardAdapter ) : static_cast<AI_ACCEPT_APPLY_ADAPTER&>( landing );
 
     if( !adapter.BeginTransaction( aSession, aError ) )
         return false;
@@ -272,9 +319,9 @@ KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::KISURF_AI_PCB_SESSION_VALIDATION_SERVI
 
 
 KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::KISURF_AI_PCB_SESSION_VALIDATION_SERVICE(
-        BOARD_PROVIDER aBoardProvider, FIXED_ROUTE_PROVIDER aFixedRoute ) :
+        BOARD_PROVIDER aBoardProvider, FIXED_ROUTE_PROVIDER aFixedRoute, std::function<FOOTPRINT*()> aAttached ) :
         m_BoardProvider( std::move( aBoardProvider ) ),
-        m_FixedRoute( std::move( aFixedRoute ) )
+        m_FixedRoute( std::move( aFixedRoute ) ), m_attached( std::move( aAttached ) )
 {
 }
 
@@ -321,7 +368,7 @@ AI_SESSION_VALIDATION_RESULT KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::RunValida
     std::unique_ptr<BOARD> previewBoard;
     BOARD* validationBoard = board;
 
-    if( sessionMutations > 0 )
+    if( sessionMutations > 0 || !aSession.AttachedItemUuid().empty() )
     {
         try
         {
@@ -347,7 +394,8 @@ AI_SESSION_VALIDATION_RESULT KISURF_AI_PCB_SESSION_VALIDATION_SERVICE::RunValida
             wxString replayError;
 
             if( ( m_FixedRoute && !m_FixedRoute( *previewBoard, replayError ) )
-                || !replaySessionToPreviewBoard( aSession, *previewBoard, replayError ) )
+                || !replaySessionToPreviewBoard( aSession, *previewBoard,
+                        m_attached && !aSession.AttachedItemUuid().empty() ? m_attached() : nullptr, replayError ) )
             {
                 payload["validation"]["status"] = "preview_replay_failed";
                 payload["validation"]["validated_state"] = "preview_board";

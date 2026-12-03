@@ -308,6 +308,20 @@ the independently upgraded baseline byte for byte. Reproduce with
 native attachment identity and pose observation, not hidden trial placement
 or Tab acceptance of a new library footprint.
 
+**Reviewed landing of an attached footprint.** In a temporary ECC83 project
+with the ColdFire demo's `R_0805_2012Metric` copied into `footprints.pretty`,
+run `qa/tools/pcbnew_tools/next_action_footprint_accept_probe.py` with the
+temporary board path and `--xy-mm 132 131`. A Visual Studio GUI run observed
+the attachment, executed a hidden absolute move, rendered the result and ran
+native validation. After `Preview ready`, a cursor nudge and Tab placed that
+same UUID on F.Cu at (132, 131) mm. The saved board had 16 footprints instead
+of 15. Independent CLI DRC found zero violations and zero unconnected items;
+one native Undo and save restored the upgraded baseline byte for byte.
+In a second run the engineer placed the new instance by clicking before Tab:
+only the new UUID at the manual (140, 124.5) mm position was saved, not a
+duplicate at the proposed location. These are controlled loopback tests of
+editor behavior, not measurements of model placement quality or GPU pixels.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

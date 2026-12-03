@@ -7,6 +7,7 @@
 
 class BOARD;
 class BOARD_ITEM;
+class FOOTPRINT;
 
 void KisurfAiPcbRecordLiveItemAlias( BOARD& aBoard, const BOARD_ITEM& aItem,
                                      const wxString& aAlias );
@@ -27,11 +28,13 @@ public:
     explicit KISURF_AI_PCB_SESSION_SHADOW_SEEDER( BOARD& aBoard,
                                                   SEED_OPTIONS aOptions = {} );
     explicit KISURF_AI_PCB_SESSION_SHADOW_SEEDER( BOARD_PROVIDER aBoardProvider,
-                                                  SEED_OPTIONS aOptions = {} );
+                                                  SEED_OPTIONS aOptions = {},
+                                                  std::function<FOOTPRINT*()> aAttached = {} );
 
     void Seed( AI_EXECUTION_SESSION& aSession ) override;
 
 private:
     BOARD_PROVIDER m_BoardProvider;
     SEED_OPTIONS   m_Options;
+    std::function<FOOTPRINT*()> m_attached;
 };

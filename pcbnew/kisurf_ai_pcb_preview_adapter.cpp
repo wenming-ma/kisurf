@@ -118,12 +118,12 @@ FOOTPRINT* buildFootprintTransformPreview(
         return nullptr;
     }
 
-    FOOTPRINT* source = dynamic_cast<FOOTPRINT*>( aResolver.Resolve( aObject ) );
+    const FOOTPRINT* source = aResolver.ResolveFootprintForPreview( aObject );
 
     if( !source )
         return nullptr;
 
-    std::unique_ptr<FOOTPRINT> preview(
+    std::unique_ptr<FOOTPRINT, KISURF_AI_PREVIEW_ITEM_DELETER> preview(
             dynamic_cast<FOOTPRINT*>( source->Clone() ) );
 
     if( !preview )
@@ -591,6 +591,16 @@ BOARD_ITEM* buildSyntheticPreviewItem( BOARD& aBoard, const AI_OBJECT_REF& aObje
     return nullptr;
 }
 } // namespace
+
+void KISURF_AI_PREVIEW_ITEM_DELETER::operator()( BOARD_ITEM* aItem ) const
+{
+    // Renderers can consult the board while the ghost is alive, but destruction
+    // of a FOOTPRINT with a board parent advances the live document revision.
+    if( aItem )
+        aItem->SetParent( nullptr );
+    delete aItem;
+}
+
 
 KISURF_AI_PCB_PREVIEW_ADAPTER::KISURF_AI_PCB_PREVIEW_ADAPTER(
         KISURF_AI_PCB_OBJECT_RESOLVER aResolver, KIGFX::VIEW& aView,

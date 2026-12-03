@@ -31,9 +31,20 @@ bool isDrawingRefType( KICAD_T aType )
 }
 } // namespace
 
-KISURF_AI_PCB_OBJECT_RESOLVER::KISURF_AI_PCB_OBJECT_RESOLVER( BOARD& aBoard ) :
-        m_Board( aBoard )
+KISURF_AI_PCB_OBJECT_RESOLVER::KISURF_AI_PCB_OBJECT_RESOLVER( BOARD& aBoard,
+        std::function<FOOTPRINT*()> aAttached ) :
+        m_Board( aBoard ), m_attached( std::move( aAttached ) )
 {
+}
+
+
+const FOOTPRINT* KISURF_AI_PCB_OBJECT_RESOLVER::ResolveFootprintForPreview( const AI_OBJECT_REF& aRef ) const
+{
+    if( !aRef.IsValid() || aRef.m_Type != PCB_FOOTPRINT_T )
+        return nullptr;
+    if( auto* fp = m_attached ? m_attached() : nullptr; fp && fp->m_Uuid == aRef.m_Uuid )
+        return fp;
+    return dynamic_cast<const FOOTPRINT*>( Resolve( aRef ) );
 }
 
 

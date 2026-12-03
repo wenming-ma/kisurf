@@ -721,6 +721,99 @@ BOOST_AUTO_TEST_CASE( Ecc83HiddenMoveAndRefillRespectProjectDrcRules )
 }
 
 
+BOOST_AUTO_TEST_CASE( DetachedFootprintHasPrivateAbsoluteLandingOnly )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "ecc83/ecc83-pp_v2.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    auto* original = board->FindFootprintByReference( "P5" );
+    BOOST_REQUIRE( original );
+    std::unique_ptr<FOOTPRINT> held( static_cast<FOOTPRINT*>( original->Duplicate( IGNORE_PARENT_GROUP ) ) );
+    held->SetParent( board.get() );
+    const wxString uuid = held->m_Uuid.AsString();
+    const wxString alias = "live:" + uuid;
+    const auto originalCount = board->Footprints().size();
+    FOOTPRINT* attachedItem = held.get();
+    auto attached = [&] { return attachedItem; };
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( [&] { return board.get(); }, {}, attached );
+    AI_EXECUTION_SESSION chat( {} );
+    seeder.Seed( chat );
+    BOOST_CHECK( !chat.ResolveAlias( alias ) );
+    AI_EXECUTION_SESSION::OPEN_OPTIONS opts;
+    opts.m_AttachedItemUuid = uuid;
+    AI_EXECUTION_SESSION session( opts );
+    seeder.Seed( session );
+    BOOST_REQUIRE( session.ResolveAlias( alias ) );
+    session.BeginStep( "absolute landing" );
+    const auto target = nlohmann::json{ { "x", 135640000 }, { "y", 95400000 } };
+    BOOST_REQUIRE( executeJson( session, AI_SESSION_OPERATION_KIND::MoveItems,
+            { { "handles", { alias.ToStdString() } }, { "target_positions", target } } ).m_Ok );
+    const VECTOR2I cursor( 150000000, 100000000 );
+    held->SetPosition( cursor );
+    {
+        KIGFX::VIEW view;
+        KISURF_AI_PCB_OBJECT_RESOLVER resolver( *board, attached );
+        KISURF_AI_PCB_PREVIEW_ADAPTER preview( resolver, view );
+        AI_OBJECT_REF object( held->m_Uuid, PCB_FOOTPRINT_T, "attached" );
+        object.m_DetailsJson = wxString::FromUTF8( nlohmann::json{
+                { "operation", "footprint_transform_preview" }, { "position", target } }.dump() );
+        const auto revision = board->GetTimeStamp();
+        preview.BeginPreview( 1 );
+        preview.ShowObject( 1, object );
+        BOOST_REQUIRE_EQUAL( preview.PreviewedItems().size(), 1 );
+        auto* ghost = dynamic_cast<FOOTPRINT*>( preview.PreviewedItems().front() );
+        BOOST_REQUIRE( ghost && ghost != held.get() );
+        BOOST_CHECK( ghost->GetPosition() == VECTOR2I( 135640000, 95400000 ) );
+        BOOST_CHECK_EQUAL( ghost->Pads().size(), held->Pads().size() );
+        preview.ClearPreview( 1 );
+        BOOST_CHECK_EQUAL( board->GetTimeStamp(), revision );
+    }
+    int landings = 0;
+    KISURF_AI_FOOTPRINT_LANDING_ADAPTER adapter( [&]( const wxString& id, const VECTOR2I& pos, wxString& )
+    {
+        ++landings;
+        return id == uuid && pos == VECTOR2I( 135640000, 95400000 );
+    } );
+    wxString error;
+    BOOST_REQUIRE( adapter.BeginTransaction( session, error ) );
+    BOOST_REQUIRE_MESSAGE( adapter.ApplyOperation( session.Journal().Operations().back(), error ), error );
+    BOOST_CHECK( adapter.CommitTransaction( error ) );
+    KISURF_AI_PCB_SESSION_VALIDATION_SERVICE validator( [&] { return board.get(); }, {}, attached );
+    auto validate = [&]
+    {
+        auto result = validator.RunValidation( session, wxS( R"({"level":"drc_lite"})" ), "{}" );
+        return nlohmann::json::parse( result.m_ResultJson.ToStdString() ).at( "validation" );
+    };
+    BOOST_CHECK( validate().at( "preview_state_exact" ) == true );
+    attachedItem = original;
+    BOOST_CHECK( validate().at( "accept_validation_sufficient" ) == false );
+    attachedItem = held.get();
+    BOOST_CHECK( held->GetPosition() == cursor );
+    BOOST_CHECK_EQUAL( board->Footprints().size(), originalCount );
+    BOOST_REQUIRE( executeJson( session, AI_SESSION_OPERATION_KIND::MoveItems,
+            { { "handles", { alias.ToStdString() } }, { "delta", { { "x", 10 }, { "y", 0 } } } } ).m_Ok );
+    BOOST_CHECK( !adapter.ApplyOperation( session.Journal().Operations().back(), error ) );
+    adapter.AbortTransaction();
+    BOOST_CHECK( !adapter.CommitTransaction( error ) );
+    BOOST_CHECK_EQUAL( landings, 1 );
+    BOOST_CHECK( validate().at( "accept_validation_sufficient" ) == false );
+    BOOST_CHECK( held->GetPosition() == cursor );
+
+    // The footprint editor inserts before handing ownership to the placement tool.
+    board->Add( held.release() );
+    AI_EXECUTION_SESSION inserted( opts );
+    seeder.Seed( inserted );
+    BOOST_CHECK_EQUAL( inserted.ShadowBoard().LiveItemCountByType( "footprint" ), originalCount + 1 );
+    inserted.BeginStep( "already inserted" );
+    BOOST_REQUIRE( executeJson( inserted, AI_SESSION_OPERATION_KIND::MoveItems,
+            { { "handles", { alias.ToStdString() } }, { "target_positions", target } } ).m_Ok );
+    auto result = validator.RunValidation( inserted, wxS( R"({"level":"drc_lite"})" ), "{}" );
+    BOOST_CHECK( nlohmann::json::parse( result.m_ResultJson.ToStdString() )
+                         .at( "validation" ).at( "preview_state_exact" ) == true );
+    BOOST_CHECK_EQUAL( board->Footprints().size(), originalCount + 1 );
+    BOOST_CHECK( attachedItem->GetPosition() == cursor );
+}
+
+
 BOOST_AUTO_TEST_CASE( PicProgrammerHiddenScriptMovesOnlyTheExistingFootprint )
 {
     auto board = KI_TEST::ReadBoardFromFileOrStream(

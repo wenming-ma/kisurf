@@ -429,6 +429,15 @@ std::unique_ptr<AI_EXECUTION_SESSION> replaySessionFromProvenance(
     AI_EXECUTION_SESSION::OPEN_OPTIONS options;
     options.m_SessionId = journal.value( "session_id", uint64_t( 1 ) );
     options.m_BoardId = wxS( "next-action-replay" );
+    if( journal.contains( "attached_item_uuid" ) )
+    {
+        if( !journal["attached_item_uuid"].is_string() )
+        {
+            aError = wxS( "Next Action session journal has an invalid attachment identity." );
+            return nullptr;
+        }
+        options.m_AttachedItemUuid = fromUtf8String( journal["attached_item_uuid"].get<std::string>() );
+    }
 
     if( journal.contains( "board_id" ) && journal["board_id"].is_string() )
         options.m_BoardId = fromUtf8String( journal["board_id"].get<std::string>() );
@@ -578,6 +587,8 @@ bool runAcceptGateValidation( AI_EXECUTION_SESSION& aSession,
     if( validation.is_discarded() || !validationAcceptGradeSufficient( validation ) )
     {
         aError = wxS( "Accept validation did not reach accept grade." );
+        if( !nativeValidation.m_Warnings.empty() )
+            aError += wxS( " " ) + nativeValidation.m_Warnings.front();
         return false;
     }
 

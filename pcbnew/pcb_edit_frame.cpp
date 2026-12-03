@@ -408,7 +408,11 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
                 std::optional<VECTOR2I> delta =
                         ParseAiSuggestionMoveDelta( suggestion->m_ArgumentsJson );
-                KISURF_AI_PCB_OBJECT_RESOLVER resolver( *GetBoard() );
+                KISURF_AI_PCB_OBJECT_RESOLVER resolver( *GetBoard(), [this]
+                {
+                    auto* owner = GetToolManager()->GetTool<BOARD_EDITOR_CONTROL>();
+                    return owner ? owner->AttachedFootprint() : nullptr;
+                } );
                 auto adapter = std::make_unique<KISURF_AI_PCB_PREVIEW_ADAPTER>(
                         resolver, *GetCanvas()->GetView(), delta );
 
@@ -474,6 +478,19 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                 }
                                 return drawing->FinishReviewedShape( std::move( shape ), error );
                             } );
+                    auto* owner = GetToolManager()->GetTool<BOARD_EDITOR_CONTROL>();
+                    KISURF_AI_FOOTPRINT_LANDING_ADAPTER footprintAdapter(
+                            [this, owner, router]( const wxString& uuid, const VECTOR2I& pos, wxString& error )
+                            {
+                                auto* filler = GetToolManager()->GetTool<ZONE_FILLER_TOOL>();
+                                if( !owner || !EDA_BASE_FRAME::CanAcceptApiCommands() || UndoRedoBlocked()
+                                    || ( filler && filler->IsBusy() ) || ( router && router->RoutingInProgress() ) )
+                                {
+                                    error = _( "The active editor cannot finish the footprint placement." );
+                                    return false;
+                                }
+                                return owner->FinishReviewedFootprint( uuid, pos, error );
+                            } );
                     AI_ACCEPT_APPLY_ADAPTER* target = m_aiSessionApplyAdapter.get();
                     if( router && router->RoutingInProgress() )
                         target = &routeAdapter;
@@ -481,6 +498,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                         target = &viaAdapter;
                     else if( drawing && drawing->ActiveShapeGesture() )
                         target = &shapeAdapter;
+                    else if( owner && owner->PlacingFootprint() )
+                        target = &footprintAdapter;
                     accepted = AcceptAiPcbSuggestion( aModel, aSuggestionId,
                                                       *target,
                                                       *m_aiSessionValidationService,
@@ -1161,10 +1180,16 @@ void PCB_EDIT_FRAME::refreshAiPcbSessionServices()
         m_aiSessionApplyAdapter =
                 std::make_unique<KISURF_AI_PCB_SESSION_APPLY_ADAPTER>( *this );
 
+    auto attached = [this]
+    {
+        auto* owner = GetToolManager()->GetTool<BOARD_EDITOR_CONTROL>();
+        return owner ? owner->AttachedFootprint() : nullptr;
+    };
     if( !m_aiSessionShadowSeeder )
         m_aiSessionShadowSeeder =
                 std::make_unique<KISURF_AI_PCB_SESSION_SHADOW_SEEDER>(
-                        [this]() { return GetBoard(); } );
+                        [this]() { return GetBoard(); },
+                        KISURF_AI_PCB_SESSION_SHADOW_SEEDER::SEED_OPTIONS{}, attached );
 
     if( !m_aiSessionValidationService )
         m_aiSessionValidationService =
@@ -1174,7 +1199,7 @@ void PCB_EDIT_FRAME::refreshAiPcbSessionServices()
                         {
                             ROUTER_TOOL* router = GetToolManager()->GetTool<ROUTER_TOOL>();
                             return !router || router->CopyFixedRouteTo( copy, error );
-                        } );
+                        }, attached );
 
     if( !m_aiSessionPreviewService )
     {
@@ -1193,7 +1218,7 @@ void PCB_EDIT_FRAME::refreshAiPcbSessionServices()
 
                             if( GetCanvas() && GetBoard() )
                                 GetCanvas()->SyncLayersVisibility( GetBoard() );
-                        } );
+                        }, attached );
     }
 }
 

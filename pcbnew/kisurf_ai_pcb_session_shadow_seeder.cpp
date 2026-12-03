@@ -112,7 +112,7 @@ void upsertLiveItem( AI_EXECUTION_SESSION& aSession, BOARD_ITEM& aItem,
 {
     wxString alias;
 
-    if( BOARD* board = aItem.GetBoard() )
+    if( BOARD* board = aItem.GetBoard(); board && aItem.m_Uuid.AsString() != aSession.AttachedItemUuid() )
         alias = KisurfAiPcbLiveItemAlias( *board, aItem );
 
     if( alias.IsEmpty() )
@@ -281,9 +281,10 @@ KISURF_AI_PCB_SESSION_SHADOW_SEEDER::KISURF_AI_PCB_SESSION_SHADOW_SEEDER(
 
 
 KISURF_AI_PCB_SESSION_SHADOW_SEEDER::KISURF_AI_PCB_SESSION_SHADOW_SEEDER(
-        BOARD_PROVIDER aBoardProvider, SEED_OPTIONS aOptions ) :
+        BOARD_PROVIDER aBoardProvider, SEED_OPTIONS aOptions, std::function<FOOTPRINT*()> aAttached ) :
         m_BoardProvider( std::move( aBoardProvider ) ),
-        m_Options( aOptions )
+        m_Options( aOptions ),
+        m_attached( std::move( aAttached ) )
 {
 }
 
@@ -346,7 +347,7 @@ void KISURF_AI_PCB_SESSION_SHADOW_SEEDER::Seed( AI_EXECUTION_SESSION& aSession )
 
     if( m_Options.m_IncludeFootprints )
     {
-        for( FOOTPRINT* footprint : board->Footprints() )
+        auto seedFootprint = [&]( FOOTPRINT* footprint )
         {
             std::vector<wxString> footprintLayers = { LSET::Name( footprint->GetLayer() ) };
             std::map<wxString, wxString> footprintMetadata = {
@@ -388,7 +389,16 @@ void KISURF_AI_PCB_SESSION_SHADOW_SEEDER::Seed( AI_EXECUTION_SESSION& aSession )
                                 padGeometry( *pad, primaryLayer ),
                                 LSET::Name( primaryLayer ), padLayers, padMetadata );
             }
+        };
+        FOOTPRINT* attached = m_attached && !aSession.AttachedItemUuid().empty() ? m_attached() : nullptr;
+        for( FOOTPRINT* fp : board->Footprints() )
+        {
+            seedFootprint( fp );
+            if( fp == attached )
+                attached = nullptr;
         }
+        if( attached && attached->m_Uuid.AsString() == aSession.AttachedItemUuid() )
+            seedFootprint( attached );
     }
 
     for( BOARD_ITEM* drawing : board->Drawings() )
