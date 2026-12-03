@@ -104,23 +104,6 @@ wxString fromUtf8String( const std::string& aText )
 }
 
 
-bool isGenericToolActivationForSpecificAction( const wxString& aCommandName,
-                                               const wxString& aLastActionName )
-{
-    if( aCommandName.IsEmpty() || aLastActionName.IsEmpty() )
-        return false;
-
-    const std::string commandName = toUtf8String( aCommandName );
-    const std::string lastActionName = toUtf8String( aLastActionName );
-
-    if( std::count( commandName.begin(), commandName.end(), '.' ) != 1 )
-        return false;
-
-    const std::string actionPrefix = commandName + ".";
-    return lastActionName.rfind( actionPrefix, 0 ) == 0;
-}
-
-
 void appendPointDigest( std::ostringstream& aStream, const char* aName, const VECTOR2I& aPoint )
 {
     aStream << '|' << aName << '=' << aPoint.x << ',' << aPoint.y;
@@ -583,8 +566,8 @@ AI_TOOL_STATE_SNAPSHOT KISURF_AI_PCB_TOOL_STATE_PROVIDER::BuildToolState(
     AI_TOOL_STATE_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     snapshot.m_ContextVersion = aContextVersion;
-    snapshot.m_ActiveActionName = m_LastActionName;
-    snapshot.m_Kind = classifyActiveState();
+    snapshot.m_ActiveActionName = activeActionName();
+    snapshot.m_Kind = classifyName( snapshot.m_ActiveActionName );
 
     if( m_HasLastCursorBoardPosition )
     {
@@ -612,23 +595,6 @@ AI_TOOL_STATE_SNAPSHOT KISURF_AI_PCB_TOOL_STATE_PROVIDER::BuildToolState(
 
 void KISURF_AI_PCB_TOOL_STATE_PROVIDER::RecordToolEvent( const TOOL_EVENT& aEvent )
 {
-    if( aEvent.Category() == TC_COMMAND )
-    {
-        if( aEvent.IsCancel() )
-            m_LastActionName.Clear();
-        else if( !aEvent.CommandString().empty() )
-        {
-            const wxString commandName =
-                    wxString::FromUTF8( aEvent.CommandString().c_str() );
-
-            if( !isGenericToolActivationForSpecificAction( commandName,
-                                                           m_LastActionName ) )
-            {
-                m_LastActionName = commandName;
-            }
-        }
-    }
-
     if( aEvent.HasPosition() )
     {
         m_LastCursorBoardPosition = toVector2I( aEvent.Position() );
@@ -639,7 +605,7 @@ void KISURF_AI_PCB_TOOL_STATE_PROVIDER::RecordToolEvent( const TOOL_EVENT& aEven
 
 bool KISURF_AI_PCB_TOOL_STATE_PROVIDER::HasNextActionCanvasWork() const
 {
-    switch( classifyActiveState() )
+    switch( classifyName( activeActionName() ) )
     {
     case AI_TOOL_STATE_KIND::RoutingTrack:
     {
@@ -667,19 +633,9 @@ bool KISURF_AI_PCB_TOOL_STATE_PROVIDER::HasNextActionCanvasWork() const
 }
 
 
-AI_TOOL_STATE_KIND KISURF_AI_PCB_TOOL_STATE_PROVIDER::classifyActiveState() const
+wxString KISURF_AI_PCB_TOOL_STATE_PROVIDER::activeActionName() const
 {
-    if( m_ToolManager )
-    {
-        if( TOOL_BASE* currentTool = m_ToolManager->GetCurrentTool() )
-        {
-            const AI_TOOL_STATE_KIND currentKind =
-                    classifyName( wxString::FromUTF8( currentTool->GetName().c_str() ) );
-
-            if( currentKind != AI_TOOL_STATE_KIND::Idle )
-                return currentKind;
-        }
-    }
-
-    return classifyName( m_LastActionName );
+    // One implementation tool can serve several user actions (e.g. zones and vias).
+    const TOOLS_HOLDER* holder = m_ToolManager ? m_ToolManager->GetToolHolder() : nullptr;
+    return holder ? wxString::FromUTF8( holder->CurrentToolName() ) : wxString();
 }

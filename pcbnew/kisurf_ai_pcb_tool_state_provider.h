@@ -37,12 +37,11 @@ public:
     bool HasNextActionCanvasWork() const;
 
 private:
-    AI_TOOL_STATE_KIND classifyActiveState() const;
+    wxString activeActionName() const;
 
 private:
     TOOL_MANAGER* m_ToolManager = nullptr;
     uint64_t      m_EventObserverId = 0;
-    wxString      m_LastActionName;
     VECTOR2I      m_LastCursorBoardPosition = VECTOR2I( 0, 0 );
     bool          m_HasLastCursorBoardPosition = false;
 };

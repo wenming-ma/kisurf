@@ -21,6 +21,7 @@
 #include <pcb_track.h>
 #include <tool/tool_event.h>
 #include <tool/tool_manager.h>
+#include <tool/tools_holder.h>
 #include <tools/pcb_selection_tool.h>
 #include <view/view.h>
 
@@ -34,6 +35,19 @@
 
 namespace
 {
+class TEST_WORKSPACE : public TOOLS_HOLDER
+{
+public:
+    explicit TEST_WORKSPACE( TOOL_MANAGER& aManager, BOARD* aBoard = nullptr, KIGFX::VIEW* aView = nullptr )
+    {
+        m_toolManager = &aManager;
+        aManager.SetEnvironment( aBoard, aView, nullptr, nullptr, this );
+    }
+
+    wxWindow* GetToolCanvas() const override { return nullptr; }
+};
+
+
 nlohmann::json parseJson( const wxString& aJson )
 {
     wxScopedCharBuffer buffer = aJson.ToUTF8();
@@ -150,134 +164,70 @@ BOOST_AUTO_TEST_CASE( PcbEditFrameSeedsFootprintsForChatLiveBoardQueries )
 }
 
 
-BOOST_AUTO_TEST_CASE( MapsRecentPcbActionsIntoToolStateKinds )
+BOOST_AUTO_TEST_CASE( MapsNativeStackActionsIntoWorkStates )
 {
-    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( nullptr );
+    TOOL_MANAGER manager;
+    TEST_WORKSPACE workspace( manager );
+    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
-    AI_CONTEXT_VERSION version;
-    version.m_DocumentRevision = 7;
-
-    TOOL_EVENT routeEvent( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" );
-    routeEvent.SetMousePosition( VECTOR2D( 100, 200 ) );
-    provider.RecordToolEvent( routeEvent );
-
-    AI_TOOL_STATE_SNAPSHOT snapshot = provider.BuildToolState( version );
-
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_EditorKind ),
-                       static_cast<int>( AI_EDITOR_KIND::Pcb ) );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::RoutingTrack ) );
-    BOOST_CHECK_EQUAL( snapshot.m_ContextVersion.m_DocumentRevision, 7 );
-    BOOST_CHECK_EQUAL( snapshot.m_ActiveActionName,
-                       wxString( wxS( "pcbnew.InteractiveRouter.SingleTrack" ) ) );
-    BOOST_REQUIRE( snapshot.m_HasCursorBoardPosition );
-    BOOST_CHECK_EQUAL( snapshot.m_CursorBoardPosition.x, 100 );
-    BOOST_CHECK_EQUAL( snapshot.m_CursorBoardPosition.y, 200 );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing.via" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::PlacingVia ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveRoute" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::RoutingTrack ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.EditorControl.placeFootprint" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::PlacingFootprint ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing.zone" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::DrawingZone ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing.ruleArea" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::DrawingZone ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing.zoneCutout" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::DrawingZone ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveMove.move" ) );
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::MovingSelection ) );
+    for( const auto& [name, expected] : std::vector<std::pair<std::string, AI_TOOL_STATE_KIND>>{
+            { "pcbnew.InteractiveRouter.SingleTrack", AI_TOOL_STATE_KIND::RoutingTrack },
+            { "pcbnew.EditorControl.placeFootprint", AI_TOOL_STATE_KIND::PlacingFootprint },
+            { "pcbnew.InteractiveDrawing.zone", AI_TOOL_STATE_KIND::DrawingZone },
+            { "pcbnew.InteractiveDrawing.ruleArea", AI_TOOL_STATE_KIND::DrawingZone },
+            { "pcbnew.InteractiveDrawing.zoneCutout", AI_TOOL_STATE_KIND::DrawingZone },
+            { "pcbnew.InteractiveMove.move", AI_TOOL_STATE_KIND::MovingSelection } } )
+    {
+        TOOL_EVENT action( TC_COMMAND, TA_ACTIVATE, name );
+        workspace.PushTool( action );
+        auto snapshot = provider.BuildToolState( {} );
+        BOOST_CHECK( snapshot.m_EditorKind == AI_EDITOR_KIND::Pcb );
+        BOOST_CHECK( snapshot.m_Kind == expected );
+        BOOST_CHECK_EQUAL( snapshot.m_ActiveActionName, wxString::FromUTF8( name ) );
+        workspace.PopTool( action );
+    }
 }
 
 
-BOOST_AUTO_TEST_CASE( GenericToolActivationDoesNotEraseSpecificActiveAction )
+BOOST_AUTO_TEST_CASE( ViaPlacementFollowsTheUserToolNotTheLastInternalCommand )
 {
-    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( nullptr );
+    TOOL_MANAGER manager;
+    TEST_WORKSPACE workspace( manager );
+    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
+    TOOL_EVENT via( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing.via" );
+    auto state = [&] { return provider.BuildToolState( {}, AI_WORKSPACE_CAPTURE::Event ); };
 
-    AI_CONTEXT_VERSION version;
-    version.m_DocumentRevision = 8;
+    provider.RecordToolEvent( via );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    workspace.PushTool( via );
+    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTION, "common.InteractiveSelection.Clear" ) );
+    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing" ) );
+    BOOST_CHECK( provider.HasNextActionCanvasWork() );
+    auto attached = state();
+    BOOST_CHECK( attached.m_Kind == AI_TOOL_STATE_KIND::PlacingVia );
+    BOOST_CHECK_EQUAL( attached.m_ActiveActionName, "pcbnew.InteractiveDrawing.via" );
+    TOOL_EVENT motion( TC_MOUSE, TA_MOUSE_MOTION );
+    motion.SetMousePosition( VECTOR2D( 543, 321 ) );
+    provider.RecordToolEvent( motion );
+    BOOST_CHECK_EQUAL( state().m_ActiveActionName, attached.m_ActiveActionName );
+    BOOST_CHECK( state().m_CursorBoardPosition == VECTOR2I( 543, 321 ) );
 
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing.via" ) );
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing" ) );
-
-    AI_TOOL_STATE_SNAPSHOT snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::PlacingVia ) );
-    BOOST_CHECK_EQUAL( snapshot.m_ActiveActionName,
-                       wxString( wxS( "pcbnew.InteractiveDrawing.via" ) ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing.zone" ) );
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveDrawing" ) );
-
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::DrawingZone ) );
-    BOOST_CHECK_EQUAL( snapshot.m_ActiveActionName,
-                       wxString( wxS( "pcbnew.InteractiveDrawing.zone" ) ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.EditorControl.placeFootprint" ) );
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.EditorControl" ) );
-
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::PlacingFootprint ) );
-    BOOST_CHECK_EQUAL( snapshot.m_ActiveActionName,
-                       wxString( wxS( "pcbnew.EditorControl.placeFootprint" ) ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveRouter.SingleTrack" ) );
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveRouter" ) );
-
-    snapshot = provider.BuildToolState( version );
-    BOOST_CHECK_EQUAL( static_cast<int>( snapshot.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::RoutingTrack ) );
-    BOOST_CHECK_EQUAL( snapshot.m_ActiveActionName,
-                       wxString( wxS( "pcbnew.InteractiveRouter.SingleTrack" ) ) );
+    workspace.PopTool( via );
+    provider.RecordToolEvent( via );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    BOOST_CHECK( state().m_Kind == AI_TOOL_STATE_KIND::Selecting );
 }
 
 
 BOOST_AUTO_TEST_CASE( ObservesToolManagerEvents )
 {
     TOOL_MANAGER manager;
+    TEST_WORKSPACE workspace( manager );
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
     TOOL_EVENT event( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" );
     event.SetMousePosition( VECTOR2D( 12, 34 ) );
+    workspace.PushTool( event );
     manager.ProcessEvent( event );
 
     AI_CONTEXT_VERSION version;
@@ -313,13 +263,12 @@ BOOST_AUTO_TEST_CASE( CanvasAdmissionReadsSelectionAndToolStateWithoutHashingBoa
     board.Add( footprint );
     KIGFX::VIEW view;
     TOOL_MANAGER manager;
-    manager.SetEnvironment( &board, &view, nullptr, nullptr, nullptr );
+    TEST_WORKSPACE workspace( manager, &board, &view );
     auto* selection = new PCB_SELECTION_TOOL();
     manager.RegisterTool( selection );
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
     track->reads = 0;
 
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveSelection" ) );
     BOOST_CHECK( !provider.HasNextActionCanvasWork() );
     selection->GetSelection().Add( track );
     BOOST_CHECK( !provider.HasNextActionCanvasWork() );
@@ -327,33 +276,16 @@ BOOST_AUTO_TEST_CASE( CanvasAdmissionReadsSelectionAndToolStateWithoutHashingBoa
     BOOST_CHECK( provider.HasNextActionCanvasWork() );
     selection->GetSelection().Clear();
 
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" ) );
+    TOOL_EVENT route( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" );
+    TOOL_EVENT via( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing.via" );
+    workspace.PushTool( route );
     BOOST_CHECK( !provider.HasNextActionCanvasWork() );
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing.via" ) );
+    workspace.PopTool( route );
+    workspace.PushTool( via );
     BOOST_CHECK( provider.HasNextActionCanvasWork() );
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_CANCEL_TOOL ) );
+    workspace.PopTool( via );
     BOOST_CHECK( !provider.HasNextActionCanvasWork() );
     BOOST_CHECK_EQUAL( track->reads, 0u );
-}
-
-
-BOOST_AUTO_TEST_CASE( CancelClearsStaleActiveActionState )
-{
-    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( nullptr );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_ACTIVATE,
-                                          "pcbnew.InteractiveRouter.SingleTrack" ) );
-
-    AI_TOOL_STATE_SNAPSHOT active = provider.BuildToolState( AI_CONTEXT_VERSION() );
-    BOOST_CHECK_EQUAL( static_cast<int>( active.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::RoutingTrack ) );
-
-    provider.RecordToolEvent( TOOL_EVENT( TC_COMMAND, TA_CANCEL_TOOL ) );
-
-    AI_TOOL_STATE_SNAPSHOT cancelled = provider.BuildToolState( AI_CONTEXT_VERSION() );
-    BOOST_CHECK_EQUAL( static_cast<int>( cancelled.m_Kind ),
-                       static_cast<int>( AI_TOOL_STATE_KIND::Idle ) );
-    BOOST_CHECK( cancelled.m_ActiveActionName.IsEmpty() );
 }
 
 
@@ -364,12 +296,13 @@ BOOST_AUTO_TEST_CASE( RoutingModeContextIncludesBoardLayerWidthAndCursor )
     board.GetDesignSettings().SetCustomTrackWidth( 123000 );
 
     TOOL_MANAGER manager;
-    manager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    TEST_WORKSPACE workspace( manager, &board );
 
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
     TOOL_EVENT event( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" );
     event.SetMousePosition( VECTOR2D( 44, 55 ) );
+    workspace.PushTool( event );
     manager.ProcessEvent( event );
 
     AI_TOOL_STATE_SNAPSHOT snapshot = provider.BuildToolState( AI_CONTEXT_VERSION() );
@@ -404,12 +337,13 @@ BOOST_AUTO_TEST_CASE( RoutingModeContextIncludesViewportAndCursorRegion )
     view.SetViewport( BOX2D( VECTOR2D( 1000.0, 2000.0 ), VECTOR2D( 5000.0, 3000.0 ) ) );
 
     TOOL_MANAGER manager;
-    manager.SetEnvironment( &board, &view, nullptr, nullptr, nullptr );
+    TEST_WORKSPACE workspace( manager, &board, &view );
 
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
     TOOL_EVENT event( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" );
     event.SetMousePosition( VECTOR2D( 2500, 3200 ) );
+    workspace.PushTool( event );
     manager.ProcessEvent( event );
 
     AI_TOOL_STATE_SNAPSHOT snapshot = provider.BuildToolState( AI_CONTEXT_VERSION() );
@@ -473,7 +407,7 @@ BOOST_AUTO_TEST_CASE( SharedContextBoardHashChangesWithBoardGeometry )
     board.Add( track );
 
     TOOL_MANAGER manager;
-    manager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    TEST_WORKSPACE workspace( manager, &board );
 
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
@@ -500,12 +434,13 @@ BOOST_AUTO_TEST_CASE( ViaModeContextIncludesBoardViaSizesAndCursor )
     board.GetDesignSettings().SetCustomViaDrill( 330000 );
 
     TOOL_MANAGER manager;
-    manager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    TEST_WORKSPACE workspace( manager, &board );
 
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
     TOOL_EVENT event( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveDrawing.via" );
     event.SetMousePosition( VECTOR2D( 71, 82 ) );
+    workspace.PushTool( event );
     manager.ProcessEvent( event );
 
     AI_TOOL_STATE_SNAPSHOT snapshot = provider.BuildToolState( AI_CONTEXT_VERSION() );
@@ -536,12 +471,13 @@ BOOST_AUTO_TEST_CASE( SkipsRoutingSizesWhenBoardNetSettingsAreUnavailable )
     board.GetDesignSettings().m_NetSettings.reset();
 
     TOOL_MANAGER manager;
-    manager.SetEnvironment( &board, nullptr, nullptr, nullptr, nullptr );
+    TEST_WORKSPACE workspace( manager, &board );
 
     KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
 
     TOOL_EVENT event( TC_COMMAND, TA_ACTIVATE, "pcbnew.InteractiveRouter.SingleTrack" );
     event.SetMousePosition( VECTOR2D( 22, 33 ) );
+    workspace.PushTool( event );
     manager.ProcessEvent( event );
 
     AI_TOOL_STATE_SNAPSHOT snapshot = provider.BuildToolState( AI_CONTEXT_VERSION() );

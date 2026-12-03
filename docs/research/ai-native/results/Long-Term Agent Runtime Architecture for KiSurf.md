@@ -983,6 +983,12 @@ empty. Only an explicit observation or candidate tool may request the
 detailed canvas index; it must read on the editor thread and refuse a
 different event context. The detailed index is not part of the event history.
 
+The PCB editor's user-level tool stack owns the active placement action.
+Clearing the selection, activating a generic drawing coroutine or moving the
+cursor does not replace that action. Once the native tool is popped, a prior
+command name must not resurrect a via placement. A routing tool must also
+have a fixed start before opening a routing episode.
+
 While Board Setup owns the workspace, the suspended canvas tool is not the
 current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published
