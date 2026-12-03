@@ -1,5 +1,8 @@
 #include <boost/test/unit_test.hpp>
+#include <kisurf/ai/ai_next_action_runtime.h>
+#include <kisurf/ai/ai_panel_state_wx_adapter.h>
 #include <kisurf/ai/ai_structured_surface_preview_adapter.h>
+#include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 
 #include <cstring>
 #include <wx/app.h>
@@ -16,6 +19,117 @@ int main( int argc, char** argv )
         return 1;
 
     return boost::unit_test::unit_test_main( +[] { return true; }, argc, argv );
+}
+
+BOOST_AUTO_TEST_CASE( OnlyFocusedGridOwnsCellTransitionsAndReviewedValueDependency )
+{
+    wxFrame frame( nullptr, wxID_ANY, "Focus" );
+    wxGrid first( &frame, wxID_ANY ), second( &frame, wxID_ANY );
+    BOOST_REQUIRE( first.CreateGrid( 2, 2 ) && second.CreateGrid( 2, 2 ) );
+    frame.Show();
+    frame.Raise();
+    wxYield();
+    first.SelectBlock( 0, 0, 1, 1 );
+    second.SetGridCursor( 0, 0 );
+    second.SetFocus();
+    wxYield();
+    BOOST_REQUIRE( second.IsDescendant( wxWindow::FindFocus() ) );
+    auto read = [&]()
+    {
+        return AiPanelStateRecordFromWxWindowGrids( frame, "board_setup.defaults", "Board Setup",
+                                                    "defaults", "Defaults" );
+    };
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_PanelStates = { read() };
+    BOOST_REQUIRE_EQUAL( snapshot.m_PanelStates.front().m_FocusedControlId, wxString( "defaults.grid1.r0.c0" ) );
+    auto version = [&]() { return AiNextActionContextVersionFromSnapshot( snapshot, 1 ).m_UiFocusVersion; };
+    const auto original = version();
+    second.SetGridCursor( 1, 1 );
+    snapshot.m_PanelStates = { read() };
+    BOOST_REQUIRE_EQUAL( snapshot.m_PanelStates.front().m_FocusedControlId, wxString( "defaults.grid1.r1.c1" ) );
+    BOOST_CHECK_NE( original, version() );
+    const auto sameCell = version();
+    second.SetCellValue( 1, 1, "edited" );
+    snapshot.m_PanelStates = { read() };
+    BOOST_CHECK_NE( sameCell, version() );
+    const auto edited = version();
+    AI_PANEL_STATE_RECORD chat;
+    chat.m_Id = "agent.panel";
+    chat.m_FocusedControlId = "input";
+    snapshot.m_PanelStates.insert( snapshot.m_PanelStates.begin(), chat );
+    BOOST_CHECK_EQUAL( edited, version() );
+}
+
+BOOST_AUTO_TEST_CASE( ReplayMustExactlyMatchReviewedCellsAcrossTablesBeforeAnyNativeWrite )
+{
+    wxFrame frame( nullptr, wxID_ANY, "Review" );
+    wxGrid left( &frame, wxID_ANY ), right( &frame, wxID_ANY );
+    BOOST_REQUIRE( left.CreateGrid( 1, 1 ) && right.CreateGrid( 1, 1 ) );
+    AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO first( left ), second( right );
+    AI_STRUCTURED_SURFACE_PREVIEW_TARGET target;
+    target.m_PreviewId = 7;
+    target.m_SurfaceId = "page";
+    target.m_TableId = "left";
+    target.m_RowId = "r0";
+    target.m_ColumnId = "c0";
+    target.m_HasPreviousValue = true;
+    target.m_ProposedValue = "10";
+    target.m_ProposedJson = "10";
+    wxString error;
+    BOOST_REQUIRE( first.ShowCellPreview( target, error ) );
+    target.m_TableId = "right";
+    target.m_ProposedValue = "Power";
+    target.m_ProposedJson = "\"Power\"";
+    BOOST_REQUIRE( second.ShowCellPreview( target, error ) );
+    AI_REVIEWED_GRID_PAGE_BACKEND page( [&]( auto& cells, wxString& err )
+    {
+        return first.CollectReviewedCells( 7, cells, err ) && second.CollectReviewedCells( 7, cells, err );
+    } );
+    AI_STRUCTURED_SURFACE_APPLY_ADAPTER replay( page );
+    AI_EXECUTION_SESSION::OPEN_OPTIONS opts;
+    opts.m_SessionId = 3;
+    opts.m_BoardId = "board";
+    opts.m_BaseHash = "base";
+    AI_EXECUTION_SESSION session( opts );
+    AI_SESSION_OPERATION_RECORD patch;
+    patch.m_Kind = AI_SESSION_OPERATION_KIND::ApplySurfacePatch;
+    const wxString args = R"({"surface_id":"page","patch":{"operations":[{"op":"set_cell","table_id":"left","row_id":"r0","column_id":"c0","value":10},{"op":"set_cell","table_id":"right","row_id":"r0","column_id":"c0","value":"Power"}]}})";
+    auto stage = [&]( wxString arguments )
+    {
+        BOOST_REQUIRE( replay.BeginTransaction( session, error ) );
+        patch.m_ArgumentsJson = arguments;
+        BOOST_REQUIRE( replay.ApplyOperation( patch, error ) );
+    };
+    wxString altered = args;
+    altered.Replace( "Power", "Signal" );
+    stage( altered );
+    BOOST_CHECK( !replay.CommitTransaction( error ) );
+    replay.AbortTransaction();
+    BOOST_CHECK( left.GetCellValue( 0, 0 ).empty() && right.GetCellValue( 0, 0 ).empty() );
+
+    stage( args );
+    right.SetCellValue( 0, 0, "engineer" );
+    BOOST_CHECK( !replay.CommitTransaction( error ) );
+    BOOST_CHECK_EQUAL( right.GetCellValue( 0, 0 ), wxString( "engineer" ) );
+    replay.AbortTransaction();
+    right.SetCellValue( 0, 0, "" );
+    bool veto = true;
+    right.Bind( wxEVT_GRID_CELL_CHANGING, [&]( wxGridEvent& event )
+    {
+        if( veto )
+            event.Veto();
+    } );
+    stage( args );
+    BOOST_CHECK( !replay.CommitTransaction( error ) );
+    replay.AbortTransaction();
+    BOOST_CHECK( left.GetCellValue( 0, 0 ).empty() && right.GetCellValue( 0, 0 ).empty() );
+    veto = false;
+    stage( args );
+    BOOST_REQUIRE( replay.CommitTransaction( error ) );
+    BOOST_CHECK_EQUAL( left.GetCellValue( 0, 0 ), wxString( "10" ) );
+    BOOST_CHECK_EQUAL( right.GetCellValue( 0, 0 ), wxString( "Power" ) );
+    first.ClearPreview( 7 );
+    second.ClearPreview( 7 );
 }
 
 BOOST_AUTO_TEST_CASE( NativeGridPaintsProposedTextWithoutChangingTableOrLeakingAttributes )

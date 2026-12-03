@@ -10053,8 +10053,13 @@ BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesSurfacePatchPreviewFacts )
     BOOST_CHECK_EQUAL( diffSummary["table_cell_count"].get<size_t>(), 2 );
     BOOST_CHECK_EQUAL( diffSummary["field_count"].get<size_t>(), 0 );
     BOOST_CHECK_EQUAL(
-            diffSummary["unknown_previous_value_count"].get<size_t>(), 2 );
-    BOOST_CHECK_EQUAL( diffSummary["changed_value_count"].get<size_t>(), 0 );
+            diffSummary["unknown_previous_value_count"].get<size_t>(), 0 );
+    for( const auto& diff : preview.at( "surface_patch_diff_entries" ) )
+    {
+        BOOST_CHECK( diff.at( "previous_value_known" ).get<bool>() );
+        BOOST_CHECK_EQUAL( diff.at( "previous_value" ).get<std::string>(), "" );
+    }
+    BOOST_CHECK_EQUAL( diffSummary["changed_value_count"].get<size_t>(), 2 );
     BOOST_CHECK_EQUAL( diffSummary["unchanged_value_count"].get<size_t>(), 0 );
     BOOST_CHECK( renderResult.m_ResultJson.Contains(
             wxS( "\"surface_patch_fill_class\"" ) ) );

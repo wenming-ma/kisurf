@@ -324,6 +324,7 @@ public:
 
     void ShowBoardSetupDialog( const wxString& aInitialPage = wxEmptyString, wxWindow* aParent = nullptr );
     void NotifyAiPanelSemanticStateChanged( const wxString& aReason );
+    bool HandleAiTableSuggestionKey( uint64_t aSuggestionId, int aKey );
 
     void PrepareLayerIndicator( bool aForceRebuild = false );
 

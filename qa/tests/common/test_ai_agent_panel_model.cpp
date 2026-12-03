@@ -4484,6 +4484,17 @@ BOOST_AUTO_TEST_CASE( NextActionAgentRuntimePublishesStructuredSurfacePreviewFro
     FAKE_PREVIEW_ADAPTER previewAdapter;
     AI_PREVIEW_MANAGER   preview( previewAdapter );
     BOOST_CHECK( model.PreviewSuggestion( suggestion->m_Id, preview ) );
+    size_t reviewedCells = 0;
+    for( const auto& overlay : preview.CurrentPreviewOverlays() )
+    {
+        if( overlay.m_OverlayKind != wxS( "structured_surface_patch" ) )
+            continue;
+        const auto cell = nlohmann::json::parse( overlay.m_GeometryJson.ToStdString() );
+        BOOST_CHECK( cell.at( "previous_value_known" ).get<bool>() );
+        BOOST_CHECK_EQUAL( cell.at( "previous_value" ).get<std::string>(), "" );
+        ++reviewedCells;
+    }
+    BOOST_CHECK_EQUAL( reviewedCells, 2 );
     BOOST_CHECK( model.FindSuggestion( suggestion->m_Id )->m_Status
                  == AI_SUGGESTION_STATUS::Previewing );
 }

@@ -37,7 +37,10 @@
 #include <kisurf/ai/ai_agent_panel_model.h>
 #include <kisurf/ai/ai_panel_state_wx_adapter.h>
 #include <kisurf/ai/ai_preview_manager.h>
+#include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 #include <kisurf/ai/ai_structured_surface_preview_adapter.h>
+#include <kisurf_ai_pcb_suggestion_review.h>
+#include <wx/scopeguard.h>
 #include <dialogs/panel_setup_rules.h>
 #include <dialogs/panel_setup_teardrops.h>
 #include <dialogs/panel_setup_zones.h>
@@ -358,6 +361,26 @@ DIALOG_BOARD_SETUP::DIALOG_BOARD_SETUP( PCB_EDIT_FRAME* aFrame, wxWindow* aParen
                                 wxICON_WARNING );
     }
 
+    Bind( wxEVT_CHAR_HOOK, [this]( wxKeyEvent& event )
+    {
+        const int key = event.GetKeyCode();
+        if( m_aiSuggestionId && event.GetModifiers() == wxMOD_NONE
+            && ( key == WXK_TAB || key == WXK_ESCAPE ) )
+        {
+            for( wxWindow* w = wxWindow::FindFocus(); w && w != this; w = w->GetParent() )
+            {
+                if( wxGrid* grid = dynamic_cast<wxGrid*>( w ) )
+                {
+                    if( !grid->IsCellEditControlShown()
+                        && m_frame->HandleAiTableSuggestionKey( m_aiSuggestionId, key ) )
+                        return;
+                    break;
+                }
+            }
+        }
+        event.Skip();
+    } );
+
     wxBookCtrlEvent evt( wxEVT_TREEBOOK_PAGE_CHANGED, wxID_ANY, 0 );
 
     wxQueueEvent( m_treebook, evt.Clone() );
@@ -396,6 +419,9 @@ AI_PANEL_STATE_RECORD DIALOG_BOARD_SETUP::SemanticPanelStateRecord()
 
 void DIALOG_BOARD_SETUP::notifyAiSemanticStateChanged( const wxString& aReason )
 {
+    if( m_aiWritingCells )
+        return;
+
     ClearAiSuggestionPreview();
 
     if( m_frame )
@@ -447,8 +473,7 @@ void DIALOG_BOARD_SETUP::installAiSemanticEventHandlers( wxWindow& aRoot )
 
 
 bool DIALOG_BOARD_SETUP::PreviewAiSuggestion(
-        AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
-        AI_PREVIEW_ADAPTER* aWorkspaceAdapter )
+        AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )
 {
     ClearAiSuggestionPreview();
 
@@ -469,9 +494,6 @@ bool DIALOG_BOARD_SETUP::PreviewAiSuggestion(
     collectAiPreviewGrids( *page, grids );
 
     AI_COMPOSITE_PREVIEW_ADAPTER composite;
-
-    if( aWorkspaceAdapter )
-        composite.AddAdapter( *aWorkspaceAdapter );
 
     const wxString pageSlug =
             aiPageSlug( m_treebook->GetPageText( static_cast<size_t>( selection ) ) );
@@ -516,12 +538,43 @@ bool DIALOG_BOARD_SETUP::PreviewAiSuggestion(
 
     if( previewed && expected > 0 && shown == expected )
     {
+        m_aiSuggestionId = aSuggestionId;
+        m_aiPreviewPage = selection;
+        m_aiPreviewPageState = SemanticPanelStateRecord().m_StateJson;
         return true;
     }
 
     preview.ClearPreview();
     ClearAiSuggestionPreview();
     return false;
+}
+
+
+bool DIALOG_BOARD_SETUP::AcceptAiSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aId,
+        const AI_NEXT_ACTION_CONTEXT_VERSION& aContext, wxString& aFailure )
+{
+    AI_REVIEWED_GRID_PAGE_BACKEND backend( [&]( std::vector<AI_REVIEWED_GRID_CELL>& cells, wxString& error )
+    {
+        if( !m_aiActivePreviewId || m_aiSuggestionId != aId || !IsShown() || !m_treebook
+            || m_treebook->GetSelection() != m_aiPreviewPage
+            || SemanticPanelStateRecord().m_StateJson != m_aiPreviewPageState )
+        {
+            error = _( "The displayed table or its contents have changed." );
+            return false;
+        }
+        for( const auto& io : m_aiGridPreviewOverlayIos )
+        {
+            if( !io->CollectReviewedCells( m_aiActivePreviewId, cells, error ) )
+                return false;
+        }
+        return true;
+    } );
+
+    wxON_BLOCK_EXIT_SET( m_aiWritingCells, false );
+    m_aiWritingCells = true;
+    const bool accepted = AcceptAiGridSuggestion( aModel, aId, backend, aContext, aFailure );
+    ClearAiSuggestionPreview();
+    return accepted;
 }
 
 
@@ -538,6 +591,9 @@ void DIALOG_BOARD_SETUP::ClearAiSuggestionPreview()
     }
 
     m_aiActivePreviewId = 0;
+    m_aiSuggestionId = 0;
+    m_aiPreviewPage = wxNOT_FOUND;
+    m_aiPreviewPageState.clear();
     m_aiGridPreviewOverlayIos.clear();
 }
 

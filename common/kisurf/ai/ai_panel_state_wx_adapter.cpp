@@ -166,14 +166,14 @@ public:
     {
         std::vector<std::pair<int, int>> cells;
 
-        if( m_UseCursorAsFocus )
-        {
-            const int cursorRow = m_Grid.GetGridCursorRow();
-            const int cursorCol = m_Grid.GetGridCursorCol();
+        if( !m_UseCursorAsFocus )
+            return cells;
 
-            if( cursorRow >= 0 && cursorCol >= 0 )
-                cells.emplace_back( cursorRow, cursorCol );
-        }
+        const int cursorRow = m_Grid.GetGridCursorRow();
+        const int cursorCol = m_Grid.GetGridCursorCol();
+
+        if( cursorRow >= 0 && cursorCol >= 0 )
+            return { { cursorRow, cursorCol } };
 
         const wxGridCellCoordsArray selected = m_Grid.GetSelectedCells();
 
@@ -289,8 +289,7 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromWxWindowGrids(
         if( grids.size() > 1 )
             tableTitle << wxString::Format( wxS( " %zu" ), ii + 1 );
 
-        const bool gridHasFocus =
-                !focusedWindow || containsWindow( *grids[ii], focusedWindow );
+        const bool gridHasFocus = containsWindow( *grids[ii], focusedWindow );
         WX_GRID_PANEL_STATE_IO gridIo( *grids[ii], gridHasFocus );
         std::optional<std::pair<int, int>> focus;
         state["tables"].push_back(

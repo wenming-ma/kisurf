@@ -150,7 +150,7 @@ public:
     bool RejectLatestSuggestion();
     bool RecoverLatestProviderFailure();
     bool HandlePreviewShortcut( int aKeyCode, bool aHasModifier = false,
-                                bool aFocusInsideAgentPanel = false );
+                                bool aFocusInsideAgentPanel = false, uint64_t aDisplayedId = 0 );
     bool HandlePreviewPointer( bool aFocusInsideAgentPanel = false );
     bool HandleNextActionSemanticEvent(
             const wxString& aReason = wxS( "semantic_event" ) );

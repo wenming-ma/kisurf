@@ -23,6 +23,7 @@
 
 class wxGrid;
 class wxPropertyGrid;
+struct AI_REVIEWED_GRID_CELL;
 
 struct KICOMMON_API AI_STRUCTURED_SURFACE_PREVIEW_TARGET
 {
@@ -36,6 +37,7 @@ struct KICOMMON_API AI_STRUCTURED_SURFACE_PREVIEW_TARGET
     wxString m_TargetPath;
     wxString m_PreviousValue;
     wxString m_ProposedValue;
+    wxString m_ProposedJson;
     wxString m_Severity;
     wxString m_Message;
     bool     m_HasPreviousValue = false;
@@ -99,6 +101,9 @@ public:
             wxColour aPreviewBackground = wxColour( 255, 244, 188 ),
             wxColour aPreviewText = wxColour( 25, 22, 15 ) );
 
+    bool CollectReviewedCells( uint64_t aPreviewId, std::vector<AI_REVIEWED_GRID_CELL>& aCells,
+                               wxString& aError ) const;
+
     bool ShowCellPreview(
             const AI_STRUCTURED_SURFACE_PREVIEW_TARGET& aTarget,
             wxString& aError ) override;
@@ -115,6 +120,7 @@ private:
         int      m_Column = 0;
         wxGridCellAttrPtr m_Original;
         wxGridCellAttrPtr m_Decoration;
+        AI_STRUCTURED_SURFACE_PREVIEW_TARGET m_Target;
     };
 
     bool resolveCell( const AI_STRUCTURED_SURFACE_PREVIEW_TARGET& aTarget,

@@ -1513,6 +1513,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventExpiresStaleSuggestionBeforeActiveG
 
     const size_t expirePos = eventBody.find( "m_Model->ExpireSuggestions" );
     const size_t activeGatePos = eventBody.find( "LatestActiveSuggestionId" );
+    const std::string queue = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::QueueNextActionSemanticEvent(",
+            "void AI_AGENT_PANEL::resumeDeferredNextActionSemanticEvent(" );
+    BOOST_CHECK_EQUAL( queue.find( "LatestActiveSuggestionId" ), std::string::npos );
 
     BOOST_REQUIRE( expirePos != std::string::npos );
     BOOST_REQUIRE( activeGatePos != std::string::npos );

@@ -14,7 +14,10 @@
 #include <kisurf/ai/ai_accept_applier.h>
 
 #include <wx/arrstr.h>
+#include <wx/grid.h>
+#include <wx/weakref.h>
 
+#include <functional>
 #include <memory>
 #include <string>
 #include <utility>
@@ -54,6 +57,30 @@ public:
 
 private:
     wxString& m_SurfaceStateJson;
+};
+
+struct AI_REVIEWED_GRID_CELL
+{
+    wxWeakRef<wxGrid> grid;
+    int               row;
+    int               column;
+    wxString          surfaceId, tableId, rowId, columnId;
+    wxString          original, proposed, proposedJson;
+};
+
+/** Only journal changes matching the visible, still-owned cell decorations can be committed. */
+class KICOMMON_API AI_REVIEWED_GRID_PAGE_BACKEND final : public AI_STRUCTURED_SURFACE_STATE_BACKEND
+{
+public:
+    using COLLECT = std::function<bool( std::vector<AI_REVIEWED_GRID_CELL>&, wxString& )>;
+    explicit AI_REVIEWED_GRID_PAGE_BACKEND( COLLECT aCollect ) : m_Collect( std::move( aCollect ) ) {}
+    bool BeginSurfaceTransaction( const AI_EXECUTION_SESSION&, wxString&, wxString& ) override;
+    bool CommitSurfaceTransaction( const wxString&, bool, wxString& ) override;
+    void AbortSurfaceTransaction() override { m_Original.clear(); }
+
+private:
+    COLLECT  m_Collect;
+    wxString m_Original;
 };
 
 

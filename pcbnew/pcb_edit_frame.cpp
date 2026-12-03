@@ -364,7 +364,10 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
                 AI_CONTEXT_SNAPSHOT snapshot = index.BuildSnapshot();
 
-                if( m_aiToolStateProvider )
+                // A quasi-modal Board Setup suspends the canvas selection/router.
+                if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
+                    AiUpsertPanelStateRecord( snapshot, m_boardSetupDlg->SemanticPanelStateRecord() );
+                else if( m_aiToolStateProvider )
                 {
                     snapshot.m_ToolState = m_aiToolStateProvider->BuildToolState( snapshot.m_Version );
                     AppendAiToolStateAnchors( snapshot );
@@ -375,10 +378,6 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                     snapshot.m_Actions = AI_ACTION_CATALOG::Build(
                             GetToolManager()->GetActionManager(), AI_EDITOR_KIND::Pcb, 128 );
                 }
-
-                if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
-                    AiUpsertPanelStateRecord( snapshot,
-                                              m_boardSetupDlg->SemanticPanelStateRecord() );
 
                 return snapshot;
             },
@@ -402,15 +401,14 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 if( !suggestion )
                     return false;
 
+                if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
+                    return m_boardSetupDlg->PreviewAiSuggestion( aModel, aSuggestionId );
+
                 std::optional<VECTOR2I> delta =
                         ParseAiSuggestionMoveDelta( suggestion->m_ArgumentsJson );
                 KISURF_AI_PCB_OBJECT_RESOLVER resolver( *GetBoard() );
                 KISURF_AI_PCB_PREVIEW_ADAPTER adapter( resolver, *GetCanvas()->GetView(),
                                                         delta );
-
-                if( m_boardSetupDlg && m_boardSetupDlg->IsShown() )
-                    return m_boardSetupDlg->PreviewAiSuggestion(
-                            aModel, aSuggestionId, &adapter );
 
                 AI_PREVIEW_MANAGER            session( adapter );
                 const bool shown = aModel.PreviewSuggestion( aSuggestionId, session );
@@ -427,7 +425,11 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 bool accepted = false;
                 wxString failure;
 
-                if( m_aiSessionApplyAdapter && m_aiSessionValidationService )
+                const bool inTableDialog = m_boardSetupDlg && m_boardSetupDlg->IsShown();
+                if( inTableDialog )
+                    accepted = m_boardSetupDlg->AcceptAiSuggestion( aModel, aSuggestionId,
+                                                                    aCurrentContextVersion, failure );
+                else if( m_aiSessionApplyAdapter && m_aiSessionValidationService )
                 {
                     ROUTER_TOOL* router = GetToolManager()->GetTool<ROUTER_TOOL>();
                     KISURF_AI_ROUTING_APPLY_ADAPTER routeAdapter( *GetBoard(),
@@ -445,7 +447,7 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                                       aCurrentContextVersion, &failure );
                 }
 
-                if( !accepted && failure.empty() )
+                if( !accepted && !inTableDialog && failure.empty() )
                 {
                     BOARD_COMMIT commit( GetToolManager(), true, false );
                     KISURF_AI_PCB_OBJECT_RESOLVER resolver( *GetBoard() );
@@ -2156,6 +2158,12 @@ void PCB_EDIT_FRAME::ShowBoardSetupDialog( const wxString& aInitialPage, wxWindo
 
     // Reset m_boardSetupDlg after the dialog is closed
     m_boardSetupDlg = nullptr;
+}
+
+
+bool PCB_EDIT_FRAME::HandleAiTableSuggestionKey( uint64_t aSuggestionId, int aKey )
+{
+    return m_agentPanel && m_agentPanel->HandlePreviewShortcut( aKey, false, false, aSuggestionId );
 }
 
 

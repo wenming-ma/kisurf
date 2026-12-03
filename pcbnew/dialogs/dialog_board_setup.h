@@ -29,7 +29,7 @@
 #include <vector>
 
 class AI_AGENT_PANEL_MODEL;
-class AI_PREVIEW_ADAPTER;
+struct AI_NEXT_ACTION_CONTEXT_VERSION;
 class AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO;
 class PCB_EDIT_FRAME;
 class PANEL_SETUP_CONSTRAINTS;
@@ -54,9 +54,9 @@ public:
     ~DIALOG_BOARD_SETUP();
 
     AI_PANEL_STATE_RECORD SemanticPanelStateRecord();
-    bool PreviewAiSuggestion( AI_AGENT_PANEL_MODEL& aModel,
-                              uint64_t aSuggestionId,
-                              AI_PREVIEW_ADAPTER* aWorkspaceAdapter = nullptr );
+    bool PreviewAiSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId );
+    bool AcceptAiSuggestion( AI_AGENT_PANEL_MODEL&, uint64_t, const AI_NEXT_ACTION_CONTEXT_VERSION&,
+                             wxString& aFailure );
     void ClearAiSuggestionPreview();
 
 protected:
@@ -95,6 +95,10 @@ private:
     size_t m_embeddedFilesPage;
     size_t m_tuningProfilesPage;
     uint64_t m_aiActivePreviewId = 0;
+    uint64_t m_aiSuggestionId = 0;
+    int      m_aiPreviewPage = wxNOT_FOUND;
+    wxString m_aiPreviewPageState;
+    bool     m_aiWritingCells = false;
     std::vector<wxWindow*> m_aiSemanticObservedWindows;
     std::vector<std::unique_ptr<AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO>>
             m_aiGridPreviewOverlayIos;

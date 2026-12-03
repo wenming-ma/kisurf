@@ -964,6 +964,14 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 ## 12. Source Spike Status And Remaining Verification
 
+While Board Setup owns the workspace, the suspended canvas tool is not the
+current work state. A native grid commit or cell transition can start one
+structured-surface step; opening the dialog or typing does not. A published
+proposal is bound to the focused table/cell and its observed values. A later
+semantic event must check that binding before deciding to keep the proposal.
+Tab applies only the displayed, reviewed cells to the dialog, not to the
+project. Board Setup's own OK and Cancel retain their native meanings.
+
 统一 tool registry / executor 已经成为 Chat production path 和 Next Action provider loop 的主入口。本节不再描述“迁移前置条件”，而是保留必须持续验证的源码 spike 主题：它们用于证明 execution runtime / policy plane 能稳定承载 Chat live execution 和 Next Action speculative execution，并指导后续新增工具不要绕开当前边界。
 
 1. **Speculative state representation**
@@ -1078,8 +1086,17 @@ PCB Placement has since passed a native GUI Tab-accept test on a copy of ECC83:
 moving P5 and refilling zones was observed in the editor and persisted on disk.
 Cursor motion alone is not a publish, expiry or accept dependency. Document,
 selection, tool and semantic-event changes remain dependencies. The same GUI
-test rejected a second published proposal without modifying the board. This
-does not establish routing, in-flight supersession or table-fill acceptance.
+test rejected a second published proposal without modifying the board.
+
+Board Setup / Text & Graphics / Defaults passed a Visual Studio native GUI
+test on a temporary PIC programmer project with a loopback provider. A grid
+transition triggered observation, a Python surface patch, render, validation
+and review. Silk line width displayed 0.23 mm as a highlighted proposal.
+Moving to another cell removed it before a new proposal appeared. Tab accepted
+the displayed value into the dialog; Cancel and reopen restored 0.1 mm.
+Repeating Tab, OK and Save persisted silk_line_width=0.23 in the project file,
+without changing copper_line_width=0.2. This verifies the editor interaction,
+not the quality of a commercial model's autofill suggestions or every grid type.
 
 ## 14. Final Architecture Rule
 

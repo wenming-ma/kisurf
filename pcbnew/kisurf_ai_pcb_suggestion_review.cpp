@@ -6,6 +6,7 @@
 #include <kisurf/ai/ai_edit_session.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
+#include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf_ai_pcb_move_edit_adapter.h>
 #include <kisurf_ai_pcb_operation_edit_adapter.h>
@@ -54,12 +55,13 @@ wxString jsonText( const nlohmann::json& aJson )
 std::optional<AI_SESSION_OPERATION_KIND> operationKindFromId(
         const std::string& aKind )
 {
-    static constexpr std::array<AI_SESSION_OPERATION_KIND, 27> kinds = { {
+    static constexpr AI_SESSION_OPERATION_KIND kinds[] = {
         AI_SESSION_OPERATION_KIND::Checkpoint,
         AI_SESSION_OPERATION_KIND::RollbackTo,
         AI_SESSION_OPERATION_KIND::QueryBoardSummary,
         AI_SESSION_OPERATION_KIND::QueryItems,
         AI_SESSION_OPERATION_KIND::QueryItem,
+        AI_SESSION_OPERATION_KIND::QueryUnplacedFootprints,
         AI_SESSION_OPERATION_KIND::QuerySelection,
         AI_SESSION_OPERATION_KIND::QueryNets,
         AI_SESSION_OPERATION_KIND::QueryLayers,
@@ -81,19 +83,15 @@ std::optional<AI_SESSION_OPERATION_KIND> operationKindFromId(
         AI_SESSION_OPERATION_KIND::SetItemProperties,
         AI_SESSION_OPERATION_KIND::SetMetadata,
         AI_SESSION_OPERATION_KIND::RefillZones,
-        AI_SESSION_OPERATION_KIND::RebuildConnectivity
-    } };
+        AI_SESSION_OPERATION_KIND::RebuildConnectivity,
+        AI_SESSION_OPERATION_KIND::ApplySurfacePatch,
+        AI_SESSION_OPERATION_KIND::RunValidation
+    };
 
     for( AI_SESSION_OPERATION_KIND kind : kinds )
     {
         if( toUtf8String( AiSessionOperationKindId( kind ) ) == aKind )
             return kind;
-    }
-
-    if( toUtf8String( AiSessionOperationKindId(
-                AI_SESSION_OPERATION_KIND::RunValidation ) ) == aKind )
-    {
-        return AI_SESSION_OPERATION_KIND::RunValidation;
     }
 
     return std::nullopt;
@@ -585,13 +583,11 @@ bool runAcceptGateValidation( AI_EXECUTION_SESSION& aSession,
 
     return true;
 }
-} // namespace
-
-bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
-                            AI_ACCEPT_APPLY_ADAPTER& aSessionApplyAdapter,
-                            AI_SESSION_VALIDATION_SERVICE& aValidationService,
-                            const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion,
-                            wxString* aFailure )
+bool acceptReviewedSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
+                               AI_ACCEPT_APPLY_ADAPTER& aSessionApplyAdapter,
+                               const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentContextVersion,
+                               const std::function<bool( AI_EXECUTION_SESSION&, wxString& )>& aValidate,
+                               wxString* aFailure )
 {
     if( aFailure )
         aFailure->clear();
@@ -661,7 +657,7 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
         return refuse( { wxS( "session_journal_invalid" ) }, error );
     }
 
-    if( !runAcceptGateValidation( *session, aValidationService, error ) )
+    if( !aValidate( *session, error ) )
     {
         return refuse( { wxS( "accept_validation_failed" ) }, error );
     }
@@ -677,6 +673,53 @@ bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId
 
     recordAcceptGateResult( aModel, aSuggestionId, true, {} );
     return aModel.MarkSuggestionAccepted( aSuggestionId );
+}
+} // namespace
+
+
+bool AcceptAiGridSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aId,
+                             AI_REVIEWED_GRID_PAGE_BACKEND& aBackend,
+                             const AI_NEXT_ACTION_CONTEXT_VERSION& aContext, wxString& aFailure )
+{
+    AI_STRUCTURED_SURFACE_APPLY_ADAPTER adapter( aBackend );
+    return acceptReviewedSuggestion( aModel, aId, adapter, aContext,
+            []( AI_EXECUTION_SESSION& session, wxString& error )
+            {
+                bool hasPatch = false;
+                for( const auto& op : session.Journal().Operations() )
+                {
+                    if( op.m_Kind == AI_SESSION_OPERATION_KIND::ApplySurfacePatch )
+                        hasPatch = true;
+                    else if( op.IsMutation() && op.m_Kind != AI_SESSION_OPERATION_KIND::RunValidation )
+                    {
+                        error = _( "Board edits cannot be accepted from a table." );
+                        return false;
+                    }
+                }
+                if( !hasPatch )
+                    error = _( "There is no table edit in this proposal." );
+                return hasPatch;
+            }, &aFailure );
+}
+
+
+bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aId,
+                            AI_ACCEPT_APPLY_ADAPTER& aAdapter, AI_SESSION_VALIDATION_SERVICE& aValidation,
+                            const AI_NEXT_ACTION_CONTEXT_VERSION& aContext, wxString* aFailure )
+{
+    return acceptReviewedSuggestion( aModel, aId, aAdapter, aContext,
+            [&]( AI_EXECUTION_SESSION& session, wxString& error )
+            {
+                for( const auto& op : session.Journal().Operations() )
+                {
+                    if( op.m_Kind == AI_SESSION_OPERATION_KIND::ApplySurfacePatch )
+                    {
+                        error = _( "This table edit requires its original dialog." );
+                        return false;
+                    }
+                }
+                return runAcceptGateValidation( session, aValidation, error );
+            }, aFailure );
 }
 
 bool AcceptAiPcbSuggestion( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,

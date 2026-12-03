@@ -957,6 +957,134 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::BeginSurfaceTransaction(
 }
 
 
+namespace
+{
+bool reviewedPageState( const std::vector<AI_REVIEWED_GRID_CELL>& aCells, bool aProposed,
+                        nlohmann::json& aState, wxString& aError )
+{
+    aState = nlohmann::json::object();
+    for( const AI_REVIEWED_GRID_CELL& cell : aCells )
+    {
+        if( !cell.grid || cell.surfaceId.empty() || cell.tableId.empty() || cell.rowId.empty()
+            || cell.columnId.empty() || cell.row < 0 || cell.column < 0
+            || cell.row >= cell.grid->GetNumberRows() || cell.column >= cell.grid->GetNumberCols()
+            || cell.grid->IsCellEditControlShown() || !cell.grid->IsEditable()
+            || cell.grid->IsReadOnly( cell.row, cell.column )
+            || cell.grid->GetCellValue( cell.row, cell.column ) != cell.original )
+        {
+            aError = wxS( "The reviewed grid cell is no longer editable or has changed." );
+            return false;
+        }
+
+        auto& cells = aState["surfaces"][toUtf8String( cell.surfaceId )]["tables"]
+                            [toUtf8String( cell.tableId )]["rows"][toUtf8String( cell.rowId )]["cells"];
+        const std::string col = toUtf8String( cell.columnId );
+        if( cells.contains( col ) )
+        {
+            aError = wxS( "Duplicate cell in the displayed proposal." );
+            return false;
+        }
+        if( aProposed )
+        {
+            auto value = nlohmann::json::parse( toUtf8String( cell.proposedJson ), nullptr, false );
+            if( !value.is_primitive() )
+            {
+                aError = wxS( "The displayed cell has no scalar proposed value." );
+                return false;
+            }
+            cells[col] = std::move( value );
+        }
+        else
+            cells[col] = toUtf8String( cell.original );
+    }
+    if( aCells.empty() )
+        aError = wxS( "No reviewed table cells are visible." );
+    return !aCells.empty();
+}
+}
+
+
+bool AI_REVIEWED_GRID_PAGE_BACKEND::BeginSurfaceTransaction( const AI_EXECUTION_SESSION&,
+                                                            wxString& aState, wxString& aError )
+{
+    std::vector<AI_REVIEWED_GRID_CELL> cells;
+    nlohmann::json original;
+    if( !m_Collect( cells, aError ) || !reviewedPageState( cells, false, original, aError ) )
+        return false;
+    m_Original = wxString::FromUTF8( original.dump() );
+    aState = m_Original;
+    return true;
+}
+
+
+bool AI_REVIEWED_GRID_PAGE_BACKEND::CommitSurfaceTransaction( const wxString& aState, bool aChanged,
+                                                             wxString& aError )
+{
+    const auto replayed = objectFromJsonText( aState );
+    std::vector<AI_REVIEWED_GRID_CELL> cells;
+    auto preflight = [&]
+    {
+        cells.clear();
+        nlohmann::json original, expected;
+        if( !m_Collect( cells, aError ) || !reviewedPageState( cells, false, original, aError )
+            || !reviewedPageState( cells, true, expected, aError ) )
+            return false;
+        if( !aChanged || original != objectFromJsonText( m_Original ) || expected != replayed )
+        {
+            aError = wxS( "The journal does not match the displayed grid changes." );
+            return false;
+        }
+        return true;
+    };
+    if( !preflight() )
+        return false;
+
+    for( const auto& cell : cells )
+    {
+        if( !cell.grid )
+        {
+            aError = wxS( "The reviewed grid closed during native validation." );
+            return false;
+        }
+        wxGridEvent event( cell.grid->GetId(), wxEVT_GRID_CELL_CHANGING, cell.grid.get(),
+                           cell.row, cell.column );
+        event.SetString( cell.proposed );
+        cell.grid->GetEventHandler()->ProcessEvent( event );
+        if( !event.IsAllowed() )
+        {
+            aError = wxS( "The editor rejected a proposed cell value." );
+            return false;
+        }
+    }
+    // Native validators may have changed the page or the selection.
+    if( !preflight() )
+        return false;
+
+    for( const auto& cell : cells )
+    {
+        wxString value = cell.proposed;
+        if( cell.proposedJson == "true" || cell.proposedJson == "false" )
+        {
+            wxGridCellEditorPtr editor( cell.grid->GetCellEditor( cell.row, cell.column ) );
+            if( dynamic_cast<wxGridCellBoolEditor*>( editor.get() ) )
+                value = cell.proposedJson == "true" ? "1" : "";
+        }
+        cell.grid->SetCellValue( cell.row, cell.column, value );
+    }
+    for( const auto& cell : cells )
+    {
+        if( !cell.grid )
+            continue;
+        wxGridEvent event( cell.grid->GetId(), wxEVT_GRID_CELL_CHANGED, cell.grid.get(),
+                           cell.row, cell.column );
+        event.SetString( cell.original );
+        cell.grid->GetEventHandler()->ProcessEvent( event );
+    }
+    AbortSurfaceTransaction();
+    return true;
+}
+
+
 wxString AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::readGridState() const
 {
     const std::vector<std::pair<int, int>> selectedCells =
@@ -1675,6 +1803,9 @@ bool AI_STRUCTURED_SURFACE_APPLY_ADAPTER::ApplyOperation(
         aError = wxS( "Structured surface transaction has not started." );
         return false;
     }
+
+    if( aOperation.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
+        return true; // Already checked by the accept gate; no table write to replay.
 
     if( aOperation.m_Kind != AI_SESSION_OPERATION_KIND::ApplySurfacePatch )
     {

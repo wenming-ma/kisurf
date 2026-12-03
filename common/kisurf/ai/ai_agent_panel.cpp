@@ -2711,11 +2711,12 @@ bool AI_AGENT_PANEL::RejectLatestSuggestion()
 
 
 bool AI_AGENT_PANEL::HandlePreviewShortcut( int aKeyCode, bool aHasModifier,
-                                            bool aFocusInsideAgentPanel )
+                                            bool aFocusInsideAgentPanel, uint64_t aDisplayedId )
 {
     AI_AGENT_PREVIEW_SHORTCUT_VIEW view;
     view.m_NextActionAgentEnabled = NextActionAgentEnabled();
-    view.m_HasActiveSuggestion = m_Model->LatestActiveSuggestionId().has_value();
+    auto active = m_Model->LatestActiveSuggestionId();
+    view.m_HasActiveSuggestion = active && ( !aDisplayedId || *active == aDisplayedId );
     view.m_HasModifier = aHasModifier;
     view.m_FocusInsideAgentPanel = aFocusInsideAgentPanel;
 
@@ -3091,9 +3092,6 @@ void AI_AGENT_PANEL::QueueNextActionSemanticEvent( const wxString& aReason )
         updateComposerStatus();
         return;
     }
-
-    if( m_Model->LatestActiveSuggestionId().has_value() )
-        return;
 
     m_NextActionSemanticTickPending = false;
     if( m_NextActionDispatchQueued )

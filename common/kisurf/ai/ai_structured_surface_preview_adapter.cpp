@@ -10,6 +10,7 @@
  */
 
 #include <kisurf/ai/ai_structured_surface_preview_adapter.h>
+#include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 
 #include <algorithm>
 #include <charconv>
@@ -214,13 +215,12 @@ std::optional<AI_STRUCTURED_SURFACE_PREVIEW_TARGET> targetFromOverlay(
         target.m_HasPreviousValue = true;
     }
 
-    if( entry.contains( "proposed_value" ) )
-        target.m_ProposedValue = jsonValueToWx( entry["proposed_value"] );
-    else if( entry.contains( "value" ) )
-        target.m_ProposedValue = jsonValueToWx( entry["value"] );
-    else
+    const auto proposed = entry.find( entry.contains( "proposed_value" ) ? "proposed_value" : "value" );
+    if( proposed == entry.end() || !proposed->is_primitive() )
         return std::nullopt;
 
+    target.m_ProposedValue = jsonValueToWx( *proposed );
+    target.m_ProposedJson = fromUtf8String( proposed->dump() );
     if( entry.contains( "value_changed" )
         && entry["value_changed"].is_boolean() )
     {
@@ -396,6 +396,7 @@ bool AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO::ShowCellPreview(
     }
 
     CELL_STYLE previous;
+    previous.m_Target = aTarget;
     previous.m_PreviewId = aTarget.m_PreviewId;
     previous.m_Row = row;
     previous.m_Column = column;
@@ -412,6 +413,33 @@ bool AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO::ShowCellPreview(
     m_Grid.ForceRefresh();
 
     aError.clear();
+    return true;
+}
+
+
+bool AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO::CollectReviewedCells(
+        uint64_t aPreviewId, std::vector<AI_REVIEWED_GRID_CELL>& aCells, wxString& aError ) const
+{
+    for( const CELL_STYLE& applied : m_AppliedCells )
+    {
+        const auto& target = applied.m_Target;
+        int row = -1, column = -1;
+        if( applied.m_PreviewId != aPreviewId || !resolveCell( target, row, column )
+            || row != applied.m_Row || column != applied.m_Column
+            || !m_Grid.IsEditable() || m_Grid.IsReadOnly( row, column )
+            || m_Grid.IsCellEditControlShown()
+            || m_Grid.GetTable()->GetAttrPtr( row, column, wxGridCellAttr::Cell ) != applied.m_Decoration
+            || m_Grid.GetCellValue( row, column ) != target.m_PreviousValue )
+        {
+            aError = wxS( "The reviewed cell changed or is no longer available." );
+            return false;
+        }
+
+        aCells.push_back( { &m_Grid, row, column, target.m_SurfaceId, target.m_TableId,
+                            target.m_RowId, target.m_ColumnId, target.m_PreviousValue,
+                            target.m_ProposedValue, target.m_ProposedJson } );
+    }
+
     return true;
 }
 

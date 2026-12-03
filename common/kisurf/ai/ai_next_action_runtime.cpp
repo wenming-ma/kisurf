@@ -190,10 +190,9 @@ nlohmann::json boundedWorkStatePacketJson( nlohmann::json aPacket )
 }
 
 
-wxString fnv1a64Fingerprint( const wxString& aText )
+uint64_t fnv1a64( const std::string& text )
 {
-    const std::string text = toUtf8String( aText );
-    uint64_t          hash = 14695981039346656037ULL;
+    uint64_t hash = 14695981039346656037ULL;
 
     for( unsigned char ch : text )
     {
@@ -201,8 +200,14 @@ wxString fnv1a64Fingerprint( const wxString& aText )
         hash *= 1099511628211ULL;
     }
 
+    return hash;
+}
+
+
+wxString fnv1a64Fingerprint( const wxString& aText )
+{
     return wxString::Format( wxS( "fnv1a64:%016llx" ),
-                             static_cast<unsigned long long>( hash ) );
+                             static_cast<unsigned long long>( fnv1a64( toUtf8String( aText ) ) ) );
 }
 
 
@@ -9297,8 +9302,38 @@ nlohmann::json surfacePatchDiffEntriesJson( const nlohmann::json& aArgs,
 }
 
 
+nlohmann::json observedGridValues( const AI_CONTEXT_SNAPSHOT& aSnapshot, const std::string& aSurfaceId )
+{
+    nlohmann::json surface = nlohmann::json::object();
+    for( const AI_PANEL_STATE_RECORD& panel : aSnapshot.m_PanelStates )
+    {
+        if( toUtf8String( panel.m_Id ) != aSurfaceId )
+            continue;
+
+        const auto state = objectFromJsonText( panel.m_StateJson );
+        if( !state.contains( "tables" ) || !state["tables"].is_array() )
+            break;
+
+        for( const auto& table : state["tables"] )
+        {
+            const std::string id = jsonStringOrEmpty( table, "id" );
+            if( id.empty() || !table.contains( "rows" ) || !table["rows"].is_array() )
+                continue;
+            for( const auto& row : table["rows"] )
+            {
+                const std::string rowId = jsonStringOrEmpty( row, "id" );
+                if( !rowId.empty() && row.contains( "cells" ) && row["cells"].is_object() )
+                    surface["tables"][id]["rows"][rowId]["cells"] = row["cells"];
+            }
+        }
+        break;
+    }
+    return surface;
+}
+
+
 nlohmann::json surfacePatchPreviewFactsJson(
-        const AI_EXECUTION_SESSION& aSession )
+        const AI_EXECUTION_SESSION& aSession, const AI_CONTEXT_SNAPSHOT* aSnapshot = nullptr )
 {
     nlohmann::json previews = nlohmann::json::array();
     nlohmann::json surfaceState = nlohmann::json::object();
@@ -9329,7 +9364,12 @@ nlohmann::json surfacePatchPreviewFactsJson(
                   { "result", result } };
 
         if( args.contains( "surface_id" ) && args["surface_id"].is_string() )
+        {
             preview["surface_id"] = args["surface_id"];
+            const std::string surfaceId = args["surface_id"].get<std::string>();
+            if( aSnapshot && !surfaceState["surfaces"].contains( surfaceId ) )
+                surfaceState["surfaces"][surfaceId] = observedGridValues( *aSnapshot, surfaceId );
+        }
 
         if( args.contains( "table_id" ) && args["table_id"].is_string() )
             preview["table_id"] = args["table_id"];
@@ -9448,8 +9488,16 @@ AI_NEXT_ACTION_CONTEXT_VERSION AiNextActionContextVersionFromSnapshot(
     version.m_ContextVersion = aSnapshot.m_Version;
     version.m_ToolModeVersion =
             static_cast<uint64_t>( aSnapshot.m_ToolState.m_Kind );
-    version.m_UiFocusVersion =
-            static_cast<uint64_t>( aSnapshot.m_PanelStates.size() );
+    for( const AI_PANEL_STATE_RECORD& panel : aSnapshot.m_PanelStates )
+    {
+        if( panel.m_Id == wxS( "agent.panel" ) || panel.m_FocusedControlId.IsEmpty() )
+            continue;
+
+        nlohmann::json focus = { toUtf8String( panel.m_Id ), toUtf8String( panel.m_FocusedControlId ),
+                                 toUtf8String( panel.m_StateJson ) };
+        version.m_UiFocusVersion = fnv1a64( focus.dump() );
+        break;
+    }
     version.m_ActivitySequence = aActivitySequence;
     version.m_ViewportFingerprint = viewportFingerprintForSnapshot( aSnapshot );
     version.m_CursorRegionFingerprint =
@@ -14599,7 +14647,8 @@ void attachNextActionValidationIssueCrops( AI_ARTIFACT_STORE* aStore,
 
 void attachNextActionBoardViewFacts( AI_TOOL_CALL_RECORD& aToolCall, AI_TOOL_INVOCATION_RESULT& aResult,
                                      AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
-                                     const AI_EXECUTION_SESSION*    aAttemptSession )
+                                     const AI_EXECUTION_SESSION*    aAttemptSession,
+                                     const AI_CONTEXT_SNAPSHOT& aSnapshot )
 {
     if( !aAttempt || !aAttemptSession || aToolCall.m_ToolName != wxS( "kisurf_get_board_view" ) || !aResult.m_Allowed
         || !aResult.m_Executed )
@@ -14608,7 +14657,7 @@ void attachNextActionBoardViewFacts( AI_TOOL_CALL_RECORD& aToolCall, AI_TOOL_INV
     }
 
     nlohmann::json payload = nextActionToolResultPayloadJson( aResult.m_ResultJson );
-    nlohmann::json surfacePatchPreviews = surfacePatchPreviewFactsJson( *aAttemptSession );
+    nlohmann::json surfacePatchPreviews = surfacePatchPreviewFactsJson( *aAttemptSession, &aSnapshot );
     const bool     renderValid = aResult.m_Visual.HasPixels();
 
     payload["render_valid"] = renderValid;
@@ -14688,7 +14737,8 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                 aToolCall.m_ResultJson = aResult.m_ResultJson;
                 aToolCall.m_Visual = aResult.m_Visual;
 
-                attachNextActionBoardViewFacts( aToolCall, aResult, aAttempt, aFrame );
+                attachNextActionBoardViewFacts( aToolCall, aResult, aAttempt, aFrame,
+                                                aObservation.m_ContextSnapshot );
 
                 attachNextActionValidationIssueCrops( m_ArtifactStore, aRequest,
                                                       aToolCall );
@@ -15348,80 +15398,30 @@ wxString surfacePatchOverlayMessage( const nlohmann::json& aEntry )
 }
 
 
-void showSurfacePatchPreviewOverlaysFromToolRecords(
-        const nlohmann::json& aToolRecords,
+void showSurfacePatchPreviewOverlays(
+        const AI_SUGGESTION_RECORD& aSuggestion,
         AI_PREVIEW_MANAGER& aPreviewManager )
 {
-    if( !aToolRecords.is_array() )
+    const auto provenance = parseObjectBody( aSuggestion.m_RuntimeProvenanceJson );
+    auto patches = provenance.find( "reviewed_surface_patches" );
+    if( patches == provenance.end() || !patches->is_array() )
         return;
 
     size_t fallbackIndex = 0;
-
-    for( const nlohmann::json& toolRecord : aToolRecords )
+    for( const auto& preview : *patches )
     {
-        if( !toolRecord.is_object() || !toolRecord.contains( "result" )
-            || !toolRecord["result"].is_object() )
-        {
+        if( !preview.contains( "surface_patch_diff_entries" )
+            || !preview["surface_patch_diff_entries"].is_array() )
             continue;
-        }
-
-        const nlohmann::json& result =
-                nextActionPayloadOrSelf( toolRecord["result"] );
-
-        if( !result.contains( "surface_patch_previews" )
-            || !result["surface_patch_previews"].is_array() )
+        for( const auto& entry : preview["surface_patch_diff_entries"] )
         {
-            continue;
-        }
-
-        for( const nlohmann::json& preview : result["surface_patch_previews"] )
-        {
-            if( !preview.is_object()
-                || !preview.contains( "surface_patch_diff_entries" )
-                || !preview["surface_patch_diff_entries"].is_array() )
-            {
-                continue;
-            }
-
-            for( const nlohmann::json& entry :
-                 preview["surface_patch_diff_entries"] )
-            {
-                if( !entry.is_object() )
-                    continue;
-
+            if( entry.is_object() )
                 aPreviewManager.ShowItemOverlay(
                         surfacePatchOverlayItemLabel( entry, fallbackIndex++ ),
                         wxS( "structured_surface_patch" ), wxS( "preview" ),
                         surfacePatchOverlayMessage( entry ),
                         fromUtf8String( entry.dump() ) );
-            }
         }
-    }
-}
-
-
-void showSurfacePatchPreviewOverlays(
-        const AI_SUGGESTION_RECORD& aSuggestion,
-        AI_PREVIEW_MANAGER& aPreviewManager )
-{
-    nlohmann::json provenance =
-            parseObjectBody( aSuggestion.m_RuntimeProvenanceJson );
-
-    if( !provenance.is_object() )
-        return;
-
-    if( provenance.contains( "provider_tool_results" ) )
-    {
-        showSurfacePatchPreviewOverlaysFromToolRecords(
-                provenance["provider_tool_results"], aPreviewManager );
-    }
-
-    if( provenance.contains( "attempt" ) && provenance["attempt"].is_object()
-        && provenance["attempt"].contains( "provider_tool_results" ) )
-    {
-        showSurfacePatchPreviewOverlaysFromToolRecords(
-                provenance["attempt"]["provider_tool_results"],
-                aPreviewManager );
     }
 }
 
@@ -16333,6 +16333,10 @@ AI_SUGGESTION_RECORD AI_NEXT_ACTION_RUNTIME::publishAttempt(
                 nlohmann::json::parse( toUtf8String(
                         aPublish.m_GateResult.AsJsonText() ) ) },
               { "attempt", attemptProvenance } };
+    // Earlier renders can describe rolled-back edits; only publish the reviewed render.
+    auto render = parseObjectBody( aAttempt.m_RenderOutputsJson );
+    if( render.contains( "surface_patch_previews" ) )
+        provenance["reviewed_surface_patches"] = std::move( render["surface_patch_previews"] );
     suggestion.m_RuntimeProvenanceJson = fromUtf8String( provenance.dump() );
     return suggestion;
 }
