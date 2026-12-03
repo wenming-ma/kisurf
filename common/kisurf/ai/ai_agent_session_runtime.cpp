@@ -1,6 +1,7 @@
 #include <kisurf/ai/ai_agent_session_runtime.h>
 
 #include <kisurf/ai/ai_provider_input_compiler.h>
+#include <kisurf/ai/ai_tool_execution.h>
 
 #include <nlohmann/json.hpp>
 
@@ -246,8 +247,6 @@ wxString AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
 
     const size_t omittedMessageCount =
             aMessages.size() - aProjectedMessages.size();
-    const wxString summary = TranscriptSummary( aMessages );
-
     wxString text;
     text << aContextLabel
          << wxS( " history summary: older " )
@@ -255,7 +254,47 @@ wxString AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
          << wxS( " messages were omitted "
                  "because the active context reached the provider input budget. "
                  "Recent complete messages are still provided as role messages." );
-    text << wxS( "\nConversation summary: " ) << summary;
+    // Keep the original request and recent evidence of each kind. A run of tool
+    // calls should not displace the engineer's last correction or constraint.
+    constexpr size_t maxEntriesPerRole = 4;
+    constexpr size_t excerptChars = 384;
+    size_t firstUser = 0;
+    while( firstUser < omittedMessageCount && aMessages[firstUser].m_Role != wxS( "user" ) )
+        ++firstUser;
+
+    std::vector<wxString> recent;
+    size_t userCount = 0, assistantCount = 0, toolCount = 0;
+    for( size_t i = omittedMessageCount; i > 0; --i )
+    {
+        const AI_MODEL_MESSAGE& msg = aMessages[i - 1];
+        if( msg.m_ToolResult )
+        {
+            if( toolCount < maxEntriesPerRole )
+            {
+                recent.push_back( AiSummarizeToolCallResult( *msg.m_ToolResult, excerptChars ) );
+                ++toolCount;
+            }
+            continue;
+        }
+
+        const bool user = msg.m_Role == wxS( "user" );
+        size_t& count = user ? userCount : assistantCount;
+        if( ( !user && msg.m_Role != wxS( "assistant" ) ) || msg.m_Text.empty()
+            || i - 1 == firstUser || count >= maxEntriesPerRole )
+            continue;
+
+        wxString excerpt = msg.m_Text.length() <= excerptChars ? msg.m_Text
+                : msg.m_Text.Left( excerptChars / 2 ) + wxS( " ... " )
+                  + msg.m_Text.Right( excerptChars / 2 );
+        recent.push_back( msg.m_Role + wxS( ": " ) + excerpt );
+        ++count;
+    }
+
+    if( firstUser < omittedMessageCount )
+        text << wxS( "\nInitial request: " ) << aMessages[firstUser].m_Text.Left( excerptChars );
+
+    for( auto it = recent.rbegin(); it != recent.rend(); ++it )
+        text << wxS( "\n" ) << *it;
     text << wxS( "\nOmitted message count: " )
          << static_cast<unsigned long long>( omittedMessageCount );
     text << wxS( "\nModel output token threshold: " ) << static_cast<unsigned long long>( aOutputTokenLimit );

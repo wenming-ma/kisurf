@@ -228,7 +228,7 @@ void preserveLiveToolCompletionForProviderFailure(
             continue;
 
         aResponse.m_Body += wxS( "\n- " )
-                            + AiSummarizeToolCallResultForProviderFailure(
+                            + AiSummarizeToolCallResult(
                                     toolCall );
     }
 }

@@ -446,7 +446,7 @@ wxString AI_TOOL_RESULT_ENVELOPE::ToJsonString() const
 }
 
 
-wxString AiSummarizeToolCallResultForProviderFailure(
+wxString AiSummarizeToolCallResult(
         const AI_TOOL_CALL_RECORD& aToolCall, size_t aMaxChars )
 {
     std::vector<wxString> parts;

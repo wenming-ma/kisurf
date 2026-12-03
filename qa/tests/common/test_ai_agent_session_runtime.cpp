@@ -261,6 +261,34 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeBuildsTranscriptSummaryFromFirstUserMess
 }
 
 
+BOOST_AUTO_TEST_CASE( CompactionRetainsOmittedConstraintsAndExecutionFacts )
+{
+    AI_AGENT_SESSION_RUNTIME runtime;
+    runtime.RecordUserMessage( wxS( "Route U1" ) );
+    runtime.RecordUserMessage( wxS( "Keep the RF keepout clear" ) );
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolName = wxS( "kisurf_run_script" );
+    call.m_ResultJson = wxS( R"({"execution_id":42,"board_changed":true,"payload":{"blob":"exclude-raw-data"}})" );
+    runtime.RecordToolCallMessages( call );
+    runtime.RecordAssistantMessage( wxS( "Moved U1; U2 still needs review" ), 80 );
+    runtime.RecordUserMessage( wxS( "Continue with U2" ) );
+    const auto projected = runtime.BuildModelMessages( 40 );
+    const wxString summary = runtime.BuildHistorySummary(
+            runtime.Messages(), projected, 40, wxS( "Chat" ) );
+
+    BOOST_REQUIRE_EQUAL( projected.size(), 1 );
+    BOOST_CHECK( summary.Contains( wxS( "Route U1" ) ) );
+    BOOST_CHECK( summary.Contains( wxS( "Keep the RF keepout clear" ) ) );
+    BOOST_CHECK( summary.Contains( wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( summary.Contains( wxS( "execution_id=42" ) ) );
+    BOOST_CHECK( summary.Contains( wxS( "Moved U1; U2 still needs review" ) ) );
+    BOOST_CHECK( !summary.Contains( wxS( "Continue with U2" ) ) );
+    BOOST_CHECK( !summary.Contains( wxS( "exclude-raw-data" ) ) );
+    BOOST_CHECK( runtime.BuildHistorySummary( runtime.Messages(), runtime.BuildModelMessages( 100 ),
+                                              100, wxS( "Chat" ) ).empty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( ChatSessionRuntimeTranscriptSummaryIsBounded )
 {
     AI_AGENT_SESSION_RUNTIME runtime;
