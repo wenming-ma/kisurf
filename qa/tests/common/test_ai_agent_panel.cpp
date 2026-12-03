@@ -640,7 +640,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesSuggestionReviewConfigurationSurface )
 
     BOOST_CHECK( ( std::is_invocable_v<
             decltype( &AI_AGENT_PANEL::ConfigureSuggestionReview ),
-            AI_AGENT_PANEL*, Preview, Accept, Reject> ) );
+            AI_AGENT_PANEL*, Preview, Accept, Reject, std::function<void()>> ) );
 }
 
 
@@ -1540,7 +1540,13 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticEventWithdrawsPreviousSuggestionBeforeDi
             source, "bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )",
             "void AI_AGENT_PANEL::RefreshTimeline()" );
 
-    const size_t expirePos = eventBody.find( "m_Model->ExpireActiveSuggestions" );
+    const std::string withdraw = sourceFunctionBody(
+            source, "void AI_AGENT_PANEL::expireWorkspaceSuggestions()",
+            "void AI_AGENT_PANEL::SetNextActionAgentEnabled(" );
+    BOOST_REQUIRE_NE( withdraw.find( "m_Model->ExpireActiveSuggestions()" ), std::string::npos );
+    BOOST_REQUIRE_NE( withdraw.find( "m_WithdrawPreview()" ), std::string::npos );
+    const size_t expirePos = eventBody.find( "expireWorkspaceSuggestions()",
+                                             eventBody.find( "case AI_NEXT_ACTION_SLOT_CHANGE::Dispatch" ) );
     const size_t dispatchPos = eventBody.find( "queueNextActionSuggestionUpdate" );
     const std::string queue = sourceFunctionBody(
             source, "void AI_AGENT_PANEL::QueueNextActionSemanticEvent(",

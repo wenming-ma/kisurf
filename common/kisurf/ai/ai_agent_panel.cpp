@@ -2358,13 +2358,23 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
 void AI_AGENT_PANEL::ConfigureSuggestionReview(
         SUGGESTION_PREVIEW_HANDLER aPreviewHandler,
         SUGGESTION_ACCEPT_HANDLER aAcceptHandler,
-        SUGGESTION_REJECT_HANDLER aRejectHandler )
+        SUGGESTION_REJECT_HANDLER aRejectHandler,
+        std::function<void()> aWithdrawPreview )
 {
     m_PreviewSuggestionHandler = std::move( aPreviewHandler );
     m_AcceptSuggestionHandler = std::move( aAcceptHandler );
     m_RejectSuggestionHandler = std::move( aRejectHandler );
+    m_WithdrawPreview = std::move( aWithdrawPreview );
     updateModeControls();
     updateComposerStatus();
+}
+
+
+void AI_AGENT_PANEL::expireWorkspaceSuggestions()
+{
+    m_Model->ExpireActiveSuggestions();
+    if( m_WithdrawPreview )
+        m_WithdrawPreview();
 }
 
 
@@ -2384,7 +2394,7 @@ void AI_AGENT_PANEL::SetNextActionAgentEnabled( bool aEnabled )
         m_NextActionSemanticTickPending = false;
         m_NextActionDispatchQueued = false;
         m_DeferredNextActionReason.clear();
-        m_Model->ExpireActiveSuggestions();
+        expireWorkspaceSuggestions();
     }
 
     updateComposerStatus();
@@ -2791,12 +2801,12 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
         return false;
     case AI_NEXT_ACTION_SLOT_CHANGE::Withdraw:
         m_LastNextActionTickFingerprint.Clear();
-        m_Model->ExpireActiveSuggestions();
+        expireWorkspaceSuggestions();
         RefreshSuggestions();
         return false;
     case AI_NEXT_ACTION_SLOT_CHANGE::Dispatch:
         m_LastNextActionTickFingerprint = fingerprint;
-        m_Model->ExpireActiveSuggestions();
+        expireWorkspaceSuggestions();
         break;
     }
 

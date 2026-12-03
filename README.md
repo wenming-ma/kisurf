@@ -442,6 +442,17 @@ leg was added. DRC permits a dangling-end warning on this intentionally
 unfinished path; expect no errors or unconnected items. One native Undo and
 save should restore the original 53 segments. Stop the probe with `/finish`.
 
+For **standalone via acceptance**, copy `demos/ecc83` to a temporary directory
+and run `python qa/tools/pcbnew_tools/next_action_via_accept_probe.py <temporary-ecc83-pp_v2.kicad_pcb>`.
+Use the printed local endpoint with key `local-qa` and launch that copy in
+the PCB editor. Enable Next Action, focus the canvas before activating Place
+Via, and wait for `Preview ready`. Without clicking a placement point, press
+Tab. Save and inspect the board: one new GND through via at (135.64, 95.4) mm,
+diameter 0.8 mm, drill 0.4 mm. Native Undo removes it. To test overriding
+the suggestion, restart the one-shot probe and enter Place Via again. Click a
+different legal point instead of pressing Tab; only the manual via should exist.
+GET `/finish` to stop the loopback server.
+
 For **Chat script CRUD**, start `python qa/tools/pcbnew_tools/chat_via_array_probe.py`
 and open a disposable copy of the `video` project in the Visual Studio-launched
 editor. Use the printed loopback URL, model `qa`, dummy key `local-qa`, and

@@ -301,6 +301,50 @@ public:
 BOOST_AUTO_TEST_SUITE( AiPcbSessionApplyAdapter )
 
 
+BOOST_AUTO_TEST_CASE( StandalonePlacementReceivesOnlyOneReviewedViaAfterTheEntireJournal )
+{
+    BOARD board;
+    board.Add( new NETINFO_ITEM( &board, wxS( "GND" ), 1 ) );
+    for( int scenario = 0; scenario < 5; ++scenario )
+    {
+        AI_EXECUTION_SESSION session = makeSession();
+        const auto step = session.BeginStep( wxS( "standalone via" ) );
+        const auto via = wxS( R"({"position":{"x":135640000,"y":95400000},"net":"GND","diameter":800000,"drill":400000})" );
+        if( scenario != 1 )
+            BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::CreateVia, via ).m_Ok );
+        if( scenario == 2 )
+            BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::CreateVia, via ).m_Ok );
+        if( scenario == 3 )
+            BOOST_REQUIRE( AI_ATOMIC_OPERATION_EXECUTOR::Execute(
+                    session, AI_SESSION_OPERATION_KIND::CreateTrackSegment,
+                    wxS( R"({"net":"GND","layer":"F.Cu","width":200000,"start":{"x":0,"y":0},"end":{"x":200000,"y":0}})" ) ).m_Ok );
+        AI_SESSION_OPERATION_RECORD validation;
+        validation.m_Kind = AI_SESSION_OPERATION_KIND::RunValidation;
+        validation.m_ResultJson = wxS( R"({"validation":{"preview_state_exact":true,"accept_validation_sufficient":true}})" );
+        session.AppendOperation( std::move( validation ) );
+        session.EndStep( step );
+        int calls = 0;
+        KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER adapter( board,
+                [&]( std::unique_ptr<PCB_VIA> item, wxString& )
+                {
+                    ++calls;
+                    BOOST_CHECK( item->GetPosition() == VECTOR2I( 135640000, 95400000 ) );
+                    BOOST_CHECK( item->GetNetname() == wxS( "GND" ) );
+                    BOOST_CHECK_EQUAL( item->GetWidth( F_Cu ), 800000 );
+                    BOOST_CHECK_EQUAL( item->GetPrimaryDrillSize().x, 400000 );
+                    return scenario != 4;
+                } );
+        const auto result = AI_ACCEPT_APPLIER::Apply( session, wxS( "board-hash-a" ),
+                                                      session.ContextVersion(), adapter );
+        BOOST_CHECK_EQUAL( result.m_Ok, scenario == 0 );
+        BOOST_CHECK_EQUAL( result.m_BoardMutated, scenario == 0 );
+        BOOST_CHECK_EQUAL( calls, scenario == 0 || scenario == 4 ? 1 : 0 );
+        BOOST_CHECK( board.Tracks().empty() );
+    }
+}
+
 BOOST_AUTO_TEST_CASE( ActiveRouterReceivesOneReviewedPathAndNeverReplaysDirectlyOntoBoard )
 {
     BOARD board;

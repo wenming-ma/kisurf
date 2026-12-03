@@ -409,13 +409,16 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 std::optional<VECTOR2I> delta =
                         ParseAiSuggestionMoveDelta( suggestion->m_ArgumentsJson );
                 KISURF_AI_PCB_OBJECT_RESOLVER resolver( *GetBoard() );
-                KISURF_AI_PCB_PREVIEW_ADAPTER adapter( resolver, *GetCanvas()->GetView(),
-                                                        delta );
+                auto adapter = std::make_unique<KISURF_AI_PCB_PREVIEW_ADAPTER>(
+                        resolver, *GetCanvas()->GetView(), delta );
 
-                AI_PREVIEW_MANAGER            session( adapter );
+                AI_PREVIEW_MANAGER session( *adapter );
                 const bool shown = aModel.PreviewSuggestion( aSuggestionId, session );
                 if( shown )
+                {
+                    m_aiCanvasPreview = std::move( adapter );
                     GetCanvas()->Refresh();
+                }
                 return shown;
             },
             [this]( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId,
@@ -440,11 +443,32 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                             {
                                 return router->FixReviewedPath( points, netCode, layer, width, error );
                             } );
-                    AI_ACCEPT_APPLY_ADAPTER& target = router && router->RoutingInProgress()
-                            ? static_cast<AI_ACCEPT_APPLY_ADAPTER&>( routeAdapter )
-                            : static_cast<AI_ACCEPT_APPLY_ADAPTER&>( *m_aiSessionApplyAdapter );
+                    DRAWING_TOOL* drawing = GetToolManager()->GetTool<DRAWING_TOOL>();
+                    KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER viaAdapter( *GetBoard(),
+                            [this, drawing, router]( std::unique_ptr<PCB_VIA> via, wxString& error )
+                            {
+                                auto* filler = GetToolManager()->GetTool<ZONE_FILLER_TOOL>();
+                                if( !drawing || drawing != GetToolManager()->GetCurrentTool()
+                                    || drawing->GetDrawingMode() != DRAWING_TOOL::MODE::VIA
+                                    || !EDA_BASE_FRAME::CanAcceptApiCommands() || UndoRedoBlocked()
+                                    || ( filler && filler->IsBusy() )
+                                    || ( router && router->RoutingInProgress() ) )
+                                {
+                                    error = _( "The standalone via tool is no longer ready to place the reviewed via." );
+                                    return false;
+                                }
+                                BOARD_COMMIT commit( this );
+                                commit.Add( via.release() );
+                                commit.Push( _( "Place reviewed via" ) );
+                                return true;
+                            } );
+                    AI_ACCEPT_APPLY_ADAPTER* target = m_aiSessionApplyAdapter.get();
+                    if( router && router->RoutingInProgress() )
+                        target = &routeAdapter;
+                    else if( drawing && drawing->GetDrawingMode() == DRAWING_TOOL::MODE::VIA )
+                        target = &viaAdapter;
                     accepted = AcceptAiPcbSuggestion( aModel, aSuggestionId,
-                                                      target,
+                                                      *target,
                                                       *m_aiSessionValidationService,
                                                       aCurrentContextVersion, &failure );
                 }
@@ -465,14 +489,8 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                                             wxICON_WARNING, WX_INFOBAR::MESSAGE_TYPE::GENERIC );
                 }
 
-                if( ( accepted || !failure.empty() ) && GetCanvas() && GetCanvas()->GetView() )
-                {
-                    GetCanvas()->GetView()->ClearPreview();
-                    GetCanvas()->Refresh();
-                }
-
-                if( accepted && m_boardSetupDlg )
-                    m_boardSetupDlg->ClearAiSuggestionPreview();
+                if( accepted || !failure.empty() )
+                    clearAiWorkspacePreview();
 
                 return accepted;
             },
@@ -480,14 +498,12 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
             {
                 const bool rejected = aModel.RejectSuggestion( aSuggestionId );
 
-                if( rejected && GetCanvas() && GetCanvas()->GetView() )
-                    GetCanvas()->GetView()->ClearPreview();
-
-                if( rejected && m_boardSetupDlg )
-                    m_boardSetupDlg->ClearAiSuggestionPreview();
+                if( rejected )
+                    clearAiWorkspacePreview();
 
                 return rejected;
-            } );
+            },
+            [this]() { clearAiWorkspacePreview(); } );
 
     if( GetToolManager() )
     {
@@ -1001,8 +1017,23 @@ void PCB_EDIT_FRAME::OnCrossProbeFlashTimer( wxTimerEvent& aEvent )
 }
 
 
+void PCB_EDIT_FRAME::clearAiWorkspacePreview()
+{
+    if( m_aiCanvasPreview )
+    {
+        m_aiCanvasPreview.reset();
+        if( GetCanvas() )
+            GetCanvas()->Refresh();
+    }
+
+    if( m_boardSetupDlg )
+        m_boardSetupDlg->ClearAiSuggestionPreview();
+}
+
+
 PCB_EDIT_FRAME::~PCB_EDIT_FRAME()
 {
+    m_aiCanvasPreview.reset();
     // PCB_BASE_FRAME's dtor deletes m_pcb; canvas children outlive it.  Drop
     // every cached TEXT_VAR_TRACKER* before the tracker is freed.
     detachTextVarTracker();
@@ -1068,11 +1099,10 @@ bool PCB_EDIT_FRAME::TryBefore( wxEvent& aEvent )
                 return true;
             }
         }
-        else if( isAiPreviewPointerDownEvent( eventType )
-                 && m_agentPanel->HandlePreviewPointer(
-                         aiEventTargetsWindow( aEvent, m_agentPanel ) ) )
+        else if( isAiPreviewPointerDownEvent( eventType ) )
         {
-            return true;
+            // Dismiss the suggestion, but let the native tool receive this same placement click.
+            m_agentPanel->HandlePreviewPointer( aiEventTargetsWindow( aEvent, m_agentPanel ) );
         }
     }
 
@@ -1199,6 +1229,7 @@ void PCB_EDIT_FRAME::configureAiAgentPanelToolCalls()
 
 void PCB_EDIT_FRAME::SetBoard( BOARD* aBoard, bool aBuildConnectivity, PROGRESS_REPORTER* aReporter )
 {
+    m_aiCanvasPreview.reset();
     // PCB_BASE_FRAME::SetBoard() deletes m_pcb; detach tracker consumers first.
     if( m_pcb )
     {

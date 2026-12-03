@@ -472,7 +472,7 @@ NETINFO_ITEM* resolveOptionalNet( BOARD& aBoard, const nlohmann::json& aArgs,
 }
 
 
-BOARD_ITEM* buildVia( BOARD& aBoard, const nlohmann::json& aArgs, wxString& aError )
+PCB_VIA* buildVia( BOARD& aBoard, const nlohmann::json& aArgs, wxString& aError )
 {
     std::optional<VECTOR2I> position =
             aArgs.contains( "position" ) ? pointFromJson( aArgs["position"] ) : std::nullopt;
@@ -2430,6 +2430,52 @@ nlohmann::json directItemArrayJson( const BOARD& aBoard,
 
 
 } // namespace
+
+
+KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER(
+        BOARD& aBoard, PLACE_VIA aPlace ) : m_board( aBoard ), m_place( std::move( aPlace ) )
+{
+}
+
+KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::~KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER() = default;
+
+bool KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )
+{
+    m_via.reset();
+    return true;
+}
+
+bool KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::ApplyOperation(
+        const AI_SESSION_OPERATION_RECORD& aOp, wxString& aError )
+{
+    if( aOp.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
+        return true;
+
+    if( m_via || aOp.m_Kind != AI_SESSION_OPERATION_KIND::CreateVia )
+    {
+        aError = _( "Standalone via placement accepts exactly one reviewed via." );
+        return false;
+    }
+
+    const auto args = nlohmann::json::parse( toUtf8String( aOp.m_ArgumentsJson ), nullptr, false );
+    m_via.reset( buildVia( m_board, args, aError ) );
+    return m_via != nullptr;
+}
+
+bool KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::CommitTransaction( wxString& aError )
+{
+    if( !m_via )
+    {
+        aError = _( "The review contains no via to place." );
+        return false;
+    }
+    return m_place( std::move( m_via ), aError );
+}
+
+void KISURF_AI_VIA_PLACEMENT_APPLY_ADAPTER::AbortTransaction()
+{
+    m_via.reset();
+}
 
 
 bool KISURF_AI_ROUTING_APPLY_ADAPTER::BeginTransaction( const AI_EXECUTION_SESSION&, wxString& )

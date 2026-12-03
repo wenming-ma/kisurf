@@ -260,6 +260,23 @@ and the provider saw no stale continuation. Re-entering placement opened
 the next episode. This establishes interactivity during Next Action inspection,
 not shorter provider latency or nonblocking behavior for every editor tool.
 
+**Standalone via acceptance.** In a Visual Studio-launched ECC83 copy the
+loopback provider ran the hidden script, captured its view, validated it and
+published a suggestion. The general API busy check correctly blocks arbitrary
+edits during drawing. Only a reviewed single via can enter the standalone
+via tool's placement path; it is staged until the entire journal succeeds.
+With the canvas focused, Tab added exactly one through via on GND at
+(135.64, 95.4) mm with 0.8 mm copper and a 0.4 mm drill. Independent CLI
+DRC found zero errors and zero unconnected items. After native Undo and
+save, the board was byte-identical to the independently upgraded original.
+On a second suggestion a native DRC rejection added no via; a subsequent
+valid manual click placed only the native 1.905/0.635 mm via at (135.5, 96)
+mm. A later Tab did not add the suggestion. A KIGFX test finds the native
+and AI items in separate view groups and exercises clearing in both orders.
+The remote desktop capture showed editor status but not the GPU canvas
+pixels; these are geometry, ownership and interaction checks, not a visual
+appearance assessment.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

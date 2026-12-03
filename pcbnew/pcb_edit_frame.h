@@ -66,6 +66,7 @@ class PCB_DESIGN_BLOCK_PANE;
 class WX_INFOBAR;
 class AI_AGENT_PANEL;
 class KISURF_AI_PCB_SESSION_APPLY_ADAPTER;
+class KISURF_AI_PCB_PREVIEW_ADAPTER;
 class KISURF_AI_PCB_SESSION_PREVIEW_SERVICE;
 class KISURF_AI_PCB_SESSION_SHADOW_SEEDER;
 class KISURF_AI_PCB_SESSION_VALIDATION_SERVICE;
@@ -835,6 +836,8 @@ private:
     std::vector<LIB_ID>    m_designBlockHistoryList;
     PCB_DESIGN_BLOCK_PANE* m_designBlocksPane;
     AI_AGENT_PANEL*        m_agentPanel = nullptr;
+    std::unique_ptr<KISURF_AI_PCB_PREVIEW_ADAPTER> m_aiCanvasPreview;
+    void clearAiWorkspacePreview();
     std::unique_ptr<KISURF_AI_PCB_SESSION_APPLY_ADAPTER> m_aiSessionApplyAdapter;
     std::unique_ptr<KISURF_AI_PCB_SESSION_PREVIEW_SERVICE> m_aiSessionPreviewService;
     std::unique_ptr<KISURF_AI_PCB_SESSION_SHADOW_SEEDER> m_aiSessionShadowSeeder;

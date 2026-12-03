@@ -147,7 +147,8 @@ public:
     void ConfigureSuggestionReview( SUGGESTION_PREVIEW_HANDLER aPreviewHandler,
                                     SUGGESTION_ACCEPT_HANDLER aAcceptHandler,
                                     SUGGESTION_REJECT_HANDLER aRejectHandler =
-                                            SUGGESTION_REJECT_HANDLER() );
+                                            SUGGESTION_REJECT_HANDLER(),
+                                    std::function<void()> aWithdrawPreview = {} );
     bool PreviewLatestSuggestion();
     bool AcceptLatestSuggestion();
     bool RejectLatestSuggestion();
@@ -225,6 +226,8 @@ private:
     SUGGESTION_PREVIEW_HANDLER                m_PreviewSuggestionHandler;
     SUGGESTION_ACCEPT_HANDLER                 m_AcceptSuggestionHandler;
     SUGGESTION_REJECT_HANDLER                 m_RejectSuggestionHandler;
+    std::function<void()>                     m_WithdrawPreview;
+    void expireWorkspaceSuggestions();
 
     struct NEXT_ACTION_UPDATE_STATE
     {

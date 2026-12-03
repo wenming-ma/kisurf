@@ -158,7 +158,62 @@ BOOST_AUTO_TEST_CASE( SessionShowsResolvedPadInPreview )
 
     BOOST_CHECK_EQUAL( adapter.ActivePreviewId(), 1 );
     BOOST_REQUIRE_EQUAL( adapter.PreviewedItems().size(), 1 );
-    BOOST_CHECK( adapter.PreviewedItems().front() == fixture.m_PadA );
+    BOOST_CHECK( adapter.PreviewedItems().front() != fixture.m_PadA );
+    BOOST_CHECK( adapter.PreviewedItems().front()->GetPosition() == fixture.m_PadA->GetPosition() );
+}
+
+BOOST_AUTO_TEST_CASE( NativePlacementGhostAndSuggestionHaveIndependentLifetimes )
+{
+    PCB_PREVIEW_FIXTURE fixture;
+    KIGFX::VIEW view;
+    KISURF_AI_PCB_OBJECT_RESOLVER resolver( fixture.m_Board );
+    PCB_VIA ghost( &fixture.m_Board );
+    view.AddToPreview( &ghost, false );
+
+    auto containingGroup = [&]( const KIGFX::VIEW_ITEM* target ) -> const KIGFX::VIEW_GROUP*
+    {
+        const KIGFX::VIEW_GROUP* found = nullptr;
+        BOX2I bounds;
+        bounds.SetMaximum();
+        view.Query( bounds, [&]( KIGFX::VIEW_ITEM* item )
+        {
+            auto* group = dynamic_cast<KIGFX::VIEW_GROUP*>( item );
+            if( group )
+            {
+                for( unsigned i = 0; i < group->GetSize(); ++i )
+                    if( group->GetItem( i ) == target )
+                        found = group;
+            }
+            return true;
+        } );
+        return found;
+    };
+
+    const auto* native = containingGroup( &ghost );
+    BOOST_REQUIRE( native );
+    {
+        KISURF_AI_PCB_PREVIEW_ADAPTER adapter( resolver, view );
+        AI_PREVIEW_MANAGER session( adapter );
+        session.ShowObject( viaPreviewRef() );
+        BOOST_REQUIRE_EQUAL( adapter.PreviewedItems().size(), 1 );
+        const auto* suggestion = adapter.PreviewedItems().front();
+        const auto* overlay = containingGroup( suggestion );
+        BOOST_REQUIRE( overlay );
+        BOOST_CHECK( native != overlay );
+        BOOST_CHECK( containingGroup( &ghost ) == native );
+
+        view.ClearPreview();
+        BOOST_CHECK( !containingGroup( &ghost ) );
+        BOOST_CHECK( containingGroup( suggestion ) == overlay );
+        view.AddToPreview( &ghost, false );
+
+        session.ClearPreview();
+        BOOST_CHECK_EQUAL( overlay->GetSize(), 0 );
+        BOOST_CHECK( containingGroup( &ghost ) == native );
+        session.ShowObject( viaPreviewRef() );
+    }
+    BOOST_CHECK( containingGroup( &ghost ) == native );
+    view.ClearPreview();
 }
 
 BOOST_AUTO_TEST_CASE( MovePreviewShowsMovedCloneWithoutChangingOriginal )

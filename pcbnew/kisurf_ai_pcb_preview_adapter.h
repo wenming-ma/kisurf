@@ -11,14 +11,16 @@
 #pragma once
 
 #include <kisurf/ai/ai_preview_manager.h>
+#include <kisurf_ai_pcb_object_resolver.h>
 #include <math/vector2d.h>
+#include <view/view_group.h>
 
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <vector>
 
 class BOARD_ITEM;
-class KISURF_AI_PCB_OBJECT_RESOLVER;
 
 namespace KIGFX
 {
@@ -28,9 +30,10 @@ class VIEW;
 class KISURF_AI_PCB_PREVIEW_ADAPTER : public AI_PREVIEW_ADAPTER
 {
 public:
-    KISURF_AI_PCB_PREVIEW_ADAPTER( KISURF_AI_PCB_OBJECT_RESOLVER& aResolver,
+    KISURF_AI_PCB_PREVIEW_ADAPTER( KISURF_AI_PCB_OBJECT_RESOLVER aResolver,
                                    KIGFX::VIEW& aView,
                                    std::optional<VECTOR2I> aMoveDelta = std::nullopt );
+    ~KISURF_AI_PCB_PREVIEW_ADAPTER() override;
 
     void BeginPreview( uint64_t aPreviewId ) override;
     void ShowObject( uint64_t aPreviewId, const AI_OBJECT_REF& aObject ) override;
@@ -44,8 +47,13 @@ public:
     const std::vector<BOARD_ITEM*>& PreviewedItems() const { return m_PreviewedItems; }
 
 private:
-    KISURF_AI_PCB_OBJECT_RESOLVER& m_Resolver;
+    void addOwned( BOARD_ITEM* aItem );
+    void clearGroup();
+
+    KISURF_AI_PCB_OBJECT_RESOLVER  m_Resolver;
     KIGFX::VIEW&                   m_View;
+    std::vector<std::unique_ptr<BOARD_ITEM>> m_Owned;
+    KIGFX::VIEW_GROUP              m_Group;
     std::optional<VECTOR2I>         m_MoveDelta;
     uint64_t                       m_ActivePreviewId = 0;
     std::vector<BOARD_ITEM*>       m_PreviewedItems;

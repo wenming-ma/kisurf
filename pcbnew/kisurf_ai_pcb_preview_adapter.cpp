@@ -593,21 +593,44 @@ BOARD_ITEM* buildSyntheticPreviewItem( BOARD& aBoard, const AI_OBJECT_REF& aObje
 } // namespace
 
 KISURF_AI_PCB_PREVIEW_ADAPTER::KISURF_AI_PCB_PREVIEW_ADAPTER(
-        KISURF_AI_PCB_OBJECT_RESOLVER& aResolver, KIGFX::VIEW& aView,
+        KISURF_AI_PCB_OBJECT_RESOLVER aResolver, KIGFX::VIEW& aView,
         std::optional<VECTOR2I> aMoveDelta ) :
         m_Resolver( aResolver ),
         m_View( aView ),
         m_MoveDelta( aMoveDelta )
 {
+    m_View.Add( &m_Group );
+}
+
+
+KISURF_AI_PCB_PREVIEW_ADAPTER::~KISURF_AI_PCB_PREVIEW_ADAPTER() = default;
+
+
+void KISURF_AI_PCB_PREVIEW_ADAPTER::addOwned( BOARD_ITEM* aItem )
+{
+    m_Owned.emplace_back( aItem );
+    m_Group.Add( aItem );
+    if( FOOTPRINT* footprint = dynamic_cast<FOOTPRINT*>( aItem ) )
+        footprint->RunOnChildren( [this]( BOARD_ITEM* child ) { m_Group.Add( child ); },
+                                  RECURSE_MODE::NO_RECURSE );
+    m_View.Update( &m_Group );
+}
+
+
+void KISURF_AI_PCB_PREVIEW_ADAPTER::clearGroup()
+{
+    m_Group.Clear();
+    m_Owned.clear();
+    m_PreviewedItems.clear();
+    m_PreviewedItemLabels.clear();
+    m_View.Update( &m_Group );
 }
 
 
 void KISURF_AI_PCB_PREVIEW_ADAPTER::BeginPreview( uint64_t aPreviewId )
 {
-    m_View.ClearPreview();
+    clearGroup();
     m_ActivePreviewId = aPreviewId;
-    m_PreviewedItems.clear();
-    m_PreviewedItemLabels.clear();
 }
 
 
@@ -620,10 +643,7 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowObject( uint64_t aPreviewId,
     if( FOOTPRINT* footprintPreview =
                 buildFootprintTransformPreview( m_Resolver, aObject ) )
     {
-        m_View.AddToPreview( footprintPreview, true );
-        footprintPreview->RunOnChildren(
-                [this]( BOARD_ITEM* child ) { m_View.AddToPreview( child, false ); },
-                RECURSE_MODE::NO_RECURSE );
+        addOwned( footprintPreview );
         m_PreviewedItems.push_back( footprintPreview );
         m_PreviewedItemLabels.push_back( aObject.m_Label );
         return;
@@ -631,7 +651,7 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowObject( uint64_t aPreviewId,
 
     if( BOARD_ITEM* syntheticItem = buildSyntheticPreviewItem( m_Resolver.Board(), aObject ) )
     {
-        m_View.AddToPreview( syntheticItem, true );
+        addOwned( syntheticItem );
         m_PreviewedItems.push_back( syntheticItem );
         m_PreviewedItemLabels.push_back( aObject.m_Label );
         return;
@@ -642,22 +662,15 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowObject( uint64_t aPreviewId,
     if( !item )
         return;
 
-    if( m_MoveDelta )
-    {
-        BOARD_ITEM* previewItem = dynamic_cast<BOARD_ITEM*>( item->Clone() );
-
-        if( !previewItem )
-            return;
-
-        previewItem->Move( *m_MoveDelta );
-        m_View.AddToPreview( previewItem, true );
-        m_PreviewedItems.push_back( previewItem );
-        m_PreviewedItemLabels.push_back( aObject.m_Label );
+    BOARD_ITEM* previewItem = dynamic_cast<BOARD_ITEM*>( item->Clone() );
+    if( !previewItem )
         return;
-    }
 
-    m_View.AddToPreview( item, false );
-    m_PreviewedItems.push_back( item );
+    if( m_MoveDelta )
+        previewItem->Move( *m_MoveDelta );
+
+    addOwned( previewItem );
+    m_PreviewedItems.push_back( previewItem );
     m_PreviewedItemLabels.push_back( aObject.m_Label );
 }
 
@@ -673,7 +686,7 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowOperation(
 
     for( BOARD_ITEM* item : buildAnchorFocusMarkerItems( m_Resolver.Board(), aOperation ) )
     {
-        m_View.AddToPreview( item, true );
+        addOwned( item );
         m_PreviewedItems.push_back( item );
         m_PreviewedItemLabels.push_back( aOperation.m_AnchorId );
     }
@@ -693,7 +706,7 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowOverlay(
     {
         for( PCB_SHAPE* marker : geometryMarkers )
         {
-            m_View.AddToPreview( marker, true );
+            addOwned( marker );
             m_PreviewedItems.push_back( marker );
             m_PreviewedItemLabels.push_back( aOverlay.m_ItemLabel + wxS( ":overlay" ) );
         }
@@ -712,7 +725,7 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ShowOverlay(
 
         for( PCB_SHAPE* marker : markers )
         {
-            m_View.AddToPreview( marker, true );
+            addOwned( marker );
             m_PreviewedItems.push_back( marker );
             m_PreviewedItemLabels.push_back( aOverlay.m_ItemLabel + wxS( ":overlay" ) );
         }
@@ -727,8 +740,6 @@ void KISURF_AI_PCB_PREVIEW_ADAPTER::ClearPreview( uint64_t aPreviewId )
     if( aPreviewId != m_ActivePreviewId )
         return;
 
-    m_View.ClearPreview();
+    clearGroup();
     m_ActivePreviewId = 0;
-    m_PreviewedItems.clear();
-    m_PreviewedItemLabels.clear();
 }
