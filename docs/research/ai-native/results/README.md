@@ -57,9 +57,9 @@ tokens: 80% of the configured model context length, or 160K when the context
 length is unknown and the 200K default applies. User/system text, tool catalogs,
 tool execution results, and typed images do not count toward that threshold.
 There are no separate Chat/Next Action, tool-result, visual, activity, or memory
-context budgets. Current tool continuations and session history retain complete
-tool results; audit artifact storage is independent and never replaces the
-model-visible result.
+context budgets. Oversized JSON tool results use bounded delivery, independently
+of history compaction: the continuation receives a preview and, if storage
+succeeds, a reference for `kisurf_read_artifact`.
 The canonical provider context is one provider-neutral structure containing
 system prompt, a dedicated history summary, typed messages, typed tools,
 response format, and tool choice. OpenAI-compatible JSON is produced only by
@@ -142,7 +142,7 @@ packet is injected into provider context.
 `{"filter":{...}}`; filter fields are not accepted as top-level shortcuts.
 The Long-Term architecture document also tracks source-spike status before
 full migration. The current MVP has landed a speculative `AI_EXECUTION_SESSION`
-boundary for Next Action hidden attempts, plus unified commit / undo grouping,
+boundary for Next Action hidden attempts, plus native Chat undo,
 shared script capability facade work, and factual tool-result envelope work.
 Replay determinism, KiCad busy-state arbitration, routing / zone-fill cache
 behavior, and large-board speculative performance remain explicit verification
@@ -150,10 +150,15 @@ items. GUI smoke has been run against the real `pic_programmer` demo board:
 local `pcbnew` opened a `pic_programmer — PCB Editor` window, showed the real
 PCB layout, showed the Agent panel, accepted Chat input, enabled `Send` after
 typing, did not show Chat Show / Accept / Reject buttons, and remained
-responsive after toggling `Next Action Agent` on for 6 seconds without a new
-KiSurf DLL / system-error / fatal-error dialog. Full provider-driven preview /
-Accept GUI end-to-end and real GUI shortcut Accept remain explicit manual smoke
-items.
+responsive with Next Action enabled. A loopback provider on the real board
+observed one placement event when U3 was selected, none on switching to the
+routing tool, and separate events for a route start and its next fixed point.
+Those tests used a wait decision, not a published preview. The current decision
+path in `AI_NEXT_ACTION_RUNTIME::Update` requires tool-generated candidates,
+but the projected registry has no candidate producer and the script needs an
+already-active attempt. Mock-provider candidates are not acceptance evidence.
+Verify a genuine decision-to-attempt path, visible preview, stale cancellation,
+and shortcut Accept through the editor before declaring this workflow complete.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

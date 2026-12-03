@@ -130,7 +130,7 @@ Agent Core 不对用户原句或 assistant 正文做领域语义拦截。它不�
 
 Atomic capability 和 wrapper capability 只是工具颗粒度分类。Wrapper 只有在提供 control flow、human-facing workflow 或 cross-operation reuse 时才应存在；少量 atomic capability 的普通组合应优先用 script / recipe / internal helper 表达，而不是继续增加一次性 model-facing 工具。
 
-Provider-callable tool 还必须满足 in-process runtime 准入条件：它能由 C++ registry 投影，能由统一 executor 执行，能在 stable handle 或明确 scope 上工作，能被 live commit 或 hidden attempt journal 回滚/审计，并且能返回标准 tool result envelope。不能满足这些条件的封装只能作为内部 helper，不能暴露给模型。
+Provider-callable tool 还必须满足 in-process runtime 准入条件：它能由 C++ registry 投影，能由统一 executor 执行，能在 stable handle 或明确 scope 上工作，能按实际目标报告原生 live edit 的结果或记录 hidden attempt journal，并且能返回标准 tool result envelope。不能满足这些条件的封装只能作为内部 helper，不能暴露给模型。
 
 这条准入条件优先于“工具是否好用”。一个工具即使对模型很方便，只要它需要 raw board pointer、绕过 `AI_TOOL_EXECUTOR`、绕过 KiCad busy-state gate、不能返回事实性 envelope，或者把 publish / accept 当成普通副作用，它就不能进入 provider catalog。Next Action mutation 还必须进入 hidden journal；Chat 工具是否自然产生 KiCad Undo 不属于 provider-callable 准入条件。
 
@@ -195,11 +195,11 @@ Executor 是唯一工具执行入口。Agent Core 解析 provider tool call 后�
 
 现有 atomic operations、脚本执行、候选生成、观测、验证、渲染都应迁移到这套 registry/executor 模型下。
 
-Atomic operation 的粒度应是语义上有意义、可观察的 editor capability，而不是字段级 setter。脚本执行是 wrapper tool，必须通过 capability facade lower 成同一套 typed atomic operations；Chat profile 下由脚本工具自己的 batch 执行，Next Action profile 下进入 hidden attempt / journal / preview gate。
+Atomic operation 的粒度应是语义上有意义、可观察的 editor capability，而不是字段级 setter。脚本执行是 wrapper tool，必须通过 capability facade lower 成同一套 typed atomic operations；Chat profile 下逐个作用于 live board，不额外建立事务，Next Action profile 下进入 hidden attempt / journal / preview gate。
 
 Atomic capability 应基于 stable handle 或明确 scope，能返回 created / modified / removed / blocked / no_change / validation facts 等固定结果语义。字段级修改可以作为 typed patch object 的一部分存在，但不应成为大量独立 model-facing micro tools。
 
-从 `In-Process Tool Architecture for an AI-Native KiCad Editor.md` 吸收后的更严格判断是：atomic operation kernel 不是“把 KiCad 内部 setter 全部暴露给模型”。一个 atomic capability 必须是 medium-grain editor capability，至少满足三点：能在 stable handle / 明确 scope 上工作，能被 runtime 放入 live commit 或 hidden journal / rollback boundary，能用固定 result envelope 说明它 inspected / changed / derived 了什么。`set_x`、`set_y`、`toggle_bit` 这类字段级动作只适合作为 typed patch object 的字段，不适合作为独立 provider-callable tool。
+从 `In-Process Tool Architecture for an AI-Native KiCad Editor.md` 吸收后的更严格判断是：atomic operation kernel 不是“把 KiCad 内部 setter 全部暴露给模型”。一个 atomic capability 必须是 medium-grain editor capability，至少满足三点：能在 stable handle / 明确 scope 上工作，能通过原生 live editor adapter 或 hidden journal / rollback boundary 执行，能用固定 result envelope 说明它 inspected / changed / derived 了什么。`set_x`、`set_y`、`toggle_bit` 这类字段级动作只适合作为 typed patch object 的字段，不适合作为独立 provider-callable tool。
 
 Atomic capability 的覆盖范围应按能力家族评审，而不是按当前已有工具名倒推。长期 vocabulary 至少覆盖 query / observation、mutation、validation、rendering 与 editor-view control。Query / observation 负责 selection、item lookup、bbox、neighbor、net membership、connectivity、visibility、design rules、layers、stackup 等事实；mutation 负责 create、update、delete、move / rotate、assign net / layer / class、selection change、rule change、controlled route / fill / refill 等可回滚编辑；validation 负责 DRC / ERC subset、connectivity rebuild、collision / clearance check、rule parsing、manufacturability check 等客观反馈；rendering 只负责生成 2D / preview / diff / 3D artifact；editor-view control 独立负责用户可见 canvas 的 layer visibility 与 viewport navigation。工具清单是否足够，不看是否枚举了所有组合动作，而看这些能力是否能通过 stable handle、scope、typed patch 和 script composition 支撑模型完成任务。
 
@@ -290,7 +290,7 @@ AI_PROVIDER_CONTEXT =
   + response format / tool choice
 ```
 
-上下文主干是 `AI_AGENT_MESSAGE_LIST`。每次执行把 user、assistant、typed tool call、typed tool result append 到 messages。`history summary` 是独立字段，不能伪装成当前 user message。`AI_CONTEXT_TRANSFORM` 只在累计模型输出 token 达到阈值时过滤和压缩 message list。Tool result 和类型化图像不计入这个阈值，也不因为独立预算而截断。durable memory / local text memory 不默认作为 provider input block 注入；模型需要时通过工具查询。
+上下文主干是 `AI_AGENT_MESSAGE_LIST`。每次执行把 user、assistant、typed tool call、typed tool result append 到 messages。`history summary` 是独立字段，不能伪装成当前 user message。`AI_CONTEXT_TRANSFORM` 只在累计模型输出 token 达到阈值时过滤和压缩 message list。Tool result 和类型化图像不计入这个阈值。大型 JSON 工具结果由共享交付层保存完整内容并返回有界预览；这不会触发历史压缩。durable memory / local text memory 不默认作为 provider input block 注入；模型需要时通过工具查询。
 
 KiSurf 内部只维护 provider-neutral `AI_PROVIDER_CONTEXT`。OpenAI-compatible adapter 只在网络边界把 canonical system、summary、typed messages、typed tools、response format 和 tool choice 映射为 OpenAI wire JSON。Agent Core、Session Runtime、Context Transform 和 Tool Registry 不构造 OpenAI / Anthropic / Gemini 请求 JSON。当前只实现 OpenAI-compatible adapter；新增 provider 只新增 adapter，不复制 Agent Loop。
 
