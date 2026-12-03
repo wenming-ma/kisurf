@@ -15,6 +15,7 @@
 #include <pcb_shape.h>
 #include <pcb_track.h>
 #include <kisurf_ai_pcb_session_shadow_seeder.h>
+#include <tool/actions.h>
 #include <tool/tool_manager.h>
 #include <zone.h>
 #include <zone_filler.h>
@@ -3239,7 +3240,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::UndoCurrentBoard()
                 wxS( "KiCad Undo requires a live PCB editor frame." ) );
     }
 
-    if( m_Commit )
+    if( m_Commit || m_Frame->UndoRedoBlocked() )
     {
         return currentBoardError(
                 wxS( "undo_blocked" ),
@@ -3257,7 +3258,8 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::UndoCurrentBoard()
                         : gateError );
     }
 
-    if( m_Frame->GetUndoCommandCount() <= 0 )
+    const int undoCount = m_Frame->GetUndoCommandCount();
+    if( undoCount <= 0 )
     {
         return currentBoardError(
                 wxS( "undo_stack_empty" ),
@@ -3265,8 +3267,12 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::UndoCurrentBoard()
     }
 
     const wxString undoDescription = m_Frame->GetUndoActionDescription();
-    wxCommandEvent dummyEvent;
-    m_Frame->RestoreCopyFromUndoList( dummyEvent );
+    m_Frame->GetToolManager()->RunAction( ACTIONS::undo );
+    if( m_Frame->GetUndoCommandCount() != undoCount - 1 )
+    {
+        return currentBoardError( wxS( "undo_blocked" ),
+                                  wxS( "The editor did not undo the last board change." ) );
+    }
     m_Board = m_Frame->GetBoard();
 
     return currentBoardOk(
