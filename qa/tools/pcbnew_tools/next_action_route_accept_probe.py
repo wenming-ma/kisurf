@@ -35,8 +35,21 @@ class Ecc83Probe(Probe):
             return answer(decision_kind="wait")
         seq = obs["activity"]["sequence"]
         if "attempt" not in packet:
-            print("ROUTE", seq, flush=True)
-            return answer(decision_kind="wait" if len(self.reviews) >= len(self.legs) else "attempt")
+            if len(self.reviews) >= len(self.legs):
+                return answer(decision_kind="wait")
+            call_id = f"candidate_query_{seq}"
+            receipt = next((json.loads(m["content"])["result"] for m in reversed(messages)
+                            if m["role"] == "tool" and m.get("tool_call_id") == call_id), None)
+            if receipt is None:
+                print("ROUTE", seq, flush=True)
+                return {"role": "assistant", "tool_calls": [
+                    {"id": call_id, "type": "function", "function": {
+                        "name": "kisurf_query_candidates", "arguments": "{}"}}]}
+            if not receipt.get("ok"):
+                print("QUERY REFUSED", receipt.get("error_code"), flush=True)
+                return answer(decision_kind="abandon")
+            print("OBSERVED", seq, receipt["payload"]["candidate_count"], "not selected", flush=True)
+            return answer(decision_kind="attempt")
         prefix = f"route_{seq}_{packet['attempt']['attempt_id']}_"
         results = [json.loads(m["content"])["result"] for m in messages
                    if m["role"] == "tool" and m.get("tool_call_id", "").startswith(prefix)]

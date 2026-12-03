@@ -1,5 +1,7 @@
 #include <boost/test/unit_test.hpp>
 
+#include "next_action_candidate_test_provider.h"
+
 #include <kisurf/ai/ai_artifact_store.h>
 #include <kisurf/ai/ai_edit_session.h>
 #include <kisurf/ai/ai_next_action_candidate_library.h>
@@ -547,263 +549,6 @@ void attachDefaultNextActionScriptWorker( AI_NEXT_ACTION_RUNTIME& aRuntime )
 }
 
 
-nlohmann::json candidateToolResultJsonFromSuggestion(
-        const AI_SUGGESTION_RECORD& aCandidate,
-        const std::string& aSourceTool )
-{
-    nlohmann::json arguments =
-            nlohmann::json::parse( aCandidate.m_ArgumentsJson.ToStdString(),
-                                   nullptr, false );
-
-    if( arguments.is_discarded() || !arguments.is_object() )
-        arguments = nlohmann::json::object();
-
-    arguments["source_tool"] = aSourceTool;
-
-    return { { "source_tool", aSourceTool },
-             { "title", aCandidate.m_Title.ToStdString() },
-             { "body", aCandidate.m_Body.ToStdString() },
-             { "context_kind", aCandidate.m_ContextKind.ToStdString() },
-             { "operation",
-               arguments.value( "operation",
-                                std::string( "tool_generated_candidate" ) ) },
-             { "arguments", std::move( arguments ) },
-             { "publish_allowed", false } };
-}
-
-
-AI_SUGGESTION_TRIGGER triggerFromProviderRequest(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    AI_SUGGESTION_TRIGGER trigger;
-    trigger.m_EditorKind = aRequest.m_EditorKind;
-    trigger.m_ContextVersion = aRequest.m_ContextVersion;
-    trigger.m_ContextSnapshot = aRequest.m_ContextSnapshot;
-    trigger.m_Activity.m_Sequence = 1;
-    trigger.m_Activity.m_ActionName = wxS( "test.provider.candidate" );
-    trigger.m_Reason = wxS( "test provider candidate" );
-    trigger.m_PreviewOnly = true;
-
-    if( !trigger.m_ContextVersion.IsValid() )
-        trigger.m_ContextVersion = trigger.m_ContextSnapshot.m_Version;
-
-    return trigger;
-}
-
-
-nlohmann::json defaultDecisionCandidateForRequest(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    const AI_TOOL_STATE_SNAPSHOT& toolState =
-            aRequest.m_ContextSnapshot.m_ToolState;
-    const nlohmann::json modeContext =
-            nlohmann::json::parse( toolState.m_ModeContextJson.ToStdString(),
-                                   nullptr, false );
-
-    if( !aRequest.m_ContextSnapshot.m_PanelStates.empty()
-        && toolState.m_Kind != AI_TOOL_STATE_KIND::RoutingTrack
-        && toolState.m_Kind != AI_TOOL_STATE_KIND::PlacingVia
-        && toolState.m_Kind != AI_TOOL_STATE_KIND::DrawingZone )
-    {
-        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGeneratePanelTableFillCandidate( trigger ) )
-        {
-            return candidateToolResultJsonFromSuggestion(
-                    *generated, "surface.generate_fill_candidates" );
-        }
-
-        return {
-            { "source_tool", "surface.generate_fill_candidates" },
-            { "title", "Fill table values" },
-            { "body", "Tool-generated table fill candidate." },
-            { "context_kind", "structured_surface" },
-            { "operation", "panel_fill_column_preview" },
-            { "arguments",
-              { { "operation", "panel_fill_column_preview" },
-                { "panel_id", "board_setup.clearance" },
-                { "table_id", "clearance.rules" },
-                { "column_id", "class" },
-                { "value", "Signal" },
-                { "target_row_ids", nlohmann::json::array( { "row.power" } ) },
-                { "source_tool", "surface.generate_fill_candidates" } } } };
-    }
-
-    if( toolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
-    {
-        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGenerateRoutingSegmentCandidate( trigger ) )
-        {
-            return candidateToolResultJsonFromSuggestion(
-                    *generated, "routing.generate_segment_candidates" );
-        }
-
-        return {
-            { "source_tool", "routing.generate_segment_candidates" },
-            { "title", "Preview route segment" },
-            { "body", "Tool-generated routing candidate." },
-            { "context_kind", "routing" },
-            { "operation", "route_segment_preview" },
-            { "arguments",
-              { { "operation", "route_segment_preview" },
-                { "net",
-                  modeContext.is_object()
-                          ? modeContext.value( "net", std::string( "GND" ) )
-                          : std::string( "GND" ) },
-                { "layer",
-                  modeContext.is_object()
-                          ? modeContext.value( "layer", std::string( "F.Cu" ) )
-                          : std::string( "F.Cu" ) },
-                { "width",
-                  modeContext.is_object()
-                          ? modeContext.value( "width", 150000 )
-                          : 150000 },
-                { "start", { { "x", 100 }, { "y", 200 } } },
-                { "end", { { "x", 260 }, { "y", 200 } } },
-                { "source_tool", "routing.generate_segment_candidates" } } } };
-    }
-
-    if( toolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone )
-    {
-        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGenerateDrawingZoneCandidate( trigger ) )
-        {
-            return candidateToolResultJsonFromSuggestion(
-                    *generated, "placement.generate_shape_candidates" );
-        }
-
-        const bool hasNet =
-                modeContext.is_object() && modeContext.contains( "net" )
-                && modeContext["net"].is_string();
-        const std::string layer =
-                modeContext.is_object()
-                        ? modeContext.value( "layer", std::string( "Dwgs.User" ) )
-                        : std::string( "Dwgs.User" );
-
-        if( hasNet )
-        {
-            return {
-                { "source_tool", "placement.generate_shape_candidates" },
-                { "title", "Preview copper zone" },
-                { "body", "Tool-generated copper zone candidate." },
-                { "context_kind", "placement" },
-                { "operation", "create_copper_zone_preview" },
-                { "arguments",
-                  { { "operation", "create_copper_zone_preview" },
-                    { "net", modeContext.value( "net", std::string( "GND" ) ) },
-                    { "layer", layer },
-                    { "points",
-                      nlohmann::json::array(
-                              { { { "x", 1000 }, { "y", 2000 } },
-                                { { "x", 1600 }, { "y", 2000 } },
-                                { { "x", 1600 }, { "y", 2600 } },
-                                { { "x", 1000 }, { "y", 2600 } } } ) },
-                    { "source_tool", "placement.generate_shape_candidates" } } } };
-        }
-
-        return {
-            { "source_tool", "placement.generate_shape_candidates" },
-            { "title", "Preview drawing shape" },
-            { "body", "Tool-generated drawing shape candidate." },
-            { "context_kind", "placement" },
-            { "operation", "create_shape_preview" },
-            { "arguments",
-              { { "operation", "create_shape_preview" },
-                { "shape", "rectangle" },
-                { "layer", layer },
-                { "width", 100000 },
-                { "start", { { "x", 1000 }, { "y", 2000 } } },
-                { "end", { { "x", 1600 }, { "y", 2600 } } },
-                { "source_tool", "placement.generate_shape_candidates" } } } };
-    }
-
-    {
-        AI_SUGGESTION_TRIGGER trigger = triggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGenerateViaPlacementCandidate( trigger ) )
-        {
-            return candidateToolResultJsonFromSuggestion(
-                    *generated,
-                    "placement.generate_via_pattern_candidates" );
-        }
-    }
-
-    return {
-        { "source_tool", "placement.generate_via_pattern_candidates" },
-        { "title", "Preview via placement" },
-        { "body", "Tool-generated via placement candidate." },
-        { "context_kind", "placement" },
-        { "operation", "place_via_preview" },
-        { "arguments",
-          { { "operation", "place_via_preview" },
-            { "net",
-              modeContext.is_object()
-                      ? modeContext.value( "net", std::string( "GND" ) )
-                      : std::string( "GND" ) },
-            { "diameter",
-              modeContext.is_object() ? modeContext.value( "diameter", 600000 )
-                                      : 600000 },
-            { "drill",
-              modeContext.is_object() ? modeContext.value( "drill", 300000 )
-                                      : 300000 },
-            { "position", { { "x", 1600 }, { "y", 820 } } },
-            { "source_tool", "placement.generate_via_pattern_candidates" } } } };
-}
-
-
-void attachDefaultDecisionCandidateToolResult(
-        const AI_PROVIDER_REQUEST& aRequest,
-        AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-        return;
-
-    nlohmann::json body =
-            nlohmann::json::parse( aResponse.m_Body.ToStdString(), nullptr,
-                                   false );
-
-    if( body.is_discarded() || !body.is_object()
-        || body.value( "decision_kind", std::string() ) != "attempt"
-        || body.contains( "provider_tool_results" ) )
-    {
-        return;
-    }
-
-    nlohmann::json candidate = defaultDecisionCandidateForRequest( aRequest );
-    candidate["index"] = 0;
-    candidate["preview_object_count"] = 1;
-    candidate["edit_object_count"] = 1;
-
-    const std::string sourceTool =
-            candidate.value( "source_tool",
-                             std::string( "placement.generate_via_pattern_candidates" ) );
-
-    body["provider_tool_results"] =
-            nlohmann::json::array(
-                    { { { "request_id", aRequest.m_RequestId },
-                        { "tool_call_id", "call_default_candidate" },
-                        { "tool_name", sourceTool },
-                        { "arguments_json", "{}" },
-                        { "allowed", true },
-                        { "executed", true },
-                        { "error_code", "" },
-                        { "message", "Candidates generated." },
-                        { "result",
-                          { { "tool", sourceTool },
-                            { "status", "candidates_generated" },
-                            { "candidate_count", 1 },
-                            { "candidates",
-                              nlohmann::json::array( { candidate } ) } } } } } );
-    aResponse.m_Body = wxString::FromUTF8( body.dump().c_str() );
-}
-
-
 wxString uniqueNextActionPromptTracePath( const wxString& aSuffix )
 {
     wxString base = wxFileName::CreateTempFileName( wxS( "kst" ) );
@@ -894,7 +639,7 @@ AI_VISUAL_SNAPSHOT makeValidationIssueSourceVisualSnapshot()
 }
 
 
-class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPTED_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     explicit SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -905,7 +650,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -924,7 +669,7 @@ public:
         m_Bodies.pop_front();
 
         if( m_AttachDefaultCandidateToolResult )
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
 
         return response;
     }
@@ -979,7 +724,7 @@ public:
 };
 
 
-class TOOL_CALLING_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class TOOL_CALLING_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     explicit TOOL_CALLING_NEXT_ACTION_PROVIDER(
@@ -988,7 +733,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1009,14 +754,14 @@ public:
                 call.m_ToolName = wxS( "observation_read" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"tool_result_supported\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1032,7 +777,7 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = m_ValidationArgumentsJson;
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -1042,12 +787,12 @@ public:
                                   "\"validation_passed\":true,"
                                   "\"budget_within_limits\":true,"
                                   "\"self_review_passed\":true}}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1093,10 +838,10 @@ public:
 };
 
 
-class LONG_DECISION_TOOL_LOOP_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class LONG_DECISION_TOOL_LOOP_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1126,12 +871,12 @@ public:
             call.m_ToolName = wxS( "observation_read" );
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1140,10 +885,10 @@ public:
 };
 
 
-class LONG_REVIEW_TOOL_LOOP_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class LONG_REVIEW_TOOL_LOOP_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1156,7 +901,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1165,7 +910,7 @@ public:
             if( aRequest.m_ToolResults.size() >= 10 )
             {
                 response.m_Body = publishReview();
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -1181,12 +926,12 @@ public:
             call.m_ToolName = wxS( "observation_read" );
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1195,7 +940,7 @@ public:
 };
 
 
-class RENDER_TOOL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class RENDER_TOOL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     explicit RENDER_TOOL_NEXT_ACTION_PROVIDER( wxString aRenderArgumentsJson ) :
@@ -1203,7 +948,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1216,7 +961,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1232,17 +977,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = m_RenderArgumentsJson;
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1252,10 +997,10 @@ public:
 };
 
 
-class LARGE_UNKNOWN_TOOL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class LARGE_UNKNOWN_TOOL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1266,7 +1011,7 @@ public:
         if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
         {
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1286,13 +1031,13 @@ public:
             call.m_ToolName = toolName;
             call.m_ArgumentsJson = wxS( "{}" );
             response.m_ToolCalls.push_back( call );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                               "\"reason_code\":\"large_tool_result_archived\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1379,10 +1124,10 @@ wxString replacementPathScriptPlanArguments( const std::string& aHandleJson,
 }
 
 
-class LARGE_SCRIPT_TOOL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class LARGE_SCRIPT_TOOL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1396,7 +1141,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"large_script_output_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1412,13 +1157,13 @@ public:
             call.m_ArgumentsJson =
                     runScriptArguments( wxS( "large-script-output-plan" ), 7 );
             response.m_ToolCalls.push_back( call );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                               "\"reason_code\":\"large_script_output_archived\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1427,7 +1172,7 @@ public:
 };
 
 
-class INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     INVALID_REVIEW_TOOL_ARGUMENT_NEXT_ACTION_PROVIDER( wxString aToolName,
@@ -1437,7 +1182,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1450,7 +1195,7 @@ public:
         {
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1466,18 +1211,18 @@ public:
                 call.m_ToolName = m_ToolName;
                 call.m_ArgumentsJson = m_ArgumentsJson;
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                                   "\"reason_code\":\"invalid_tool_result_seen\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1488,191 +1233,12 @@ public:
 };
 
 
-class PLAN_CANDIDATE_RESULT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+
+
+class APPLY_CANDIDATE_TOOL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_CallCount;
-        m_Requests.push_back( aRequest );
-
-        AI_PROVIDER_RESPONSE response;
-        response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "plan candidate result next action" );
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-        {
-            response.m_Body =
-                    wxString::Format(
-                            wxS( "{\"decision_kind\":\"attempt\","
-                                 "\"opportunity_type\":\"routing\","
-                                 "\"selected_candidate_index\":0,"
-                                 "\"reason_code\":\"plan_candidate_tool_result\","
-                                 "\"provider_tool_results\":[{"
-                                 "\"request_id\":%llu,"
-                                 "\"tool_call_id\":\"call_plan_candidates\","
-                                 "\"tool_name\":\"routing_generate_polyline_plan_candidates\","
-                                 "\"arguments_json\":\"{}\","
-                                 "\"allowed\":true,"
-                                 "\"executed\":true,"
-                                 "\"error_code\":\"\","
-                                 "\"message\":\"Candidates generated.\","
-                                 "\"result\":{"
-                                 "\"tool\":\"routing.generate_polyline_plan_candidates\","
-                                 "\"status\":\"candidates_generated\","
-                                 "\"candidate_count\":1,"
-                                 "\"candidates\":[{"
-                                 "\"index\":0,"
-                                 "\"title\":\"Polyline plan route\","
-                                 "\"body\":\"Candidate operation batch for a polyline route.\","
-                                 "\"source_tool\":\"routing.generate_polyline_plan_candidates\","
-                                 "\"context_kind\":\"routing\","
-                                 "\"preview_object_count\":1,"
-                                 "\"edit_object_count\":1,"
-                                 "\"operation\":\"polyline_route_plan\","
-                                 "\"arguments\":{"
-                                 "\"operation\":\"polyline_route_plan\","
-                                 "\"source_tool\":\"routing.generate_polyline_plan_candidates\","
-                                 "\"candidate_strategy\":\"tool_generated_plan\","
-                                 "\"plan\":{\"operations\":[{"
-                                 "\"kind\":\"pcb.create_track_polyline\","
-                                 "\"arguments\":{"
-                                 "\"points\":[{\"x\":10,\"y\":10},{\"x\":60,\"y\":40},{\"x\":110,\"y\":40}],"
-                                 "\"layer\":\"F.Cu\","
-                                 "\"net\":\"GND\","
-                                 "\"width\":150000,"
-                                 "\"alias\":\"plan_polyline\"}}]}},"
-                                 "\"plan\":{\"operations\":[{"
-                                 "\"kind\":\"pcb.create_track_polyline\","
-                                 "\"arguments\":{"
-                                 "\"points\":[{\"x\":10,\"y\":10},{\"x\":60,\"y\":40},{\"x\":110,\"y\":40}],"
-                                 "\"layer\":\"F.Cu\","
-                                 "\"net\":\"GND\","
-                                 "\"width\":150000,"
-                                 "\"alias\":\"plan_polyline\"}}]},"
-                                 "\"landing_facts\":{"
-                                 "\"kind\":\"routing_landing\","
-                                 "\"source\":\"polyline_plan.end\","
-                                 "\"point\":{\"x\":110,\"y\":40},"
-                                 "\"net\":\"GND\","
-                                 "\"layer\":\"F.Cu\","
-                                 "\"width\":150000},"
-                                 "\"publish_allowed\":false}]}}]}" ),
-                            static_cast<unsigned long long>( aRequest.m_RequestId ) );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
-            return response;
-        }
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
-        {
-            response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
-            return response;
-        }
-
-        response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
-        return response;
-    }
-
-    int                              m_CallCount = 0;
-    std::vector<AI_PROVIDER_REQUEST> m_Requests;
-};
-
-
-class FAILING_PLAN_CANDIDATE_RESULT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
-{
-public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_CallCount;
-        m_Requests.push_back( aRequest );
-
-        AI_PROVIDER_RESPONSE response;
-        response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "failing plan candidate result next action" );
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-        {
-            response.m_Body =
-                    wxString::Format(
-                            wxS( "{\"decision_kind\":\"attempt\","
-                                 "\"opportunity_type\":\"routing\","
-                                 "\"selected_candidate_index\":0,"
-                                 "\"reason_code\":\"failing_plan_candidate_tool_result\","
-                                 "\"provider_tool_results\":[{"
-                                 "\"request_id\":%llu,"
-                                 "\"tool_call_id\":\"call_plan_candidates\","
-                                 "\"tool_name\":\"routing_generate_polyline_plan_candidates\","
-                                 "\"arguments_json\":\"{}\","
-                                 "\"allowed\":true,"
-                                 "\"executed\":true,"
-                                 "\"error_code\":\"\","
-                                 "\"message\":\"Candidates generated.\","
-                                 "\"result\":{"
-                                 "\"tool\":\"routing.generate_polyline_plan_candidates\","
-                                 "\"status\":\"candidates_generated\","
-                                 "\"candidate_count\":1,"
-                                 "\"candidates\":[{"
-                                 "\"index\":0,"
-                                 "\"title\":\"Malformed polyline plan route\","
-                                 "\"body\":\"Candidate with an executable plan that fails during hidden mutation.\","
-                                 "\"source_tool\":\"routing.generate_polyline_plan_candidates\","
-                                 "\"context_kind\":\"routing\","
-                                 "\"preview_object_count\":1,"
-                                 "\"edit_object_count\":1,"
-                                 "\"operation\":\"polyline_route_plan\","
-                                 "\"arguments\":{"
-                                 "\"operation\":\"polyline_route_plan\","
-                                 "\"source_tool\":\"routing.generate_polyline_plan_candidates\","
-                                 "\"candidate_strategy\":\"tool_generated_plan\","
-                                 "\"plan\":{\"operations\":[{"
-                                 "\"kind\":\"pcb.create_track_polyline\","
-                                 "\"arguments\":{"
-                                 "\"layer\":\"F.Cu\","
-                                 "\"net\":\"GND\","
-                                 "\"width\":150000,"
-                                 "\"alias\":\"bad_plan_polyline\"}}]}},"
-                                 "\"plan\":{\"operations\":[{"
-                                 "\"kind\":\"pcb.create_track_polyline\","
-                                 "\"arguments\":{"
-                                 "\"layer\":\"F.Cu\","
-                                 "\"net\":\"GND\","
-                                 "\"width\":150000,"
-                                 "\"alias\":\"bad_plan_polyline\"}}]},"
-                                 "\"landing_facts\":{"
-                                 "\"kind\":\"routing_landing\","
-                                 "\"source\":\"polyline_plan.invalid\","
-                                 "\"net\":\"GND\","
-                                 "\"layer\":\"F.Cu\","
-                                 "\"width\":150000},"
-                                 "\"publish_allowed\":false}]}}]}" ),
-                            static_cast<unsigned long long>( aRequest.m_RequestId ) );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
-            return response;
-        }
-
-        if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
-        {
-            response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
-            return response;
-        }
-
-        response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
-        return response;
-    }
-
-    int                              m_CallCount = 0;
-    std::vector<AI_PROVIDER_REQUEST> m_Requests;
-};
-
-
-class APPLY_CANDIDATE_TOOL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
-{
-public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1687,7 +1253,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"apply_candidate_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1703,17 +1269,17 @@ public:
                 call.m_ToolName = wxS( "shadow_apply_candidate" );
                 call.m_ArgumentsJson = wxS( "{\"candidate_index\":0}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1722,10 +1288,10 @@ public:
 };
 
 
-class BOUNDED_SCRIPT_TOOL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class BOUNDED_SCRIPT_TOOL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1740,7 +1306,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"bounded_script_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1757,17 +1323,17 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1776,10 +1342,10 @@ public:
 };
 
 
-class REVIEW_TOOL_ERROR_AFTER_EXECUTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class REVIEW_TOOL_ERROR_AFTER_EXECUTED_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1794,7 +1360,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"review_failure_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1812,7 +1378,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_before_failure" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -1821,13 +1387,13 @@ public:
             response.m_ProviderTraceJson =
                     wxS( "{\"retry_history\":[{\"reason\":\"transient_gateway\","
                          "\"action\":\"failed_after_retry\"}]}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Title = wxS( "unexpected" );
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1836,10 +1402,10 @@ public:
 };
 
 
-class FAILING_BOUNDED_SCRIPT_TOOL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class FAILING_BOUNDED_SCRIPT_TOOL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1854,7 +1420,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"failing_bounded_script_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1871,17 +1437,17 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "rollback_probe_via" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1890,10 +1456,10 @@ public:
 };
 
 
-class MUTATION_BUDGET_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class MUTATION_BUDGET_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1908,7 +1474,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"mutation_budget_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1935,17 +1501,17 @@ public:
                                                   index, x ),
                                 1 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1954,7 +1520,7 @@ public:
 };
 
 
-class FACT_TOOL_BUDGET_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class FACT_TOOL_BUDGET_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     FACT_TOOL_BUDGET_NEXT_ACTION_PROVIDER( wxString aToolName,
@@ -1966,7 +1532,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1981,7 +1547,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"fact_tool_budget_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2003,17 +1569,17 @@ public:
                 call.m_ToolName = m_ToolName;
                 call.m_ArgumentsJson = m_ArgumentsJson;
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2025,10 +1591,10 @@ public:
 };
 
 
-class SURFACE_PATCH_SCRIPT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SURFACE_PATCH_SCRIPT_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2049,7 +1615,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2066,17 +1632,17 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "surface_patch_fill_class" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2085,10 +1651,10 @@ public:
 };
 
 
-class SCRIPT_RETRY_REVIEW_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPT_RETRY_REVIEW_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2102,7 +1668,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"script_retry_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2111,7 +1677,7 @@ public:
             if( aRequest.m_UserText.Contains( wxS( "\"previous_attempts\"" ) ) )
             {
                 response.m_Body = publishReview();
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2126,18 +1692,18 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"rollback_retry\","
                                   "\"reason_code\":\"inspect_script_result_on_retry\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2146,10 +1712,10 @@ public:
 };
 
 
-class SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2170,7 +1736,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_render_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2187,7 +1753,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "surface_patch_fill_class" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2201,7 +1767,7 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2215,17 +1781,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2235,10 +1801,10 @@ public:
 
 
 class SURFACE_PATCH_FILL_OPS_THEN_RENDER_NEXT_ACTION_PROVIDER :
-        public AI_PROVIDER
+        public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2257,7 +1823,7 @@ public:
                          "\"panel_id\":\"board_setup.clearance\","
                          "\"surface_id\":\"board_setup.clearance\"},"
                          "\"reason_code\":\"surface_patch_fill_ops_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2274,7 +1840,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "surface_patch_fill_ops" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2288,7 +1854,7 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2302,17 +1868,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2322,10 +1888,10 @@ public:
 
 
 class SURFACE_PATCH_WRONG_COLUMN_THEN_RENDER_NEXT_ACTION_PROVIDER :
-        public AI_PROVIDER
+        public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2346,7 +1912,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_wrong_column_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2363,7 +1929,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "surface_patch_wrong_column" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2377,17 +1943,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2396,10 +1962,10 @@ public:
 };
 
 
-class SURFACE_PATCH_REVISE_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SURFACE_PATCH_REVISE_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2420,7 +1986,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_revise_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2437,7 +2003,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "surface_patch_initial" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2452,7 +2018,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "surface_patch_revised" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2466,17 +2032,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2485,10 +2051,10 @@ public:
 };
 
 
-class ROUTING_CREATE_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class ROUTING_CREATE_BUS_SEGMENTS_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2504,7 +2070,7 @@ public:
                                   "\"selected_candidate_index\":0,"
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"routing_bus_edit_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2530,7 +2096,7 @@ public:
                              "\"width\":150000,"
                              "\"alias\":\"routing_bus_edit\"}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2544,17 +2110,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2563,7 +2129,7 @@ public:
 };
 
 
-class ROUTING_CANDIDATE_PLAN_THEN_SCRIPT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class ROUTING_CANDIDATE_PLAN_THEN_SCRIPT_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     explicit ROUTING_CANDIDATE_PLAN_THEN_SCRIPT_NEXT_ACTION_PROVIDER(
@@ -2574,7 +2140,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2591,7 +2157,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"routing_candidate_plan_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2608,7 +2174,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2633,7 +2199,7 @@ public:
                                         : wxS( "replacement_path" ),
                                 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2647,7 +2213,7 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2662,17 +2228,17 @@ public:
                 call.m_ArgumentsJson =
                         wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2683,10 +2249,10 @@ public:
 };
 
 
-class CONSTRAINT_REROUTE_VALIDATE_BEFORE_EXECUTE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class CONSTRAINT_REROUTE_VALIDATE_BEFORE_EXECUTE_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2704,7 +2270,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"stale_validation_order_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2721,7 +2287,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2736,7 +2302,7 @@ public:
                 call.m_ArgumentsJson =
                         wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2759,7 +2325,7 @@ public:
                         runScriptArguments( wxS( "replacement_path_constraint" ),
                                             4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2773,17 +2339,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2792,10 +2358,10 @@ public:
 };
 
 
-class CONSTRAINT_REROUTE_EXECUTE_THEN_ROLLBACK_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class CONSTRAINT_REROUTE_EXECUTE_THEN_ROLLBACK_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2812,7 +2378,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"hinted_mutation_rollback_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2829,7 +2395,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2851,7 +2417,7 @@ public:
                         runScriptArguments( wxS( "replacement_path_constraint" ),
                                             4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2873,7 +2439,7 @@ public:
                              "\"tool_call_id\":\"call_execute_candidate_plan\"}" ),
                         static_cast<unsigned long long>( checkpointId ) );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2887,17 +2453,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -2906,10 +2472,10 @@ public:
 };
 
 
-class CONSTRAINT_REROUTE_RENDER_BEFORE_EXECUTE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class CONSTRAINT_REROUTE_RENDER_BEFORE_EXECUTE_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -2927,7 +2493,7 @@ public:
                                   "\"declared_net\":\"GND\","
                                   "\"declared_layer\":\"F.Cu\","
                                   "\"reason_code\":\"stale_render_order_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -2944,7 +2510,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "route_subject" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2958,7 +2524,7 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2981,7 +2547,7 @@ public:
                         runScriptArguments( wxS( "replacement_path_constraint" ),
                                             4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -2996,17 +2562,17 @@ public:
                 call.m_ArgumentsJson =
                         wxS( "{\"level\":\"drc_lite\",\"scope\":\"affected_area\"}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3015,10 +2581,10 @@ public:
 };
 
 
-class SCRIPT_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPT_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3033,7 +2599,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"script_then_render_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3050,7 +2616,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3064,17 +2630,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3083,10 +2649,10 @@ public:
 };
 
 
-class SCRIPT_RENDER_PUBLISH_GATE_VALIDATE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPT_RENDER_PUBLISH_GATE_VALIDATE_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3126,7 +2692,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3140,7 +2706,7 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3155,17 +2721,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3174,10 +2740,10 @@ public:
 };
 
 
-class VALIDATION_GATE_RECOVERY_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class VALIDATION_GATE_RECOVERY_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3191,7 +2757,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"validation_gate_recovery_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3218,14 +2784,14 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             if( hasValidation )
             {
                 response.m_Body = publishReview();
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3237,12 +2803,12 @@ public:
                          "\"validation_passed\":true,"
                          "\"budget_within_limits\":true,"
                          "\"self_review_passed\":true}}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3251,10 +2817,10 @@ public:
 };
 
 
-class RENDER_GATE_RECOVERY_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class RENDER_GATE_RECOVERY_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3268,7 +2834,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"reason_code\":\"render_gate_recovery_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3295,14 +2861,14 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             if( hasRender )
             {
                 response.m_Body = publishReview();
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3314,12 +2880,12 @@ public:
                          "\"validation_passed\":true,"
                          "\"budget_within_limits\":true,"
                          "\"self_review_passed\":true}}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3328,10 +2894,10 @@ public:
 };
 
 
-class SCRIPT_PUBLISH_GATE_RENDER_VALIDATE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPT_PUBLISH_GATE_RENDER_VALIDATE_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3346,7 +2912,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"sequential_gate_feedback_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3375,7 +2941,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3396,7 +2962,7 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3412,17 +2978,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3431,10 +2997,10 @@ public:
 };
 
 
-class EDIT_THEN_RENDER_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class EDIT_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3449,7 +3015,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"edit_then_render_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3466,7 +3032,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "edit_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3480,17 +3046,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3499,10 +3065,10 @@ public:
 };
 
 
-class SCRIPT_THEN_VALIDATE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPT_THEN_VALIDATE_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3517,7 +3083,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"script_then_validate_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3534,7 +3100,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3548,7 +3114,7 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3562,17 +3128,17 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3581,10 +3147,10 @@ public:
 };
 
 
-class SCRIPT_ROLLBACK_VALIDATE_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPT_ROLLBACK_VALIDATE_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3599,7 +3165,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"script_rollback_validate_probe\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3616,7 +3182,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "script_via_1" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3632,7 +3198,7 @@ public:
                         wxS( "{\"checkpoint_id\":1,"
                              "\"tool_call_id\":\"call_script_plan\"}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3646,17 +3212,17 @@ public:
                 call.m_ToolName = wxS( "validate_hidden_attempt" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = publishReview();
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -3665,10 +3231,10 @@ public:
 };
 
 
-class INVALID_ROLLBACK_AFTER_SCRIPT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class INVALID_ROLLBACK_AFTER_SCRIPT_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -3681,7 +3247,7 @@ public:
             response.m_Body = wxS( "{\"decision_kind\":\"attempt\","
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3698,7 +3264,7 @@ public:
                 call.m_ArgumentsJson =
                         runScriptArguments( wxS( "invalid_rollback_via" ), 4 );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
@@ -3712,18 +3278,18 @@ public:
                 call.m_ToolName = wxS( "rollback_attempt" );
                 call.m_ArgumentsJson = wxS( "{" );
                 response.m_ToolCalls.push_back( call );
-                attachDefaultDecisionCandidateToolResult( aRequest, response );
+                requestCandidates( aRequest, response );
                 return response;
             }
 
             response.m_Body = wxS( "{\"decision_kind\":\"abandon\","
                                   "\"reason_code\":\"invalid_rollback_result_seen\"}" );
-            attachDefaultDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
         response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-        attachDefaultDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -4716,56 +4282,6 @@ wxString publishReview()
 }
 
 
-wxString attemptDecisionWithCandidateToolResult(
-        const AI_SUGGESTION_RECORD& aCandidate,
-        const wxString& aSourceTool,
-        const wxString& aOpportunityType )
-{
-    nlohmann::json arguments =
-            nlohmann::json::parse( aCandidate.m_ArgumentsJson.ToStdString(),
-                                   nullptr, false );
-
-    if( arguments.is_discarded() || !arguments.is_object() )
-        arguments = nlohmann::json::object();
-
-    nlohmann::json candidate =
-            { { "index", 0 },
-              { "title", aCandidate.m_Title.ToStdString() },
-              { "body", aCandidate.m_Body.ToStdString() },
-              { "source_tool", aSourceTool.ToStdString() },
-              { "context_kind", aCandidate.m_ContextKind.ToStdString() },
-              { "preview_object_count", aCandidate.m_PreviewObjects.size() },
-              { "edit_object_count", aCandidate.m_EditObjects.size() },
-              { "operation",
-                arguments.value( "operation",
-                                 std::string( "tool_generated_candidate" ) ) },
-              { "arguments", arguments },
-              { "publish_allowed", false } };
-
-    nlohmann::json decision =
-            { { "decision_kind", "attempt" },
-              { "opportunity_type", aOpportunityType.ToStdString() },
-              { "selected_candidate_index", 0 },
-              { "reason_code", "model_selected_tool_candidate" },
-              { "provider_tool_results",
-                nlohmann::json::array(
-                        { { { "request_id", 1 },
-                            { "tool_call_id", "call_generate_candidate" },
-                            { "tool_name", aSourceTool.ToStdString() },
-                            { "arguments_json", "{}" },
-                            { "allowed", true },
-                            { "executed", true },
-                            { "error_code", "" },
-                            { "message", "Candidates generated." },
-                            { "result",
-                              { { "tool", aSourceTool.ToStdString() },
-                                { "status", "candidates_generated" },
-                                { "candidate_count", 1 },
-                                { "candidates",
-                                  nlohmann::json::array( { candidate } ) } } } } } ) } };
-
-    return wxString::FromUTF8( decision.dump().c_str() );
-}
 
 
 wxString repositoryGoldenDatasetPath( const wxString& aFileName )
@@ -5241,7 +4757,7 @@ BOOST_AUTO_TEST_CASE( CallableToolCatalogNamesHaveRuntimeHandlerBranches )
         callableNames.insert( tool["function"]["name"].get<std::string>() );
     }
 
-    const std::set<std::string> handlerNames = { "observation_read",      "shadow_apply_candidate",
+    const std::set<std::string> handlerNames = { "kisurf_query_candidates", "observation_read",      "shadow_apply_candidate",
                                                  "kisurf_get_board_view", "validate_hidden_attempt",
                                                  "rollback_attempt",      "routing_create_bus_segments",
                                                  "kisurf_run_script" };
@@ -7589,7 +7105,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( ".generate_" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "_candidates" ) ) );
+            wxS( "\"candidates\":" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
@@ -7685,10 +7201,12 @@ BOOST_AUTO_TEST_CASE( RuntimeWritesPromptTraceForDecisionAndReviewTurns )
     std::vector<AI_PROMPT_TRACE_ENTRY> entries = traceStore.LoadAll( error );
 
     BOOST_REQUIRE( suggestion.has_value() );
-    BOOST_REQUIRE_EQUAL( entries.size(), 2 );
+    BOOST_REQUIRE_EQUAL( entries.size(), 3 );
     BOOST_CHECK( entries.at( 0 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionDecision );
     BOOST_CHECK( entries.at( 1 ).m_RequestKind
+                 == AI_PROVIDER_REQUEST_KIND::NextActionDecision );
+    BOOST_CHECK( entries.at( 2 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
     BOOST_CHECK_EQUAL( entries.at( 0 ).m_ProviderStatus,
                        wxString( wxS( "provider_response" ) ) );
@@ -7719,7 +7237,7 @@ BOOST_AUTO_TEST_CASE( RuntimeMarksNextActionProviderFailureAfterExecutedReviewTo
     wxString error;
     std::vector<AI_PROMPT_TRACE_ENTRY> entries = traceStore.LoadAll( error );
 
-    BOOST_REQUIRE_EQUAL( entries.size(), 3 );
+    BOOST_REQUIRE_EQUAL( entries.size(), 4 );
     BOOST_CHECK( entries.back().m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
     BOOST_CHECK_EQUAL( entries.back().m_ProviderStatus,
@@ -9825,66 +9343,208 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsInvalidJsonValidationToolArgumentsBeforeServ
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeAttemptsDecisionToolGeneratedPlanCandidate )
+BOOST_AUTO_TEST_CASE( DecisionCandidateReceiptsComeOnlyFromTheExecutor )
 {
-    auto* provider = new PLAN_CANDIDATE_RESULT_NEXT_ACTION_PROVIDER();
+    class RECEIPT_PROVIDER : public AI_PROVIDER
+    {
+    public:
+        explicit RECEIPT_PROVIDER( bool aRead ) : m_Read( aRead ) {}
+        bool m_Read;
 
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = aRequest.m_RequestId;
+            BOOST_REQUIRE( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision );
+            if( m_Read && aRequest.m_ToolResults.empty() )
+            {
+                AI_TOOL_CALL_RECORD read;
+                read.m_RequestId = aRequest.m_RequestId;
+                read.m_ToolCallId = wxS( "actual_read" );
+                read.m_ToolName = wxS( "observation_read" );
+                read.m_ArgumentsJson = wxS( "{}" );
+                response.m_ToolCalls.push_back( read );
+            }
+            else
+            {
+                response.m_Body = wxS( R"({"decision_kind":"attempt","selected_candidate_index":0})" );
+                // Deliberately write a plausible receipt into assistant text without making a call.
+                nlohmann::json candidate = { { "arguments", { { "operation", "place_via_preview" },
+                        { "net", "GND" }, { "diameter", 600000 }, { "drill", 300000 },
+                        { "position", { { "x", 1600 }, { "y", 820 } } } } } };
+                nlohmann::json body = nlohmann::json::parse( response.m_Body.ToStdString() );
+                body["provider_tool_results"] = { { { "tool_call_id", "fabricated" },
+                        { "allowed", true }, { "executed", true },
+                        { "result", { { "status", "candidates_generated" },
+                                      { "candidates", nlohmann::json::array( { candidate } ) } } } } };
+                response.m_Body = wxString::FromUTF8( body.dump() );
+            }
+            return response;
+        }
+    };
+
+    for( bool read : { false, true } )
+    {
+        AI_NEXT_ACTION_RUNTIME runtime( std::make_unique<RECEIPT_PROVIDER>( read ) );
+        BOOST_CHECK( !runtime.Update( makeViaTrigger() ) );
+        BOOST_CHECK( runtime.Attempts().empty() );
+        BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+        const auto& step = runtime.Steps().front();
+        const auto body = nlohmann::json::parse( step.m_LlmDecisionJson.ToStdString() );
+        const auto receipts = nlohmann::json::parse( step.m_LlmDecisionToolResultsJson.ToStdString() );
+        BOOST_REQUIRE( body.at( "provider_tool_results" ) == receipts );
+        BOOST_REQUIRE_EQUAL( receipts.size(), read ? 1 : 0 );
+        if( read )
+            BOOST_CHECK_EQUAL( receipts.at( 0 ).at( "tool_call_id" ).get<std::string>(), "actual_read" );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( RuntimeSelectsRoutingCandidateReturnedByRegisteredQuery )
+{
+    auto provider = std::make_unique<SCRIPTED_NEXT_ACTION_PROVIDER>( std::deque<wxString>{
+            wxS( R"({"decision_kind":"attempt","selected_candidate_index":0})" ), publishReview() } );
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
-    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
-                                    &services.m_Validation,
-                                    &services.m_Preview };
-    attachDefaultNextActionScriptWorker( runtime );
-
-    std::optional<AI_SUGGESTION_RECORD> suggestion =
-            runtime.Update( makeRoutingTrigger() );
-
-    BOOST_REQUIRE( suggestion.has_value() );
-    nlohmann::json arguments = nlohmann::json::parse(
-            suggestion->m_ArgumentsJson.ToStdString() );
-
-    BOOST_CHECK_EQUAL( arguments["source_tool"].get<std::string>(),
-                       "routing.generate_polyline_plan_candidates" );
-    BOOST_REQUIRE( arguments.contains( "plan" ) );
+    AI_NEXT_ACTION_RUNTIME runtime( std::move( provider ), &services.m_Validation, &services.m_Preview );
+    auto suggestion = runtime.Update( makeRoutingTrigger() );
+    BOOST_REQUIRE( suggestion );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
-
-    const AI_NEXT_ACTION_ATTEMPT_RECORD& attempt = runtime.Attempts().front();
-    BOOST_CHECK( attempt.m_Candidate.m_ArgumentsJson.Contains(
-            wxS( "polyline_route_plan" ) ) );
-    BOOST_CHECK( attempt.m_JournalJson.Contains(
-            wxS( "pcb.create_track_segment" ) ) );
-    BOOST_CHECK( attempt.m_JournalJson.Contains(
-            wxS( "plan_polyline:segment:0" ) ) );
-    BOOST_CHECK( attempt.m_JournalJson.Contains(
-            wxS( "plan_polyline:segment:1" ) ) );
-    BOOST_CHECK( attempt.m_ProvenanceJson.Contains(
-            wxS( "\"selected_tool\":\"routing.generate_polyline_plan_candidates\"" ) ) );
+    BOOST_CHECK( runtime.Attempts().front().m_JournalJson.Contains( wxS( "pcb.create_track_segment" ) ) );
+    const auto receipts = nlohmann::json::parse( runtime.Steps().front().m_LlmDecisionToolResultsJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( receipts.size(), 1 );
+    BOOST_CHECK_EQUAL( receipts.front().at( "tool_name" ).get<std::string>(), "kisurf_query_candidates" );
     BOOST_CHECK( runtime.CanPreview( suggestion->m_Id ) );
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeBlocksFailedDecisionToolGeneratedPlanCandidate )
+BOOST_AUTO_TEST_CASE( QueryingCandidatesDoesNotSelectOrApplyOne )
 {
-    auto* provider = new FAILING_PLAN_CANDIDATE_RESULT_NEXT_ACTION_PROVIDER();
+    class QUERY_ONLY_PROVIDER : public AI_PROVIDER
+    {
+    public:
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& req ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = req.m_RequestId;
+            if( req.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
+                response.m_Body = wxS( R"({"decision_kind":"abandon"})" );
+            else if( req.m_ToolResults.empty() )
+            {
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = req.m_RequestId;
+                call.m_ToolCallId = wxS( "read_without_selecting" );
+                call.m_ToolName = wxS( "kisurf_query_candidates" );
+                call.m_ArgumentsJson = wxS( "{}" );
+                response.m_ToolCalls.push_back( call );
+            }
+            else
+            {
+                const auto payload = toolResultPayloadJson( req.m_ToolResults.back() );
+                BOOST_REQUIRE_GT( payload.at( "candidate_count" ).get<size_t>(), 0 );
+                response.m_Body = wxS( R"({"decision_kind":"attempt"})" );
+            }
+            return response;
+        }
+    };
 
-    PUBLISH_READY_NEXT_ACTION_SERVICES services;
-    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
-                                    &services.m_Validation,
-                                    &services.m_Preview };
-    attachDefaultNextActionScriptWorker( runtime );
-
-    std::optional<AI_SUGGESTION_RECORD> suggestion =
-            runtime.Update( makeRoutingTrigger() );
-
-    BOOST_CHECK( !suggestion.has_value() );
+    AI_NEXT_ACTION_RUNTIME runtime( std::make_unique<QUERY_ONLY_PROVIDER>() );
+    BOOST_CHECK( !runtime.Update( makeRoutingTrigger() ) );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
-    BOOST_CHECK( runtime.Attempts().front().m_JournalJson.Contains(
-            wxS( "invalid_arguments" ) ) );
-    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
-    BOOST_CHECK( runtime.Steps().front().m_Status
-                 == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
-    BOOST_CHECK( runtime.Steps().front().m_ReviewDecisionJson.Contains(
-            wxS( "journal_gate_failed" ) ) );
-    BOOST_CHECK( runtime.Suggestions().empty() );
+    const auto& attempt = runtime.Attempts().front();
+    BOOST_CHECK( attempt.m_Candidate.m_ArgumentsJson.empty() );
+    BOOST_CHECK_EQUAL( attempt.m_CandidateSuccessfulMutationCount, 0 );
+    BOOST_CHECK( !attempt.m_JournalJson.Contains( wxS( "pcb.create_track_segment" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( CandidateIndicesNeverFallBackToAnOlderQuery )
+{
+    class TWO_QUERY_PROVIDER : public AI_PROVIDER
+    {
+    public:
+        explicit TWO_QUERY_PROVIDER( bool aBadQuery ) : m_BadQuery( aBadQuery ) {}
+        bool m_BadQuery;
+
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& req ) override
+        {
+            BOOST_REQUIRE( req.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision );
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = req.m_RequestId;
+            const size_t count = req.m_ToolResults.size();
+            if( count < 2 )
+            {
+                if( count )
+                    BOOST_REQUIRE_EQUAL( toolResultPayloadJson( req.m_ToolResults.front() )
+                                                 .at( "candidate_count" ).get<size_t>(), 1 );
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = req.m_RequestId;
+                call.m_ToolCallId = count ? wxS( "second_query" ) : wxS( "first_query" );
+                call.m_ToolName = wxS( "kisurf_query_candidates" );
+                call.m_ArgumentsJson = count && m_BadQuery ? wxS( R"({"unsupported":true})" ) : wxS( "{}" );
+                response.m_ToolCalls.push_back( std::move( call ) );
+            }
+            else
+            {
+                BOOST_CHECK_EQUAL( req.m_ToolResults.back().m_ErrorCode.empty(), !m_BadQuery );
+                // One candidate in each list does not make a two-candidate list;
+                // a failed second read cannot select index zero from the first.
+                response.m_Body = m_BadQuery ? wxS( R"({"decision_kind":"attempt","selected_candidate_index":0})" )
+                                             : wxS( R"({"decision_kind":"attempt","selected_candidate_index":1})" );
+            }
+            return response;
+        }
+    };
+    for( bool bad : { false, true } )
+    {
+        AI_NEXT_ACTION_RUNTIME runtime( std::make_unique<TWO_QUERY_PROVIDER>( bad ) );
+        BOOST_CHECK( !runtime.Update( makeRoutingTrigger() ) );
+        BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+        const auto records = nlohmann::json::parse( runtime.Steps().front().m_LlmDecisionToolResultsJson.ToStdString() );
+        BOOST_CHECK_EQUAL( records.size(), 2 );
+        BOOST_CHECK( runtime.Attempts().empty() );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( TrustedPolylinePlanLowersOnlyValidGeometryIntoHiddenSegments )
+{
+    for( bool valid : { false, true } )
+    {
+        AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+        options.m_EditorKind = AI_EDITOR_KIND::Pcb;
+        options.m_SessionId = 1;
+        options.m_BoardId = wxS( "plan" );
+        options.m_BaseHash = wxS( "test" );
+        AI_EXECUTION_SESSION session( options );
+        AI_NEXT_ACTION_ATTEMPT_RECORD attempt;
+        attempt.m_HiddenSessionId = attempt.m_Id = 1;
+        attempt.m_HiddenStepId = session.BeginStep( wxS( "lower plan" ) );
+        nlohmann::json args = { { "layer", "F.Cu" }, { "net", "GND" }, { "width", 150000 },
+                                { "alias", "plan_polyline" } };
+        if( valid )
+            args["points"] = { { { "x", 10 }, { "y", 10 } }, { { "x", 60 }, { "y", 40 } },
+                               { { "x", 110 }, { "y", 40 } } };
+        nlohmann::json plan;
+        plan["plan"]["operations"] = { { { "kind", "pcb.create_track_polyline" }, { "arguments", args } } };
+        attempt.m_Candidate.m_ArgumentsJson = wxString::FromUTF8( plan.dump() );
+        AI_NEXT_ACTION_TOOL_REGISTRY tools;
+        AI_TOOL_CALL_RECORD call;
+        call.m_ToolName = wxS( "shadow_apply_candidate" );
+        call.m_ArgumentsJson = wxS( R"({"candidate_index":0})" );
+        tools.HandleToolCall( AI_PROVIDER_REQUEST{}, call, AI_OBSERVATION_PACKET{}, &attempt, &session );
+        BOOST_CHECK_EQUAL( attempt.m_CandidateFailedOperationCount, valid ? 0 : 1 );
+        BOOST_CHECK_EQUAL( attempt.m_CandidateSuccessfulMutationCount, valid ? 1 : 0 );
+        if( valid )
+        {
+            BOOST_CHECK( attempt.m_JournalJson.Contains( wxS( "plan_polyline:segment:0" ) ) );
+            BOOST_CHECK( attempt.m_JournalJson.Contains( wxS( "plan_polyline:segment:1" ) ) );
+        }
+        else
+        {
+            BOOST_CHECK( attempt.m_JournalJson.Contains( wxS( "invalid_arguments" ) ) );
+            BOOST_CHECK( !attempt.m_JournalJson.Contains( wxS( "plan_polyline:segment:" ) ) );
+        }
+    }
 }
 
 
@@ -11561,10 +11221,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesActiveViaPlacementWithSemanticAnchor )
     BOOST_REQUIRE( candidate.has_value() );
 
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { attemptDecisionWithCandidateToolResult(
-                      *candidate,
-                      wxS( "placement.generate_via_pattern_candidates" ),
-                      wxS( "placement" ) ),
+            { wxS( R"({"decision_kind":"attempt","selected_candidate_index":0,"opportunity_type":"placement"})" ),
               publishReview() } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -11605,10 +11262,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneShapeCandidate )
     BOOST_REQUIRE( candidate.has_value() );
 
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { attemptDecisionWithCandidateToolResult(
-                      *candidate,
-                      wxS( "placement.generate_shape_candidates" ),
-                      wxS( "placement" ) ),
+            { wxS( R"({"decision_kind":"attempt","selected_candidate_index":0,"opportunity_type":"placement"})" ),
               publishReview() } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
@@ -11647,10 +11301,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesDrawingZoneCopperZoneCandidate )
     BOOST_REQUIRE( candidate.has_value() );
 
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { attemptDecisionWithCandidateToolResult(
-                      *candidate,
-                      wxS( "placement.generate_shape_candidates" ),
-                      wxS( "placement" ) ),
+            { wxS( R"({"decision_kind":"attempt","selected_candidate_index":0,"opportunity_type":"placement"})" ),
               publishReview() } );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;

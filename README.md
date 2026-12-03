@@ -409,7 +409,8 @@ To verify **Tab acceptance during interactive routing**, run
 `python qa/tools/pcbnew_tools/next_action_route_accept_probe.py <temporary-ecc83-board-path>`
 instead of the supersession probe. From Visual Studio, open that copy of
 `ecc83-pp_v2.kicad_pcb`, use the probe's loopback profile, enable Next Action,
-and start routing on F.Cu from C1 pad 1. Press Tab once for each published
+and start routing on F.Cu from C1 pad 1. The probe queries candidates but
+selects none, then runs its own hidden script. Press Tab once for each published
 suggestion without clicking another route point. The native router should fix
 the first two legs and refuse the third (different width). End routing and
 save the copy. Check that its two new F.Cu segments are 0.8636 mm wide, from

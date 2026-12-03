@@ -1133,6 +1133,7 @@ Tool 模块还必须遵守下面的最终规则：
 - 模型不管理 Next Action hidden session、checkpoint、preview lease 或 accept ownership。Runtime 自动创建 execution context，返回 `execution_id` / `attempt_id`，并只向模型投影必要的只读引用工具，例如 inspect execution。Next Action accept / dismiss 默认由用户 UI/runtime command 触发，不能被当成普通 provider-facing mutation tool。
 - Chat profile 下，每个 tool call 独立执行并返回结果；Agent Core、Runtime 和 Tool Executor 不按用户消息组织 Undo 或共享 commit，具体工具保留自身 KiCad 原生行为，显式回撤使用 `kisurf_undo`。
 - Next Action profile 下，mutation 进入 hidden attempt / journal；只有 review / gate 通过后 publish preview，Accept 后再 replay / promote 到 live board。
+- 决策阶段可按需调用只读的 `kisurf_query_candidates`。它只返回当前语义事件的候选，空列表也是成功。只有模型显式选择本轮最近一次查询返回的索引，才把候选带入隐藏尝试；不选则从空尝试开始。查询不写板、不发布预览，失败后不沿用旧索引。决策和审阅的工具执行记录都只来自 executor，模型正文中同名字段不构成执行证据。
 - Tool description、parameter schema 和 failure result 只表达工具能力、参数、约束和事实性结果，不写 retry、retryable、retry hint、correction 或 fallback strategy。
 - Tool result 必须由 executor 包装成统一 `AI_TOOL_RESULT_ENVELOPE`。成功、失败、blocked、invalid、conflict、partial、no_change、changed handles、validation facts、diagnostics、execution id / attempt id 都是事实；工具内部不得绕过 envelope 形成第二套模型可见结果协议。
 - 上下文主干是 `system prompt + message list + tools projection`。Board state、visual frame、activity timeline、DRC、memory search 等能力通过工具按需获取，作为 tool result 进入 message list；唯一压缩阈值只累计模型输出 token，达到配置 context length 的 80%（未知则 200K/160K）时才优化 message list。工具结果和类型化图像不计入该阈值，也不设置独立预算。

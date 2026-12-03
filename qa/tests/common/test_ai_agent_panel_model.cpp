@@ -1,4 +1,6 @@
 #include <boost/test/unit_test.hpp>
+
+#include "next_action_candidate_test_provider.h"
 #include <json_common.h>
 #include <kisurf/ai/ai_accept_applier.h>
 #include <kisurf/ai/ai_agent_panel_model.h>
@@ -129,267 +131,6 @@ AI_TOOL_CALL_RECORD sessionToolCall( const wxString& aToolName,
     call.m_ToolName = aToolName;
     call.m_ArgumentsJson = aArguments;
     return call;
-}
-
-
-nlohmann::json panelCandidateToolResultJsonFromSuggestion(
-        const AI_SUGGESTION_RECORD& aCandidate,
-        const std::string& aSourceTool )
-{
-    nlohmann::json arguments =
-            nlohmann::json::parse( aCandidate.m_ArgumentsJson.ToStdString(),
-                                   nullptr, false );
-
-    if( arguments.is_discarded() || !arguments.is_object() )
-        arguments = nlohmann::json::object();
-
-    arguments["source_tool"] = aSourceTool;
-
-    return { { "source_tool", aSourceTool },
-             { "title", aCandidate.m_Title.ToStdString() },
-             { "body", aCandidate.m_Body.ToStdString() },
-             { "context_kind", aCandidate.m_ContextKind.ToStdString() },
-             { "operation",
-               arguments.value( "operation",
-                                std::string( "tool_generated_candidate" ) ) },
-             { "arguments", std::move( arguments ) },
-             { "publish_allowed", false } };
-}
-
-
-AI_SUGGESTION_TRIGGER panelTriggerFromProviderRequest(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    AI_SUGGESTION_TRIGGER trigger;
-    trigger.m_EditorKind = aRequest.m_EditorKind;
-    trigger.m_ContextVersion = aRequest.m_ContextVersion;
-    trigger.m_ContextSnapshot = aRequest.m_ContextSnapshot;
-    trigger.m_Activity.m_Sequence = 1;
-    trigger.m_Activity.m_ActionName = wxS( "test.provider.candidate" );
-    trigger.m_Reason = wxS( "test provider candidate" );
-    trigger.m_PreviewOnly = true;
-
-    if( !trigger.m_ContextVersion.IsValid() )
-        trigger.m_ContextVersion = trigger.m_ContextSnapshot.m_Version;
-
-    return trigger;
-}
-
-
-nlohmann::json panelDefaultDecisionCandidateForRequest(
-        const AI_PROVIDER_REQUEST& aRequest )
-{
-    const AI_TOOL_STATE_SNAPSHOT& toolState =
-            aRequest.m_ContextSnapshot.m_ToolState;
-    const nlohmann::json modeContext =
-            nlohmann::json::parse( toolState.m_ModeContextJson.ToStdString(),
-                                   nullptr, false );
-
-    if( !aRequest.m_ContextSnapshot.m_PanelStates.empty()
-        && toolState.m_Kind != AI_TOOL_STATE_KIND::RoutingTrack
-        && toolState.m_Kind != AI_TOOL_STATE_KIND::PlacingVia
-        && toolState.m_Kind != AI_TOOL_STATE_KIND::DrawingZone )
-    {
-        AI_SUGGESTION_TRIGGER trigger =
-                panelTriggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGeneratePanelTableFillCandidate( trigger ) )
-        {
-            return panelCandidateToolResultJsonFromSuggestion(
-                    *generated, "surface.generate_fill_candidates" );
-        }
-
-        return {
-            { "source_tool", "surface.generate_fill_candidates" },
-            { "title", "Fill table values" },
-            { "body", "Tool-generated table fill candidate." },
-            { "context_kind", "structured_surface" },
-            { "operation", "panel_fill_column_preview" },
-            { "arguments",
-              { { "operation", "panel_fill_column_preview" },
-                { "panel_id", "board_setup.clearance" },
-                { "table_id", "clearance.rules" },
-                { "column_id", "class" },
-                { "value", "Signal" },
-                { "target_row_ids", nlohmann::json::array( { "row.power" } ) },
-                { "source_tool", "surface.generate_fill_candidates" } } } };
-    }
-
-    if( toolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
-    {
-        AI_SUGGESTION_TRIGGER trigger =
-                panelTriggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGenerateRoutingSegmentCandidate( trigger ) )
-        {
-            return panelCandidateToolResultJsonFromSuggestion(
-                    *generated, "routing.generate_segment_candidates" );
-        }
-
-        return {
-            { "source_tool", "routing.generate_segment_candidates" },
-            { "title", "Preview route segment" },
-            { "body", "Tool-generated routing candidate." },
-            { "context_kind", "routing" },
-            { "operation", "route_segment_preview" },
-            { "arguments",
-              { { "operation", "route_segment_preview" },
-                { "net",
-                  modeContext.is_object()
-                          ? modeContext.value( "net", std::string( "GND" ) )
-                          : std::string( "GND" ) },
-                { "layer",
-                  modeContext.is_object()
-                          ? modeContext.value( "layer", std::string( "F.Cu" ) )
-                          : std::string( "F.Cu" ) },
-                { "width",
-                  modeContext.is_object()
-                          ? modeContext.value( "width", 150000 )
-                          : 150000 },
-                { "start", { { "x", 100 }, { "y", 200 } } },
-                { "end", { { "x", 260 }, { "y", 200 } } },
-                { "source_tool", "routing.generate_segment_candidates" } } } };
-    }
-
-    if( toolState.m_Kind == AI_TOOL_STATE_KIND::DrawingZone )
-    {
-        AI_SUGGESTION_TRIGGER trigger =
-                panelTriggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGenerateDrawingZoneCandidate( trigger ) )
-        {
-            return panelCandidateToolResultJsonFromSuggestion(
-                    *generated, "placement.generate_shape_candidates" );
-        }
-
-        const bool hasNet =
-                modeContext.is_object() && modeContext.contains( "net" )
-                && modeContext["net"].is_string();
-        const std::string layer =
-                modeContext.is_object()
-                        ? modeContext.value( "layer", std::string( "Dwgs.User" ) )
-                        : std::string( "Dwgs.User" );
-
-        if( hasNet )
-        {
-            return {
-                { "source_tool", "placement.generate_shape_candidates" },
-                { "title", "Preview copper zone" },
-                { "body", "Tool-generated copper zone candidate." },
-                { "context_kind", "placement" },
-                { "operation", "create_copper_zone_preview" },
-                { "arguments",
-                  { { "operation", "create_copper_zone_preview" },
-                    { "net", modeContext.value( "net", std::string( "GND" ) ) },
-                    { "layer", layer },
-                    { "points",
-                      nlohmann::json::array(
-                              { { { "x", 1000 }, { "y", 2000 } },
-                                { { "x", 1600 }, { "y", 2000 } },
-                                { { "x", 1600 }, { "y", 2600 } },
-                                { { "x", 1000 }, { "y", 2600 } } } ) },
-                    { "source_tool", "placement.generate_shape_candidates" } } } };
-        }
-
-        return {
-            { "source_tool", "placement.generate_shape_candidates" },
-            { "title", "Preview drawing shape" },
-            { "body", "Tool-generated drawing shape candidate." },
-            { "context_kind", "placement" },
-            { "operation", "create_shape_preview" },
-            { "arguments",
-              { { "operation", "create_shape_preview" },
-                { "shape", "rectangle" },
-                { "layer", layer },
-                { "width", 100000 },
-                { "start", { { "x", 1000 }, { "y", 2000 } } },
-                { "end", { { "x", 1600 }, { "y", 2600 } } },
-                { "source_tool", "placement.generate_shape_candidates" } } } };
-    }
-
-    {
-        AI_SUGGESTION_TRIGGER trigger =
-                panelTriggerFromProviderRequest( aRequest );
-
-        if( std::optional<AI_SUGGESTION_RECORD> generated =
-                    AiGenerateViaPlacementCandidate( trigger ) )
-        {
-            return panelCandidateToolResultJsonFromSuggestion(
-                    *generated,
-                    "placement.generate_via_pattern_candidates" );
-        }
-    }
-
-    return {
-        { "source_tool", "placement.generate_via_pattern_candidates" },
-        { "title", "Preview via placement" },
-        { "body", "Tool-generated via placement candidate." },
-        { "context_kind", "placement" },
-        { "operation", "place_via_preview" },
-        { "arguments",
-          { { "operation", "place_via_preview" },
-            { "net",
-              modeContext.is_object()
-                      ? modeContext.value( "net", std::string( "GND" ) )
-                      : std::string( "GND" ) },
-            { "diameter",
-              modeContext.is_object() ? modeContext.value( "diameter", 600000 )
-                                      : 600000 },
-            { "drill",
-              modeContext.is_object() ? modeContext.value( "drill", 300000 )
-                                      : 300000 },
-            { "position", { { "x", 1600 }, { "y", 820 } } },
-            { "source_tool", "placement.generate_via_pattern_candidates" } } } };
-}
-
-
-void attachPanelDecisionCandidateToolResult(
-        const AI_PROVIDER_REQUEST& aRequest,
-        AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-        return;
-
-    nlohmann::json body =
-            nlohmann::json::parse( aResponse.m_Body.ToStdString(), nullptr,
-                                   false );
-
-    if( body.is_discarded() || !body.is_object()
-        || body.value( "decision_kind", std::string() ) != "attempt"
-        || body.contains( "provider_tool_results" ) )
-    {
-        return;
-    }
-
-    nlohmann::json candidate = panelDefaultDecisionCandidateForRequest( aRequest );
-    candidate["index"] = 0;
-    candidate["preview_object_count"] = 1;
-    candidate["edit_object_count"] = 1;
-
-    const std::string sourceTool =
-            candidate.value( "source_tool",
-                             std::string( "placement.generate_via_pattern_candidates" ) );
-
-    body["provider_tool_results"] =
-            nlohmann::json::array(
-                    { { { "request_id", aRequest.m_RequestId },
-                        { "tool_call_id", "call_panel_decision_candidate" },
-                        { "tool_name", sourceTool },
-                        { "arguments_json", "{}" },
-                        { "allowed", true },
-                        { "executed", true },
-                        { "error_code", "" },
-                        { "message", "Candidates generated." },
-                        { "result",
-                          { { "tool", sourceTool },
-                            { "status", "candidates_generated" },
-                            { "candidate_count", 1 },
-                            { "candidates",
-                              nlohmann::json::array( { candidate } ) } } } } } );
-    aResponse.m_Body = wxString::FromUTF8( body.dump().c_str() );
 }
 
 
@@ -1012,7 +753,7 @@ private:
 };
 
 
-class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class SCRIPTED_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
     explicit SCRIPTED_NEXT_ACTION_PROVIDER( std::deque<wxString> aBodies ) :
@@ -1020,7 +761,7 @@ public:
     {
     }
 
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1037,7 +778,7 @@ public:
 
         response.m_Body = m_Bodies.front();
         m_Bodies.pop_front();
-        attachPanelDecisionCandidateToolResult( aRequest, response );
+        requestCandidates( aRequest, response );
         return response;
     }
 
@@ -1117,10 +858,10 @@ AI_PYTHON_SCRIPT_RESULT panelModelPythonViaResult( const wxString& aAlias )
 }
 
 
-class PYTHON_SCRIPT_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class PYTHON_SCRIPT_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
 
@@ -1135,7 +876,7 @@ public:
                          "\"opportunity_type\":\"placement\","
                          "\"selected_candidate_index\":0,"
                          "\"reason_code\":\"python_script_probe\"}" );
-            attachPanelDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1204,10 +945,10 @@ public:
 };
 
 
-class PANEL_SURFACE_PATCH_THEN_RENDER_PROVIDER : public AI_PROVIDER
+class PANEL_SURFACE_PATCH_THEN_RENDER_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1228,7 +969,7 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"panel_surface_patch_probe\"}" );
-            attachPanelDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1310,10 +1051,10 @@ public:
 };
 
 
-class ROUTING_RENDER_VALIDATE_PROVIDER : public AI_PROVIDER
+class ROUTING_RENDER_VALIDATE_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1329,7 +1070,7 @@ public:
                          "\"opportunity_type\":\"routing\","
                          "\"selected_candidate_index\":0,"
                          "\"reason_code\":\"active_route_head\"}" );
-            attachPanelDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -1381,10 +1122,10 @@ public:
 };
 
 
-class REVIEW_TOOL_ERROR_AFTER_EXECUTED_PANEL_NEXT_ACTION_PROVIDER : public AI_PROVIDER
+class REVIEW_TOOL_ERROR_AFTER_EXECUTED_PANEL_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+    AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
         m_Requests.push_back( aRequest );
@@ -1399,7 +1140,7 @@ public:
                                   "\"opportunity_type\":\"placement\","
                                   "\"selected_candidate_index\":0,"
                                   "\"reason_code\":\"panel_recovery_probe\"}" );
-            attachPanelDecisionCandidateToolResult( aRequest, response );
+            requestCandidates( aRequest, response );
             return response;
         }
 
@@ -3951,10 +3692,12 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeWritesPromptTraceThroughPanelModelStore )
     wxString error;
     std::vector<AI_PROMPT_TRACE_ENTRY> entries = store.LoadAll( error );
 
-    BOOST_REQUIRE_EQUAL( entries.size(), 2 );
+    BOOST_REQUIRE_EQUAL( entries.size(), 3 );
     BOOST_CHECK_EQUAL( static_cast<int>( entries.at( 0 ).m_RequestKind ),
                        static_cast<int>( AI_PROVIDER_REQUEST_KIND::NextActionDecision ) );
     BOOST_CHECK_EQUAL( static_cast<int>( entries.at( 1 ).m_RequestKind ),
+                       static_cast<int>( AI_PROVIDER_REQUEST_KIND::NextActionDecision ) );
+    BOOST_CHECK_EQUAL( static_cast<int>( entries.at( 2 ).m_RequestKind ),
                        static_cast<int>( AI_PROVIDER_REQUEST_KIND::NextActionReview ) );
 
     if( wxFileExists( path ) )

@@ -2806,20 +2806,9 @@ nlohmann::json toolCallRecordsJson(
 void attachProviderToolResults( nlohmann::json& aBody,
                                 const AI_PROVIDER_RESPONSE& aResponse )
 {
-    if( !aBody.is_object() || aResponse.m_ToolCalls.empty() )
-        return;
-
-    nlohmann::json toolResults = toolCallRecordsJson( aResponse.m_ToolCalls );
-
-    if( !aBody.contains( "provider_tool_results" )
-        || !aBody["provider_tool_results"].is_array() )
-    {
-        aBody["provider_tool_results"] = std::move( toolResults );
-        return;
-    }
-
-    for( nlohmann::json& toolResult : toolResults )
-        aBody["provider_tool_results"].push_back( std::move( toolResult ) );
+    // Model-authored fields are not receipts. Only the core loop observed execution.
+    if( !aResponse.m_ToolCalls.empty() || aBody.contains( "provider_tool_results" ) )
+        aBody["provider_tool_results"] = toolCallRecordsJson( aResponse.m_ToolCalls );
 }
 
 
@@ -8452,23 +8441,27 @@ std::vector<AI_SUGGESTION_RECORD> decisionToolGeneratedCandidates(
         const AI_OBSERVATION_PACKET& aObservation )
 {
     std::vector<AI_SUGGESTION_RECORD> candidates;
-    nlohmann::json decision = parseObjectBody( aDecision.m_RawJson );
+    const nlohmann::json records = nlohmann::json::parse(
+            toUtf8String( aDecision.m_ToolResultsJson ), nullptr, false );
 
-    if( !decision.contains( "provider_tool_results" )
-        || !decision["provider_tool_results"].is_array() )
-    {
+    if( !records.is_array() )
         return candidates;
-    }
 
-    for( const nlohmann::json& toolRecord : decision["provider_tool_results"] )
+    // Indices belong to one returned list, never to a concatenation of queries.
+    for( auto it = records.rbegin(); it != records.rend(); ++it )
     {
+        const nlohmann::json& toolRecord = *it;
         if( !toolRecord.is_object()
-            || !toolRecord.value( "allowed", false )
+            || toolRecord.value( "tool_name", std::string() ) != "kisurf_query_candidates" )
+            continue;
+
+        if( !toolRecord.value( "allowed", false )
             || !toolRecord.value( "executed", false )
+            || !toolRecord.value( "error_code", std::string() ).empty()
             || !toolRecord.contains( "result" )
             || !toolRecord["result"].is_object() )
         {
-            continue;
+            return {};
         }
 
         const nlohmann::json& result =
@@ -8479,7 +8472,7 @@ std::vector<AI_SUGGESTION_RECORD> decisionToolGeneratedCandidates(
             || !result.contains( "candidates" )
             || !result["candidates"].is_array() )
         {
-            continue;
+            return {};
         }
 
         for( const nlohmann::json& candidateJson : result["candidates"] )
@@ -8488,9 +8481,12 @@ std::vector<AI_SUGGESTION_RECORD> decisionToolGeneratedCandidates(
                     candidateRecordFromToolResultJson( candidateJson,
                                                        aObservation );
 
-            if( candidate )
-                candidates.push_back( std::move( *candidate ) );
+            if( !candidate || optionalSizeField( candidateJson, "index" ) != candidates.size() )
+                return {};
+
+            candidates.push_back( std::move( *candidate ) );
         }
+        break;
     }
 
     return candidates;
@@ -11882,7 +11878,8 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::CapabilityFlagsJson() const
     if( flags["capability_kind"] == "wrapper" )
     {
         flags["wrapper_subtype"] =
-                name == "kisurf_run_script" ? "script" : "edit";
+                name == "kisurf_run_script" ? "script"
+                : name == "kisurf_query_candidates" ? "query" : "edit";
     }
 
     return fromUtf8String( flags.dump() );
@@ -12042,6 +12039,7 @@ void RegisterNextActionRuntimeTools(
     };
 
     static constexpr TOOL_DEFINITION definitions[] = {
+        { "kisurf_query_candidates", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "observation.read", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "shadow.apply_candidate", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
         { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
@@ -12055,8 +12053,11 @@ void RegisterNextActionRuntimeTools(
         std::string name = definition.m_RuntimeName;
         std::replace( name.begin(), name.end(), '.', '_' );
 
-        const std::string description =
-                "KiSurf Next Action callable tool: " + name
+        const std::string description = name == "kisurf_query_candidates"
+                ? "List indexed placement, routing, or table-fill candidates for the observed "
+                  "editor event. Returns an empty list when no candidate fits. Read-only; "
+                  "a decision may select a returned index or use a hidden script instead."
+                : "KiSurf Next Action callable tool: " + name
                 + ". Use this tool inside the hidden-attempt observe, act, "
                   "render, validate, and review loop. Tool results are "
                   "returned as factual AI_TOOL_RESULT_ENVELOPE records. "
@@ -12887,6 +12888,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             {
                 const std::string name = toUtf8String( aProviderName );
 
+                if( name == "kisurf_query_candidates" )
+                    return name;
+
                 if( name == "observation_read" )
                     return std::string( "observation.read" );
 
@@ -12976,6 +12980,44 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                           { "status", "malformed_arguments" },
                           { "message", toUtf8String( argumentError ) } } );
             };
+
+    if( toolName == "kisurf_query_candidates" )
+    {
+        AI_SUGGESTION_TRIGGER trigger;
+        trigger.m_ContextSnapshot = aObservation.m_ContextSnapshot;
+        trigger.m_EditorKind = trigger.m_ContextSnapshot.m_EditorKind;
+        trigger.m_ContextVersion = trigger.m_ContextSnapshot.m_Version;
+        trigger.m_Activity = aObservation.m_Activity;
+        trigger.m_PreviewOnly = true;
+
+        nlohmann::json candidates = nlohmann::json::array();
+        auto append = [&]( const std::optional<AI_SUGGESTION_RECORD>& candidate )
+        {
+            if( !candidate )
+                return;
+            nlohmann::json arguments = objectFromJsonText( candidate->m_ArgumentsJson );
+            candidates.push_back( {
+                    { "index", candidates.size() }, { "title", toUtf8String( candidate->m_Title ) },
+                    { "body", toUtf8String( candidate->m_Body ) },
+                    { "context_kind", toUtf8String( candidate->m_ContextKind ) },
+                    { "source_tool", candidateSourceToolName( *candidate ) },
+                    { "arguments", std::move( arguments ) }, { "publish_allowed", false } } );
+        };
+        const wxString family = normalizedAttemptPolicyFamily( aObservation.m_Kind );
+        if( family == wxS( "structured_surface" ) )
+            append( AiGeneratePanelTableFillCandidate( trigger ) );
+        else if( family == wxS( "routing" ) )
+            append( AiGenerateRoutingSegmentCandidate( trigger ) );
+        else if( family == wxS( "placement" ) )
+        {
+            append( AiGenerateViaPlacementCandidate( trigger ) );
+            append( AiGenerateDrawingZoneCandidate( trigger ) );
+        }
+
+        return makeResult( true, true, wxString(), wxS( "Candidate query completed." ),
+                { { "tool", toolName }, { "status", "candidates_generated" },
+                  { "candidate_count", candidates.size() }, { "candidates", std::move( candidates ) } } );
+    }
 
     if( toolName == "observation.read" )
     {
@@ -14930,28 +14972,20 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         return std::nullopt;
     }
 
-    const bool   explicitCandidateSelected =
-            decision.m_SelectedCandidateIndex.has_value();
-    const size_t firstCandidateIndex =
-            explicitCandidateSelected ? *decision.m_SelectedCandidateIndex : 0;
+    const size_t candidateIndex = decision.m_SelectedCandidateIndex.value_or( 0 );
+    const AI_SUGGESTION_RECORD* seed =
+            decision.m_SelectedCandidateIndex ? &candidates[candidateIndex] : nullptr;
     const ATTEMPT_POLICY_SIGNALS policySignals =
             attemptPolicySignalsForWorkState( m_Suggestions, m_Attempts,
                                               m_Steps, observation.m_Kind );
-    const size_t attemptLimit = explicitCandidateSelected
-                                        ? 1
-                                        : attemptLimitForWorkState( observation.m_Kind,
-                                                                    policySignals );
+    const size_t attemptLimit = attemptLimitForWorkState( observation.m_Kind, policySignals );
 
     for( size_t ii = 0; ii < attemptLimit; ++ii )
     {
         step.m_Status = ii == 0 ? AI_NEXT_ACTION_STEP_STATUS::Attempting
                                 : AI_NEXT_ACTION_STEP_STATUS::Retrying;
 
-        const size_t candidateIndex = explicitCandidateSelected ? firstCandidateIndex
-                : candidates.empty() ? 0 : std::min( ii, candidates.size() - 1 );
-        auto [attempt, frame] =
-                buildAttempt( step, observation, candidateIndex,
-                              candidates.empty() ? nullptr : &candidates[candidateIndex] );
+        auto [attempt, frame] = buildAttempt( step, observation, candidateIndex, seed );
 
         if( recordCancellation() )
             return std::nullopt;
@@ -14964,7 +14998,6 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         std::vector<AI_PROVIDER_INPUT_BLOCK> reviewRuntimeFeedbackBlocks;
         size_t                           gateFeedbackRounds = 0;
         size_t                           reviewSchemaFeedbackRounds = 0;
-        bool                             tryNextCandidate = false;
         bool                             stopAttemptLoop = false;
 
         for( ;; )
@@ -15028,7 +15061,6 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
                         continue;
                     }
 
-                    tryNextCandidate = ii + 1 < candidates.size();
                     stopAttemptLoop = true;
                     break;
                 }
@@ -15061,9 +15093,6 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
 
             break;
         }
-
-        if( tryNextCandidate )
-            continue;
 
         if( stopAttemptLoop )
             break;
@@ -15935,7 +15964,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                   aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
-    parsed.erase( "provider_tool_results" );
     attachProviderToolResults( parsed, response );
 
     if( !aRuntimeFeedbackBlocks.empty() )
