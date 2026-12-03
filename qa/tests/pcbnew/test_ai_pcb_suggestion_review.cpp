@@ -1,5 +1,9 @@
 #include <boost/test/unit_test.hpp>
 
+#include "ai_placement_test_provider.h"
+#include <kisurf/ai/ai_python_local_worker.h>
+#include <view/view.h>
+
 #include <kisurf/ai/ai_accept_applier.h>
 #include <kisurf/ai/ai_agent_panel_model.h>
 #include <kisurf/ai/ai_atomic_operation_executor.h>
@@ -18,7 +22,6 @@
 #include <zone.h>
 
 #include <optional>
-#include <deque>
 #include <utility>
 #include <vector>
 #include <wx/string.h>
@@ -26,94 +29,6 @@
 namespace
 {
 
-void attachPcbDecisionCandidateToolResult(
-        const AI_PROVIDER_REQUEST& aRequest,
-        AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( aRequest.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
-        return;
-
-    nlohmann::json body =
-            nlohmann::json::parse( aResponse.m_Body.ToStdString(), nullptr,
-                                   false );
-
-    if( body.is_discarded() || !body.is_object()
-        || body.value( "decision_kind", std::string() ) != "attempt"
-        || body.contains( "provider_tool_results" ) )
-    {
-        return;
-    }
-
-    nlohmann::json candidate =
-            { { "source_tool", "placement.generate_via_pattern_candidates" },
-              { "title", "Preview via placement" },
-              { "body", "Tool-generated via placement candidate." },
-              { "context_kind", "placement" },
-              { "operation", "place_via_preview" },
-              { "arguments",
-                { { "operation", "place_via_preview" },
-                  { "net", "GND" },
-                  { "diameter", 600000 },
-                  { "drill", 300000 },
-                  { "position", { { "x", 1600 }, { "y", 820 } } },
-                  { "source_tool",
-                    "placement.generate_via_pattern_candidates" } } },
-              { "index", 0 },
-              { "preview_object_count", 1 },
-              { "edit_object_count", 1 } };
-
-    nlohmann::json toolResult =
-            { { "request_id", aRequest.m_RequestId },
-              { "tool_call_id", "call_pcb_decision_candidate" },
-              { "tool_name", "placement.generate_via_pattern_candidates" },
-              { "arguments_json", "{}" },
-              { "allowed", true },
-              { "executed", true },
-              { "error_code", "" },
-              { "message", "Candidates generated." },
-              { "result",
-                { { "tool", "placement.generate_via_pattern_candidates" },
-                  { "status", "candidates_generated" },
-                  { "candidate_count", 1 },
-                  { "candidates", nlohmann::json::array( { candidate } ) } } } };
-
-    body["provider_tool_results"] = nlohmann::json::array( { toolResult } );
-
-    aResponse.m_Body = wxString::FromUTF8( body.dump().c_str() );
-}
-
-
-class SCRIPTED_NEXT_ACTION_PROVIDER : public AI_PROVIDER
-{
-public:
-    explicit SCRIPTED_NEXT_ACTION_PROVIDER( std::deque<wxString> aBodies ) :
-            m_Bodies( std::move( aBodies ) )
-    {
-    }
-
-    AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
-    {
-        ++m_CallCount;
-
-        AI_PROVIDER_RESPONSE response;
-        response.m_RequestId = aRequest.m_RequestId;
-        response.m_Title = wxS( "scripted next action" );
-
-        if( m_Bodies.empty() )
-        {
-            response.m_Body = wxS( "{\"decision_kind\":\"abandon\"}" );
-            return response;
-        }
-
-        response.m_Body = m_Bodies.front();
-        m_Bodies.pop_front();
-        attachPcbDecisionCandidateToolResult( aRequest, response );
-        return response;
-    }
-
-    int                  m_CallCount = 0;
-    std::deque<wxString> m_Bodies;
-};
 
 
 class PCB_ADD_SPY_COMMIT : public COMMIT
@@ -278,29 +193,6 @@ public:
 };
 
 
-class PUBLISH_READY_SESSION_PREVIEW_SERVICE : public AI_SESSION_PREVIEW_SERVICE
-{
-public:
-    AI_SESSION_PREVIEW_RESULT RenderPreview(
-            const AI_EXECUTION_SESSION&,
-            const wxString& ) override
-    {
-        ++m_RenderCount;
-
-        AI_SESSION_PREVIEW_RESULT result;
-        result.m_PreviewId = 700 + m_RenderCount;
-        result.m_RenderedItemCount = 1;
-        result.m_ResultJson =
-                wxS( "{\"status\":\"preview_rendered\","
-                     "\"render_valid\":true,"
-                     "\"native_preview\":true}" );
-        return result;
-    }
-
-    void ClearPreview( uint64_t ) override {}
-
-    int m_RenderCount = 0;
-};
 
 
 class PUBLISH_READY_SESSION_VALIDATION_SERVICE : public AI_SESSION_VALIDATION_SERVICE
@@ -327,13 +219,21 @@ public:
 
 struct PUBLISH_READY_NEXT_ACTION_SERVICES
 {
+    BOARD m_Board;
+    KIGFX::VIEW m_View;
+    KISURF_AI_PCB_SESSION_PREVIEW_SERVICE m_Preview{ m_Board, m_View };
+    PUBLISH_READY_SESSION_VALIDATION_SERVICE m_Validation;
+
     void Configure( AI_AGENT_PANEL_MODEL& aModel )
     {
+        m_Board.Add( new NETINFO_ITEM( &m_Board, wxS( "GND" ), 1 ) );
+        KI_TEST::configureTestFrameCapture( m_Preview );
+        auto provider = std::make_unique<KI_TEST::SCRIPTED_PLACEMENT_PROVIDER>();
+        provider->m_ScriptArgs = wxS( R"json({"script":"session.create_via(position={'x':1600,'y':820}, net='GND', diameter=600000, drill=300000)"})json" );
+        aModel.SetNextActionProvider( std::move( provider ) );
         aModel.ConfigureNextActionServices( &m_Preview, &m_Validation );
+        aModel.ConfigureNextActionPythonWorker( AI_PYTHON_LOCAL_WORKER::CreateDefault() );
     }
-
-    PUBLISH_READY_SESSION_PREVIEW_SERVICE    m_Preview;
-    PUBLISH_READY_SESSION_VALIDATION_SERVICE m_Validation;
 };
 
 
@@ -681,16 +581,6 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeViaPreviewAddsBoardVia )
 {
     PCB_REVIEW_FIXTURE fixture;
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
-              wxS( "{\"decision_kind\":\"publish\","
-                   "\"reason_code\":\"acceptable\","
-                   "\"review_basis\":{\"render_valid\":true,"
-                   "\"validation_passed\":true,"
-                   "\"budget_within_limits\":true,"
-                    "\"self_review_passed\":true}}" ) } );
-    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
     model.SetNextActionAgentEnabled( true );
@@ -723,16 +613,6 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeViaPreviewAddsBoardVia )
 BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeUsesPublishedAttemptJournalReplay )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
-              wxS( "{\"decision_kind\":\"publish\","
-                   "\"reason_code\":\"acceptable\","
-                   "\"review_basis\":{\"render_valid\":true,"
-                   "\"validation_passed\":true,"
-                   "\"budget_within_limits\":true,"
-                    "\"self_review_passed\":true}}" ) } );
-    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
     model.SetNextActionAgentEnabled( true );
@@ -859,16 +739,6 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeRejectsBoardBaseHashDriftBeforeVali
 BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidationFails )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
-              wxS( "{\"decision_kind\":\"publish\","
-                   "\"reason_code\":\"acceptable\","
-                   "\"review_basis\":{\"render_valid\":true,"
-                   "\"validation_passed\":true,"
-                   "\"budget_within_limits\":true,"
-                    "\"self_review_passed\":true}}" ) } );
-    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
     model.SetNextActionAgentEnabled( true );
@@ -912,16 +782,6 @@ BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidatio
 BOOST_AUTO_TEST_CASE( AcceptNextActionRuntimeBlocksReplayWhenAcceptGateValidationIsInexact )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    auto* nextActionProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ),
-              wxS( "{\"decision_kind\":\"publish\","
-                   "\"reason_code\":\"acceptable\","
-                   "\"review_basis\":{\"render_valid\":true,"
-                   "\"validation_passed\":true,"
-                   "\"budget_within_limits\":true,"
-                    "\"self_review_passed\":true}}" ) } );
-    model.SetNextActionProvider( std::unique_ptr<AI_PROVIDER>( nextActionProvider ) );
     PUBLISH_READY_NEXT_ACTION_SERVICES publishServices;
     publishServices.Configure( model );
     model.SetNextActionAgentEnabled( true );
