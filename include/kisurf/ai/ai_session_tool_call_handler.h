@@ -94,6 +94,10 @@ class KICOMMON_API AI_SESSION_PREVIEW_SERVICE
 public:
     virtual ~AI_SESSION_PREVIEW_SERVICE() = default;
 
+    // Pure projection of the reviewed state; must not access editor or canvas objects.
+    virtual std::optional<std::vector<AI_OBJECT_REF>> BoardPreviewObjects(
+            const AI_EXECUTION_SESSION& ) const { return std::nullopt; }
+
     virtual AI_SESSION_PREVIEW_RESULT RenderPreview(
             const AI_EXECUTION_SESSION& aSession,
             const wxString& aArgumentsJson ) = 0;

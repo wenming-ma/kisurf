@@ -11773,6 +11773,13 @@ bool AI_NEXT_ACTION_TOOL_REGISTRY::HasHiddenAttemptServices() const
 }
 
 
+std::optional<std::vector<AI_OBJECT_REF>> AI_NEXT_ACTION_TOOL_REGISTRY::BoardPreviewObjects(
+        const AI_EXECUTION_SESSION& aSession ) const
+{
+    return m_PreviewService ? m_PreviewService->BoardPreviewObjects( aSession ) : std::nullopt;
+}
+
+
 AI_BOARD_VIEW_SERVICE* AI_NEXT_ACTION_TOOL_REGISTRY::BoardViewService() const
 {
     return dynamic_cast<AI_BOARD_VIEW_SERVICE*>( m_PreviewService );
@@ -16218,6 +16225,14 @@ AI_NEXT_ACTION_PUBLISH_DECISION AI_NEXT_ACTION_RUNTIME::buildPublishDecision(
         }
     }
 
+    if( publish.m_GateResult.m_Allowed && aFrame.EditorKind() == AI_EDITOR_KIND::Pcb
+        && normalizedAttemptPolicyFamily( aAttempt.m_Candidate.m_ContextKind ) != wxS( "structured_surface" ) )
+    {
+        publish.m_BoardPreviewObjects = m_Tools.BoardPreviewObjects( aFrame );
+        if( publish.m_BoardPreviewObjects && publish.m_BoardPreviewObjects->empty() )
+            appendGateReason( publish.m_GateResult, wxS( "no_drawable_board_edit" ) );
+    }
+
     publish.m_Publish = publish.m_GateResult.m_Allowed;
     publish.m_RawJson = reviewJsonWithPreviewGateResult( aReview.m_RawJson,
                                                          publish.m_GateResult );
@@ -16258,7 +16273,8 @@ AI_SUGGESTION_RECORD AI_NEXT_ACTION_RUNTIME::publishAttempt(
 
     if( !journalEditObjects.empty() )
     {
-        suggestion.m_PreviewObjects = journalEditObjects;
+        suggestion.m_PreviewObjects = aPublish.m_BoardPreviewObjects ? *aPublish.m_BoardPreviewObjects
+                                                                     : journalEditObjects;
         suggestion.m_EditObjects = std::move( journalEditObjects );
     }
 

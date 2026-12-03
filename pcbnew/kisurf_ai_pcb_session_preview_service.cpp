@@ -1434,6 +1434,19 @@ AI_SESSION_PREVIEW_RESULT KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::RenderPreview(
 }
 
 
+std::optional<std::vector<AI_OBJECT_REF>> KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::BoardPreviewObjects(
+        const AI_EXECUTION_SESSION& aSession ) const
+{
+    std::vector<AI_OBJECT_REF> refs;
+    for( const AI_SHADOW_ITEM& item : aSession.ShadowBoard().JournalItems( aSession.Journal() ) )
+    {
+        if( auto ref = previewRefForShadowItem( item ) )
+            refs.push_back( std::move( *ref ) );
+    }
+    return refs;
+}
+
+
 AI_BOARD_VIEW_RESULT
 KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUEST&  aRequest,
                                                          const AI_EXECUTION_SESSION* aHiddenSession )

@@ -853,6 +853,16 @@ BOOST_AUTO_TEST_CASE( SessionPreviewServiceRendersSeededFootprintTransform )
     BOOST_CHECK_EQUAL( previewFootprint->GetReference(), wxString( wxS( "U42" ) ) );
     BOOST_CHECK_EQUAL( previewFootprint->GetValue(), wxString( wxS( "STM32F4" ) ) );
 
+    auto objects = previewService.BoardPreviewObjects( session );
+    BOOST_REQUIRE( objects.has_value() );
+    BOOST_REQUIRE_EQUAL( objects->size(), 1 );
+    const AI_OBJECT_REF& published = objects->front();
+    BOOST_CHECK( published.m_Uuid == fixture.m_Footprint->m_Uuid );
+    const auto details = nlohmann::json::parse( published.m_DetailsJson.ToStdString() );
+    BOOST_CHECK_EQUAL( details.at( "operation" ).get<std::string>(), "footprint_transform_preview" );
+    BOOST_CHECK_EQUAL( details.at( "position" ).at( "x" ).get<int>(), previewFootprint->GetPosition().x );
+    BOOST_CHECK_EQUAL( details.at( "position" ).at( "y" ).get<int>(), previewFootprint->GetPosition().y );
+
     BOOST_CHECK_EQUAL( fixture.m_Footprint->GetPosition().x, 1000 );
     BOOST_CHECK_EQUAL( fixture.m_Footprint->GetPosition().y, 2000 );
     BOOST_CHECK_EQUAL( fixture.m_Footprint->GetLayer(), F_Cu );

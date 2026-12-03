@@ -176,6 +176,7 @@ struct KICOMMON_API AI_NEXT_ACTION_GATE_RESULT
 
 struct KICOMMON_API AI_NEXT_ACTION_PUBLISH_DECISION
 {
+    std::optional<std::vector<AI_OBJECT_REF>> m_BoardPreviewObjects;
     bool                      m_Publish = false;
     uint64_t                  m_AttemptId = 0;
     wxString                  m_PreviewMode;
@@ -498,6 +499,7 @@ public:
     void SetPythonWorker( AI_PYTHON_WORKER* aPythonWorker );
 
     bool HasHiddenAttemptServices() const;
+    std::optional<std::vector<AI_OBJECT_REF>> BoardPreviewObjects( const AI_EXECUTION_SESSION& aSession ) const;
     AI_BOARD_VIEW_SERVICE*    BoardViewService() const;
     AI_BOARD_VIEW_CONTROL_SERVICE* BoardViewControlService() const;
     wxString BuildHiddenMutationResult( const AI_SUGGESTION_RECORD& aCandidate ) const;

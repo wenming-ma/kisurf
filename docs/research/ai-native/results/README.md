@@ -177,6 +177,13 @@ private rules engine before replay, including zone refill. A regression test
 loads the actual ECC83 project: moving P5 produces the same one clearance
 error as the CLI; replaying the move plus refill produces zero errors in both.
 The live position and live DRC engine remain unchanged.
+In the follow-up Visual Studio GUI test on an ECC83 copy, the loopback
+provider moved P5 by 0.5 mm and refilled zones in the hidden attempt. Script,
+board view and validation tools succeeded and the editor reported
+`Preview ready`. Native PCB preview references now come from the reviewed
+shadow geometry, independently of the journal used for replay. Pressing Tab
+cleared the ready status, but reselecting P5 still showed X = 123.19 mm, not
+123.69 mm. Shortcut acceptance of this edit has not passed GUI verification.
 
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:

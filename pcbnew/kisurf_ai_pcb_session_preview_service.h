@@ -54,6 +54,8 @@ public:
     AI_SESSION_PREVIEW_RESULT RenderPreview(
             const AI_EXECUTION_SESSION& aSession,
             const wxString& aArgumentsJson ) override;
+    std::optional<std::vector<AI_OBJECT_REF>> BoardPreviewObjects(
+            const AI_EXECUTION_SESSION& aSession ) const override;
     AI_BOARD_VIEW_RESULT CaptureBoardView(
             const AI_PROVIDER_REQUEST& aRequest,
             const AI_EXECUTION_SESSION* aHiddenSession ) override;
