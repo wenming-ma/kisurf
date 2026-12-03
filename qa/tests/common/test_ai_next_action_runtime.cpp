@@ -13374,6 +13374,18 @@ BOOST_AUTO_TEST_CASE( CanvasEventInspectionIsExplicitCachedAndNotReportedAsEmpty
     AI_TOOL_CALL_RECORD call;
     call.m_ArgumentsJson = "{}";
     call.m_ToolName = "observation_read";
+    packet.m_ContextSnapshot.m_ToolState.m_ModeContextJson =
+            wxS( R"({"pending_footprint":{"uuid":"held"},"viewport":{"x":10}})" );
+    call.m_ArgumentsJson = wxS( R"({"scope":"active_tool"})" );
+    auto active = tools.HandleToolCall( {}, call, packet );
+    BOOST_REQUIRE( active.m_Executed );
+    auto toolFacts = nlohmann::json::parse( active.m_ResultJson.ToStdString() );
+    BOOST_CHECK( toolFacts.at( "mode" ).at( "pending_footprint" ).at( "uuid" ) == "held" );
+    BOOST_CHECK( !toolFacts.at( "mode" ).contains( "viewport" ) );
+    BOOST_CHECK( !toolFacts.contains( "visible_count" ) );
+    call.m_ArgumentsJson = wxS( R"({"scope":42})" );
+    BOOST_CHECK_EQUAL( tools.HandleToolCall( {}, call, packet ).m_ErrorCode, "invalid_scope" );
+    call.m_ArgumentsJson = "{}";
     BOOST_CHECK_EQUAL( reads, 0 );
     auto result = tools.HandleToolCall( {}, call, packet );
     BOOST_REQUIRE( result.m_Executed );

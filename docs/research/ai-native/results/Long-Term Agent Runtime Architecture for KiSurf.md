@@ -1007,6 +1007,19 @@ shape must match the active tool, layer, stroke width, and any fixed origin.
 Only the native drawing loop may finish it; acceptance must not leave an
 unfinished duplicate under the cursor or bypass another tool's busy state.
 
+For a new footprint, arming Place Footprint or opening its library chooser
+is not a placement episode. Start only once the native placement tool owns
+the selected footprint. Observation identifies that instance by UUID,
+library ID, reference, side/layer and orientation. Its changing cursor
+position is not the suggested landing position or a lease dependency.
+Replacing the instance, rotating, flipping, placing manually or cancelling
+invalidates work for the previous slot. Observing the attachment neither
+inserts it into the board nor authorizes acceptance; only the native
+placement tool may finish that gesture.
+An explicit `observation_read` with `scope: "active_tool"` reads the event's
+native tool facts without indexing the canvas. A full workspace read remains
+available independently; a tool-only read makes no claim about board contents.
+
 While Board Setup owns the workspace, the suspended canvas tool is not the
 current work state. A native grid commit or cell transition can start one
 structured-surface step; opening the dialog or typing does not. A published

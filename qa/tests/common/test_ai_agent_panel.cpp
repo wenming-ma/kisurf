@@ -1002,6 +1002,33 @@ BOOST_AUTO_TEST_CASE( DrawingGestureBindsSchedulingAndAcceptanceToFixedPointsNot
 }
 
 
+BOOST_AUTO_TEST_CASE( PendingFootprintPoseBindsSchedulingAndAcceptanceNotPointerMotion )
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::PlacingFootprint;
+    auto keys = [&]( const char* uuid, const char* layer, int angle, int cursor )
+    {
+        nlohmann::json mode = { { "pending_footprint", { { "uuid", uuid },
+                    { "layer", layer }, { "orientation_degrees", angle } } },
+                { "cursor", { { "x", cursor }, { "y", cursor } } } };
+        snapshot.m_ToolState.m_ModeContextJson = wxString::FromUTF8( mode.dump() );
+        return std::make_pair( AiAgentNextActionTickFingerprint( snapshot ),
+                AiNextActionContextVersionFromSnapshot( snapshot, 7 ).DependencyFingerprint() );
+    };
+    const auto attached = keys( "a", "F.Cu", 0, 0 );
+    BOOST_REQUIRE( !attached.first.empty() );
+    BOOST_CHECK( keys( "a", "F.Cu", 0, 10 ) == attached );
+    for( const auto& changed : { keys( "b", "F.Cu", 0, 0 ), keys( "a", "B.Cu", 0, 0 ),
+                                 keys( "a", "F.Cu", 90, 0 ) } )
+        BOOST_CHECK( changed.first != attached.first && changed.second != attached.second );
+    snapshot.m_ToolState.m_ModeContextJson = wxS( "{}" );
+    BOOST_CHECK( AiAgentNextActionTickFingerprint( snapshot ).empty() );
+    BOOST_CHECK( AiNextActionContextVersionFromSnapshot( snapshot, 7 ).DependencyFingerprint()
+                 != attached.second );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelDoesNotRepeatUnchangedActiveToolFingerprints )
 {
     AI_CONTEXT_SNAPSHOT routing;

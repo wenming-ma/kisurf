@@ -294,6 +294,20 @@ load/save cycles as the tested copy. These checks cover board geometry,
 gesture ownership and user override, not commercial inference quality,
 GPU preview appearance or multi-point arcs/polygons.
 
+**New footprint attachment.** In a Visual Studio-launched temporary ECC83
+project, the chooser itself sent no placement request. After selecting the
+Altech two-pin footprint, a loopback provider read the attached instance
+with `observation_read({"scope":"active_tool"})`. The probe saw exactly four
+instances/poses in sequence: front at 0 degrees, the same UUID at 90 degrees,
+the same UUID on back copper, then a new UUID on front after Esc and
+reselecting the same library entry. A cursor nudge sent no additional
+decision. Manually placing the second instance and saving added exactly
+that UUID (16 footprints, originally 15); one native Undo and save matched
+the independently upgraded baseline byte for byte. Reproduce with
+`qa/tools/pcbnew_tools/next_action_footprint_slot_probe.py`. This verifies
+native attachment identity and pose observation, not hidden trial placement
+or Tab acceptance of a new library footprint.
+
 Supporting research moved here because it affects the shared KiSurf AI Native
 system, not only one agent or one narrow subsystem:
 

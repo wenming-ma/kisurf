@@ -222,6 +222,21 @@ BOOST_AUTO_TEST_CASE( ViaPlacementFollowsTheUserToolNotTheLastInternalCommand )
 }
 
 
+BOOST_AUTO_TEST_CASE( FootprintChooserWithoutAnAttachedItemDoesNotStartAnEpisode )
+{
+    TOOL_MANAGER manager;
+    BOARD board;
+    TEST_WORKSPACE workspace( manager, &board );
+    KISURF_AI_PCB_TOOL_STATE_PROVIDER provider( &manager );
+    TOOL_EVENT place( TC_COMMAND, TA_ACTIVATE, "pcbnew.EditorControl.placeFootprint" );
+    workspace.PushTool( place );
+    BOOST_CHECK( !provider.HasNextActionCanvasWork() );
+    const auto state = provider.BuildToolState( {}, AI_WORKSPACE_CAPTURE::Event );
+    BOOST_CHECK( !parseJson( state.m_ModeContextJson ).contains( "pending_footprint" ) );
+    workspace.PopTool( place );
+}
+
+
 BOOST_AUTO_TEST_CASE( ObservesToolManagerEvents )
 {
     TOOL_MANAGER manager;

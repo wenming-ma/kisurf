@@ -6941,6 +6941,13 @@ void copySurfaceStateField( nlohmann::json& aPacket,
 nlohmann::json placementPlanningTargetJson(
         const AI_TOOL_STATE_SNAPSHOT& aToolState )
 {
+    if( aToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint )
+    {
+        const auto mode = objectFromJsonText( aToolState.m_ModeContextJson );
+        return { { "kind", "place_current_item" }, { "placeable_kind", "footprint" },
+                 { "pending_footprint", mode.value( "pending_footprint", nlohmann::json( nullptr ) ) },
+                 { "manual_click_supersedes_attempt", true } };
+    }
     return { { "kind", "place_current_item" },
              { "placeable_kind", placeableKindForToolState( aToolState.m_Kind ) },
              { "position", cursorPositionJson( aToolState ) },
@@ -9530,6 +9537,12 @@ AI_NEXT_ACTION_CONTEXT_VERSION AiNextActionContextVersionFromSnapshot(
             for( const char* key : { "start", "net", "layer", "width", "placing_via" } )
                 if( mode.contains( key ) )
                     work[key] = mode[key];
+        }
+        else if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint )
+        {
+            const auto mode = parseObjectBody( aSnapshot.m_ToolState.m_ModeContextJson );
+            if( mode.contains( "pending_footprint" ) )
+                work["pending_footprint"] = mode["pending_footprint"];
         }
         else if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::DrawingShape )
         {
@@ -12155,6 +12168,9 @@ void RegisterNextActionRuntimeTools(
                 ? "List indexed placement, routing, or table-fill candidates for the observed "
                   "editor event. Returns an empty list when no candidate fits. Read-only; "
                   "a decision may select a returned index or use a hidden script instead."
+                : name == "observation_read"
+                ? "Read facts for this editor event. Use scope active_tool for the current gesture "
+                  "and attached item without reading board inventory; workspace includes board context."
                 : "KiSurf Next Action callable tool: " + name
                 + ". Use this tool inside the hidden-attempt observe, act, "
                   "render, validate, and review loop. Tool results are "
@@ -12182,6 +12198,14 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName )
                         { { "type", "object" },
                           { "additionalProperties", false },
                           { "properties", nlohmann::json::object() } };
+
+                if( aName == "observation.read" )
+                {
+                    parameters["properties"]["scope"] = {
+                        { "type", "string" }, { "enum", { "workspace", "active_tool" } },
+                        { "default", "workspace" } };
+                    return parameters;
+                }
 
                 auto pointSchema =
                         []( const char* aDescription )
@@ -13080,6 +13104,25 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             };
 
     const AI_CONTEXT_SNAPSHOT* inspected = &aObservation.m_ContextSnapshot;
+    if( toolName == "observation.read" )
+    {
+        nlohmann::json args;
+        if( auto error = parseArgumentsOrMalformed( toolName, args ) )
+            return *error;
+        if( args.contains( "scope" ) && args["scope"] != "workspace" )
+        {
+            if( args["scope"] != "active_tool" )
+                return makeResult( false, false, wxS( "invalid_scope" ),
+                        wxS( "scope must be active_tool or workspace." ), { { "tool", toolName } } );
+            const auto& tool = inspected->m_ToolState;
+            auto mode = parseObjectBody( tool.m_ModeContextJson );
+            mode.erase( "viewport" );
+            mode.erase( "cursor_region" );
+            return makeResult( true, true, {}, wxS( "Active tool observed." ),
+                    { { "tool", toolName }, { "scope", "active_tool" },
+                      { "tool_state", toUtf8String( tool.KindAsString() ) }, { "mode", std::move( mode ) } } );
+        }
+    }
     if( inspected->m_CanvasItemsDeferred && ( toolName == "kisurf_query_candidates" || toolName == "observation.read" ) )
     {
         if( !aObservation.m_InspectedCanvas && m_InspectionReader )

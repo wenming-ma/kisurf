@@ -326,7 +326,7 @@ BOARD_EDITOR_CONTROL::BOARD_EDITOR_CONTROL() :
     PCB_TOOL_BASE( "pcbnew.EditorControl" ),
     m_frame( nullptr ),
     m_inPlaceFootprint( false ),
-    m_placingFootprint( false )
+    m_placingFootprintId( niluuid )
 {
     m_placeOrigin = std::make_unique<KIGFX::ORIGIN_VIEWITEM>( KIGFX::COLOR4D( 0.8, 0.0, 0.0, 1.0 ),
                                                              KIGFX::ORIGIN_VIEWITEM::CIRCLE_CROSS );
@@ -1373,7 +1373,7 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
                 }
 
                 fp = nullptr;
-                m_placingFootprint = false;
+                m_placingFootprintId = niluuid;
             };
 
     Activate();
@@ -1389,7 +1389,7 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
     // Prime the pump
     if( fp )
     {
-        m_placingFootprint = true;
+        m_placingFootprintId = fp->m_Uuid;
         fp->SetPosition( cursorPos );
         m_toolMgr->RunAction<EDA_ITEM*>( ACTIONS::selectItem, fp );
         m_toolMgr->PostAction( ACTIONS::refreshPreview );
@@ -1465,7 +1465,7 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
                     cursorPos = getViewControls()->GetMousePosition();
                 }
 
-                m_placingFootprint = true;
+                m_placingFootprintId = fp->m_Uuid;
 
                 fp->SetLink( niluuid );
 
@@ -1501,7 +1501,7 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
                 m_toolMgr->RunAction( ACTIONS::selectionClear );
                 commit.Push( _( "Place Footprint" ) );
                 fp = nullptr;  // to indicate that there is no footprint that we currently modify
-                m_placingFootprint = false;
+                m_placingFootprintId = niluuid;
             }
         }
         else if( evt->IsClick( BUT_RIGHT ) )
@@ -1535,6 +1535,7 @@ int BOARD_EDITOR_CONTROL::PlaceFootprint( const TOOL_EVENT& aEvent )
         controls->CaptureCursor( fp != nullptr );
     }
 
+    m_placingFootprintId = niluuid;
     controls->SetAutoPan( false );
     controls->CaptureCursor( false );
     m_frame->GetCanvas()->SetCurrentCursor( KICURSOR::ARROW );

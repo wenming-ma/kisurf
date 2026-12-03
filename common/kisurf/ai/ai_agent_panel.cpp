@@ -1788,6 +1788,9 @@ bool AiAgentSnapshotNeedsNextActionTick( const AI_CONTEXT_SNAPSHOT& aSnapshot )
     if( aSnapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
         return false;
 
+    if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint )
+        return stableSemanticModeContext( aSnapshot.m_ToolState ).contains( "pending_footprint" );
+
     if( activeToolStateNeedsNextActionTick( aSnapshot.m_ToolState.m_Kind ) )
         return true;
 

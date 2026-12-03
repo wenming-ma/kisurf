@@ -27,6 +27,7 @@
 #ifndef BOARD_EDITOR_CONTROL_H
 #define BOARD_EDITOR_CONTROL_H
 
+#include <kiid.h>
 #include <tools/pcb_tool_base.h>
 #include <tool/tool_menu.h>
 
@@ -138,7 +139,8 @@ public:
     /**
      * Re-entrancy checker for above.
      */
-    bool PlacingFootprint() const { return m_placingFootprint; }
+    bool PlacingFootprint() const { return m_placingFootprintId != niluuid; }
+    const KIID& PlacingFootprintId() const { return m_placingFootprintId; }
 
     ///< Toggle 'lock' property for selected items.
     int ToggleLockSelected( const TOOL_EVENT& aEvent );
@@ -174,7 +176,7 @@ private:
 private:
     PCB_EDIT_FRAME*  m_frame;
     bool             m_inPlaceFootprint;      // Re-entrancy guard for tool.
-    bool             m_placingFootprint;      // Re-entrancy guard for placement loop.
+    KIID             m_placingFootprintId;    // Non-owning identity, also guards the placement loop.
 
     std::unique_ptr<KIGFX::ORIGIN_VIEWITEM> m_placeOrigin;
 };
