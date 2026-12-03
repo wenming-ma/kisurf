@@ -242,8 +242,9 @@ Currently implemented:
   merge into shadow-board state, invalid zone property patches are rejected
   before journal append, and accepted via/track/zone/shape property changes use
   native KiCad setters instead of geometry patching.
-- Chat Agent mutations execute directly against the live board through a
-  runtime-owned undoable tool boundary. Next Action remains preview/accept
+- Chat Agent mutations execute directly against the live board. Edits that use
+  KiCad's undo history can be undone with the native Undo action; the Agent
+  does not add an extra commit per request or tool. Next Action remains preview/accept
   gated: hidden attempts are reviewed before publication, and user-visible
   edits are applied only through runtime accept.
 - LLM-mediated Next Action runtime for activity-triggered suggestions. Raw editor
@@ -386,6 +387,23 @@ For a real-board smoke launch, pass the demo board as an app argument:
 ```powershell
 .\tools\run_from_build.ps1 -BuildDir .\out\build\x64-release -App pcbnew -AppArgs .\demos\pic_programmer\pic_programmer.kicad_pcb
 ```
+
+To verify that a new **fixed route point supersedes an in-flight request**:
+
+1. Run `python qa/tools/pcbnew_tools/next_action_supersession_probe.py`.
+2. From Visual Studio, launch PCB Editor on a temporary copy of the demo
+   project. Use a temporary OpenAI-compatible profile with the printed loopback
+   URL, model `qa`, and dummy key `local-qa`. Enable Next Action.
+3. Start routing from a pad. After the probe prints `HELD`, click to fix the
+   next segment, keeping the router active. The probe must print `REPLACED`
+   with a newer sequence before it releases the first reply.
+4. Once the Agent is no longer thinking, run
+   `Invoke-WebRequest -UseBasicParsing http://127.0.0.1:55570/finish`.
+   The probe must exit zero without receiving a continuation for the stale
+   tool call. Discard the temporary board edits and switch back to your profile.
+
+This exercises real editor events and HTTP cancellation using a controlled
+provider. It does not test model quality or accepting a route preview with Tab.
 
 ## Relationship to KiCad
 

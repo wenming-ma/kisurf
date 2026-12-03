@@ -4894,6 +4894,66 @@ BOOST_AUTO_TEST_CASE( RuntimeStopsBeforeProviderWhenSemanticWorkIsCancelled )
 }
 
 
+BOOST_AUTO_TEST_CASE( FixedRoutePointDiscardsLateReviewBeforeExecutingItsScript )
+{
+    class LATE_REVIEW : public AI_PROVIDER
+    {
+    public:
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& aRequest ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = aRequest.m_RequestId;
+
+            if( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+            {
+                response.m_Body = ++m_Decisions == 1 ? wxS( R"({"decision_kind":"attempt"})" )
+                                                     : wxS( R"({"decision_kind":"wait"})" );
+            }
+            else
+            {
+                BOOST_REQUIRE( aRequest.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview );
+                ++m_Reviews;
+                m_Obsolete = true; // The next route point was fixed while the provider was busy.
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "late_review_script" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson = runScriptArguments( wxS( "script_via_1" ), 4 );
+                response.m_ToolCalls.push_back( call );
+            }
+
+            return response;
+        }
+
+        int  m_Decisions = 0;
+        int  m_Reviews = 0;
+        bool m_Obsolete = false;
+    };
+
+    NEXT_ACTION_SCRIPTED_PYTHON_WORKER worker{ AI_PYTHON_SCRIPT_RESULT{} };
+    auto* provider = new LATE_REVIEW;
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    runtime.SetPythonWorker( &worker );
+    AI_SUGGESTION_TRIGGER trigger = makeRoutingTrigger();
+    BOOST_CHECK( !runtime.Update( trigger, [&]() { return provider->m_Obsolete; } ) );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+    BOOST_CHECK( runtime.Steps().back().m_Status == AI_NEXT_ACTION_STEP_STATUS::Cancelled );
+    BOOST_CHECK_EQUAL( provider->m_Reviews, 1 );
+    BOOST_CHECK_EQUAL( worker.m_RunCount, 0 );
+
+    ++trigger.m_Activity.m_Sequence;
+    wxString& mode = trigger.m_ContextSnapshot.m_ToolState.m_ModeContextJson;
+    auto state = nlohmann::json::parse( mode.ToStdString() );
+    state["start"] = { { "x", 260 }, { "y", 200 } };
+    mode = wxString::FromUTF8( state.dump() );
+    BOOST_CHECK( !runtime.Update( trigger ) );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 2 );
+    BOOST_CHECK_EQUAL( provider->m_Decisions, 2 );
+    BOOST_CHECK( runtime.Steps().back().m_Status == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
+    BOOST_CHECK( runtime.Suggestions().empty() );
+}
+
+
 BOOST_AUTO_TEST_CASE( NextActionToolRegistryDoesNotExposeModelFacingCatalogs )
 {
     BOOST_CHECK( !HAS_PUBLIC_NEXT_ACTION_TOOL_CATALOG_JSON<
