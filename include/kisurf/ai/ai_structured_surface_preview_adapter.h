@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <vector>
 #include <wx/colour.h>
+#include <wx/grid.h>
 #include <wx/string.h>
 
 class wxGrid;
@@ -112,8 +113,8 @@ private:
         uint64_t m_PreviewId = 0;
         int      m_Row = 0;
         int      m_Column = 0;
-        wxColour m_Background;
-        wxColour m_Text;
+        wxGridCellAttrPtr m_Original;
+        wxGridCellAttrPtr m_Decoration;
     };
 
     bool resolveCell( const AI_STRUCTURED_SURFACE_PREVIEW_TARGET& aTarget,

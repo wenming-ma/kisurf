@@ -57,24 +57,28 @@ private:
 };
 
 
-class KICOMMON_API AI_STRUCTURED_SURFACE_GRID_IO
+class KICOMMON_API AI_STRUCTURED_SURFACE_GRID_READER
 {
 public:
-    virtual ~AI_STRUCTURED_SURFACE_GRID_IO() = default;
+    virtual ~AI_STRUCTURED_SURFACE_GRID_READER() = default;
 
     virtual int RowCount() const = 0;
     virtual int ColumnCount() const = 0;
     virtual wxString RowLabel( int aRow ) const = 0;
     virtual wxString ColumnLabel( int aColumn ) const = 0;
     virtual wxString CellValue( int aRow, int aColumn ) const = 0;
-    virtual void SetCellValue( int aRow, int aColumn,
-                               const wxString& aValue ) = 0;
     virtual std::vector<std::pair<int, int>> SelectedCells() const
     {
         return {};
     }
+};
+
+class KICOMMON_API AI_STRUCTURED_SURFACE_GRID_IO : public AI_STRUCTURED_SURFACE_GRID_READER
+{
+public:
+    virtual void SetCellValue( int aRow, int aColumn, const wxString& aValue ) = 0;
     virtual bool IsCellEditControlShown() const { return false; }
-    virtual void SaveEditControlValue() {}
+    virtual bool CanWriteCell( int aRow, int aColumn ) const = 0;
 };
 
 
@@ -103,7 +107,10 @@ public:
     void AbortSurfaceTransaction() override;
 
 private:
+    wxString readGridState() const;
+
     std::unique_ptr<AI_STRUCTURED_SURFACE_GRID_IO> m_GridIo;
+    wxString                                      m_OriginalState;
     wxString                                      m_SurfaceId;
     wxString                                      m_TableId;
     uint64_t                                      m_SurfaceRevision = 0;

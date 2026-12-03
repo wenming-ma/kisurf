@@ -1083,6 +1083,14 @@ does not establish routing, in-flight supersession or table-fill acceptance.
 
 ## 14. Final Architecture Rule
 
+Board Setup grid contract: observing a cell reads committed dialog values and never
+finishes an engineer's active edit. A proposed value is drawn at its target without
+calling the table setter. The visible proposal belongs to that dialog, page, table
+and set of reviewed cells. Acceptance must preflight all cells before the first
+write: an active editor, stale value or read-only target invalidates the proposal.
+Accepted values are dialog edits; the ordinary Board Setup OK/Cancel path owns
+persistence. Neither observing, rejecting nor expiring a suggestion changes the table.
+
 后续任何新功能都按这条规则判断：
 
 ```text

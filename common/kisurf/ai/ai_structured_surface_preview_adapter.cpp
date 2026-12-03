@@ -19,11 +19,39 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <wx/dc.h>
 #include <wx/grid.h>
 #include <wx/propgrid/propgrid.h>
 
 namespace
 {
+class GRID_PROPOSAL_RENDERER final : public wxGridCellStringRenderer
+{
+public:
+    explicit GRID_PROPOSAL_RENDERER( const wxString& aValue ) : m_Value( aValue ) {}
+
+    wxGridCellRenderer* Clone() const override { return new GRID_PROPOSAL_RENDERER( m_Value ); }
+
+    void Draw( wxGrid& aGrid, wxGridCellAttr& aAttr, wxDC& aDc, const wxRect& aRect,
+               int aRow, int aCol, bool ) override
+    {
+        wxDCClipper clip( aDc, aRect );
+        wxGridCellRenderer::Draw( aGrid, aAttr, aDc, aRect, aRow, aCol, false );
+        SetTextColoursAndFont( aGrid, aAttr, aDc, false );
+        int horizontal, vertical;
+        aAttr.GetAlignment( &horizontal, &vertical );
+        aGrid.DrawTextRectangle( aDc, m_Value, aRect.Deflate( 1, 1 ), horizontal, vertical );
+    }
+
+    wxSize GetBestSize( wxGrid&, wxGridCellAttr& aAttr, wxDC& aDc, int, int ) override
+    {
+        return DoGetBestSize( aAttr, aDc, m_Value );
+    }
+
+private:
+    wxString m_Value;
+};
+
 std::string toUtf8String( const wxString& aText )
 {
     wxScopedCharBuffer buffer = aText.ToUTF8();
@@ -122,16 +150,19 @@ bool resolveGridIndexByLabel( const wxString& aId, int aCount,
     if( aId.IsEmpty() )
         return false;
 
+    int match = -1;
     for( int index = 0; index < aCount; ++index )
     {
         if( aLabelAt( index ) == aId )
         {
-            aIndex = index;
-            return true;
+            if( match >= 0 )
+                return false;
+            match = index;
         }
     }
 
-    return false;
+    aIndex = match;
+    return match >= 0;
 }
 
 
@@ -187,6 +218,8 @@ std::optional<AI_STRUCTURED_SURFACE_PREVIEW_TARGET> targetFromOverlay(
         target.m_ProposedValue = jsonValueToWx( entry["proposed_value"] );
     else if( entry.contains( "value" ) )
         target.m_ProposedValue = jsonValueToWx( entry["value"] );
+    else
+        return std::nullopt;
 
     if( entry.contains( "value_changed" )
         && entry["value_changed"].is_boolean() )
@@ -346,16 +379,36 @@ bool AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO::ShowCellPreview(
         return false;
     }
 
+    if( !aTarget.m_HasPreviousValue || m_Grid.GetCellValue( row, column ) != aTarget.m_PreviousValue
+        || !m_Grid.IsEditable() || m_Grid.IsReadOnly( row, column ) || m_Grid.IsCellEditControlShown() )
+    {
+        aError = wxS( "The reviewed grid cell is stale, read-only or being edited." );
+        return false;
+    }
+
+    for( const CELL_STYLE& applied : m_AppliedCells )
+    {
+        if( applied.m_Row == row && applied.m_Column == column )
+        {
+            aError = wxS( "The proposal contains more than one value for the same cell." );
+            return false;
+        }
+    }
+
     CELL_STYLE previous;
     previous.m_PreviewId = aTarget.m_PreviewId;
     previous.m_Row = row;
     previous.m_Column = column;
-    previous.m_Background = m_Grid.GetCellBackgroundColour( row, column );
-    previous.m_Text = m_Grid.GetCellTextColour( row, column );
-    m_AppliedCells.push_back( previous );
+    previous.m_Original = m_Grid.GetTable()->GetAttrPtr( row, column, wxGridCellAttr::Cell );
+    previous.m_Decoration.reset( previous.m_Original ? previous.m_Original->Clone()
+                                                      : new wxGridCellAttr );
+    previous.m_Decoration->SetRenderer( new GRID_PROPOSAL_RENDERER( aTarget.m_ProposedValue ) );
+    previous.m_Decoration->SetBackgroundColour( m_PreviewBackground );
+    previous.m_Decoration->SetTextColour( m_PreviewText );
+    previous.m_Decoration->IncRef();  // SetAttr takes ownership of one reference.
+    m_Grid.SetAttr( row, column, previous.m_Decoration.get() );
 
-    m_Grid.SetCellBackgroundColour( row, column, m_PreviewBackground );
-    m_Grid.SetCellTextColour( row, column, m_PreviewText );
+    m_AppliedCells.push_back( previous );
     m_Grid.ForceRefresh();
 
     aError.clear();
@@ -378,19 +431,33 @@ void AI_STRUCTURED_SURFACE_WX_GRID_PREVIEW_OVERLAY_IO::ClearPreview(
 {
     bool restored = false;
 
-    for( const CELL_STYLE& style : m_AppliedCells )
+    for( CELL_STYLE& style : m_AppliedCells )
     {
         if( style.m_PreviewId != aPreviewId )
             continue;
 
-        if( style.m_Row >= 0 && style.m_Row < m_Grid.GetNumberRows()
-            && style.m_Column >= 0 && style.m_Column < m_Grid.GetNumberCols() )
+        auto restore = [&]( int row, int col )
         {
-            m_Grid.SetCellBackgroundColour( style.m_Row, style.m_Column,
-                                            style.m_Background );
-            m_Grid.SetCellTextColour( style.m_Row, style.m_Column,
-                                      style.m_Text );
+            if( m_Grid.GetTable()->GetAttrPtr( row, col, wxGridCellAttr::Cell ) != style.m_Decoration )
+                return false;
+
+            m_Grid.SetAttr( row, col, style.m_Original.release() );
             restored = true;
+            return true;
+        };
+
+        if( style.m_Row < m_Grid.GetNumberRows() && style.m_Column < m_Grid.GetNumberCols()
+            && restore( style.m_Row, style.m_Column ) )
+            continue;
+
+        // Inserting/removing a row can move its attributes. Never restore onto its successor.
+        for( int row = 0; row < m_Grid.GetNumberRows(); ++row )
+        {
+            bool found = false;
+            for( int col = 0; col < m_Grid.GetNumberCols() && !found; ++col )
+                found = restore( row, col );
+            if( found )
+                break;
         }
     }
 

@@ -396,6 +396,8 @@ AI_PANEL_STATE_RECORD DIALOG_BOARD_SETUP::SemanticPanelStateRecord()
 
 void DIALOG_BOARD_SETUP::notifyAiSemanticStateChanged( const wxString& aReason )
 {
+    ClearAiSuggestionPreview();
+
     if( m_frame )
         m_frame->NotifyAiPanelSemanticStateChanged( aReason );
 }
@@ -503,12 +505,21 @@ bool DIALOG_BOARD_SETUP::PreviewAiSuggestion(
     AI_PREVIEW_MANAGER preview( composite );
     const bool previewed = aModel.PreviewSuggestion( aSuggestionId, preview );
 
-    if( previewed )
+    m_aiActivePreviewId = preview.CurrentPreviewId();
+    const auto& overlays = preview.CurrentPreviewOverlays();
+    const size_t expected = std::count_if( overlays.begin(), overlays.end(),
+            []( const AI_PREVIEW_ITEM_OVERLAY& overlay )
+            { return overlay.m_OverlayKind == wxS( "structured_surface_patch" ); } );
+    size_t shown = 0;
+    for( const auto& adapter : structuredAdapters )
+        shown += adapter->ShownTargetCount();
+
+    if( previewed && expected > 0 && shown == expected )
     {
-        m_aiActivePreviewId = preview.CurrentPreviewId();
         return true;
     }
 
+    preview.ClearPreview();
     ClearAiSuggestionPreview();
     return false;
 }

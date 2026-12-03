@@ -231,6 +231,15 @@ public:
         m_RowLabels.at( aRow ) = aLabel;
     }
 
+    bool IsCellEditControlShown() const override { return m_Editing; }
+    bool CanWriteCell( int aRow, int aColumn ) const override
+    {
+        return m_ReadOnly != std::make_pair( aRow, aColumn );
+    }
+
+    bool                m_Editing = false;
+    std::pair<int, int> m_ReadOnly{ -1, -1 };
+
     void SetColumnLabel( int aColumn, const wxString& aLabel )
     {
         m_ColumnLabels.at( aColumn ) = aLabel;
@@ -919,6 +928,51 @@ BOOST_AUTO_TEST_CASE( GridStateBackendDerivesSelectionGuardFromSelectedCells )
             wxS( "\"selection_fingerprint\":\"cells:r0:c1|r1:c1\"" ) ) );
     BOOST_CHECK( stateJson.Contains(
             wxS( "\"overlap_set\":[\"r0\",\"r1\"]" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( GridPatchCannotFinishActiveEditOrPartiallyWriteStaleOrReadOnlyCells )
+{
+    auto io = std::make_unique<RECORDING_GRID_IO>(
+            std::vector<std::vector<wxString>>{ { wxS( "old-A" ), wxS( "old-B" ) } } );
+    RECORDING_GRID_IO& grid = *io;
+    AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND backend( std::move( io ), "page", "grid" );
+    AI_EXECUTION_SESSION session = makeSession();
+    wxString state, error;
+    grid.m_Editing = true;
+    BOOST_CHECK( !backend.BeginSurfaceTransaction( session, state, error ) );
+    grid.m_Editing = false;
+
+    auto begin = [&]
+    {
+        BOOST_REQUIRE( backend.BeginSurfaceTransaction( session, state, error ) );
+        BOOST_REQUIRE_EQUAL( state.Replace( "old-A", "new-A" ), 1 );
+        BOOST_REQUIRE_EQUAL( state.Replace( "old-B", "new-B" ), 1 );
+    };
+    begin();
+    grid.m_ReadOnly = { 0, 1 };
+    BOOST_CHECK( !backend.CommitSurfaceTransaction( state, true, error ) );
+    BOOST_CHECK_EQUAL( grid.m_SetCellValueCount, 0 );
+    backend.AbortSurfaceTransaction();
+
+    grid.m_ReadOnly = { -1, -1 };
+    begin();
+    grid.m_Cells[0][1] = "engineer";
+    BOOST_CHECK( !backend.CommitSurfaceTransaction( state, true, error ) );
+    BOOST_CHECK_EQUAL( grid.m_SetCellValueCount, 0 );
+    BOOST_CHECK_EQUAL( grid.m_Cells[0][1], wxString( "engineer" ) );
+    backend.AbortSurfaceTransaction();
+
+    grid.m_Cells[0][1] = "old-B";
+    begin();
+    grid.m_Editing = true;
+    BOOST_CHECK( !backend.CommitSurfaceTransaction( state, true, error ) );
+    BOOST_CHECK_EQUAL( grid.m_SetCellValueCount, 0 );
+    backend.AbortSurfaceTransaction();
+    grid.m_Editing = false;
+    begin();
+    BOOST_REQUIRE( backend.CommitSurfaceTransaction( state, true, error ) );
+    BOOST_CHECK_EQUAL( grid.m_SetCellValueCount, 2 );
 }
 
 

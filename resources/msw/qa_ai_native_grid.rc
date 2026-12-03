@@ -1,0 +1,5 @@
+#define RC_VER_FILE_DESCRIPTION "KiSurf native grid preview tests " KICAD_WIN32_RC_PRODVER_STR
+#define RC_VER_INTERNALNAME "qa_ai_native_grid"
+#define RC_VER_ORIGINALFILENAME "qa_ai_native_grid.exe"
+
+#include "kiwin32.rc"

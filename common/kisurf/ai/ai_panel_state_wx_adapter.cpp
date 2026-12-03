@@ -63,7 +63,7 @@ wxString fallbackLabel( const wxString& aLabel, const wxString& aFallback )
 }
 
 
-std::optional<std::pair<int, int>> focusedCell( const AI_STRUCTURED_SURFACE_GRID_IO& aGridIo )
+std::optional<std::pair<int, int>> focusedCell( const AI_STRUCTURED_SURFACE_GRID_READER& aGridIo )
 {
     for( const std::pair<int, int>& cell : aGridIo.SelectedCells() )
     {
@@ -79,12 +79,9 @@ std::optional<std::pair<int, int>> focusedCell( const AI_STRUCTURED_SURFACE_GRID
 
 
 nlohmann::json gridTableJson( const wxString& aTableId, const wxString& aTableTitle,
-                              AI_STRUCTURED_SURFACE_GRID_IO& aGridIo,
+                              const AI_STRUCTURED_SURFACE_GRID_READER& aGridIo,
                               std::optional<std::pair<int, int>>& aFocusedCell )
 {
-    if( aGridIo.IsCellEditControlShown() )
-        aGridIo.SaveEditControlValue();
-
     nlohmann::json table;
     table["id"] = toUtf8String( aTableId );
     table["title"] = toUtf8String( aTableTitle.IsEmpty() ? aTableId : aTableTitle );
@@ -131,7 +128,7 @@ nlohmann::json gridTableJson( const wxString& aTableId, const wxString& aTableTi
 }
 
 
-class WX_GRID_PANEL_STATE_IO : public AI_STRUCTURED_SURFACE_GRID_IO
+class WX_GRID_PANEL_STATE_IO : public AI_STRUCTURED_SURFACE_GRID_READER
 {
 public:
     explicit WX_GRID_PANEL_STATE_IO( wxGrid& aGrid, bool aUseCursorAsFocus ) :
@@ -165,11 +162,6 @@ public:
         return m_Grid.GetCellValue( aRow, aColumn );
     }
 
-    void SetCellValue( int aRow, int aColumn, const wxString& aValue ) override
-    {
-        m_Grid.SetCellValue( aRow, aColumn, aValue );
-    }
-
     std::vector<std::pair<int, int>> SelectedCells() const override
     {
         std::vector<std::pair<int, int>> cells;
@@ -191,18 +183,8 @@ public:
         return cells;
     }
 
-    bool IsCellEditControlShown() const override
-    {
-        return m_Grid.IsCellEditControlShown();
-    }
-
-    void SaveEditControlValue() override
-    {
-        m_Grid.SaveEditControlValue();
-    }
-
 private:
-    wxGrid& m_Grid;
+    const wxGrid& m_Grid;
     bool    m_UseCursorAsFocus = false;
 };
 
@@ -239,7 +221,7 @@ void collectGrids( const wxWindow& aRoot, std::vector<wxGrid*>& aGrids )
 AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
         const wxString& aPanelId, const wxString& aPanelTitle,
         const wxString& aTableId, const wxString& aTableTitle,
-        AI_STRUCTURED_SURFACE_GRID_IO& aGridIo )
+        const AI_STRUCTURED_SURFACE_GRID_READER& aGridIo )
 {
     AI_PANEL_STATE_RECORD record;
     record.m_Id = aPanelId;

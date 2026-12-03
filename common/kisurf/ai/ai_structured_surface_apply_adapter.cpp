@@ -718,9 +718,9 @@ public:
         return m_Grid.IsCellEditControlShown();
     }
 
-    void SaveEditControlValue() override
+    bool CanWriteCell( int aRow, int aColumn ) const override
     {
-        m_Grid.SaveEditControlValue();
+        return m_Grid.IsEditable() && !m_Grid.IsReadOnly( aRow, aColumn );
     }
 
     std::vector<std::pair<int, int>> SelectedCells() const override
@@ -943,9 +943,22 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::BeginSurfaceTransaction(
         return false;
     }
 
-    if( m_GridIo->IsCellEditControlShown() )
-        m_GridIo->SaveEditControlValue();
+    if( m_InTransaction || m_GridIo->IsCellEditControlShown() )
+    {
+        aError = wxS( "The grid already has an active edit." );
+        return false;
+    }
 
+    m_OriginalState = readGridState();
+    aSurfaceStateJson = m_OriginalState;
+    m_InTransaction = true;
+    aError.clear();
+    return true;
+}
+
+
+wxString AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::readGridState() const
+{
     const std::vector<std::pair<int, int>> selectedCells =
             normalizedSelectedCells( m_GridIo->SelectedCells(),
                                      m_GridIo->RowCount(),
@@ -1006,10 +1019,7 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::BeginSurfaceTransaction(
     }
 
     const std::string dumpedState = state.dump();
-    aSurfaceStateJson = wxString::FromUTF8( dumpedState.c_str() );
-    aError.clear();
-    m_InTransaction = true;
-    return true;
+    return wxString::FromUTF8( dumpedState.c_str() );
 }
 
 
@@ -1024,9 +1034,15 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::CommitSurfaceTransaction(
 
     if( !aChanged )
     {
-        m_InTransaction = false;
+        AbortSurfaceTransaction();
         aError.clear();
         return true;
+    }
+
+    if( m_GridIo->IsCellEditControlShown() || readGridState() != m_OriginalState )
+    {
+        aError = wxS( "Grid contents, selection or active edit changed during the transaction." );
+        return false;
     }
 
     nlohmann::json state = objectFromJsonText( aSurfaceStateJson );
@@ -1113,18 +1129,24 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::CommitSurfaceTransaction(
                 return false;
             }
 
-            changes.push_back( { row, col, jsonCellValueToWx( cellIt.value() ) } );
+            const wxString value = jsonCellValueToWx( cellIt.value() );
+
+            if( m_GridIo->CellValue( row, col ) != value )
+            {
+                if( !m_GridIo->CanWriteCell( row, col ) )
+                {
+                    aError = wxS( "The proposed grid cell is read-only." );
+                    return false;
+                }
+
+                changes.push_back( { row, col, value } );
+            }
         }
     }
 
     for( const CELL_CHANGE& change : changes )
     {
-        if( m_GridIo->CellValue( change.m_Row, change.m_Col )
-            != change.m_Value )
-        {
-            m_GridIo->SetCellValue( change.m_Row, change.m_Col,
-                                    change.m_Value );
-        }
+        m_GridIo->SetCellValue( change.m_Row, change.m_Col, change.m_Value );
     }
 
     if( const nlohmann::json* revision = surfaceRevisionField( surface ) )
@@ -1135,7 +1157,7 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::CommitSurfaceTransaction(
             m_SurfaceRevision = static_cast<uint64_t>( revision->get<int64_t>() );
     }
 
-    m_InTransaction = false;
+    AbortSurfaceTransaction();
     aError.clear();
     return true;
 }
@@ -1143,6 +1165,7 @@ bool AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::CommitSurfaceTransaction(
 
 void AI_STRUCTURED_SURFACE_GRID_STATE_BACKEND::AbortSurfaceTransaction()
 {
+    m_OriginalState.clear();
     m_InTransaction = false;
 }
 

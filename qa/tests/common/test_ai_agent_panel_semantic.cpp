@@ -22,7 +22,7 @@ const nlohmann::json* findNodeJson( const nlohmann::json& aNodes,
 }
 
 
-class RECORDING_PANEL_GRID_IO : public AI_STRUCTURED_SURFACE_GRID_IO
+class RECORDING_PANEL_GRID_IO : public AI_STRUCTURED_SURFACE_GRID_READER
 {
 public:
     explicit RECORDING_PANEL_GRID_IO( std::vector<std::vector<wxString>> aCells ) :
@@ -55,11 +55,6 @@ public:
     wxString CellValue( int aRow, int aColumn ) const override
     {
         return m_Cells.at( aRow ).at( aColumn );
-    }
-
-    void SetCellValue( int aRow, int aColumn, const wxString& aValue ) override
-    {
-        m_Cells.at( aRow ).at( aColumn ) = aValue;
     }
 
     std::vector<std::pair<int, int>> SelectedCells() const override

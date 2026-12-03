@@ -280,6 +280,19 @@ if( WIN32 )
     )
     add_dependencies( qa_common_runtime_dlls kicommon gal kiapi )
     add_dependencies( qa_common qa_common_runtime_dlls )
+
+    # This test creates and paints real Windows controls; qa_common has a console wxApp.
+    if( MINGW )
+        mingw_resource_compiler( qa_ai_native_grid )
+    else()
+        set( QA_AI_NATIVE_GRID_RESOURCES ${CMAKE_SOURCE_DIR}/resources/msw/qa_ai_native_grid.rc )
+    endif()
+    add_executable( qa_ai_native_grid test_ai_native_grid_preview.cpp ${QA_AI_NATIVE_GRID_RESOURCES} )
+    target_link_libraries( qa_ai_native_grid PRIVATE kicommon Boost::unit_test_framework
+                           ${wxWidgets_LIBRARIES} )
+    add_dependencies( qa_ai_native_grid qa_common_runtime_dlls )
+    kicad_add_boost_test( qa_ai_native_grid qa_ai_native_grid )
+    setup_qa_env( qa_ai_native_grid )
 endif()
 
 if( TARGET api_schema_build_copy )
