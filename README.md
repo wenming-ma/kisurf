@@ -560,15 +560,18 @@ For **Chat footprint sorting**, start
 on a disposable copy of the tracked PIC programmer project. Use its loopback
 profile and send the printed marker in Chat. It runs the example actually
 received in the OpenAI-compatible request, not a second copy of the script.
-Export placement CSVs before the edit and after saving the board, using
-`kicad-cli pcb export pos --format csv --units mm --side both`. Run
-`qa/tools/pcbnew_tools/verify_chat_footprint_sort.py ORIGINAL_BOARD BEFORE_CSV AFTER_CSV`
-with KiCad's Python. It checks every physical footprint box and the exact
-1 mm gaps. This is a staging row, not a finished layout or reroute. After one
-native Undo and save, compare the entire board with a second, untouched copy
-upgraded by the same build's `kicad-cli pcb upgrade`. They must be byte-identical;
-placement CSVs alone cannot detect changes to footprint field UUIDs.
-GET `/finish` to stop.
+Save and keep a separate copy of the sorted board before Undo. With KiCad's
+Python run `qa/tools/pcbnew_tools/verify_chat_footprint_sort.py ORIGINAL_BOARD SORTED_BOARD --cli KICAD_CLI --undone RESTORED_BOARD`.
+It checks all 63 physical footprint boxes and the exact 1 mm gaps, then compares
+the complete sorted board byte for byte with an independent translation-only board.
+This is a staging row, not a finished layout or reroute. GET `/finish` to stop the probe.
+
+For a real provider, give the same placement constraints in natural language.
+Native Undo reverses one editor history entry, not necessarily an entire Python
+script. The loopback example issues one batch move; `--undone` alone expects the
+entire original layout. In a Gemini run that issued 63 individual moves in sorted
+order, one Undo restored only P3. For that trajectory add `--undo-last-translation`
+to compare against a complete board with just the final move reversed.
 
 ## Relationship to KiCad
 
