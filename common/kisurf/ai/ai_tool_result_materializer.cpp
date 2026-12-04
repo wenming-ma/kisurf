@@ -13,6 +13,7 @@
 
 #include <nlohmann/json.hpp>
 #include <wx/datetime.h>
+#include <wx/ffile.h>
 
 
 namespace
@@ -416,38 +417,43 @@ public:
                                         wxS( "The artifact does not belong to the current agent conversation." ) );
         }
 
-        wxString payload;
-
-        if( !store->ReadPayload( uri, payload, error ) )
-            return artifactReadFailure( wxS( "artifact_read_failed" ), error );
-
-        const std::string utf8 = toUtf8String( payload );
-        const uint64_t    requestedOffset = aArguments.value( "offset_bytes", static_cast<uint64_t>( 0 ) );
-        const uint64_t    requestedMaxBytes =
+        const uint64_t offset = aArguments.value( "offset_bytes", static_cast<uint64_t>( 0 ) );
+        const uint64_t requestedMaxBytes =
                 aArguments.value( "max_bytes", static_cast<uint64_t>( AI_ARTIFACT_READ_MAX_BYTES ) );
+        wxFFile file( artifact.m_BlobPath, wxS( "rb" ) );
+        if( !file.IsOpened() )
+            return artifactReadFailure( wxS( "artifact_read_failed" ), wxS( "Cannot open the stored artifact." ) );
 
-        if( requestedOffset > utf8.size()
-            || ( requestedOffset < utf8.size()
-                 && isUtf8ContinuationByte(
-                         static_cast<unsigned char>( utf8[static_cast<size_t>( requestedOffset )] ) ) ) )
+        const wxFileOffset length = file.Length();
+        if( length < 0 || static_cast<uint64_t>( length ) != artifact.m_ByteSize )
+            return artifactReadFailure( wxS( "artifact_read_failed" ),
+                                        wxS( "Stored artifact size does not match its record." ) );
+
+        if( offset > artifact.m_ByteSize )
+            return artifactReadFailure( wxS( "range_invalid" ), wxS( "offset_bytes is past the end of the artifact." ) );
+
+        // The extra byte lets us trim a split character without reading the rest of the file.
+        const size_t limit = std::min<uint64_t>( requestedMaxBytes, AI_ARTIFACT_READ_MAX_BYTES );
+        std::string page( std::min<uint64_t>( artifact.m_ByteSize - offset, limit + 1 ), '\0' );
+        if( !page.empty()
+            && ( !file.Seek( static_cast<wxFileOffset>( offset ) )
+                 || file.Read( page.data(), page.size() ) != page.size() ) )
+            return artifactReadFailure( wxS( "artifact_read_failed" ), wxS( "Cannot read the stored byte range." ) );
+
+        if( !page.empty() && isUtf8ContinuationByte( static_cast<unsigned char>( page.front() ) ) )
         {
-            return artifactReadFailure(
-                    wxS( "range_invalid" ),
-                    wxS( "offset_bytes must be within the artifact and point to a UTF-8 boundary." ) );
+            return artifactReadFailure( wxS( "range_invalid" ), wxS( "offset_bytes is inside a UTF-8 character." ) );
         }
 
-        const size_t offset = static_cast<size_t>( requestedOffset );
-        size_t       end = std::min(
-                utf8.size(),
-                offset + static_cast<size_t>( std::min<uint64_t>( requestedMaxBytes, AI_ARTIFACT_READ_MAX_BYTES ) ) );
-
-        while( end > offset && end < utf8.size() && isUtf8ContinuationByte( static_cast<unsigned char>( utf8[end] ) ) )
+        page.resize( utf8PrefixBoundary( page, limit ) );
+        if( page.empty() && offset < artifact.m_ByteSize )
         {
-            --end;
+            return artifactReadFailure( wxS( "range_too_small" ),
+                                        wxS( "max_bytes does not fit the UTF-8 character at offset_bytes." ) );
         }
 
-        const std::string page = utf8.substr( offset, end - offset );
-        const bool        hasMore = end < utf8.size();
+        const uint64_t end = offset + page.size();
+        const bool hasMore = end < artifact.m_ByteSize;
         nlohmann::json    resultPayload = {
             { "artifact",
                  { { "uri", toUtf8String( artifact.m_Uri ) },
@@ -458,7 +464,7 @@ public:
             { "range",
                  { { "offset_bytes", offset },
                    { "returned_bytes", page.size() },
-                   { "total_bytes", utf8.size() },
+                   { "total_bytes", artifact.m_ByteSize },
                    { "has_more", hasMore },
                    { "next_offset_bytes", hasMore ? nlohmann::json( end ) : nlohmann::json( nullptr ) },
                    { "content_is_complete_json",

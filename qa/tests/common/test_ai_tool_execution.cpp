@@ -1495,6 +1495,29 @@ BOOST_AUTO_TEST_CASE( ArtifactReadToolReadsScopedUtf8Pages )
             + secondEnvelope["payload"]["content"].get<std::string>();
     BOOST_CHECK_EQUAL( reconstructed, toolTestUtf8( fullPayload ) );
 
+    auto readRange = [&]( size_t offset, size_t maxBytes )
+    {
+        AI_TOOL_CALL_RECORD call = firstCall;
+        call.m_ArgumentsJson = wxString::FromUTF8(
+                nlohmann::json{ { "uri", toolTestUtf8( artifact.m_Uri ) },
+                                { "offset_bytes", offset }, { "max_bytes", maxBytes } }.dump() );
+        return executor.HandleToolCall( request, call );
+    };
+    BOOST_CHECK_EQUAL( readRange( 5, 2 ).m_ErrorCode, wxString( wxS( "range_too_small" ) ) );
+    BOOST_CHECK_EQUAL( readRange( 6, 3 ).m_ErrorCode, wxString( wxS( "range_invalid" ) ) );
+    BOOST_CHECK_EQUAL( readRange( artifact.m_ByteSize + 1, 1 ).m_ErrorCode, wxString( wxS( "range_invalid" ) ) );
+    auto exact = readRange( 5, 3 );
+    BOOST_REQUIRE( exact.m_Executed );
+    auto page = nlohmann::json::parse( toolTestUtf8( exact.m_ResultJson ) ).at( "payload" );
+    BOOST_CHECK_EQUAL( page.at( "content" ).get<std::string>(), reconstructed.substr( 5, 3 ) );
+    BOOST_CHECK_EQUAL( page.at( "range" ).at( "next_offset_bytes" ).get<size_t>(), 8 );
+    auto eof = readRange( artifact.m_ByteSize, 1 );
+    BOOST_REQUIRE( eof.m_Executed );
+    auto last = nlohmann::json::parse( toolTestUtf8( eof.m_ResultJson ) ).at( "payload" );
+    BOOST_CHECK_EQUAL( last.at( "content" ).get<std::string>(), "" );
+    BOOST_CHECK( last.at( "range" ).at( "next_offset_bytes" ).is_null() );
+    BOOST_CHECK( !last.at( "range" ).at( "has_more" ).get<bool>() );
+
     AI_PROVIDER_REQUEST wrongConversation = request;
     wrongConversation.m_ConversationId = 78;
     AI_TOOL_INVOCATION_RESULT scopedResult =
