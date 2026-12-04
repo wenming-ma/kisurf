@@ -5,6 +5,7 @@
 #include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 
 #include <cstring>
+#include <nlohmann/json.hpp>
 #include <wx/app.h>
 #include <wx/dcmemory.h>
 #include <wx/frame.h>
@@ -85,6 +86,53 @@ BOOST_AUTO_TEST_CASE( ReopeningIdenticalPcbTableInvalidatesTheOldReview )
     BOOST_CHECK_EQUAL( capture( 1 ), first );
     BOOST_CHECK_NE( capture( 2 ), first );
     BOOST_CHECK_EQUAL( grid.GetCellValue( 0, 0 ), wxString( "A" ) );
+}
+
+BOOST_AUTO_TEST_CASE( ValidateCellEditsAgainstCapturedGridWithoutMutatingItOrRunningBoardDrc )
+{
+    wxFrame frame( nullptr, wxID_ANY, "Table" );
+    wxGrid grid( &frame, wxID_ANY );
+    BOOST_REQUIRE( grid.CreateGrid( 1, 2 ) );
+    grid.SetCellValue( 0, 0, "existing" );
+    frame.Show();
+    grid.SetFocus();
+    wxYield();
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_PanelStates.push_back( AiPanelStateRecordFromWxWindowGrids(
+            grid, "pcb_table.uuid", "Table Properties", "contents", "Contents", 1 ) );
+    AI_SUGGESTION_RECORD candidate;
+    candidate.m_ContextKind = "panel";
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    auto validate = [&]( const char* col, bool mixed )
+    {
+        AI_EXECUTION_SESSION session( AI_EXECUTION_SESSION::OPEN_OPTIONS{} );
+        session.BeginStep( "fill" );
+        AI_SESSION_OPERATION_RECORD op;
+        op.m_Kind = AI_SESSION_OPERATION_KIND::ApplySurfacePatch;
+        nlohmann::json args = { { "surface_id", "pcb_table.uuid" }, { "table_id", "contents.grid" },
+                { "write_policy", "fill_empty_only" }, { "patch", { { "operations", { {
+                        { "op", "set_cell" }, { "row_id", "r0" }, { "column_id", col }, { "value", "D" } } } } } } };
+        op.m_ArgumentsJson = wxString::FromUTF8( args.dump() );
+        session.AppendOperation( op );
+        op.m_Kind = AI_SESSION_OPERATION_KIND::RunValidation;
+        session.AppendOperation( op );
+        if( mixed )
+        {
+            op.m_Kind = AI_SESSION_OPERATION_KIND::CreateVia;
+            session.AppendOperation( op );
+        }
+        const auto result = nlohmann::json::parse(
+                tools.ValidateAttempt( session, candidate, "{}", &snapshot ).ToStdString() );
+        BOOST_CHECK_EQUAL( result.at( "validation" ).at( "backend" ).get<std::string>(),
+                           "native_grid_draft_replay" );
+        return result.at( "status" ).get<std::string>();
+    };
+    BOOST_CHECK_EQUAL( validate( "c1", false ), "validated" );
+    BOOST_CHECK_EQUAL( validate( "c0", false ), "validation_failed" );
+    BOOST_CHECK_EQUAL( validate( "c2", false ), "validation_failed" );
+    BOOST_CHECK_EQUAL( validate( "c1", true ), "validation_failed" );
+    BOOST_CHECK_EQUAL( grid.GetCellValue( 0, 0 ), wxString( "existing" ) );
+    BOOST_CHECK( grid.GetCellValue( 0, 1 ).empty() );
 }
 
 BOOST_AUTO_TEST_CASE( ReplayMustExactlyMatchReviewedCellsAcrossTablesBeforeAnyNativeWrite )

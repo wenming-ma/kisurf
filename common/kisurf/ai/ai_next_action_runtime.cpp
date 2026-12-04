@@ -29,6 +29,7 @@
 #include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_shadow_board.h>
+#include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf/ai/ai_tool_result_materializer.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
@@ -12836,9 +12837,65 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::RenderAttempt(
 
 
 wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
-        const AI_EXECUTION_SESSION& aSession, const AI_SUGGESTION_RECORD&,
-        const wxString& aRequestedValidationArgsJson ) const
+        const AI_EXECUTION_SESSION& aSession, const AI_SUGGESTION_RECORD& aCandidate,
+        const wxString& aRequestedValidationArgsJson, const AI_CONTEXT_SNAPSHOT* aSnapshot ) const
 {
+    if( aSnapshot && normalizedAttemptPolicyFamily( aCandidate.m_ContextKind ) == wxS( "structured_surface" ) )
+    {
+        const auto* panel = focusedPanelState( aSnapshot->m_PanelStates );
+        const auto state = panel ? panelStateObject( *panel ) : nlohmann::json::object();
+        if( panel && state.contains( "surface_instance" ) )
+        {
+            const auto id = toUtf8String( panel->m_Id );
+            auto captured = observedGridValues( *aSnapshot, id );
+            for( const char* key : { "schema_version", "surface_revision", "selection_fingerprint", "overlap_set" } )
+                copyJsonFieldIfPresent( captured, state, key );
+            nlohmann::json cells = { { "surfaces", { { id, std::move( captured ) } } } };
+            wxString draft = fromUtf8String( cells.dump() );
+            AI_STRUCTURED_SURFACE_STRING_STATE_BACKEND backend( draft );
+            AI_STRUCTURED_SURFACE_APPLY_ADAPTER replay( backend );
+            wxString error;
+            bool ok = replay.BeginTransaction( aSession, error );
+            size_t patches = 0;
+            for( const auto& op : aSession.Journal().Operations() )
+            {
+                if( !ok )
+                    break;
+                if( !op.IsMutation() || op.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
+                    continue;
+                if( op.m_Kind != AI_SESSION_OPERATION_KIND::ApplySurfacePatch )
+                {
+                    error = wxS( "A native table draft cannot apply a board mutation." );
+                    ok = false;
+                    break;
+                }
+                const auto args = objectFromJsonText( op.m_ArgumentsJson );
+                const auto diff = surfacePatchDiffEntriesJson( args, &cells );
+                if( diff.empty() || std::any_of( diff.begin(), diff.end(), []( const auto& entry )
+                    { return entry.value( "kind", std::string() ) != "set_cell"
+                             || !entry.value( "previous_value_known", false ); } ) )
+                {
+                    error = wxS( "Patch target is not a cell in the observed table draft." );
+                    ok = false;
+                    break;
+                }
+                ok = replay.ApplyOperation( op, error );
+                ++patches;
+            }
+            ok = ok && patches && replay.CommitTransaction( error );
+            if( !ok )
+                replay.AbortTransaction();
+            if( !ok && error.empty() )
+                error = wxS( "No cell patch to validate." );
+            const nlohmann::json summary = { { "backend", "native_grid_draft_replay" },
+                    { "scope", "dialog_draft" }, { "pcb_drc", "not_applicable" },
+                    { "preview_state_exact", ok }, { "accept_validation_sufficient", ok } };
+            return fromUtf8String( nlohmann::json{ { "tool", "validate.hidden_attempt" },
+                    { "service_connected", true }, { "status", ok ? "validated" : "validation_failed" },
+                    { "validation", summary }, { "validation_summary", summary }, { "message", toUtf8String( error ) },
+                    { "publish_allowed", false } }.dump() );
+        }
+    }
     nlohmann::json requestedArgs = nlohmann::json::parse(
             toUtf8String( aRequestedValidationArgsJson ), nullptr, false );
     nlohmann::json validationArgs =
@@ -14426,7 +14483,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         aAttempt->m_ValidationFactsJson =
                 ValidateAttempt( *session, aAttempt->m_Candidate,
-                                 fromUtf8String( args.dump() ) );
+                                 fromUtf8String( args.dump() ), &aObservation.m_ContextSnapshot );
         ++aAttempt->m_BudgetCounters.m_ValidationCount;
         syncAttemptBudgetCountersToProvenance( *aAttempt );
 
@@ -16323,7 +16380,8 @@ AI_NEXT_ACTION_RUNTIME::ATTEMPT_FRAME AI_NEXT_ACTION_RUNTIME::buildAttempt(
 
     const wxString mutationResult = mutationExecution.m_ResultJson;
     attempt.m_RenderOutputsJson = m_Tools.RenderAttempt( *session, aCandidate );
-    attempt.m_ValidationFactsJson = m_Tools.ValidateAttempt( *session, aCandidate );
+    attempt.m_ValidationFactsJson = m_Tools.ValidateAttempt( *session, aCandidate, wxEmptyString,
+                                                             &aObservation.m_ContextSnapshot );
     attempt.m_BudgetCounters =
             attemptBudgetCounters( *session, attempt.m_RenderOutputsJson,
                                    attempt.m_ValidationFactsJson, attemptStartedAt,
