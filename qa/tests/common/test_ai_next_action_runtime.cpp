@@ -1716,6 +1716,8 @@ public:
 class SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE_QUERY_PROVIDER
 {
 public:
+    bool m_StartWithWorkerError = false;
+
     AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
         ++m_CallCount;
@@ -1749,16 +1751,27 @@ public:
 
                 AI_TOOL_CALL_RECORD call;
                 call.m_RequestId = aRequest.m_RequestId;
-                call.m_ToolCallId = wxS( "call_surface_patch" );
+                call.m_ToolCallId = m_StartWithWorkerError ? wxS( "bad_script" ) : wxS( "call_surface_patch" );
                 call.m_ToolName = wxS( "kisurf_run_script" );
                 call.m_ArgumentsJson =
-                        runScriptArguments( wxS( "surface_patch_fill_class" ), 4 );
+                        runScriptArguments( m_StartWithWorkerError ? wxS( "bad_script" ) : wxS( "surface_patch_fill_class" ), 4 );
                 response.m_ToolCalls.push_back( call );
                 requestCandidates( aRequest, response );
                 return response;
             }
 
-            if( aRequest.m_ToolResults.size() == 1 )
+            const auto count = aRequest.m_ToolResults.size() - ( m_StartWithWorkerError ? 1 : 0 );
+            if( count == 0 )
+            {
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = aRequest.m_RequestId;
+                call.m_ToolCallId = wxS( "corrected_script" );
+                call.m_ToolName = wxS( "kisurf_run_script" );
+                call.m_ArgumentsJson = runScriptArguments( wxS( "surface_patch_fill_class" ), 4 );
+                response.m_ToolCalls.push_back( call );
+                return response;
+            }
+            if( count == 1 )
             {
                 response.m_Body = wxS( "Need structured surface render facts." );
 
@@ -1772,7 +1785,7 @@ public:
                 return response;
             }
 
-            if( aRequest.m_ToolResults.size() == 2 )
+            if( count == 2 )
             {
                 response.m_Body = wxS( "Need validation facts after structured surface render." );
 
@@ -10097,6 +10110,30 @@ BOOST_AUTO_TEST_CASE( RuntimeLowersSurfacePatchPlanIntoHiddenAttemptJournal )
             wxS( "render_freshness_failed" ) ) );
 }
 
+
+BOOST_AUTO_TEST_CASE( SurfaceReviewRequiresSuccessfulCorrectionAfterPreWriteScriptFailure )
+{
+    for( bool corrected : { false, true } )
+    {
+        auto provider = std::make_unique<SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER>();
+        provider->m_StartWithWorkerError = true;
+        NEXT_ACTION_SCRIPTED_PYTHON_WORKER worker( [corrected]( const AI_EXECUTION_SESSION& session,
+                                                               const AI_PYTHON_SCRIPT_REQUEST& req )
+        {
+            if( corrected && !req.m_ScriptText.Contains( wxS( "bad_script" ) ) )
+                return defaultNextActionScriptWorkerResult( session, req );
+            AI_PYTHON_SCRIPT_RESULT error;
+            error.m_ErrorCode = wxS( "python_exception" );
+            error.m_Ok = false;
+            return error;
+        } );
+        PUBLISH_READY_NEXT_ACTION_SERVICES services;
+        AI_NEXT_ACTION_RUNTIME runtime( std::move( provider ), &services.m_Validation, &services.m_Preview );
+        runtime.SetPythonWorker( &worker );
+        BOOST_CHECK_EQUAL( runtime.Update( makePanelFillTriggerWithTargetScope() ).has_value(), corrected );
+        BOOST_CHECK_GE( worker.m_RunCount, 2 );
+    }
+}
 
 BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesSurfacePatchPreviewFacts )
 {

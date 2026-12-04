@@ -1305,7 +1305,11 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
             "session.delete_items(handles=[ref]) removes that item. ";
 
     scriptDescription += executionTarget == "hidden_attempt"
-            ? "Use the attempt item's handle or its session alias for ref."
+            ? "Use the attempt item's handle or its session alias for ref. For a blank table cell, "
+              "use the IDs from observation_read and a proposed value: "
+              "session.apply_surface_patch(surface_id=surface_id, table_id=table_id, "
+              "patch={'kind':'SurfacePatch','operations':[{'op':'set_cell','row_id':row_id,"
+              "'column_id':column_id,'value':value}]}, write_policy='fill_empty_only')."
             : "For a queried live board item, ref = item['uuid'] (UUID string).";
 
     if( aAllowQueryPrefetch )

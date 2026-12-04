@@ -955,6 +955,7 @@ bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
     }
 
     bool unresolvedLookup = false;
+    bool unresolvedScript = false;
     for( const nlohmann::json& toolRecord : review["provider_tool_results"] )
     {
         if( !toolRecord.is_object() )
@@ -970,8 +971,30 @@ bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
             continue;
         }
 
+        const bool script = toolRecord.value( "tool_name", std::string() ) == "kisurf_run_script";
+        if( script && toolRecord.value( "allowed", false ) && !toolRecord.value( "executed", true )
+            && toolRecord.contains( "result" ) && toolRecord["result"].is_object() )
+        {
+            const auto& envelope = toolRecord["result"];
+            const auto& payload = nextActionPayloadOrSelf( envelope );
+            const auto code = toolRecord.value( "error_code", std::string() );
+            // The Python worker failed before lowering. Only a subsequent successful
+            // script mutation in this review can supersede this no-write receipt.
+            if( ( code == "python_exception" || code == "python_sdk_method_not_found" )
+                && envelope.value( "effect", std::string() ) == "no_state_change"
+                && payload.value( "status", std::string() ) == "python_worker_failed"
+                && !payload.value( "mutation_applied", true ) )
+            {
+                unresolvedScript = true;
+                continue;
+            }
+        }
         if( toolRecordIsExecutedHiddenMutation( toolRecord ) )
+        {
             unresolvedLookup = false;
+            if( script )
+                unresolvedScript = false;
+        }
 
         if( toolRecord.contains( "allowed" ) && toolRecord["allowed"].is_boolean()
             && !toolRecord["allowed"].get<bool>() )
@@ -999,7 +1022,7 @@ bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
         }
     }
 
-    return unresolvedLookup;
+    return unresolvedLookup || unresolvedScript;
 }
 
 
