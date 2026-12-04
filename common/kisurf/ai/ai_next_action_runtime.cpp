@@ -940,6 +940,8 @@ bool reviewBasisAllowsPreviewPublish( const wxString& aReviewJson )
 }
 
 
+bool toolRecordIsExecutedHiddenMutation( const nlohmann::json& aToolRecord );
+
 bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
 {
     nlohmann::json review =
@@ -952,10 +954,24 @@ bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
         return false;
     }
 
+    bool unresolvedLookup = false;
     for( const nlohmann::json& toolRecord : review["provider_tool_results"] )
     {
         if( !toolRecord.is_object() )
             continue;
+
+        // An invalid index never touched the shadow. Only a subsequent successful
+        // edit can supersede that lookup; partial edits and policy failures still block.
+        if( toolRecord.value( "tool_name", std::string() ) == "shadow_apply_candidate"
+            && toolRecord.value( "error_code", std::string() ) == "candidate_not_found"
+            && !toolRecord.value( "executed", false ) )
+        {
+            unresolvedLookup = true;
+            continue;
+        }
+
+        if( toolRecordIsExecutedHiddenMutation( toolRecord ) )
+            unresolvedLookup = false;
 
         if( toolRecord.contains( "allowed" ) && toolRecord["allowed"].is_boolean()
             && !toolRecord["allowed"].get<bool>() )
@@ -983,7 +999,7 @@ bool reviewProviderToolResultsBlockPreviewPublish( const wxString& aReviewJson )
         }
     }
 
-    return false;
+    return unresolvedLookup;
 }
 
 
@@ -12172,7 +12188,10 @@ void RegisterNextActionRuntimeTools(
         const std::string description = name == "kisurf_query_candidates"
                 ? "List indexed placement, routing, or table-fill candidates for the observed "
                   "editor event. Returns an empty list when no candidate fits. Read-only; "
-                  "a decision may select a returned index or use a hidden script instead."
+                  "select a returned index in the decision or apply it in the current hidden attempt."
+                : name == "shadow_apply_candidate"
+                ? "Apply candidate_index from the latest candidate query in this hidden attempt, "
+                  "or inspect the already-applied decision candidate. Does not edit the live board."
                 : name == "observation_read"
                 ? "Read facts for this editor event. Use scope active_tool for the current gesture "
                   "and attached item without reading board inventory; workspace includes board context. "
@@ -13110,6 +13129,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                           { "message", toUtf8String( argumentError ) } } );
             };
 
+    if( toolName == "kisurf_query_candidates" && aAttempt )
+        aAttempt->m_QueriedCandidates.clear();
+
     const AI_CONTEXT_SNAPSHOT* inspected = &aObservation.m_ContextSnapshot;
     if( toolName == "observation.read" )
     {
@@ -13155,6 +13177,8 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         {
             if( !candidate )
                 return;
+            if( aAttempt )
+                aAttempt->m_QueriedCandidates.push_back( *candidate );
             nlohmann::json arguments = objectFromJsonText( candidate->m_ArgumentsJson );
             candidates.push_back( {
                     { "index", candidates.size() }, { "title", toUtf8String( candidate->m_Title ) },
@@ -13210,13 +13234,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "status", "missing_attempt_context" } } );
         }
 
-        if( aAttempt->m_Candidate.m_ArgumentsJson.IsEmpty() )
-        {
-            return makeResult( false, false, wxS( "no_selected_candidate" ),
-                               wxS( "This hidden attempt has no selected candidate." ),
-                               { { "tool", toolName }, { "mutation_applied", false } } );
-        }
-
         nlohmann::json args;
         wxString       argumentError;
         if( !parseRuntimeToolArgumentsObject( aToolCall.m_ArgumentsJson, args,
@@ -13241,7 +13258,21 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                       { "status", "malformed_arguments" } } );
         }
 
-        if( *candidateIndex != aAttempt->m_CandidateIndex )
+        const bool lateSelection = aAttempt->m_Candidate.m_ArgumentsJson.IsEmpty();
+        if( lateSelection )
+        {
+            if( *candidateIndex >= aAttempt->m_QueriedCandidates.size() )
+                return makeResult( false, false, wxS( "candidate_not_found" ),
+                        wxS( "No candidate at that index in this attempt's latest query." ),
+                        { { "tool", toolName }, { "candidate_index", *candidateIndex },
+                          { "candidate_count", aAttempt->m_QueriedCandidates.size() },
+                          { "mutation_applied", false } } );
+
+            aAttempt->m_Candidate = aAttempt->m_QueriedCandidates[*candidateIndex];
+            aAttempt->m_CandidateIndex = *candidateIndex;
+            aAttempt->m_HiddenStepId = aAttemptSession->BeginStep( wxS( "apply queried candidate" ) );
+        }
+        else if( *candidateIndex != aAttempt->m_CandidateIndex )
         {
             return makeResult(
                     false, false, wxS( "candidate_index_mismatch" ),
@@ -13370,8 +13401,28 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
         journalObservation.m_Summary =
                 hasFailure ? wxString( wxS( "candidate_failed" ) )
                            : wxString( wxS( "candidate_applied" ) );
-        aAttempt->m_JournalJson =
-                sessionJournalJson( *aAttemptSession, journalObservation );
+        if( lateSelection )
+        {
+            journalObservation = aAttemptSession->EndStep( aAttempt->m_HiddenStepId );
+            const auto previous = parseObjectBody( aAttempt->m_JournalJson );
+            auto journal = parseObjectBody( sessionJournalJson( *aAttemptSession, journalObservation ) );
+            for( const char* key : { "merged_tool_batches", "rolled_back_tool_call_ids" } )
+                if( previous.contains( key ) )
+                    journal[key] = previous[key];
+            aAttempt->m_JournalJson = fromUtf8String( journal.dump() );
+            syncAttemptMutationCountersFromJournal( *aAttempt );
+            aAttempt->m_RenderOutputsJson = wxS( "{}" );
+            aAttempt->m_ValidationFactsJson = wxS( "{}" );
+            auto provenance = parseObjectBody( aAttempt->m_ProvenanceJson );
+            provenance["hidden_step_id"] = aAttempt->m_HiddenStepId;
+            provenance["candidate_index"] = *candidateIndex;
+            provenance["candidate_tool"] = candidateSourceToolName( aAttempt->m_Candidate );
+            provenance["candidate_generation"] = candidateGenerationTraceJson( aObservation, aAttempt->m_Candidate );
+            provenance["session_journal"] = std::move( journal );
+            aAttempt->m_ProvenanceJson = fromUtf8String( provenance.dump() );
+        }
+        else if( mutationExecuted )
+            aAttempt->m_JournalJson = sessionJournalJson( *aAttemptSession, journalObservation );
 
         nlohmann::json mutation = objectFromJsonText(
                 BuildHiddenMutationResult( aAttempt->m_Candidate ) );
@@ -14853,6 +14904,11 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                 aToolCall.m_ResultJson = aResult.m_ResultJson;
                 aToolCall.m_Visual = aResult.m_Visual;
 
+                // Argument validation may reject a query before the registry sees it.
+                if( aAttempt && aToolCall.m_ToolName == wxS( "kisurf_query_candidates" )
+                    && ( !aResult.m_Executed || !aResult.m_ErrorCode.empty() ) )
+                    aAttempt->m_QueriedCandidates.clear();
+
                 attachNextActionBoardViewFacts( aToolCall, aResult, aAttempt, aFrame,
                                                 aObservation.m_ContextSnapshot );
 
@@ -15195,13 +15251,8 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
             {
                 if( storedAttempt.m_Id == attempt.m_Id )
                 {
-                    storedAttempt.m_JournalJson = attempt.m_JournalJson;
-                    storedAttempt.m_RenderOutputsJson = attempt.m_RenderOutputsJson;
-                    storedAttempt.m_ValidationFactsJson =
-                            attempt.m_ValidationFactsJson;
-                    storedAttempt.m_RollbackJson = attempt.m_RollbackJson;
-                    storedAttempt.m_ProvenanceJson = attempt.m_ProvenanceJson;
-                    storedAttempt.m_BudgetCounters = attempt.m_BudgetCounters;
+                    storedAttempt = attempt;
+                    storedAttempt.m_QueriedCandidates.clear();
                     break;
                 }
             }

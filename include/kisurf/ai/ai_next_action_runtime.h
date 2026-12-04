@@ -216,6 +216,7 @@ struct KICOMMON_API AI_NEXT_ACTION_ATTEMPT_RECORD
     uint64_t                       m_HiddenStepId = 0;
     uint64_t                       m_BaseCheckpointId = 0;
     AI_SUGGESTION_RECORD           m_Candidate;
+    std::vector<AI_SUGGESTION_RECORD> m_QueriedCandidates;
     wxString                       m_JournalJson;
     wxString                       m_RenderOutputsJson;
     wxString                       m_ValidationFactsJson;

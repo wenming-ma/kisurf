@@ -9456,6 +9456,113 @@ BOOST_AUTO_TEST_CASE( RuntimeSelectsRoutingCandidateReturnedByRegisteredQuery )
 }
 
 
+BOOST_AUTO_TEST_CASE( ReviewCanSelectAQueriedRouteAfterAnInvalidIndex )
+{
+    class PROVIDER : public AI_PROVIDER
+    {
+    public:
+        bool m_FailSecondQuery = false;
+        bool m_PrependBatch = false;
+
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& req ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_RequestId = req.m_RequestId;
+            if( req.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionDecision )
+            {
+                response.m_Body = wxS( R"({"decision_kind":"attempt","opportunity_type":"routing"})" );
+                return response;
+            }
+
+            static const std::pair<wxString, wxString> calls[] = {
+                { wxS( "kisurf_query_candidates" ), wxS( "{}" ) },
+                { wxS( "shadow_apply_candidate" ), wxS( R"({"candidate_index":7})" ) },
+                { wxS( "shadow_apply_candidate" ), wxS( R"({"candidate_index":0})" ) },
+                { wxS( "kisurf_get_board_view" ), wxS( "{}" ) },
+                { wxS( "validate_hidden_attempt" ), wxS( R"({"level":"drc_lite"})" ) }
+            };
+            size_t n = req.m_ToolResults.size();
+            if( m_PrependBatch )
+            {
+                if( n == 0 )
+                {
+                    AI_TOOL_CALL_RECORD call;
+                    call.m_RequestId = req.m_RequestId;
+                    call.m_ToolCallId = wxS( "earlier_batch" );
+                    call.m_ToolName = wxS( "routing_create_bus_segments" );
+                    call.m_ArgumentsJson = wxS( R"({"segments":[{"start":{"x":10,"y":20},"end":{"x":50,"y":20},"net":"GND"}],"layer":"F.Cu","width":150000})" );
+                    response.m_ToolCalls.push_back( std::move( call ) );
+                    return response;
+                }
+                --n;
+            }
+            if( n == 2 )
+            {
+                const auto& rejected = req.m_ToolResults.back();
+                BOOST_CHECK( !rejected.m_ErrorCode.empty() );
+                if( !m_FailSecondQuery )
+                    BOOST_CHECK_EQUAL( rejected.m_ErrorCode, wxString( wxS( "candidate_not_found" ) ) );
+                BOOST_CHECK( !rejected.m_Executed );
+            }
+            if( n == 3 && m_FailSecondQuery )
+            {
+                BOOST_CHECK_EQUAL( req.m_ToolResults.back().m_ErrorCode,
+                                   wxString( wxS( "candidate_not_found" ) ) );
+                response.m_Body = wxS( R"({"decision_kind":"abandon"})" );
+                return response;
+            }
+            if( n < std::size( calls ) )
+            {
+                AI_TOOL_CALL_RECORD call;
+                call.m_RequestId = req.m_RequestId;
+                call.m_ToolCallId = wxString::Format( wxS( "review_%zu" ), n );
+                call.m_ToolName = calls[n].first;
+                call.m_ArgumentsJson = calls[n].second;
+                if( n == 1 && m_FailSecondQuery )
+                {
+                    call.m_ToolName = wxS( "kisurf_query_candidates" );
+                    call.m_ArgumentsJson = wxS( R"({"unsupported":true})" );
+                }
+                response.m_ToolCalls.push_back( call );
+            }
+            else
+                response.m_Body = publishReview();
+
+            return response;
+        }
+    };
+
+    PUBLISH_READY_NEXT_ACTION_SERVICES services;
+    AI_NEXT_ACTION_RUNTIME runtime( std::make_unique<PROVIDER>(), &services.m_Validation, &services.m_Preview );
+    auto suggestion = runtime.Update( makeRoutingTrigger() );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+    BOOST_REQUIRE_MESSAGE( suggestion, runtime.Steps().front().m_ReviewDecisionJson.ToStdString() );
+    BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+    const auto& attempt = runtime.Attempts().front();
+    BOOST_CHECK_EQUAL( attempt.m_CandidateSuccessfulMutationCount, 1 );
+    BOOST_REQUIRE_EQUAL( suggestion->m_EditObjects.size(), 1 );
+    BOOST_CHECK( attempt.m_JournalJson.Contains( wxS( "pcb.create_track_segment" ) ) );
+    BOOST_CHECK( runtime.CanPreview( suggestion->m_Id ) );
+
+    auto batch = std::make_unique<PROVIDER>();
+    batch->m_PrependBatch = true;
+    AI_NEXT_ACTION_RUNTIME mixed( std::move( batch ), &services.m_Validation, &services.m_Preview );
+    auto twoEdits = mixed.Update( makeRoutingTrigger() );
+    BOOST_REQUIRE( twoEdits );
+    BOOST_REQUIRE_EQUAL( twoEdits->m_EditObjects.size(), 2 );
+    const auto journal = nlohmann::json::parse( mixed.Attempts().front().m_JournalJson.ToStdString() );
+    BOOST_CHECK_EQUAL( journal.at( "merged_tool_batches" ).at( 0 ).at( "tool_call_id" ).get<std::string>(),
+                       "earlier_batch" );
+
+    auto stale = std::make_unique<PROVIDER>();
+    stale->m_FailSecondQuery = true;
+    AI_NEXT_ACTION_RUNTIME invalidated( std::move( stale ), &services.m_Validation, &services.m_Preview );
+    BOOST_CHECK( !invalidated.Update( makeRoutingTrigger() ) );
+    BOOST_REQUIRE_EQUAL( invalidated.Attempts().size(), 1 );
+    BOOST_CHECK( !invalidated.Attempts().front().m_CandidateMutationAttempted );
+}
+
+
 BOOST_AUTO_TEST_CASE( QueryingCandidatesDoesNotSelectOrApplyOne )
 {
     class QUERY_ONLY_PROVIDER : public AI_PROVIDER
