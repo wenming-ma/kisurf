@@ -1,5 +1,5 @@
 """Loopback-only GUI probe. Route from a pad, then click a new fixed point after
-HELD is printed. Leave the router active until REPLACED appears. Use a temporary
+HELD is printed. Leave the router active until SECOND appears. Use a temporary
 OpenAI-compatible profile with the printed URL, model 'qa', and key 'local-qa'.
 Stop with GET /finish. No board edits are requested by this probe.
 """
@@ -15,8 +15,8 @@ class Probe(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", port), Handler)
         self.lock = threading.Lock()
         self.release = threading.Event()
-        self.first = None
-        self.second = None
+        self.held = threading.Event()
+        self.events = []
         self.stale_continuation = False
         self.timed_out = False
 
@@ -38,13 +38,15 @@ class Probe(ThreadingHTTPServer):
             return wait
 
         seq = observation["activity"]["sequence"]
+        version = observation["context_version"]
+        anchor = version["work_anchor_fingerprint"]
         with self.lock:
-            first_request = self.first is None
+            first_request = not self.events
+            self.events.append((seq, version["document_id"], anchor))
             if first_request:
-                self.first = seq
-            elif seq > self.first and self.second is None:
-                self.second = seq
-                print(f"REPLACED {self.first} -> {seq}", flush=True)
+                self.held.set()
+            elif len(self.events) == 2:
+                print(f"SECOND {self.events[0][0]} -> {seq}", flush=True)
                 self.release.set()
         if not first_request:
             return wait
@@ -57,6 +59,14 @@ class Probe(ThreadingHTTPServer):
         return {"role": "assistant", "tool_calls": [
             {"id": "stale_probe", "type": "function",
              "function": {"name": "observation_read", "arguments": "{}"}}]}
+
+    def passed(self):
+        with self.lock:
+            if len(self.events) != 2 or self.stale_continuation or self.timed_out:
+                return False
+            (first, doc, anchor), (second, next_doc, next_anchor) = self.events
+            return bool(second > first and doc and doc == next_doc and anchor
+                        and next_anchor and anchor != next_anchor)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -119,7 +129,9 @@ if __name__ == "__main__":
         try:
             server.serve_forever()
         finally:
-            with server.lock:
-                passed = server.second is not None and not server.timed_out and not server.stale_continuation
             server.release.set()
+        passed = server.passed()
+        print("PASS: one replacement with a new route anchor" if passed else
+              f"FAIL: {len(server.events)} routing turns; expected two distinct anchors "
+              "in one board and no stale continuation or timeout", flush=True)
         raise SystemExit(0 if passed else 1)

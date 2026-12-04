@@ -421,12 +421,13 @@ To verify that a new **fixed route point supersedes an in-flight request**:
 2. From Visual Studio, launch PCB Editor on a temporary copy of the demo
    project. Use a temporary OpenAI-compatible profile with the printed loopback
    URL, model `qa`, and dummy key `local-qa`. Enable Next Action.
-3. Start routing from a pad. After the probe prints `HELD`, click to fix the
-   next segment, keeping the router active. The probe must print `REPLACED`
-   with a newer sequence before it releases the first reply.
+3. Start routing from a pad. After the probe prints `HELD`, move the cursor
+   without fixing a point: there must be no second request. Click to fix one
+   segment, keeping the router active. Only now should `SECOND` appear.
 4. Once the Agent is no longer thinking, run
    `Invoke-WebRequest -UseBasicParsing http://127.0.0.1:55570/finish`.
-   The probe must exit zero without receiving a continuation for the stale
+   A pass requires exactly two routing turns with increasing sequences and
+   distinct work anchors in the same document, and no continuation for the stale
    tool call. Discard the temporary board edits and switch back to your profile.
 
 This exercises real editor events and HTTP cancellation using a controlled
