@@ -64,10 +64,10 @@ small queries to multi-step PCB edits.
 This workflow is similar to using Codex for code, but the target environment is a
 schematic or PCB editor instead of a source tree. The Chat Agent can inspect the
 workspace on demand, call Python script tools, and lower composite helpers into
-typed atomic operations. Mutating Chat tools act directly on the live board
-through a runtime-owned undoable boundary, so the engineer sees the work happen
-in the editor and can use normal KiCad undo or an explicit execution revert by
-`execution_id`.
+typed atomic operations. Chat edits act directly on the live board without an
+Accept step. When an edit enters KiCad's undo history, the engineer can use
+Undo or ask the agent to call `kisurf_undo`. An execution ID identifies a tool
+call; it is not a board version that can be restored.
 
 ### Next Action Agent
 
@@ -216,28 +216,25 @@ Currently implemented:
 - Anthropic-compatible provider kind reserved in settings UI and persistence;
   runtime request handling for Anthropic is not implemented yet.
 - Explicit offline stub mode with `KISURF_AI_PROVIDER=stub`.
-- Python-first AI execution session runtime for PCB preview-first edits:
-  session tools, typed atomic operations, semantic shadow board, operation
-  journal, checkpoints, rollback, native preview rendering, validation, accept
-  replay, and a local protobuf Python worker/SDK.
-- PCB session startup seeds existing board tracks, vias, zones, drawing shapes,
-  footprints, and pads into typed shadow-board handles, including selected pad
-  metadata for agent queries.
-- Successful Python mutation cells automatically produce step feedback through
-  editor-native validation and preview services when the script did not request
-  them explicitly, so iterative Agent work is visible before Accept.
+- Shared Python worker/SDK and typed atomic operations. Chat scripts edit the
+  current board. Next Action can try edits in a hidden session with a journal,
+  checkpoints, rollback, rendering, and validation before proposing a change.
+- PCB geometry attempts seed their shadow with board items, including tracks,
+  vias, zones, shapes, footprints, and pads. Table-fill attempts work from the
+  dialog draft rather than a cloned board. In PCB Table Properties, Tab accepts
+  into the draft; OK applies it and Cancel discards it.
 - Python worker cells stream structured SDK events while they are running, and
   those events are recorded in the Agent activity timeline for inspection.
 - Python SDK composite helpers such as via rings and annular zones lower into
   typed atomic operations instead of model-facing bespoke PCB tools.
 - Model-facing tools for on-demand workspace observation, current-board item
-  queries, canonical atomic operations, Python script execution, validation,
-  execution inspection/revert, local text memory search, and guarded semantic UI
+  queries, Python script execution, validation, execution inspection, native
+  Undo, local text memory search, and guarded semantic UI
   actions.
 - Legacy model-facing composite/script tools such as
   `script_run_operation_bundle`, `pcb_fill_via_matrix`, and direct
   `pcb_create_*` tools are no longer exposed; complex editing goes through
-  `kisurf_run_script` and the shared runtime-managed atomic operation tools.
+  `kisurf_run_script`, which can compose any number of supported atomic operations.
 - Session typed properties are inspectable and replayable: property patches
   merge into shadow-board state, invalid zone property patches are rejected
   before journal append, and accepted via/track/zone/shape property changes use
