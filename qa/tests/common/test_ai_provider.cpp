@@ -3418,7 +3418,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderAcceptsNextActionCallableToolCatalog )
 
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY             registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 26;

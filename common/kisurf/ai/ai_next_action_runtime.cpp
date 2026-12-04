@@ -12167,7 +12167,7 @@ nlohmann::json nextActionRuntimeParametersFor( const std::string& aName );
 
 void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
-        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools )
+        const AI_NEXT_ACTION_TOOL_REGISTRY& aTools, AI_NEXT_ACTION_TOOL_PHASE aPhase )
 {
     aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>(
             aTools.BoardViewService(),
@@ -12191,12 +12191,12 @@ void RegisterNextActionRuntimeTools(
     {
         const char*          m_RuntimeName;
         AI_TOOL_EFFECT_CLASS m_EffectClass;
-        bool                 m_VisibleToModel;
+        bool                 m_RequiresAttempt;
     };
 
     static constexpr TOOL_DEFINITION definitions[] = {
-        { "kisurf_query_candidates", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
-        { "observation.read", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
+        { "kisurf_query_candidates", AI_TOOL_EFFECT_CLASS::ReadOnly, false },
+        { "observation.read", AI_TOOL_EFFECT_CLASS::ReadOnly, false },
         { "shadow.apply_candidate", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
         { "validate.hidden_attempt", AI_TOOL_EFFECT_CLASS::ReadOnly, true },
         { "rollback.attempt", AI_TOOL_EFFECT_CLASS::HiddenMutation, true },
@@ -12206,6 +12206,9 @@ void RegisterNextActionRuntimeTools(
 
     for( const TOOL_DEFINITION& definition : definitions )
     {
+        if( aPhase == AI_NEXT_ACTION_TOOL_PHASE::Decision && definition.m_RequiresAttempt )
+            continue;
+
         std::string name = definition.m_RuntimeName;
         std::replace( name.begin(), name.end(), '.', '_' );
 
@@ -12232,7 +12235,7 @@ void RegisterNextActionRuntimeTools(
         aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
                 fromUtf8String( name ), fromUtf8String( description ),
                 fromUtf8String( parameters.dump() ), definition.m_EffectClass,
-                aTools, false, definition.m_VisibleToModel ) );
+                aTools, false, true ) );
     }
 }
 
@@ -14949,7 +14952,8 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
         const std::function<bool()>& aCancelCheck )
 {
     AI_TOOL_REGISTRY      executorRegistry;
-    RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
+    RegisterNextActionRuntimeTools( executorRegistry, m_Tools,
+            aAttempt && aFrame ? AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt : AI_NEXT_ACTION_TOOL_PHASE::Decision );
     RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
                               m_LocalTextMemoryIndex );
     RegisterArtifactReadTool( executorRegistry,
@@ -15109,10 +15113,11 @@ uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
 }
 
 
-std::vector<AI_MODEL_TOOL_DEFINITION> AI_NEXT_ACTION_RUNTIME::callableModelTools() const
+std::vector<AI_MODEL_TOOL_DEFINITION> AI_NEXT_ACTION_RUNTIME::callableModelTools(
+        AI_NEXT_ACTION_TOOL_PHASE aPhase ) const
 {
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, m_Tools );
+    RegisterNextActionRuntimeTools( registry, m_Tools, aPhase );
     RegisterMemorySearchTool( registry, m_MemoryStore, m_LocalTextMemoryIndex );
     RegisterArtifactReadTool( registry,
                               [this]() { return m_ArtifactStore; } );
@@ -16019,10 +16024,10 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
 
-    std::vector<AI_MODEL_TOOL_DEFINITION> callableTools = callableModelTools( );
+    auto callableTools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::Decision );
     nlohmann::json callableToolNames = nlohmann::json::array();
-        for( const AI_MODEL_TOOL_DEFINITION& tool : callableTools )
-        callableToolNames.push_back( toUtf8String(tool.m_Name ) );
+    for( const auto& tool : callableTools )
+        callableToolNames.push_back( toUtf8String( tool.m_Name ) );
 
     nlohmann::json decisionInput = {
         { "observation", nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
@@ -16098,10 +16103,10 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     AI_NEXT_ACTION_REVIEW_DECISION review;
     review.m_AttemptId = aAttempt.m_Id;
 
-    std::vector<AI_MODEL_TOOL_DEFINITION> callableTools = callableModelTools( );
+    auto callableTools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     nlohmann::json callableToolNames = nlohmann::json::array();
-        for( const AI_MODEL_TOOL_DEFINITION& tool : callableTools )
-        callableToolNames.push_back( toUtf8String(tool.m_Name ) );
+    for( const auto& tool : callableTools )
+        callableToolNames.push_back( toUtf8String( tool.m_Name ) );
 
     nlohmann::json reviewInput =
             { { "observation", nlohmann::json::parse(
@@ -16343,7 +16348,7 @@ AI_NEXT_ACTION_RUNTIME::ATTEMPT_FRAME AI_NEXT_ACTION_RUNTIME::buildAttempt(
 
     const AI_SUGGESTION_RECORD& aCandidate = *aSeed;
     AI_TOOL_REGISTRY executorRegistry;
-    RegisterNextActionRuntimeTools( executorRegistry, m_Tools );
+    RegisterNextActionRuntimeTools( executorRegistry, m_Tools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
                                m_ToolActivityLog );

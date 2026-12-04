@@ -269,7 +269,7 @@ BOOST_AUTO_TEST_CASE( AtomicOperationsAreAvailableOnlyThroughScriptTool )
     AI_TOOL_REGISTRY                 nextActionRegistry;
 
     RegisterChatSessionRuntimeTools( chatRegistry, chatTarget );
-    RegisterNextActionRuntimeTools( nextActionRegistry, nextActionTarget );
+    RegisterNextActionRuntimeTools( nextActionRegistry, nextActionTarget, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     BOOST_CHECK( chatRegistry.Find( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( nextActionRegistry.Find( wxS( "kisurf_run_script" ) ) );

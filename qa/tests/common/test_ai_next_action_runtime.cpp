@@ -72,7 +72,7 @@ wxString projectedNextActionToolCatalogJson()
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY             registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     return AiTestProjectToolCatalogJson( registry, AI_AGENT_PROFILE_KIND::NextAction );
 }
 
@@ -240,7 +240,7 @@ bool requestToolResultsAreRegisteredNextActionTools(
 {
     AI_NEXT_ACTION_TOOL_REGISTRY tools;
     AI_TOOL_REGISTRY             registry;
-    RegisterNextActionRuntimeTools( registry, tools );
+    RegisterNextActionRuntimeTools( registry, tools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     return std::all_of(
             aRequest.m_ToolResults.begin(), aRequest.m_ToolResults.end(),
@@ -4545,7 +4545,7 @@ BOOST_AUTO_TEST_CASE( NextActionRegistryProjectionUsesCapabilityKindMetadata )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY             registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     std::vector<AI_MODEL_TOOL_PROJECTION> projections =
             registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction );
@@ -5095,7 +5095,7 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsCanExecuteThroughUnifiedExecutor )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     BOOST_CHECK( registry.Find( wxS( "observation_read" ) ) != nullptr );
     BOOST_CHECK( registry.Find(
@@ -5177,7 +5177,7 @@ BOOST_AUTO_TEST_CASE( NextActionProviderCatalogDescriptionsHideRuntimeMetadata )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     const nlohmann::json catalog = nlohmann::json::parse(
             AiTestProjectToolCatalogJson(
@@ -5216,6 +5216,27 @@ BOOST_AUTO_TEST_CASE( NextActionProviderCatalogDescriptionsHideRuntimeMetadata )
 }
 
 
+BOOST_AUTO_TEST_CASE( DecisionRegistryCannotDispatchToolsThatRequireAHiddenWorkspace )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY target;
+    AI_TOOL_REGISTRY decision, hidden;
+    RegisterNextActionRuntimeTools( decision, target, AI_NEXT_ACTION_TOOL_PHASE::Decision );
+    RegisterNextActionRuntimeTools( hidden, target, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
+
+    for( const char* name : { "kisurf_query_candidates", "observation_read", "kisurf_get_board_view" } )
+    {
+        BOOST_CHECK_MESSAGE( decision.Find( name ), name );
+        BOOST_CHECK_MESSAGE( hidden.Find( name ), name );
+    }
+
+    for( const char* name : { "kisurf_run_script", "shadow_apply_candidate", "validate_hidden_attempt",
+                              "rollback_attempt", "routing_create_bus_segments" } )
+    {
+        BOOST_CHECK_MESSAGE( !decision.Find( name ), name );
+        BOOST_CHECK_MESSAGE( hidden.Find( name ), name );
+    }
+}
+
 BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -5233,7 +5254,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
     const wxString toolCatalog = AiTestOpenAiToolsJson( request.m_Context.m_Tools );
     BOOST_CHECK( toolCatalog.Contains(
             wxS( "observation_read" ) ) );
-    BOOST_CHECK( toolCatalog.Contains(
+    BOOST_CHECK( !toolCatalog.Contains(
             wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( !toolCatalog.Contains(
             wxS( "script_run_bounded_plan" ) ) );
@@ -5252,7 +5273,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
             wxS( "\"callable_tool_names\"" ) ) );
     BOOST_CHECK( request.m_UserText.Contains(
             wxS( "\"observation_read\"" ) ) );
-    BOOST_CHECK( request.m_UserText.Contains(
+    BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"script.run_bounded_plan\"" ) ) );
@@ -5298,7 +5319,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionProviderReceivesCompiledInput )
             wxS( "\"callable_tool_names\"" ) ) );
     BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"observation_read\"" ) ) );
-    BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( !AiTestCompiledCurrentUserText(request ).Contains(
             wxS( "\"internal_tool_catalog\"" ) ) );
@@ -5311,7 +5332,7 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsValidateSchemaThroughUnifiedExecutor
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     for( const AI_MODEL_TOOL_PROJECTION& tool :
          registry.ProjectTools( AI_AGENT_PROFILE_KIND::NextAction ) )
@@ -5383,7 +5404,7 @@ BOOST_AUTO_TEST_CASE( NextActionStableRuntimeToolsValidateBeforeContextBinding )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
 
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
@@ -7158,8 +7179,12 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
             wxS( ".generate_" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"candidates\":" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
+            wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_Requests.at( 1 ).m_Context.m_Tools )
+                         .Contains( wxS( "kisurf_run_script" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "atomic.run_operation" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "context_access" ) ) );
@@ -10884,7 +10909,7 @@ BOOST_AUTO_TEST_CASE( ShadowApplyCandidatePreservesDirectFailureAcrossRepeatedCa
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
                                executorLog );
@@ -10961,7 +10986,7 @@ BOOST_AUTO_TEST_CASE( ShadowApplyCandidateReportsPartialPlanMutationFacts )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY nextActionTools;
     AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, nextActionTools );
+    RegisterNextActionRuntimeTools( registry, nextActionTools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,
                                executorLog );

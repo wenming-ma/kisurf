@@ -360,6 +360,8 @@ Chat profile 提供独立的 `kisurf_undo` wrapper tool：它只执行一次当�
 
 Next Action runtime 的 decision、hidden attempt、render / validation 和 review 阶段也共用 runtime-owned `AI_ACTIVITY_LOG`；各阶段的临时 executor 不得拥有各自的 id 序列。observation、mutation、validation 等结果因此获得严格递增的 execution id，并可由 attempt provenance 唯一引用。
 
+Next Action 的工具列表反映当前实际可用的能力。决策阶段可按需观察和查询候选，模型也可不选候选就决定开始尝试。只有建立隐藏工作区后，脚本、候选应用、尝试验证和回滚才可调用。同一阶段的模型工具列表与执行入口使用相同的注册规则；这不改变 Chat 的工具或让程序代替模型选择动作。
+
 ## 6. Preview 和 Accept 原则
 
 Preview-first 只属于建议型或后台型工作流，不应强行套到 Chat Agent 上。
