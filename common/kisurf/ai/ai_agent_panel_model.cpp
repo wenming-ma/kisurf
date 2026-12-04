@@ -81,37 +81,6 @@ bool textContainsAny( wxString aText, std::initializer_list<const wxString> aNee
 }
 
 
-bool chatRequestShouldStartWithToolCall( const wxString& aText,
-                                         AI_EDITOR_KIND aEditorKind )
-{
-    if( aEditorKind == AI_EDITOR_KIND::Unknown )
-        return false;
-
-    return textContainsAny(
-            aText,
-            { wxS( "删除" ), wxS( "清除" ), wxS( "移除" ), wxS( "创建" ),
-              wxS( "新建" ), wxS( "添加" ), wxS( "放置" ), wxS( "移动" ),
-              wxS( "修改" ), wxS( "更改" ), wxS( "改成" ), wxS( "生成" ),
-              wxS( "绘制" ), wxS( "布线" ), wxS( "走线" ), wxS( "过孔" ),
-              wxS( "铺铜" ), wxS( "检查" ), wxS( "查询" ), wxS( "多少" ),
-              wxS( "几个" ), wxS( "数量" ), wxS( "板子" ), wxS( "当前板" ),
-              wxS( "封装" ), wxS( "元件" ), wxS( "器件" ), wxS( "排列" ),
-              wxS( "排序" ), wxS( "按大小" ), wxS( "对齐" ),
-              wxS( "delete" ), wxS( "remove" ), wxS( "clear" ),
-              wxS( "create" ), wxS( "add" ), wxS( "place" ),
-              wxS( "move" ), wxS( "modify" ), wxS( "change" ),
-              wxS( "set " ), wxS( "draw" ), wxS( "route" ),
-              wxS( "routing" ), wxS( "track" ), wxS( "tracks" ),
-              wxS( "via" ), wxS( "vias" ), wxS( "zone" ), wxS( "fill" ),
-              wxS( "drc" ), wxS( "check" ), wxS( "inspect" ),
-              wxS( "count" ), wxS( "how many" ), wxS( "query" ),
-              wxS( "list" ), wxS( "current board" ), wxS( "pcb" ),
-              wxS( "footprint" ), wxS( "footprints" ), wxS( "component" ),
-              wxS( "components" ), wxS( "arrange" ), wxS( "sort" ),
-              wxS( "order" ), wxS( "align" ) } );
-}
-
-
 nlohmann::json parseJsonObjectOrString( const wxString& aText )
 {
     if( aText.IsEmpty() )
@@ -440,9 +409,6 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     if( m_ToolRegistry )
         request.m_Context.m_Tools =
                 m_ToolRegistry->ProjectModelTools( m_ToolRegistryProfile );
-        request.m_Context.m_ToolChoice = chatRequestShouldStartWithToolCall( aText, aEditorKind )
-                                             ? AI_MODEL_TOOL_CHOICE::Required
-                                             : AI_MODEL_TOOL_CHOICE::Auto;
 
     request.m_Context.m_Messages =
             AI_AGENT_SESSION_RUNTIME::BuildModelMessages( priorMessages,

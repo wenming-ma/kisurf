@@ -1802,45 +1802,23 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestProjectsRunScriptPythonSdkContract )
 }
 
 
-BOOST_AUTO_TEST_CASE( PreparedChatRequestRequiresToolForConcreteBoardWork )
+BOOST_AUTO_TEST_CASE( ChatProjectsTheSameOptionalToolsRegardlessOfPromptWording )
 {
-    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
-    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+    AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
+    FAKE_PANEL_TOOL_CALL_HANDLER handler;
+    AI_TOOL_REGISTRY registry;
+    RegisterChatSessionRuntimeTools( registry, handler );
+    model.SetToolRegistry( &registry, AI_AGENT_PROFILE_KIND::Chat );
 
-    AI_CONTEXT_SNAPSHOT snapshot;
-    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
-
-    AI_CHAT_REQUEST_STATE deleteState = model.PrepareUserTextRequest(
-            wxS( "删除所有的布线" ), AI_EDITOR_KIND::Pcb, snapshot );
-
-    BOOST_CHECK( deleteState.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Required );
-
-    AI_CHAT_REQUEST_STATE countState = model.PrepareUserTextRequest(
-            wxS( "当前板子有多少过孔" ), AI_EDITOR_KIND::Pcb, snapshot );
-
-    BOOST_CHECK( countState.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Required );
-
-    AI_CHAT_REQUEST_STATE arrangeFootprintsState =
-            model.PrepareUserTextRequest(
-                    wxS( "将所有的封装按照大小从小到大的顺序排列" ),
-                    AI_EDITOR_KIND::Pcb, snapshot );
-
-    BOOST_CHECK( arrangeFootprintsState.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Required );
-}
-
-
-BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotRequireToolForCapabilityChat )
-{
-    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
-    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
-
-    AI_CONTEXT_SNAPSHOT snapshot;
-    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
-
-    AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
-            wxS( "你能干啥呢" ), AI_EDITOR_KIND::Pcb, snapshot );
-
-    BOOST_CHECK(state.m_Request.m_Context.m_ToolChoice != AI_MODEL_TOOL_CHOICE::Required );
+    for( const auto* prompt : { wxS( "What is a via? Do not inspect this PCB." ),
+                                wxS( "不要操作板子，只解释什么是过孔。" ),
+                                wxS( "当前板子有多少过孔" ), wxS( "删除所有的布线" ) } )
+    {
+        auto state = model.PrepareUserTextRequest( prompt, AI_EDITOR_KIND::Pcb, {} );
+        BOOST_CHECK( state.m_Request.m_Context.m_ToolChoice == AI_MODEL_TOOL_CHOICE::Auto );
+        BOOST_CHECK( !state.m_Request.m_Context.m_Tools.empty() );
+        model.DiscardPreparedChatRequest( std::move( state ) );
+    }
 }
 
 
