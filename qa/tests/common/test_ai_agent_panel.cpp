@@ -559,11 +559,14 @@ BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersTimelineBeforeContextSampl
             sendBody.find( "RecordUserMessageForActiveChat( text )" );
     const size_t pendingRender = sendBody.find( "renderPendingChatRequest()" );
     const size_t deferredWork = sendBody.find( "m_ChatStartTimer.StartOnce" );
+    const size_t consumeDraft = sendBody.find( "m_Input->Clear()" );
 
     BOOST_REQUIRE( recordUser != std::string::npos );
     BOOST_REQUIRE( pendingRender != std::string::npos );
     BOOST_REQUIRE( deferredWork != std::string::npos );
-    BOOST_CHECK_LT( recordUser, pendingRender );
+    BOOST_REQUIRE( consumeDraft != std::string::npos );
+    BOOST_CHECK_LT( recordUser, consumeDraft );
+    BOOST_CHECK_LT( consumeDraft, pendingRender );
     BOOST_CHECK_LT( pendingRender, deferredWork );
     BOOST_CHECK_EQUAL( sendBody.find( "contextSnapshotWithPanelState()" ),
                        std::string::npos );
@@ -577,6 +580,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersTimelineBeforeContextSampl
             "void AI_AGENT_PANEL::handlePreparedChatStreamEvent(" );
 
     BOOST_CHECK( renderBody.find( "m_TimelineHistory" ) != std::string::npos );
+    BOOST_CHECK_EQUAL( renderBody.find( "m_Input" ), std::string::npos );
     BOOST_CHECK( renderBody.find( "m_StreamingTimelineItems" )
                  != std::string::npos );
     BOOST_CHECK( renderBody.find( "m_Timeline->Refresh()" )

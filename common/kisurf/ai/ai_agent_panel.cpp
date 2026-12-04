@@ -2031,6 +2031,7 @@ void AI_AGENT_PANEL::SendCurrentText()
 
     m_ChatSendInFlight = true;
     m_Model->RecordUserMessageForActiveChat( text );
+    m_Input->Clear();
     AI_AGENT_TIMELINE_ITEM userItem;
     userItem.m_Id = nextTimelineItemId( wxS( "user" ) );
     userItem.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::User;
@@ -2893,9 +2894,6 @@ void AI_AGENT_PANEL::OnTimelineLinkClicked( wxHtmlLinkEvent& aEvent )
 
 void AI_AGENT_PANEL::renderPendingChatRequest()
 {
-    if( m_Input )
-        m_Input->Clear();
-
     if( m_Timeline )
     {
         std::vector<AI_AGENT_TIMELINE_ITEM> pendingMessages = m_TimelineHistory;
