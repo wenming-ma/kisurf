@@ -232,6 +232,13 @@ class KiSurfAiSessionSdkTest(unittest.TestCase):
         self.assertEqual(result["operations"][8]["arguments"]["handles"], ["zone0"])
         self.assertEqual(result["operations"][10]["arguments"]["level"], "geometry")
 
+    def test_validation_leaves_default_depth_to_execution_target(self):
+        session = KiSurfSession()
+        session.run_validation()
+        args = session.to_result()["operations"][0]["arguments"]
+        self.assertNotIn("level", args)
+        self.assertEqual(args["offset"], 0)
+
     def test_delete_items_can_target_explicit_filter_for_bulk_mutation(self):
         session = KiSurfSession()
 

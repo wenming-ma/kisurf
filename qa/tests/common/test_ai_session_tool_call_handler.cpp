@@ -918,7 +918,7 @@ public:
         nlohmann::json payload =
                 nlohmann::json::parse( aCurrentResultJson.ToStdString() );
         payload["validation"]["native_backend"] = "recording";
-        payload["validation"]["status"] = "native_checked";
+        payload["validation"]["status"] = m_Status;
         payload["validation"]["issue_count"] = m_IssueCount;
         payload["validation"]["issues"] = nlohmann::json::array();
 
@@ -944,6 +944,7 @@ public:
 
     int      m_RunCount = 0;
     size_t   m_IssueCount = 1;
+    std::string m_Status = "native_checked";
     uint64_t m_LastSessionId = 0;
     wxString m_LastArgumentsJson;
     wxString m_LastCurrentResultJson;
@@ -4583,7 +4584,7 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveQueryItemsAcceptsFilterObject )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
+BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesReadOnlyChecker )
 {
     RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
     SEEDED_SESSION_SHADOW_BOARD_SEEDER   seeder( 4 );
@@ -4599,10 +4600,8 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
 
     BOOST_REQUIRE_MESSAGE( result.m_Allowed, result.m_ResultJson.ToStdString() );
     BOOST_CHECK( result.m_Executed );
-    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 1 );
-    BOOST_REQUIRE_EQUAL( adapter.m_OperationKinds.size(), 1 );
-    BOOST_CHECK( adapter.m_OperationKinds.front()
-                 == AI_SESSION_OPERATION_KIND::RunValidation );
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+    BOOST_CHECK( result.m_Message.Contains( wxS( "Findings: 1" ) ) );
     BOOST_CHECK_EQUAL( validationService.m_RunCount, 1 );
     BOOST_CHECK( validationService.m_LastArgumentsJson.Contains( wxS( "drc_lite" ) ) );
     BOOST_CHECK_EQUAL( seeder.m_SeedCount, 0 );
@@ -4615,8 +4614,72 @@ BOOST_AUTO_TEST_CASE( ChatDirectLiveValidationUsesCurrentBoardAdapter )
     BOOST_CHECK_EQUAL( payload["validation"]["native_backend"].get<std::string>(),
                        "recording" );
     BOOST_CHECK_EQUAL( payload["validation"]["issue_count"].get<size_t>(), 1 );
+    BOOST_CHECK_EQUAL( payload["status"].get<std::string>(), "validation_completed" );
+    BOOST_CHECK( !payload.contains( "current_board_apply" ) );
+    BOOST_CHECK( !payload["board_mutated"].get<bool>() );
     BOOST_CHECK( !payload.contains( "session" ) );
     BOOST_CHECK_EQUAL( payload.dump().find( "shadow" ), std::string::npos );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectValidationNeverReportsUncheckedBoardAsClean )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    RECORDING_SESSION_VALIDATION_SERVICE checker;
+    checker.m_Status = "native_failed";
+    for( bool connected : { false, true } )
+    {
+        AI_SESSION_TOOL_CALL_HANDLER handler( nullptr, &adapter, nullptr, nullptr,
+                                              connected ? &checker : nullptr );
+        handler.SetDirectLiveApplyAfterMutation( true );
+        auto result = handler.HandleToolCall( requestWithContext(),
+                toolCall( wxS( "kisurf_run_validation" ), wxS( "{}" ) ) );
+        BOOST_CHECK( !result.m_Allowed );
+        BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( connected ? wxS( "validation_not_completed" )
+                                                                  : wxS( "validation_service_unavailable" ) ) );
+        auto payload = resultPayload( result );
+        BOOST_CHECK( !payload["board_mutated"].get<bool>() );
+        BOOST_CHECK( !payload["validation"].contains( "issue_count" ) );
+        if( connected )
+            BOOST_CHECK_EQUAL( payload["validation"]["backend_status"].get<std::string>(), "native_failed" );
+    }
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+    BOOST_CHECK_EQUAL( checker.m_RunCount, 1 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ChatDirectScriptRunsRealValidationWithoutEditing )
+{
+    RECORDING_CURRENT_BOARD_TOOL_ADAPTER adapter;
+    RECORDING_SESSION_VALIDATION_SERVICE checker;
+    checker.m_IssueCount = 3;
+    for( bool connected : { true, false } )
+    {
+        AI_PYTHON_SCRIPT_RESULT operations;
+        operations.m_Ok = true;
+        operations.m_Operations.push_back( { AI_SESSION_OPERATION_KIND::RunValidation,
+                                             wxS( R"({"offset":1,"max_results":1})" ) } );
+        AI_SESSION_TOOL_CALL_HANDLER handler( std::make_unique<SCRIPTED_PYTHON_WORKER>( operations ),
+                                              &adapter, nullptr, nullptr, connected ? &checker : nullptr );
+        handler.SetDirectLiveApplyAfterMutation( true );
+        auto result = handler.HandleToolCall( requestWithContext(), toolCall( wxS( "kisurf_run_script" ),
+                wxS( R"json({"script":"session.run_validation(offset=1,max_results=1)"})json" ) ) );
+        BOOST_CHECK_EQUAL( result.m_Allowed, connected );
+        const auto payload = resultPayload( result );
+        BOOST_CHECK( !payload.at( "board_mutated" ).get<bool>() );
+        if( connected )
+        {
+            const auto& facts = payload.at( "operation_results" ).at( 0 ).at( "validation" );
+            BOOST_CHECK_EQUAL( facts.at( "issue_count" ).get<int>(), 3 );
+            BOOST_CHECK_EQUAL( facts.at( "issues" ).at( 0 ).at( "code" ).get<std::string>(),
+                               "recording_native_issue_1" );
+            BOOST_CHECK_EQUAL( facts.at( "issues_page" ).at( "returned_count" ).get<int>(), 1 );
+        }
+        else
+            BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "validation_service_unavailable" ) ) );
+    }
+    BOOST_CHECK_EQUAL( adapter.m_RunOperationCount, 0 );
+    BOOST_CHECK_EQUAL( checker.m_RunCount, 1 );
 }
 
 

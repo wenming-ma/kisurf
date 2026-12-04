@@ -881,7 +881,7 @@ nlohmann::json atomicPythonMethodContractsJson()
         { "run_validation",
           methodContract(
                   "pcb.run_validation",
-                  "run_validation(*, scope='session', level='geometry', offset=0, "
+                  "run_validation(*, scope='session', level=None, offset=0, "
                   "max_results=50)", {} ) },
         { "apply_surface_patch",
           methodContract(

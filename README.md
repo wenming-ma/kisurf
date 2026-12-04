@@ -247,6 +247,11 @@ Currently implemented:
   does not add an extra commit per request or tool. Next Action remains preview/accept
   gated: hidden attempts are reviewed before publication, and user-visible
   edits are applied only through runtime accept.
+- In Chat, `kisurf_run_validation` and Python's `session.run_validation()` run
+  the same read-only, whole-board native DRC. A completed check reports the
+  total findings even when only a page is returned. A missing or failed checker
+  returns a failure, not a clean board. Geometry-only checks belong to session
+  attempts, not the live-board DRC.
 - LLM-mediated Next Action runtime for activity-triggered suggestions. Raw editor
   events are first coalesced into semantic events; every semantic Next Action
   episode then runs through decision, hidden attempt, render/validation, LLM

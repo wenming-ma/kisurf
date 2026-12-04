@@ -3940,7 +3940,6 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
         break;
 
     case AI_SESSION_OPERATION_KIND::SetMetadata:
-    case AI_SESSION_OPERATION_KIND::RunValidation:
         appliedOperationCount = 0;
         break;
 

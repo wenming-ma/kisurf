@@ -592,7 +592,8 @@ nlohmann::json catalogValidationArgumentsSchema()
                      { "enum",
                        nlohmann::json::array(
                                { "geometry", "drc_lite", "full_drc" } ) },
-                     { "description", "Validation depth." } } },
+                     { "description", "On the current board use drc_lite (default) or full_drc. "
+                                      "Geometry-only validation applies to session attempts." } } },
                  { "region",
                    catalogBoxSchema(
                            "Optional board-space validation region in internal coordinates." ) },
@@ -4375,7 +4376,7 @@ void RegisterChatSessionRuntimeTools(
                      "an execution id or create a new transaction." ),
                 AI_TOOL_EFFECT_CLASS::LiveMutation },
               { wxS( "kisurf_run_validation" ),
-                wxS( "Run complete typed validation against current-board context. "
+                wxS( "Run native read-only DRC on the whole current board. "
                      "The result returns paged issues and warnings; use offset and "
                      "max_results to inspect additional findings without placing the "
                      "entire DRC report in one model turn." ),
@@ -4838,6 +4839,76 @@ nlohmann::json AI_SESSION_TOOL_CALL_HANDLER::pythonEventTimelineJson() const
 }
 
 
+static AI_CURRENT_BOARD_TOOL_RESULT runCurrentBoardValidation(
+        AI_SESSION_VALIDATION_SERVICE* aService, uint64_t aSessionId,
+        const AI_PROVIDER_REQUEST& aRequest, nlohmann::json aArguments )
+{
+    AI_CURRENT_BOARD_TOOL_RESULT result;
+    nlohmann::json payload = { { "kind", "pcb.run_validation" }, { "board_mutated", false } };
+    auto fail = [&]( const wxString& aCode, const wxString& aMessage )
+    {
+        payload["status"] = "validation_not_completed";
+        result.m_ErrorCode = aCode;
+        result.m_Message = aMessage;
+        result.m_ResultJson = fromJson( payload );
+        return result;
+    };
+
+    wxString error;
+    if( !validateRunValidationArguments( aArguments, error ) )
+        return fail( wxS( "malformed_arguments" ), error );
+
+    const std::string level = stringFieldOr( aArguments, "level", "drc_lite" );
+    if( level != "drc_lite" && level != "full_drc" )
+        return fail( wxS( "unsupported_validation_level" ),
+                     wxS( "Current-board validation supports drc_lite and full_drc." ) );
+
+    if( !aService )
+        return fail( wxS( "validation_service_unavailable" ),
+                     wxS( "No current-board validation service is connected; DRC did not run." ) );
+
+    aArguments["level"] = level;
+    payload["validation"] = { { "level", level }, { "scope", "current_board" } };
+    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
+    options.m_SessionId = aSessionId;
+    options.m_EditorKind = effectiveEditorKind( aRequest );
+    options.m_ContextVersion = effectiveContextVersion( aRequest );
+    options.m_BoardId = defaultBoardId( options.m_EditorKind );
+    options.m_BaseHash = contextBaseHash( aRequest );
+    // An empty journal makes the native checker inspect the live editor board.
+    AI_EXECUTION_SESSION session( std::move( options ) );
+    const auto checked = aService->RunValidation( session, fromJson( aArguments ), fromJson( payload ) );
+    const auto facts = parseObjectJson( checked.m_ResultJson );
+    const auto validation = facts.find( "validation" );
+    if( !checked.m_Ok || validation == facts.end() || !validation->is_object()
+        || stringFieldOr( *validation, "status", "" ) != "native_checked"
+        || !validation->contains( "issues" ) || !( *validation )["issues"].is_array() )
+    {
+        if( validation != facts.end() && validation->is_object() )
+        {
+            payload["validation"]["backend_status"] = stringFieldOr( *validation, "status", "unknown" );
+            if( validation->contains( "warnings" ) )
+                payload["validation"]["warnings"] = ( *validation )["warnings"];
+            projectValidationFindings( payload, aArguments );
+        }
+        return fail( checked.m_ErrorCode.empty() ? wxString( wxS( "validation_not_completed" ) )
+                                                 : checked.m_ErrorCode,
+                     checked.m_Message.empty() ? wxString( wxS( "Current-board DRC did not complete." ) )
+                                               : checked.m_Message );
+    }
+
+    payload["validation"] = *validation;
+    const size_t count = ( *validation )["issues"].size();
+    payload["validation"]["issue_count"] = count;
+    payload["status"] = "validation_completed";
+    projectValidationFindings( payload, aArguments );
+    result.m_Ok = result.m_Executed = true;
+    result.m_Message = wxString::Format( wxS( "Current-board DRC completed. Findings: %zu." ), count );
+    result.m_ResultJson = fromJson( payload );
+    return result;
+}
+
+
 AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
         const AI_PROVIDER_REQUEST& aRequest, const AI_TOOL_CALL_RECORD& aToolCall )
 {
@@ -5044,99 +5115,8 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                     currentBoardAdapter->UndoCurrentBoard() );
 
         if( aToolCall.m_ToolName == wxS( "kisurf_run_validation" ) )
-        {
-            wxString argumentError;
-
-            if( !validateRunValidationArguments( arguments, argumentError ) )
-            {
-                return deniedChatDirectResult(
-                        aRequest, aToolCall, wxS( "malformed_arguments" ),
-                        argumentError );
-            }
-
-            AI_CURRENT_BOARD_TOOL_RESULT currentBoardResult =
-                    currentBoardAdapter->RunCurrentBoardAtomicOperation(
-                            AI_SESSION_OPERATION_KIND::RunValidation,
-                            fromJson( arguments ) );
-
-            if( currentBoardResult.m_Ok )
-            {
-                nlohmann::json payload =
-                        parseObjectJson( currentBoardResult.m_ResultJson );
-
-                if( !payload.contains( "validation" )
-                    || !payload["validation"].is_object() )
-                {
-                    payload["validation"] = nlohmann::json::object();
-                }
-
-                nlohmann::json& validation = payload["validation"];
-
-                if( !validation.contains( "scope" ) )
-                    validation["scope"] = stringFieldOr( arguments, "scope", "current_board" );
-
-                if( !validation.contains( "level" ) )
-                    validation["level"] = stringFieldOr( arguments, "level", "geometry" );
-
-                if( !validation.contains( "issues" )
-                    || !validation["issues"].is_array() )
-                {
-                    validation["issues"] = nlohmann::json::array();
-                }
-
-                if( !validation.contains( "warnings" )
-                    || !validation["warnings"].is_array() )
-                {
-                    validation["warnings"] = nlohmann::json::array();
-                }
-
-                if( !validation.contains( "issue_count" ) )
-                    validation["issue_count"] = validation["issues"].size();
-
-                currentBoardResult.m_ResultJson = fromJson( payload );
-
-                if( m_ValidationService )
-                {
-                    AI_EXECUTION_SESSION::OPEN_OPTIONS options;
-                    options.m_SessionId = m_NextSessionId++;
-                    options.m_EditorKind = effectiveEditorKind( aRequest );
-                    options.m_ContextVersion = effectiveContextVersion( aRequest );
-                    options.m_BoardId = defaultBoardId( options.m_EditorKind );
-                    options.m_BaseHash = contextBaseHash( aRequest );
-
-                    AI_EXECUTION_SESSION validationSession( std::move( options ) );
-                    AI_SESSION_VALIDATION_RESULT validationResult =
-                            m_ValidationService->RunValidation(
-                                    validationSession, fromJson( arguments ),
-                                    currentBoardResult.m_ResultJson );
-
-                    if( !validationResult.m_ResultJson.IsEmpty() )
-                        currentBoardResult.m_ResultJson = validationResult.m_ResultJson;
-
-                    if( !validationResult.m_Message.IsEmpty() )
-                        currentBoardResult.m_Message = validationResult.m_Message;
-
-                    if( !validationResult.m_Ok )
-                    {
-                        return deniedChatDirectResult(
-                                aRequest, aToolCall,
-                                validationResult.m_ErrorCode.IsEmpty()
-                                        ? wxString( wxS( "validation_failed" ) )
-                                        : validationResult.m_ErrorCode,
-                                validationResult.m_Message.IsEmpty()
-                                        ? wxString( wxS( "Current-board validation failed." ) )
-                                        : validationResult.m_Message,
-                                parseObjectJson( currentBoardResult.m_ResultJson ) );
-                    }
-                }
-
-                payload = parseObjectJson( currentBoardResult.m_ResultJson );
-                projectValidationFindings( payload, arguments );
-                currentBoardResult.m_ResultJson = fromJson( payload );
-            }
-
-            return currentBoardInvocationResult( std::move( currentBoardResult ) );
-        }
+            return currentBoardInvocationResult( runCurrentBoardValidation(
+                    m_ValidationService, m_NextSessionId++, aRequest, arguments ) );
 
     }
 
@@ -5501,6 +5481,11 @@ AI_TOOL_INVOCATION_RESULT AI_SESSION_TOOL_CALL_HANDLER::HandleToolCall(
                         currentBoardResult =
                                 currentBoardResultFromSessionObservation(
                                         observation );
+                    }
+                    else if( operation.m_Kind == AI_SESSION_OPERATION_KIND::RunValidation )
+                    {
+                        currentBoardResult = runCurrentBoardValidation(
+                                m_ValidationService, m_NextSessionId++, aRequest, operationArguments );
                     }
                     else if( isMutationOperation( operation.m_Kind )
                              || isMaintenanceOperation( operation.m_Kind ) )
