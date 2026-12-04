@@ -306,14 +306,16 @@ cmd.exe /S /C '"C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\
 
 Configure the provider from inside the editor:
 
-1. Open `AI -> Model Settings...`.
-2. Alternatively, open `AI -> Agent` and click `Model...` in the Agent pane.
-3. Choose `OpenAI-compatible`.
-4. Set the base URL, model, and API key. Leave **Context length** empty for
+1. Open `AI -> Model Settings...`, or click `Model...` in the Agent pane.
+2. Select an existing profile, or click **New profile** to keep the current
+   endpoint and credentials available for switching back.
+3. Choose `OpenAI-compatible`. The endpoint must accept Chat Completions
+   (`POST /chat/completions` relative to the Base URL).
+4. Set the base URL, exact model ID, and API key. Leave **Context length** empty for
    automatic discovery, or enter a positive token count to override it. Clear a
    previously saved number to switch that profile to automatic discovery.
-5. Press OK; the Agent reloads the model provider for the next chat or
-   Next Action suggestion.
+5. Press OK. The next Chat request or Next Action episode uses the selected
+   profile; switching profiles does not redirect a request already in flight.
 
 The default OpenAI-compatible endpoint is
 `https://sub2api.wenming-dev.org/v1` with model `gpt-5.5`. API keys are stored
@@ -328,6 +330,20 @@ reports a window; an unavailable catalog is not a chat error. Compaction
 starts at 80% of the window, counting model output tokens only.
 The `Anthropic-compatible` option is visible for future switching, but this
 developer-preview branch only implements OpenAI-compatible runtime calls.
+
+**Gemini via Antigravity Tools.** Use an OpenAI-compatible profile with the
+local proxy's Base URL (for example, `http://127.0.0.1:8045/v1`), its proxy
+API key, and a Gemini model ID from that proxy. No CC Switch endpoint or
+Google account token is needed in KiSurf. The proxy handles the upstream
+Google account.
+
+To verify generation, open **New Chat** and send `Reply only OK. Do not use
+tools.` Look for a model reply, not just a successful `GET /v1/models`:
+the catalog can list a model even when the upstream account cannot use it.
+If generation returns `Project ... not found or deleted`, use Antigravity
+Tools' account action to fetch the project ID again. If that action cannot
+obtain a project, check the Google account's Antigravity access there;
+changing KiSurf's context window will not resolve a missing upstream project.
 
 For offline deterministic testing:
 
