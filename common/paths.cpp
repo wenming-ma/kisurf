@@ -145,7 +145,7 @@ wxString PATHS::GetDefaultUserProjectsPath()
 }
 
 
-#if !defined( __WXMAC__ ) && !defined( __WXMSW__ )
+#if !defined( __WXMAC__ )
 /**
  * Get the CMake build root directory for the current executable
  * (which assumes the executable is in a build directory).
@@ -160,7 +160,12 @@ static wxString getBuildDirectoryRoot()
     // JSON files, as that's one of the things that we use this path for.
     const auto looksLikeBuildDir = []( const wxFileName& aPath ) -> bool
     {
-        const wxDir schema_dir( aPath.GetPathWithSep() + wxT( "schemas" ) );
+        const wxString schemaPath = aPath.GetPathWithSep() + wxT( "schemas" );
+
+        if( !wxDir::Exists( schemaPath ) )
+            return false;
+
+        const wxDir schema_dir( schemaPath );
 
         if( !schema_dir.IsOpened() )
             return false;
@@ -243,8 +248,6 @@ wxString PATHS::GetStockDataPath( bool aRespectRunFromBuildDir )
         fn.RemoveLastDir(); // Above the .app bundle
         fn.RemoveLastDir(); // Above the target subdirectory to build root
         path = fn.GetPath();
-#elif defined( __WXMSW__ )
-        path = getWindowsKiCadRoot();
 #else
         path = getBuildDirectoryRoot();
 #endif
