@@ -132,6 +132,8 @@ std::optional<std::pair<int, int>> appendGridTable(
                 const auto& column = table["columns"][c]["id"].get_ref<const std::string&>();
                 const auto& entry = table["rows"][r];
                 neighbors.push_back( { { "table_id", table["id"] }, { "row_id", entry["id"] },
+                                       { "row_label", entry["label"] },
+                                       { "column_label", table["columns"][c]["label"] },
                                        { "column_id", column }, { "value", entry["cells"][column] },
                                        { "focused", r == row && c == col } } );
             }
@@ -272,6 +274,7 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
         record.m_FocusedControlLabel =
                 fallbackLabel( aGridIo.ColumnLabel( focus->second ), colId );
         record.m_SelectedText = aGridIo.CellValue( focus->first, focus->second );
+        record.m_FocusedGridNeighborsJson = fromJson( state.at( "neighbor_values" ) );
     }
 
     record.m_Summary = wxString::Format( wxS( "tables=1 rows=%d columns=%d" ),
@@ -324,6 +327,7 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromWxWindowGrids(
             record.m_FocusedControlLabel =
                     fallbackLabel( gridIo.ColumnLabel( focus->second ), colId );
             record.m_SelectedText = gridIo.CellValue( focus->first, focus->second );
+            record.m_FocusedGridNeighborsJson = fromJson( state.at( "neighbor_values" ) );
             capturedFocus = true;
         }
     }

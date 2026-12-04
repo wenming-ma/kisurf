@@ -12220,8 +12220,9 @@ void RegisterNextActionRuntimeTools(
                 ? "Apply candidate_index from the latest candidate query in this hidden attempt, "
                   "or inspect the already-applied decision candidate. Does not edit the live board."
                 : name == "observation_read"
-                ? "Read facts for this editor event. Use scope active_tool for the current gesture "
-                  "and attached item without reading board inventory; workspace includes board context. "
+                ? "Read facts for this editor event. Scope active_tool returns the current gesture "
+                  "and attached item, or the focused table cell and nearby labeled values for a table event, "
+                  "without reading board inventory. Scope workspace includes broader board context. "
                   "For a pending footprint, its handle is the target of session.move_items("
                   "handles=[handle], target_positions={'x':x_nm,'y':y_nm})."
                 : "KiSurf Next Action callable tool: " + name
@@ -13230,9 +13231,23 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             auto mode = parseObjectBody( tool.m_ModeContextJson );
             mode.erase( "viewport" );
             mode.erase( "cursor_region" );
-            return makeResult( true, true, {}, wxS( "Active tool observed." ),
-                    { { "tool", toolName }, { "scope", "active_tool" },
-                      { "tool_state", toUtf8String( tool.KindAsString() ) }, { "mode", std::move( mode ) } } );
+            nlohmann::json facts = { { "tool", toolName }, { "scope", "active_tool" },
+                    { "tool_state", toUtf8String( tool.KindAsString() ) }, { "mode", std::move( mode ) } };
+            if( normalizedAttemptPolicyFamily( aObservation.m_Kind ) == wxS( "structured_surface" ) )
+            {
+                const auto* panel = focusedPanelState( inspected->m_PanelStates );
+                if( panel && !panel->m_FocusedControlId.empty() && !panel->m_FocusedGridNeighborsJson.empty() )
+                {
+                    auto neighbors = nlohmann::json::parse(
+                            toUtf8String( panel->m_FocusedGridNeighborsJson ), nullptr, false );
+                    if( neighbors.is_array() && !neighbors.empty() )
+                        facts["focused_table"] = { { "surface_id", toUtf8String( panel->m_Id ) },
+                                { "title", toUtf8String( panel->m_Title ) },
+                                { "focused_control_id", toUtf8String( panel->m_FocusedControlId ) },
+                                { "neighbor_values", std::move( neighbors ) } };
+                }
+            }
+            return makeResult( true, true, {}, wxS( "Active tool observed." ), std::move( facts ) );
         }
     }
     if( inspected->m_CanvasItemsDeferred && ( toolName == "kisurf_query_candidates" || toolName == "observation.read" ) )

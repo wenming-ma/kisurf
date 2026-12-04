@@ -239,6 +239,8 @@ struct KICOMMON_API AI_PANEL_STATE_RECORD
     wxString m_SelectedText;
     wxString m_Summary;
     wxString m_StateJson;
+    // On-demand event observation; reading it must not parse the full dialog draft.
+    wxString m_FocusedGridNeighborsJson;
 
     bool HasState() const;
 };

@@ -2,6 +2,7 @@
 
 #include <json_common.h>
 #include <kisurf/ai/ai_agent_panel_semantic.h>
+#include <kisurf/ai/ai_next_action_runtime.h>
 #include <kisurf/ai/ai_panel_state_wx_adapter.h>
 #include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 
@@ -400,6 +401,53 @@ BOOST_AUTO_TEST_CASE( PanelStateRecordProjectsSemanticTreeSafely )
                        "2 messages" );
 }
 
+
+BOOST_AUTO_TEST_CASE( ActiveToolReadsFocusedGridNeighborhoodWithoutInspectingBoardOrUnrelatedCells )
+{
+    RECORDING_PANEL_GRID_IO grid( { { "A", "B", "C", "outside-neighborhood" },
+                                    { "D", "", "F", "" }, { "G", "H", "I", "" } } );
+    grid.m_SelectedCells = { { 1, 1 } };
+    grid.m_RowLabels[1] = "Signal";
+    grid.m_ColumnLabels[1] = "Clearance";
+    AI_OBSERVATION_PACKET packet;
+    packet.m_Kind = "panel";
+    packet.m_ContextSnapshot.m_CanvasItemsDeferred = true;
+    auto& panels = packet.m_ContextSnapshot.m_PanelStates;
+    panels.push_back( AiPanelStateRecordFromGridIo( "setup", "Rules", "rules.grid", "Rules", grid ) );
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    int inspections = 0;
+    tools.SetInspectionReader( [&]( const AI_NEXT_ACTION_CONTEXT_VERSION& )
+            -> std::shared_ptr<const AI_CONTEXT_SNAPSHOT> { ++inspections; return {}; } );
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolName = "observation_read";
+    call.m_ArgumentsJson = R"({"scope":"active_tool"})";
+    auto read = [&]()
+    {
+        auto result = tools.HandleToolCall( {}, call, packet );
+        BOOST_CHECK( result.m_Executed );
+        return nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+    };
+    auto result = read();
+    const auto& table = result.at( "focused_table" );
+    BOOST_CHECK( table.at( "surface_id" ) == "setup" );
+    BOOST_CHECK( table.at( "focused_control_id" ) == "rules.grid.r1.c1" );
+    const auto& cells = table.at( "neighbor_values" );
+    BOOST_REQUIRE_EQUAL( cells.size(), 9 );
+    BOOST_CHECK( cells.at( 4 ).at( "focused" ) == true );
+    BOOST_CHECK( cells.at( 4 ).at( "value" ) == "" );
+    BOOST_CHECK( cells.at( 4 ).at( "row_label" ) == "Signal" );
+    BOOST_CHECK( cells.at( 4 ).at( "column_label" ) == "Clearance" );
+    BOOST_CHECK( cells.back().at( "value" ) == "I" );
+    BOOST_CHECK( result.dump().find( "outside-neighborhood" ) == std::string::npos );
+    BOOST_CHECK( packet.AsJsonText().Find( "Clearance" ) == wxNOT_FOUND );
+    packet.m_Kind = "routing";
+    BOOST_CHECK( !read().contains( "focused_table" ) );
+    packet.m_Kind = "panel";
+    grid.m_SelectedCells.clear();
+    panels.front() = AiPanelStateRecordFromGridIo( "setup", "Rules", "rules.grid", "Rules", grid );
+    BOOST_CHECK( !read().contains( "focused_table" ) );
+    BOOST_CHECK_EQUAL( inspections, 0 );
+}
 
 BOOST_AUTO_TEST_CASE( GridIoPanelStateProjectsTablesForNextAction )
 {
