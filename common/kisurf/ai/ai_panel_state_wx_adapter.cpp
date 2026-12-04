@@ -78,9 +78,9 @@ std::optional<std::pair<int, int>> focusedCell( const AI_STRUCTURED_SURFACE_GRID
 }
 
 
-nlohmann::json gridTableJson( const wxString& aTableId, const wxString& aTableTitle,
-                              const AI_STRUCTURED_SURFACE_GRID_READER& aGridIo,
-                              std::optional<std::pair<int, int>>& aFocusedCell )
+std::optional<std::pair<int, int>> appendGridTable(
+        nlohmann::json& aState, const wxString& aTableId, const wxString& aTableTitle,
+        const AI_STRUCTURED_SURFACE_GRID_READER& aGridIo )
 {
     nlohmann::json table;
     table["id"] = toUtf8String( aTableId );
@@ -114,17 +114,32 @@ nlohmann::json gridTableJson( const wxString& aTableId, const wxString& aTableTi
         } );
     }
 
-    aFocusedCell = focusedCell( aGridIo );
+    const auto focus = focusedCell( aGridIo );
 
-    if( aFocusedCell )
+    if( focus )
     {
+        const auto [row, col] = *focus;
         table["focused_cell"] = {
-            { "row_id", toUtf8String( rowId( aFocusedCell->first ) ) },
-            { "column_id", toUtf8String( columnId( aFocusedCell->second ) ) }
+            { "row_id", table["rows"][row]["id"] }, { "column_id", table["columns"][col]["id"] }
         };
+
+        // The observation tool projects neighbor_values, not the entire dialog draft.
+        auto& neighbors = aState["neighbor_values"] = nlohmann::json::array();
+        for( int r = std::max( 0, row - 1 ); r < std::min( aGridIo.RowCount(), row + 2 ); ++r )
+        {
+            for( int c = std::max( 0, col - 1 ); c < std::min( aGridIo.ColumnCount(), col + 2 ); ++c )
+            {
+                const auto& column = table["columns"][c]["id"].get_ref<const std::string&>();
+                const auto& entry = table["rows"][r];
+                neighbors.push_back( { { "table_id", table["id"] }, { "row_id", entry["id"] },
+                                       { "column_id", column }, { "value", entry["cells"][column] },
+                                       { "focused", r == row && c == col } } );
+            }
+        }
     }
 
-    return table;
+    aState["tables"].push_back( std::move( table ) );
+    return focus;
 }
 
 
@@ -245,11 +260,8 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromGridIo(
     record.m_Id = aPanelId;
     record.m_Title = aPanelTitle;
 
-    std::optional<std::pair<int, int>> focus;
-
     nlohmann::json state;
-    state["tables"] = nlohmann::json::array(
-            { gridTableJson( aTableId, aTableTitle, aGridIo, focus ) } );
+    auto focus = appendGridTable( state, aTableId, aTableTitle, aGridIo );
 
     if( focus )
     {
@@ -301,9 +313,7 @@ AI_PANEL_STATE_RECORD AiPanelStateRecordFromWxWindowGrids(
 
         const bool gridHasFocus = containsWindow( *grids[ii], focusedWindow );
         WX_GRID_PANEL_STATE_IO gridIo( *grids[ii], gridHasFocus );
-        std::optional<std::pair<int, int>> focus;
-        state["tables"].push_back(
-                gridTableJson( tableId, tableTitle, gridIo, focus ) );
+        auto focus = appendGridTable( state, tableId, tableTitle, gridIo );
 
         if( focus && !capturedFocus )
         {

@@ -439,6 +439,19 @@ BOOST_AUTO_TEST_CASE( GridIoPanelStateProjectsTablesForNextAction )
     BOOST_CHECK_EQUAL( table["rows"][0]["cells"]["c1"].get<std::string>(), "0.20 mm" );
     BOOST_CHECK_EQUAL( table["rows"][1]["cells"]["c1"].get<std::string>(), "" );
     BOOST_CHECK_EQUAL( table["rows"][2]["cells"]["c1"].get<std::string>(), "" );
+    const auto& neighbors = state.at( "neighbor_values" );
+    BOOST_REQUIRE_EQUAL( neighbors.size(), 4 );
+    BOOST_CHECK_EQUAL( neighbors[0].at( "value" ).get<std::string>(), "Default" );
+    BOOST_CHECK_EQUAL( neighbors[1].at( "table_id" ).get<std::string>(), "clearance.rules" );
+    BOOST_CHECK( neighbors[1].at( "focused" ).get<bool>() );
+    BOOST_CHECK_EQUAL( neighbors[3].at( "row_id" ).get<std::string>(), "r1" );
+    BOOST_CHECK_EQUAL( neighbors[3].at( "column_id" ).get<std::string>(), "c1" );
+    BOOST_CHECK_EQUAL( neighbors[3].at( "value" ).get<std::string>(), "" );
+    BOOST_CHECK( !neighbors[3].at( "focused" ).get<bool>() );
+
+    grid.m_SelectedCells.clear();
+    const auto unfocused = AiPanelStateRecordFromGridIo( "page", "Grid", "rules", "Rules", grid );
+    BOOST_CHECK( !nlohmann::json::parse( unfocused.m_StateJson.ToStdString() ).contains( "neighbor_values" ) );
 }
 
 
