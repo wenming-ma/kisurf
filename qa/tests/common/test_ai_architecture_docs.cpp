@@ -39,6 +39,19 @@ std::string readRepoFile( std::initializer_list<const char*> aParts )
 
 BOOST_AUTO_TEST_SUITE( AiArchitectureDocs )
 
+BOOST_AUTO_TEST_CASE( SemanticToolHandlerDoesNotExposeLegacyDispatcher )
+{
+    const std::string header = readRepoFile(
+            { "include", "kisurf", "ai", "ai_semantic_tool_call_handler.h" } );
+    const std::string source = readRepoFile(
+            { "common", "kisurf", "ai", "ai_semantic_tool_call_handler.cpp" } );
+
+    BOOST_CHECK_EQUAL( header.find( "AI_TOOL_CALL_DISPATCHER" ), std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "AI_TOOL_CALL_DISPATCHER::" ), std::string::npos );
+    BOOST_CHECK_EQUAL( source.find( "handler->HandleToolCall" ), std::string::npos );
+}
+
+
 BOOST_AUTO_TEST_CASE( ModelFacingRuntimeUsesOneScriptMutationTool )
 {
     const std::initializer_list<std::initializer_list<const char*>> files = {

@@ -5,22 +5,8 @@
 #include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 
-#include <wx/ffile.h>
-
 namespace
 {
-std::string readRepoRelativeFile( const wxString& aPath )
-{
-    wxFFile file( aPath, wxS( "rb" ) );
-    BOOST_REQUIRE_MESSAGE( file.IsOpened(),
-                           "Unable to read source file: " << aPath.ToStdString() );
-
-    wxString contents;
-    BOOST_REQUIRE( file.ReadAll( &contents ) );
-    return contents.ToStdString();
-}
-
-
 AI_PROVIDER_REQUEST requestWithSelection()
 {
     AI_PROVIDER_REQUEST request;
@@ -690,22 +676,6 @@ BOOST_AUTO_TEST_CASE( SemanticUiActionToolRedactsFailureMessages )
                  == std::string::npos );
     BOOST_CHECK( payload["message"].get<std::string>().find( "[redacted]" )
                  != std::string::npos );
-}
-
-
-BOOST_AUTO_TEST_CASE( SemanticToolHandlerDoesNotExposeLegacyDispatcher )
-{
-    const std::string header = readRepoRelativeFile(
-            wxS( "include/kisurf/ai/ai_semantic_tool_call_handler.h" ) );
-    const std::string source = readRepoRelativeFile(
-            wxS( "common/kisurf/ai/ai_semantic_tool_call_handler.cpp" ) );
-
-    BOOST_CHECK_EQUAL( header.find( "AI_TOOL_CALL_DISPATCHER" ),
-                       std::string::npos );
-    BOOST_CHECK_EQUAL( source.find( "AI_TOOL_CALL_DISPATCHER::" ),
-                       std::string::npos );
-    BOOST_CHECK_EQUAL( source.find( "handler->HandleToolCall" ),
-                       std::string::npos );
 }
 
 
