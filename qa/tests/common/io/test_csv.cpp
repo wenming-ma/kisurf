@@ -21,6 +21,7 @@
 
 #include <io/csv.h>
 
+#include <wx/dataobj.h>
 #include <wx/sstream.h>
 
 
@@ -154,6 +155,60 @@ BOOST_AUTO_TEST_CASE( BasicDecode )
         BOOST_CHECK( result );
         BOOST_CHECK_PREDICATE( TableDataEqual, ( testCase.m_expectedRows )( readRows ) );
     }
+}
+
+
+BOOST_AUTO_TEST_CASE( QuotedLineBreaksStayInTheirCell )
+{
+    const wxString input = wxS( "\"line 1\nline 2\",\"a \"\"quoted\"\" field\"\r\n"
+                                "\"\u5f15\u811a\",\"line 3\r\nline 4\"\r\n" );
+    const std::vector<std::vector<wxString>> expected = {
+        { wxS( "line 1\nline 2" ), wxS( "a \"quoted\" field" ) },
+        { wxS( "\u5f15\u811a" ), wxS( "line 3\r\nline 4" ) }
+    };
+    std::vector<std::vector<wxString>> rows;
+
+    BOOST_REQUIRE( AutoDecodeCSV( input, rows ) );
+    BOOST_CHECK_PREDICATE( TableDataEqual, ( expected )( rows ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RowsRetainTheirOwnWidth )
+{
+    const std::vector<std::vector<wxString>> expected = {
+        { "A", "B" }, { "1" }, { "2", "", "extra", "" }
+    };
+    wxStringOutputStream os;
+    CSV_WRITER           writer( os );
+    writer.WriteLines( expected );
+
+    std::vector<std::vector<wxString>> rows;
+    BOOST_REQUIRE( AutoDecodeCSV( os.GetString(), rows ) );
+    BOOST_CHECK_PREDICATE( TableDataEqual, ( expected )( rows ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( TableSurvivesNativeTextTransfer )
+{
+    const std::vector<std::vector<wxString>> expected = {
+        { "Ref", "Notes" }, { wxS( "U1,\u5f15\u811a" ), "first line\nsecond line" },
+        { "U2" }, { "U3", "a \"quote\"", "" }
+    };
+    wxStringOutputStream os;
+    CSV_WRITER( os ).WriteLines( expected );
+
+    // Exercise the native text format without taking ownership of the desktop clipboard.
+    wxTextDataObject sent( os.GetString() );
+    wxTextDataObject received;
+    const auto format = sent.GetPreferredFormat();
+    std::vector<unsigned char> bytes( sent.GetDataSize( format ) );
+    BOOST_REQUIRE( !bytes.empty() );
+    BOOST_REQUIRE( sent.GetDataHere( format, bytes.data() ) );
+    BOOST_REQUIRE( received.SetData( format, bytes.size(), bytes.data() ) );
+
+    std::vector<std::vector<wxString>> rows;
+    BOOST_REQUIRE( AutoDecodeCSV( received.GetText(), rows ) );
+    BOOST_CHECK_PREDICATE( TableDataEqual, ( expected )( rows ) );
 }
 
 

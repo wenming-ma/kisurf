@@ -78,10 +78,11 @@ bool AutoDecodeCSV( const wxString& aInput, std::vector<std::vector<wxString>>& 
         delimiter = '\t';
     }
 
-    std::istringstream inputStream( aInput.ToStdString() );
+    std::istringstream inputStream( aInput.utf8_string() );
+    rapidcsv::SeparatorParams separators( delimiter, trimCells );
+    separators.mQuotedLinebreaks = true;
 
-    rapidcsv::Document doc( inputStream, rapidcsv::LabelParams( -1, -1 ),
-                            rapidcsv::SeparatorParams( delimiter, trimCells ), rapidcsv::ConverterParams(),
+    rapidcsv::Document doc( inputStream, rapidcsv::LabelParams( -1, -1 ), separators, rapidcsv::ConverterParams(),
                             rapidcsv::LineReaderParams( skipCommentLines, commentPrefix, skipEmptyLines ) );
 
     // Read the data into aData
@@ -90,11 +91,8 @@ bool AutoDecodeCSV( const wxString& aInput, std::vector<std::vector<wxString>>& 
     for( size_t i = 0; i < doc.GetRowCount(); ++i )
     {
         std::vector<wxString>& row = aData.emplace_back();
-        for( size_t j = 0; j < doc.GetColumnCount(); ++j )
-        {
-            std::string cell = doc.GetCell<std::string>( j, i );
-            row.emplace_back( cell );
-        }
+        for( const std::string& cell : doc.GetRow<std::string>( i ) )
+            row.emplace_back( wxString::FromUTF8( cell ) );
     }
 
     // Anything in the first row?
