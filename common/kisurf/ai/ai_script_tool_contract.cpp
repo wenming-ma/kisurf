@@ -73,6 +73,11 @@ nlohmann::json currentBoardQueryFilterSchemaJson()
                  { "selection", { { "type", "boolean" } } },
                  { "bbox",
                    { { "type", "object" },
+                     { "description",
+                       "Board rectangle in integer nanometers (1 mm = 1000000 nm). "
+                       "Use {x,y,width,height}: x,y are the minimum corner and "
+                       "both extents are positive. Example: "
+                       "{\"x\":9000000,\"y\":9000000,\"width\":2000000,\"height\":2000000}." },
                      { "additionalProperties", true } } },
                  { "max_items",
                    { { "type", "integer" },
@@ -1290,16 +1295,18 @@ nlohmann::json RunScriptParametersJson( const char* aExecutionTarget,
     if( executionTarget == "hidden_attempt" )
         runtimeContract["live_board_touched_before_accept"] = false;
 
+    // Some provider bridges discard schema examples and $defs but keep property descriptions.
     std::string scriptDescription =
-            "Python code executed by the KiSurf script runtime. "
-            "The script entry object is session; call methods such "
-            "as session.create_via(...), session.create_track_segment(...), "
-            "session.create_track_polyline(...), session.move_items(...), "
-            "session.delete_items(...), session.query_items(...), and "
-            "session.query_board_summary() or "
-            "session.query_unplaced_footprints(). The runtime profile binds "
-            "this tool to the declared execution target; scripts never "
-            "receive raw board access.";
+            "Python code. The SDK object session is already bound; no import or raw board access. "
+            "Independent examples (choose arguments for the task): "
+            "session.create_via(position={'x_mm': 10, 'y_mm': 10}, net='GND', "
+            "diameter=0.6, drill=0.3, alias='V1') creates a 0.6 mm via with a 0.3 mm hole. "
+            "session.move_items(handles=[ref], delta={'x_mm': 0.5, 'y_mm': 0}) moves right 0.5 mm. "
+            "session.delete_items(handles=[ref]) removes that item. ";
+
+    scriptDescription += executionTarget == "hidden_attempt"
+            ? "Use the attempt item's handle or its session alias for ref."
+            : "For a queried live board item, ref = item['uuid'] (UUID string).";
 
     if( aAllowQueryPrefetch )
     {

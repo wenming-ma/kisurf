@@ -4748,6 +4748,11 @@ BOOST_AUTO_TEST_CASE( NextActionRunScriptProjectionUsesCanonicalScriptArguments 
                     "hidden_attempt", false, 32 );
 
     BOOST_CHECK_EQUAL( parameters.dump(), expected.dump() );
+    const auto description = parameters.at( "properties" ).at( "script" )
+            .at( "description" ).get<std::string>();
+    BOOST_CHECK( description.find( "session.create_via(position={'x_mm':" ) != std::string::npos );
+    BOOST_CHECK( description.find( "attempt item's handle" ) != std::string::npos );
+    BOOST_CHECK( description.find( "item['uuid']" ) == std::string::npos );
 }
 
 

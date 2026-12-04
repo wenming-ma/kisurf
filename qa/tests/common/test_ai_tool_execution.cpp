@@ -2267,6 +2267,18 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesPythonSdkContract 
                  != std::string::npos );
     BOOST_CHECK( scriptTextDescription.find( "after Python finishes" )
                  != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "session.create_via(position={'x_mm':" )
+                 != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "diameter=0.6, drill=0.3" ) != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "ref = item['uuid']" ) != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "move_items(handles=[ref], delta=" )
+                 != std::string::npos );
+    BOOST_CHECK( scriptTextDescription.find( "delete_items(handles=[ref])" ) != std::string::npos );
+    const std::string bboxDescription = runScript->at( "parameters" ).at( "properties" )
+            .at( "queries" ).at( "items" ).at( "properties" ).at( "filter" )
+            .at( "properties" ).at( "bbox" ).at( "description" ).get<std::string>();
+    BOOST_CHECK( bboxDescription.find( "1 mm = 1000000 nm" ) != std::string::npos );
+    BOOST_CHECK( bboxDescription.find( "{x,y,width,height}" ) != std::string::npos );
     BOOST_CHECK( !( *runScript )["parameters"]["properties"].contains(
             "prefetched_facts" ) );
     BOOST_REQUIRE( ( *runScript )["parameters"]["properties"].contains(
