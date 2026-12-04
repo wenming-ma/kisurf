@@ -339,9 +339,7 @@ AI_AGENT_PANEL_MODEL::AI_AGENT_PANEL_MODEL( std::unique_ptr<AI_PROVIDER> aProvid
         m_DefaultChatSessionStore( std::make_unique<AI_CHAT_SESSION_STORE>() ),
         m_DefaultNextActionSessionStore( std::make_unique<AI_NEXT_ACTION_SESSION_STORE>() ),
         m_Runtime( std::move( aProvider ), m_ActivityLog ),
-        m_NextActionRuntime( std::make_unique<AI_NEXT_ACTION_RUNTIME>(
-                MakeDefaultAiProvider(), m_NextActionValidationService,
-                m_NextActionPreviewService ) )
+        m_NextActionRuntime( std::make_unique<AI_NEXT_ACTION_RUNTIME>( MakeDefaultAiProvider() ) )
 {
     SetPromptTraceStore( nullptr );
     SetMemoryStore( nullptr );
@@ -383,7 +381,7 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::SendUserText( const wxString& aText,
 AI_RUNTIME_REQUEST_HANDLE AI_AGENT_PANEL_MODEL::BeginChatRequest()
 {
     CancelActiveChatRequest();
-    m_LastChatRequest = m_Runtime.NewRequest();
+    m_LastChatRequest = m_Runtime.NewRequest( m_ChatSessionRuntime.ContextOutputTokenLimit() );
     m_ChatRequestActive = true;
     return m_LastChatRequest;
 }
@@ -418,7 +416,7 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     request.m_EditorKind = aEditorKind;
     request.m_ContextSnapshot = std::move( aContextSnapshot );
-    request.m_ContextOutputTokenLimit = m_ChatSessionRuntime.ContextOutputTokenLimit();
+    request.m_ContextOutputTokenLimit = state.m_Handle.ContextOutputTokenLimit();
     request.m_ContextOutputTokens = m_ChatSessionRuntime.ModelOutputTokens();
 
     if( request.m_ContextSnapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
@@ -988,41 +986,7 @@ AI_AGENT_PANEL_MODEL::ExecuteNextActionProviderRecoveryReplayRequest(
 
 void AI_AGENT_PANEL_MODEL::SetNextActionProvider( std::unique_ptr<AI_PROVIDER> aProvider )
 {
-    if( aProvider )
-    {
-        m_NextActionRuntime = std::make_unique<AI_NEXT_ACTION_RUNTIME>(
-                std::move( aProvider ), m_NextActionValidationService,
-                m_NextActionPreviewService );
-        m_NextActionRuntime->SetShadowBoardSeeder( m_NextActionShadowBoardSeeder );
-        m_NextActionRuntime->SetInspectionReader( m_NextActionInspectionReader );
-
-        if( m_NextActionContextSampler )
-            m_NextActionRuntime->SetCurrentContextSampler( m_NextActionContextSampler );
-
-        if( m_PromptTraceStore )
-            m_NextActionRuntime->SetPromptTraceStore( m_PromptTraceStore );
-
-        if( m_MemoryStore )
-            m_NextActionRuntime->SetMemoryStore( m_MemoryStore );
-
-        if( m_LocalTextMemoryIndex )
-            m_NextActionRuntime->SetLocalTextMemoryIndex( m_LocalTextMemoryIndex );
-
-        if( m_ArtifactStore )
-            m_NextActionRuntime->SetArtifactStore( m_ArtifactStore );
-
-        if( m_NextActionSessionStore )
-            m_NextActionRuntime->SetSessionStore( m_NextActionSessionStore );
-
-        m_NextActionRuntime->SetModelContextWindow( m_ChatSessionRuntime.ModelContextWindow() );
-
-        if( m_NextActionPythonWorker )
-            m_NextActionRuntime->SetPythonWorker( m_NextActionPythonWorker.get() );
-    }
-    else
-    {
-        m_NextActionRuntime.reset();
-    }
+    m_NextActionRuntime->SetProvider( std::move( aProvider ), m_ChatSessionRuntime.ModelContextWindow() );
 }
 
 
@@ -1040,15 +1004,8 @@ void AI_AGENT_PANEL_MODEL::ConfigureNextActionServices(
         AI_SESSION_VALIDATION_SERVICE* aValidationService,
         AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder )
 {
-    m_NextActionPreviewService = aPreviewService;
-    m_NextActionValidationService = aValidationService;
-    m_NextActionShadowBoardSeeder = aShadowBoardSeeder;
-
-    if( m_NextActionRuntime )
-    {
-        m_NextActionRuntime->SetServices( aValidationService, aPreviewService );
-        m_NextActionRuntime->SetShadowBoardSeeder( aShadowBoardSeeder );
-    }
+    m_NextActionRuntime->SetServices( aValidationService, aPreviewService );
+    m_NextActionRuntime->SetShadowBoardSeeder( aShadowBoardSeeder );
 }
 
 
@@ -1065,18 +1022,13 @@ void AI_AGENT_PANEL_MODEL::ConfigureNextActionPythonWorker(
 void AI_AGENT_PANEL_MODEL::ConfigureNextActionCurrentContextSampler(
         std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> aSampler )
 {
-    m_NextActionContextSampler = std::move( aSampler );
-
-    if( m_NextActionRuntime )
-        m_NextActionRuntime->SetCurrentContextSampler( m_NextActionContextSampler );
+    m_NextActionRuntime->SetCurrentContextSampler( std::move( aSampler ) );
 }
 
 
 void AI_AGENT_PANEL_MODEL::ConfigureNextActionInspectionReader( AI_NEXT_ACTION_INSPECTION_READER aReader )
 {
-    m_NextActionInspectionReader = std::move( aReader );
-    if( m_NextActionRuntime )
-        m_NextActionRuntime->SetInspectionReader( m_NextActionInspectionReader );
+    m_NextActionRuntime->SetInspectionReader( std::move( aReader ) );
 }
 
 
@@ -1154,10 +1106,15 @@ std::optional<wxString> AI_AGENT_PANEL_MODEL::ActiveDocumentWriteOwnerNamespace(
 
 void AI_AGENT_PANEL_MODEL::ReloadDefaultProviders()
 {
-    AI_MODEL_PROFILE profile = AI_MODEL_CONFIG_STORE::LoadActiveUserProfile();
-    SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( profile ) );
-    SetProvider( MakeAiProviderFromProfile( profile ) );
-    SetNextActionProvider( MakeAiProviderFromProfile( profile ) );
+    ApplyModelProfile( AI_MODEL_CONFIG_STORE::LoadActiveUserProfile() );
+}
+
+
+void AI_AGENT_PANEL_MODEL::ApplyModelProfile( const AI_MODEL_PROFILE& aProfile )
+{
+    m_ChatSessionRuntime.SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( aProfile ) );
+    SetProvider( MakeAiProviderFromProfile( aProfile ) );
+    SetNextActionProvider( MakeAiProviderFromProfile( aProfile ) );
 }
 
 

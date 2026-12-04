@@ -1677,6 +1677,31 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestAppendsUserBeforeProviderRuns )
 }
 
 
+BOOST_AUTO_TEST_CASE( QueuedChatKeepsProviderAndBudgetFromSend )
+{
+    auto original = std::make_unique<CAPTURING_AI_PROVIDER>();
+    auto* old = original.get();
+    AI_AGENT_PANEL_MODEL model( std::move( original ) );
+    model.SetModelContextWindow( 1000 );
+    auto ticket = model.BeginChatRequest();
+
+    auto replacement = std::make_unique<CAPTURING_AI_PROVIDER>();
+    auto* current = replacement.get();
+    model.SetModelContextWindow( 2000 );
+    model.SetProvider( std::move( replacement ) );
+
+    auto state = model.PrepareUserTextRequest( wxS( "first" ), AI_EDITOR_KIND::Pcb, {}, ticket );
+    auto reply = model.ExecutePreparedChatRequest( state );
+    BOOST_CHECK_EQUAL( old->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( old->m_LastRequest.m_ContextOutputTokenLimit, 800 );
+    BOOST_CHECK_EQUAL( current->m_CallCount, 0 );
+    model.FinishPreparedChatRequest( std::move( state ), std::move( reply ) );
+    model.SendUserText( wxS( "second" ), AI_EDITOR_KIND::Pcb );
+    BOOST_CHECK_EQUAL( current->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( current->m_LastRequest.m_ContextOutputTokenLimit, 1600 );
+}
+
+
 BOOST_AUTO_TEST_CASE( PreparedChatRequestDoesNotCarryToolRoundBudget )
 {
     auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
@@ -4149,7 +4174,59 @@ BOOST_AUTO_TEST_CASE( NextActionAgentDisabledSuppressesAutomaticSuggestions )
 }
 
 
-BOOST_AUTO_TEST_CASE( NextActionAgentEnabledWithoutRuntimeDoesNotPublishSuggestion )
+BOOST_AUTO_TEST_CASE( NextActionProfileChangeDuringDecisionKeepsReviewAndPreview )
+{
+    struct SWITCHING_PROVIDER : SCRIPTED_NEXT_ACTION_PROVIDER
+    {
+        using SCRIPTED_NEXT_ACTION_PROVIDER::SCRIPTED_NEXT_ACTION_PROVIDER;
+        std::function<void( const AI_PROVIDER_REQUEST& )> onTurn;
+        AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
+        {
+            onTurn( aRequest );
+            return SCRIPTED_NEXT_ACTION_PROVIDER::Respond( aRequest );
+        }
+    };
+
+    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+    auto original = std::make_unique<SWITCHING_PROVIDER>( std::deque<wxString>{
+            wxS( R"({"decision_kind":"attempt","opportunity_type":"placement"})" ),
+            wxS( R"({"decision_kind":"publish","reason_code":"acceptable","review_basis":{"render_valid":true,"validation_passed":true,"budget_within_limits":true,"self_review_passed":true}})" ) } );
+    auto replacement = std::make_unique<SCRIPTED_NEXT_ACTION_PROVIDER>( std::deque<wxString>{} );
+    auto* current = replacement.get();
+    size_t turns = 0;
+    original->onTurn = [&]( const AI_PROVIDER_REQUEST& request )
+    {
+        ++turns;
+        BOOST_CHECK_EQUAL( request.m_ContextOutputTokenLimit, 800 );
+        if( turns == 1 )
+        {
+            model.SetModelContextWindow( 2000 );
+            model.SetNextActionProvider( std::move( replacement ) );
+        }
+    };
+    model.SetModelContextWindow( 1000 );
+    model.SetNextActionProvider( std::move( original ) );
+    PASSING_SESSION_PREVIEW_SERVICE preview;
+    PASSING_SESSION_VALIDATION_SERVICE validation;
+    model.ConfigureNextActionServices( &preview, &validation );
+    model.SetNextActionAgentEnabled( true );
+    auto context = makeViaNextActionContext();
+    auto suggestion = model.UpdateNextActionSuggestionsIfEnabled(
+            context, makeSuggestionActivity( 41 ), wxS( "placement" ) );
+    BOOST_REQUIRE( suggestion.has_value() );
+    BOOST_CHECK_EQUAL( turns, 2 );
+    BOOST_CHECK_EQUAL( current->m_CallCount, 0 );
+
+    model.UpdateNextActionSuggestionsIfEnabled( context, makeSuggestionActivity( 42 ),
+                                                 wxS( "placement" ) );
+    BOOST_REQUIRE_EQUAL( current->m_CallCount, 1 );
+    BOOST_CHECK_EQUAL( current->m_Requests.front().m_ContextOutputTokenLimit, 1600 );
+    model.SetNextActionProvider( nullptr );
+    BOOST_CHECK( model.FindSuggestion( suggestion->m_Id ).has_value() );
+}
+
+
+BOOST_AUTO_TEST_CASE( NextActionAgentEnabledWithoutProviderDoesNotPublishSuggestion )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
     model.SetNextActionProvider( nullptr );

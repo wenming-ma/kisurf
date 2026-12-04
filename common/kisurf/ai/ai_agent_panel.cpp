@@ -2488,9 +2488,7 @@ bool AI_AGENT_PANEL::ShowModelSettingsDialog()
     if( !activeProfile )
         return false;
 
-    m_Model->SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW::ForProfile( *activeProfile ) );
-    m_Model->SetProvider( MakeAiProviderFromProfile( *activeProfile ) );
-    m_Model->SetNextActionProvider( MakeAiProviderFromProfile( *activeProfile ) );
+    m_Model->ApplyModelProfile( *activeProfile );
     updateComposerStatus();
     return true;
 }

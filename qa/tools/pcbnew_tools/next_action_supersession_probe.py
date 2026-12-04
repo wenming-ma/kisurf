@@ -66,9 +66,11 @@ class Handler(BaseHTTPRequestHandler):
     def assistant_message(self, request):
         return self.server.response(request["messages"])
 
+    def accepts_key(self):
+        return self.headers.get("Authorization") == "Bearer local-qa"
+
     def do_POST(self):
-        if (self.path != "/v1/chat/completions"
-                or self.headers.get("Authorization") != "Bearer local-qa"):
+        if self.path != "/v1/chat/completions" or not self.accepts_key():
             return self.send_error(403)
         try:
             length = int(self.headers["Content-Length"])

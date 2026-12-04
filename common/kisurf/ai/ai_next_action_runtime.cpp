@@ -14465,6 +14465,16 @@ void AI_NEXT_ACTION_RUNTIME::SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aSto
 
 void AI_NEXT_ACTION_RUNTIME::SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow )
 {
+    std::lock_guard<std::mutex> lock( m_ProfileMutex );
+    m_ModelContextWindow = std::move( aWindow );
+}
+
+
+void AI_NEXT_ACTION_RUNTIME::SetProvider( std::unique_ptr<AI_PROVIDER> aProvider,
+                                          AI_MODEL_CONTEXT_WINDOW aWindow )
+{
+    std::lock_guard<std::mutex> lock( m_ProfileMutex );
+    m_Provider = std::move( aProvider );
     m_ModelContextWindow = std::move( aWindow );
 }
 
@@ -14821,6 +14831,7 @@ void attachNextActionBoardViewFacts( AI_TOOL_CALL_RECORD& aToolCall, AI_TOOL_INV
 
 
 AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
+        AI_PROVIDER& aProvider,
         AI_PROVIDER_REQUEST aRequest,
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
@@ -14904,7 +14915,7 @@ AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
                         *aAttempt, fromUtf8String( toolTrace.dump() ) );
             };
     AI_AGENT_CORE        core;
-    AI_AGENT_CORE_RESULT result = core.Run( *m_Provider, aRequest, coreContext );
+    AI_AGENT_CORE_RESULT result = core.Run( aProvider, aRequest, coreContext );
     return result.m_Response;
 }
 
@@ -14917,7 +14928,6 @@ AI_AGENT_SESSION_RUNTIME& AI_NEXT_ACTION_RUNTIME::sessionRuntimeForConversation(
     if( inserted )
         it->second.StartNewConversation( aConversationId );
 
-    it->second.SetModelContextWindow( m_ModelContextWindow );
     return it->second;
 }
 
@@ -15089,6 +15099,17 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
     if( cancelled() )
         return std::nullopt;
 
+    std::shared_ptr<AI_PROVIDER> provider;
+    AI_MODEL_CONTEXT_WINDOW window;
+    {
+        std::lock_guard<std::mutex> lock( m_ProfileMutex );
+        provider = m_Provider;
+        window = m_ModelContextWindow;
+    }
+
+    if( !provider )
+        return std::nullopt;
+
     std::optional<AI_SEMANTIC_EVENT> event = m_Scheduler.BuildSemanticEvent( aTrigger );
 
     if( !event )
@@ -15097,6 +15118,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
     AI_NEXT_ACTION_RUNTIME_STEP step;
     step.m_Id = m_NextStepId++;
     step.m_ConversationId = conversationIdForEvent( *event );
+    sessionRuntimeForConversation( step.m_ConversationId ).SetModelContextWindow( std::move( window ) );
     step.m_SuggestionStreamId = event->m_SlotId;
     step.m_ContextVersion = event->m_ContextVersion;
     step.m_Status = AI_NEXT_ACTION_STEP_STATUS::Reasoning;
@@ -15121,7 +15143,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         return std::nullopt;
 
     AI_NEXT_ACTION_LLM_DECISION decision = runDecisionTurn(
-            step, observation, aCancelCheck );
+            *provider, step, observation, aCancelCheck );
     step.m_LlmDecisionJson = decision.m_RawJson;
     step.m_LlmDecisionToolResultsJson = decision.m_ToolResultsJson;
 
@@ -15179,7 +15201,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         for( ;; )
         {
             AI_NEXT_ACTION_REVIEW_DECISION review =
-                    runReviewTurn( step, observation, attempt, *frame,
+                    runReviewTurn( *provider, step, observation, attempt, *frame,
                                    reviewInitialToolResults,
                                    reviewRuntimeFeedbackBlocks,
                                    aCancelCheck );
@@ -15872,18 +15894,12 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
 
 
 AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
+        AI_PROVIDER& aProvider,
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
         const std::function<bool()>& aCancelCheck )
 {
     AI_NEXT_ACTION_LLM_DECISION decision;
-
-    if( !m_Provider )
-    {
-        decision.m_RawJson = wxS( "{\"decision_kind\":\"abandon\","
-                                  "\"reason_code\":\"no_provider\"}" );
-        return decision;
-    }
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = aStep.m_Id * 10 + 1;
@@ -15928,7 +15944,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
-            generateWithToolLoop( request, aObservation, nullptr, nullptr,
+            generateWithToolLoop( aProvider, request, aObservation, nullptr, nullptr,
                                   aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
@@ -15948,6 +15964,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
 
 
 AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
+        AI_PROVIDER& aProvider,
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
@@ -15958,13 +15975,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
 {
     AI_NEXT_ACTION_REVIEW_DECISION review;
     review.m_AttemptId = aAttempt.m_Id;
-
-    if( !m_Provider )
-    {
-        review.m_RawJson = wxS( "{\"decision_kind\":\"abandon\","
-                                "\"reason_code\":\"no_provider\"}" );
-        return review;
-    }
 
     std::vector<AI_MODEL_TOOL_DEFINITION> callableTools = callableModelTools( );
     nlohmann::json callableToolNames = nlohmann::json::array();
@@ -16086,7 +16096,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
-            generateWithToolLoop( request, aObservation, &aAttempt, &aFrame,
+            generateWithToolLoop( aProvider, request, aObservation, &aAttempt, &aFrame,
                                   aCancelCheck );
     recordProviderExchange( request, response );
     nlohmann::json       parsed = parseObjectBody( response.m_Body );

@@ -107,14 +107,19 @@ public:
     uint64_t Id() const { return m_Id; }
     bool IsCancelled() const { return m_Cancelled && m_Cancelled->load(); }
     void Cancel() const { if( m_Cancelled ) m_Cancelled->store( true ); }
+    size_t ContextOutputTokenLimit() const { return m_ContextOutputTokenLimit; }
 
 private:
     friend class AI_RUNTIME;
-    explicit AI_RUNTIME_REQUEST_HANDLE( uint64_t aId ) :
-            m_Id( aId ), m_Cancelled( std::make_shared<std::atomic_bool>( false ) ) {}
+    AI_RUNTIME_REQUEST_HANDLE( uint64_t aId, std::shared_ptr<AI_PROVIDER> aProvider,
+                               size_t aContextOutputTokenLimit ) :
+            m_Id( aId ), m_Cancelled( std::make_shared<std::atomic_bool>( false ) ),
+            m_Provider( std::move( aProvider ) ), m_ContextOutputTokenLimit( aContextOutputTokenLimit ) {}
 
     uint64_t                          m_Id = 0;
     std::shared_ptr<std::atomic_bool> m_Cancelled;
+    std::shared_ptr<AI_PROVIDER>      m_Provider;
+    size_t                            m_ContextOutputTokenLimit = 0;
 };
 
 class KICOMMON_API AI_RUNTIME
@@ -123,7 +128,7 @@ public:
     explicit AI_RUNTIME( std::unique_ptr<AI_PROVIDER> aProvider );
     AI_RUNTIME( std::unique_ptr<AI_PROVIDER> aProvider, AI_ACTIVITY_LOG& aActivityLog );
 
-    AI_RUNTIME_REQUEST_HANDLE NewRequest();
+    AI_RUNTIME_REQUEST_HANDLE NewRequest( size_t aContextOutputTokenLimit = 0 );
     AI_PROVIDER_RESPONSE Submit( AI_PROVIDER_REQUEST aRequest );
     AI_PROVIDER_RESPONSE Submit( AI_PROVIDER_REQUEST aRequest,
                                  AI_RUNTIME_STREAM_EVENT_SINK aEventSink );
@@ -141,7 +146,7 @@ public:
     std::vector<AI_ACTIVITY_RECORD> ActivityRecords() const;
 
 private:
-    std::unique_ptr<AI_PROVIDER> m_Provider;
+    std::shared_ptr<AI_PROVIDER> m_Provider;
     std::atomic<uint64_t>        m_NextRequestId;
     AI_ACTIVITY_LOG              m_OwnedActivityLog;
     AI_ACTIVITY_LOG*             m_ActivityLog = nullptr;

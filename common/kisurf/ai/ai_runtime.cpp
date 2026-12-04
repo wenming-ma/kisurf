@@ -1136,14 +1136,14 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
     aRequest.m_RequestId = aHandle.Id();
 
-    AI_PROVIDER* provider = nullptr;
+    const std::shared_ptr<AI_PROVIDER> provider = std::move( aHandle.m_Provider );
     AI_AGENT_CORE_CONTEXT context;
     AI_CHAT_PROFILE_POLICY chatPolicy;
     context.m_EventSink = std::move( aEventSink );
-    context.m_CancelCheck = [handle = std::move( aHandle ),
+    context.m_CancelCheck = [cancelled = std::move( aHandle.m_Cancelled ),
                              check = std::move( aCancelCheck )]
     {
-        return handle.IsCancelled() || ( check && check() );
+        return cancelled->load() || ( check && check() );
     };
     context.m_ProfilePolicy = &chatPolicy;
     context.m_AgentKind = wxS( "chat" );
@@ -1151,7 +1151,6 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
     {
         std::lock_guard<std::mutex> lock( m_Mutex );
-        provider = m_Provider.get();
         context.m_ToolExecutor = m_ToolExecutor;
         context.m_PromptTraceStore = m_PromptTraceStore;
         context.m_ArtifactStore = m_ArtifactStore;
@@ -1176,9 +1175,11 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
 
 
-AI_RUNTIME_REQUEST_HANDLE AI_RUNTIME::NewRequest()
+AI_RUNTIME_REQUEST_HANDLE AI_RUNTIME::NewRequest( size_t aContextOutputTokenLimit )
 {
-    return AI_RUNTIME_REQUEST_HANDLE( m_NextRequestId.fetch_add( 1 ) );
+    std::lock_guard<std::mutex> lock( m_Mutex );
+    return AI_RUNTIME_REQUEST_HANDLE( m_NextRequestId.fetch_add( 1 ), m_Provider,
+                                      aContextOutputTokenLimit );
 }
 
 

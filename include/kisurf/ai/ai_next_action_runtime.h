@@ -23,6 +23,7 @@
 #include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -605,6 +606,7 @@ public:
     void SetArtifactStore( AI_ARTIFACT_STORE* aStore );
     void SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aStore );
     void SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow );
+    void SetProvider( std::unique_ptr<AI_PROVIDER> aProvider, AI_MODEL_CONTEXT_WINDOW aWindow );
 
     std::optional<AI_SUGGESTION_RECORD> Update(
             const AI_SUGGESTION_TRIGGER& aTrigger,
@@ -640,10 +642,12 @@ public:
 private:
     AI_OBSERVATION_PACKET buildObservationPacket( const AI_SEMANTIC_EVENT& aEvent );
     AI_NEXT_ACTION_LLM_DECISION runDecisionTurn(
+            AI_PROVIDER& aProvider,
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             const std::function<bool()>& aCancelCheck );
     AI_NEXT_ACTION_REVIEW_DECISION runReviewTurn(
+            AI_PROVIDER& aProvider,
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
@@ -652,6 +656,7 @@ private:
             const std::vector<AI_PROVIDER_INPUT_BLOCK>& aRuntimeFeedbackBlocks = {},
             const std::function<bool()>& aCancelCheck = {} );
     AI_PROVIDER_RESPONSE generateWithToolLoop(
+            AI_PROVIDER& aProvider,
             AI_PROVIDER_REQUEST aRequest,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
@@ -686,7 +691,8 @@ private:
                                  const AI_PROVIDER_RESPONSE& aResponse );
     void persistSession( uint64_t aConversationId ) const;
 
-    std::unique_ptr<AI_PROVIDER>              m_Provider;
+    std::mutex                                m_ProfileMutex;
+    std::shared_ptr<AI_PROVIDER>              m_Provider;
     AI_PROMPT_TRACE_STORE*                    m_PromptTraceStore = nullptr;
     AI_MEMORY_STORE*                          m_MemoryStore = nullptr;
     AI_LOCAL_TEXT_MEMORY_INDEX*               m_LocalTextMemoryIndex = nullptr;

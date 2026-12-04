@@ -84,6 +84,8 @@ Profile 是 Chat Agent 与 Next Action Agent 的差异来源。它控制：
 
 因此，不应复制两套 Agent runtime。应维护一套 Agent Core，通过不同 Profile 表达不同工作流。
 
+模型设置中的连接 Profile 与上述 Agent Profile 是两件事。Chat 在用户发送时绑定连接和上下文预算，Next Action 在开始处理语义事件时绑定；工具返回、后续模型调用和审阅都沿用同一连接。切换模型只对下一次请求或事件生效，不会取消在途任务，也不会清空已有预览或改变 Accept 的有效性检查。
+
 ### 2.3 Agent Session Runtime
 
 Session Runtime 负责会话生命周期，而不是让模型自己管理会话：

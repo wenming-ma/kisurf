@@ -71,6 +71,7 @@ public:
     }
     void SetProvider( std::unique_ptr<AI_PROVIDER> aProvider );
     void SetNextActionProvider( std::unique_ptr<AI_PROVIDER> aProvider );
+    void ApplyModelProfile( const AI_MODEL_PROFILE& aProfile );
     void SetModelContextWindow( AI_MODEL_CONTEXT_WINDOW aWindow );
     void SetPromptTraceStore( AI_PROMPT_TRACE_STORE* aStore );
     const wxString& PromptTraceStorePath() const;
@@ -218,12 +219,7 @@ private:
     wxString                                m_LastChatDocumentId;
     wxString                                m_LastNextActionProjectId;
     wxString                                m_LastNextActionDocumentId;
-    AI_SESSION_PREVIEW_SERVICE*             m_NextActionPreviewService = nullptr;
-    AI_SESSION_SHADOW_BOARD_SEEDER*         m_NextActionShadowBoardSeeder = nullptr;
-    AI_SESSION_VALIDATION_SERVICE*          m_NextActionValidationService = nullptr;
     std::unique_ptr<AI_PYTHON_WORKER>       m_NextActionPythonWorker;
-    std::function<AI_NEXT_ACTION_CONTEXT_VERSION()> m_NextActionContextSampler;
-    AI_NEXT_ACTION_INSPECTION_READER m_NextActionInspectionReader;
 
     struct DOCUMENT_WRITE_OWNERSHIP
     {
