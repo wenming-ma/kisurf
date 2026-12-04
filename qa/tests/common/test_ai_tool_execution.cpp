@@ -2811,7 +2811,8 @@ BOOST_AUTO_TEST_CASE( MemorySearchToolReturnsDurableAndLocalTextResults )
     durable.m_Type = wxS( "rule_memory" );
     durable.m_Text = wxS( "USB_ESCAPE_RULE_NEEDLE keep DP and DM parallel near P1" );
     durable.m_Source = wxS( "accepted_chat" );
-    durable.m_ProvenanceJson = wxS( "{\"kind\":\"accepted_edit\"}" );
+    durable.m_ProvenanceJson = wxString::FromUTF8(
+            nlohmann::json{ { "trace", std::string( 16000, 'x' ) } }.dump() );
     durable.m_AcceptanceState = wxS( "accepted" );
     durable.m_TrustLevel = 90;
     durable.m_Sequence = 10;
@@ -2909,6 +2910,22 @@ BOOST_AUTO_TEST_CASE( MemorySearchToolReturnsDurableAndLocalTextResults )
                  == std::string::npos );
     BOOST_CHECK( payload.dump().find( "LOCAL_LOW_TRUST_NEEDLE" )
                  == std::string::npos );
+
+    for( const char* group : { "durable_records", "local_text_records" } )
+    {
+        BOOST_CHECK( payload.at( group ).front().at( "has_provenance" ) == true );
+        BOOST_CHECK( !payload.at( group ).front().contains( "provenance" ) );
+    }
+    BOOST_CHECK_LT( payload.dump().size(), durable.m_ProvenanceJson.size() );
+    call.m_ToolCallId = "trace";
+    call.m_ArgumentsJson = R"({"query":"USB escape","min_trust_level":70,"include_provenance":true})";
+    const auto detailedResult = executor.HandleToolCall( request, call );
+    BOOST_REQUIRE( detailedResult.m_Executed );
+    const auto matches = nlohmann::json::parse( detailedResult.m_ResultJson.ToStdString() ).at( "payload" );
+    BOOST_CHECK( matches.at( "durable_records" ).front().at( "provenance" )
+                 == durable.m_ProvenanceJson.ToStdString() );
+    BOOST_CHECK( matches.at( "local_text_records" ).front().at( "provenance" )
+                 == local.m_ProvenanceJson.ToStdString() );
 
     if( wxFileExists( path ) )
         wxRemoveFile( path );

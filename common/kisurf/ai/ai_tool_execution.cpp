@@ -957,6 +957,9 @@ wxString AI_MEMORY_SEARCH_TOOL::ParametersSchemaJson() const
                 { "default", 5 } } },
             { "include_durable_memory",
               { { "type", "boolean" }, { "default", true } } },
+            { "include_provenance",
+              { { "type", "boolean" }, { "default", false },
+                { "description", "Include the full stored provenance of each match. Ordinary searches return facts and source identifiers." } } },
             { "include_local_text",
               { { "type", "boolean" }, { "default", true } } } } },
         { "required", nlohmann::json::array( { "query" } ) },
@@ -1009,6 +1012,7 @@ AI_TOOL_EXECUTION_OUTPUT AI_MEMORY_SEARCH_TOOL::Execute(
             aArguments.value( "include_durable_memory", true );
     const bool includeLocal =
             aArguments.value( "include_local_text", true );
+    const bool includeProvenance = aArguments.value( "include_provenance", false );
 
     if( ( !includeDurable && !includeLocal )
         || ( includeDurable && !m_MemoryStore && includeLocal
@@ -1042,6 +1046,22 @@ AI_TOOL_EXECUTION_OUTPUT AI_MEMORY_SEARCH_TOOL::Execute(
     nlohmann::json durableRecords = nlohmann::json::array();
     nlohmann::json localTextRecords = nlohmann::json::array();
 
+    auto projectRecord = [includeProvenance]( const auto& record )
+    {
+        nlohmann::json hit = { { "id", toUtf8String( record.m_Id ) },
+                { "project_id", toUtf8String( record.m_ProjectId ) },
+                { "document_id", toUtf8String( record.m_DocumentId ) },
+                { "agent_kind", toUtf8String( record.m_AgentKind ) },
+                { "type", toUtf8String( record.m_Type ) }, { "text", toUtf8String( record.m_Text ) },
+                { "source", toUtf8String( record.m_Source ) },
+                { "has_provenance", !record.m_ProvenanceJson.empty() },
+                { "acceptance_state", toUtf8String( record.m_AcceptanceState ) },
+                { "trust_level", record.m_TrustLevel }, { "sequence", record.m_Sequence } };
+        if( includeProvenance && !record.m_ProvenanceJson.empty() )
+            hit["provenance"] = toUtf8String( record.m_ProvenanceJson );
+        return hit;
+    };
+
     if( includeDurable && m_MemoryStore )
     {
         AI_MEMORY_QUERY query;
@@ -1069,21 +1089,7 @@ AI_TOOL_EXECUTION_OUTPUT AI_MEMORY_SEARCH_TOOL::Execute(
         }
 
         for( const AI_MEMORY_RECORD& record : records )
-        {
-            durableRecords.push_back(
-                    { { "id", toUtf8String( record.m_Id ) },
-                      { "project_id", toUtf8String( record.m_ProjectId ) },
-                      { "document_id", toUtf8String( record.m_DocumentId ) },
-                      { "agent_kind", toUtf8String( record.m_AgentKind ) },
-                      { "type", toUtf8String( record.m_Type ) },
-                      { "text", toUtf8String( record.m_Text ) },
-                      { "source", toUtf8String( record.m_Source ) },
-                      { "provenance", toUtf8String( record.m_ProvenanceJson ) },
-                      { "acceptance_state",
-                        toUtf8String( record.m_AcceptanceState ) },
-                      { "trust_level", record.m_TrustLevel },
-                      { "sequence", record.m_Sequence } } );
-        }
+            durableRecords.push_back( projectRecord( record ) );
     }
 
     if( includeLocal && m_LocalTextMemoryIndex && durableRecords.size() < limit )
@@ -1106,20 +1112,9 @@ AI_TOOL_EXECUTION_OUTPUT AI_MEMORY_SEARCH_TOOL::Execute(
             if( record.m_TrustLevel < minTrustLevel )
                 continue;
 
-            localTextRecords.push_back(
-                    { { "id", toUtf8String( record.m_Id ) },
-                      { "project_id", toUtf8String( record.m_ProjectId ) },
-                      { "document_id", toUtf8String( record.m_DocumentId ) },
-                      { "agent_kind", toUtf8String( record.m_AgentKind ) },
-                      { "type", toUtf8String( record.m_Type ) },
-                      { "text", toUtf8String( record.m_Text ) },
-                      { "source", toUtf8String( record.m_Source ) },
-                      { "provenance", toUtf8String( record.m_ProvenanceJson ) },
-                      { "acceptance_state",
-                        toUtf8String( record.m_AcceptanceState ) },
-                      { "trust_level", record.m_TrustLevel },
-                      { "sequence", record.m_Sequence },
-                      { "score", result.m_Score } } );
+            auto hit = projectRecord( record );
+            hit["score"] = result.m_Score;
+            localTextRecords.push_back( std::move( hit ) );
         }
     }
 
