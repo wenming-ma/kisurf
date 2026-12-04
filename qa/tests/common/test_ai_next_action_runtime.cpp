@@ -13541,6 +13541,49 @@ BOOST_AUTO_TEST_CASE( RuntimeRejectsRuntimePreviewObjectsWithoutPublishEnvelope 
 }
 
 
+BOOST_AUTO_TEST_CASE( TableCandidateUsesEventDraftIndependentlyOfCanvasInspection )
+{
+    auto trigger = makePanelFillTriggerWithTargetScope();
+    AI_OBSERVATION_PACKET packet;
+    packet.m_Kind = "panel";
+    packet.m_ContextSnapshot = trigger.m_ContextSnapshot;
+    packet.m_ContextSnapshot.m_CanvasItemsDeferred = true;
+    packet.m_Activity = trigger.m_Activity;
+    AI_NEXT_ACTION_TOOL_REGISTRY tools;
+    int reads = 0;
+    tools.SetInspectionReader( [&]( const AI_NEXT_ACTION_CONTEXT_VERSION& )
+            -> std::shared_ptr<const AI_CONTEXT_SNAPSHOT> { ++reads; return {}; } );
+
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolName = "kisurf_query_candidates";
+    call.m_ArgumentsJson = "{}";
+    auto checkDraftCandidate = [&]()
+    {
+        auto result = tools.HandleToolCall( {}, call, packet );
+        BOOST_REQUIRE( result.m_Executed );
+        auto facts = nlohmann::json::parse( result.m_ResultJson.ToStdString() );
+        BOOST_REQUIRE_EQUAL( facts.at( "candidates" ).size(), 1 );
+        BOOST_CHECK( facts.at( "candidates" ).at( 0 ).at( "publish_allowed" ) == false );
+        BOOST_CHECK_EQUAL( reads, 0 );
+    };
+
+    checkDraftCandidate();
+    packet.m_InspectedCanvas = std::make_shared<AI_CONTEXT_SNAPSHOT>();
+    checkDraftCandidate(); // A cached board inventory does not own the dialog draft.
+
+    packet.m_InspectedCanvas.reset();
+    packet.m_Kind = "routing";
+    auto route = tools.HandleToolCall( {}, call, packet );
+    BOOST_CHECK_EQUAL( route.m_ErrorCode, "canvas_observation_unavailable" );
+    BOOST_CHECK_EQUAL( reads, 1 );
+    packet.m_Kind = "panel";
+    call.m_ToolName = "observation_read";
+    call.m_ArgumentsJson = R"({"scope":"workspace"})";
+    BOOST_CHECK_EQUAL( tools.HandleToolCall( {}, call, packet ).m_ErrorCode, "canvas_observation_unavailable" );
+    BOOST_CHECK_EQUAL( reads, 2 );
+}
+
+
 BOOST_AUTO_TEST_CASE( CanvasEventInspectionIsExplicitCachedAndNotReportedAsEmpty )
 {
     AI_NEXT_ACTION_TOOL_REGISTRY tools;

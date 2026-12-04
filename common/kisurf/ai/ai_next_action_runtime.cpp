@@ -13250,7 +13250,11 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
             return makeResult( true, true, {}, wxS( "Active tool observed." ), std::move( facts ) );
         }
     }
-    if( inspected->m_CanvasItemsDeferred && ( toolName == "kisurf_query_candidates" || toolName == "observation.read" ) )
+    const bool queryCandidates = toolName == "kisurf_query_candidates";
+    const wxString family = queryCandidates ? normalizedAttemptPolicyFamily( aObservation.m_Kind ) : wxString();
+    const bool needsCanvas = toolName == "observation.read" || ( queryCandidates && family != "structured_surface" );
+
+    if( inspected->m_CanvasItemsDeferred && needsCanvas )
     {
         if( !aObservation.m_InspectedCanvas && m_InspectionReader )
             aObservation.m_InspectedCanvas = m_InspectionReader( aObservation.m_ContextVersion );
@@ -13261,7 +13265,7 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     { { "tool", toolName }, { "status", "not_observed" } } );
     }
 
-    if( toolName == "kisurf_query_candidates" )
+    if( queryCandidates )
     {
         AI_SUGGESTION_TRIGGER trigger;
         trigger.m_ContextSnapshot = *inspected;
@@ -13285,7 +13289,6 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
                     { "source_tool", candidateSourceToolName( *candidate ) },
                     { "arguments", std::move( arguments ) }, { "publish_allowed", false } } );
         };
-        const wxString family = normalizedAttemptPolicyFamily( aObservation.m_Kind );
         if( family == wxS( "structured_surface" ) )
             append( AiGeneratePanelTableFillCandidate( trigger ) );
         else if( family == wxS( "routing" ) )

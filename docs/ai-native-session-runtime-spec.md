@@ -809,6 +809,9 @@ Next Action Agent:
 
 - semantic editor events trigger a decision; raw mouse movement is not a turn;
 - observation and candidate lookup are available before a hidden attempt;
+- a table candidate is derived from the event's dialog draft, even if a canvas
+  inventory is unavailable or has since been read. Asking for a board-wide
+  observation, or for routing/placement candidates, remains a separate read;
 - once an attempt exists, the model can edit it with tools/scripts and review
   the rendered result and validation facts before publishing;
 - the native editor accepts only the reviewed, still-current proposal. For a
