@@ -21,6 +21,8 @@
 #include <jobs/job_special_execute.h>
 #include <jobs/job_registry.h>
 #include <i18n_utility.h>
+#include <wx/process.h>
+#include <wx/utils.h>
 
 JOB_SPECIAL_EXECUTE::JOB_SPECIAL_EXECUTE() :
         JOB( "special_execute", false ),
@@ -37,6 +39,20 @@ JOB_SPECIAL_EXECUTE::JOB_SPECIAL_EXECUTE() :
 wxString JOB_SPECIAL_EXECUTE::GetDefaultDescription() const
 {
     return wxString( "Execute command" );
+}
+
+int JOB_SPECIAL_EXECUTE::ExecuteShellCommand( const wxString& aCommand, wxProcess& aProcess )
+{
+#ifdef __WXMSW__
+    // cmd /s strips the outer quotes. Preserve the user's quotes inside them:
+    // argv-based wxExecute escapes those for the C runtime instead of cmd.
+    return static_cast<int>( wxExecute( wxS( "cmd.exe /d /s /c \"" ) + aCommand + wxS( "\"" ),
+                                        wxEXEC_SYNC, &aProcess ) );
+#else
+    const std::wstring command = aCommand.ToStdWstring();
+    const wchar_t* argv[] = { L"/bin/sh", L"-c", command.c_str(), nullptr };
+    return static_cast<int>( wxExecute( argv, wxEXEC_SYNC, &aProcess ) );
+#endif
 }
 
 REGISTER_JOB( special_execute, _HKI( "Special: Execute Command" ), KIWAY::KIWAY_FACE_COUNT,

@@ -25,12 +25,16 @@
 
 #define OUTPUT_TMP_PATH_VAR_NAME wxT( "JOBSET_OUTPUT_WORK_PATH" )
 
+class wxProcess;
+
 class KICOMMON_API JOB_SPECIAL_EXECUTE : public JOB
 {
 public:
     JOB_SPECIAL_EXECUTE();
 
     wxString GetDefaultDescription() const override;
+
+    static int ExecuteShellCommand( const wxString& aCommand, wxProcess& aProcess );
 
     wxString m_command;
 

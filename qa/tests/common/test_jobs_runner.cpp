@@ -22,6 +22,7 @@
  */
 
 #include <boost/test/unit_test.hpp>
+#include <jobs/job_special_execute.h>
 
 #include <wx/process.h>
 #include <wx/txtstrm.h>
@@ -38,26 +39,14 @@ BOOST_AUTO_TEST_SUITE( JobsRunner )
 
 
 /**
- * Helper that mirrors the shell-wrapping execution pattern used in JOBS_RUNNER::runSpecialExecute.
- * Returns the exit code and captures stdout into aOutput.
+ * Run the job command and capture stdout for assertions.
  */
 static int executeViaShell( const wxString& aCmd, wxString& aOutput )
 {
     wxProcess process;
     process.Redirect();
 
-#ifdef __WXMSW__
-    const wxString shell = wxS( "cmd.exe" );
-    const wxString shellFlag = wxS( "/c" );
-#else
-    const wxString shell = wxS( "/bin/sh" );
-    const wxString shellFlag = wxS( "-c" );
-#endif
-
-    const wchar_t* argv[] = { shell.wc_str(), shellFlag.wc_str(), aCmd.wc_str(), nullptr };
-
-    int result = static_cast<int>(
-            wxExecute( const_cast<wchar_t**>( argv ), wxEXEC_SYNC, &process ) );
+    int result = JOB_SPECIAL_EXECUTE::ExecuteShellCommand( aCmd, process );
 
     wxInputStream* inputStream = process.GetInputStream();
 
@@ -99,7 +88,7 @@ BOOST_AUTO_TEST_CASE( SimpleCommand )
 BOOST_AUTO_TEST_CASE( GlobExpansion )
 {
     wxString tempDir = wxFileName::GetTempDir() + wxFileName::GetPathSeparator()
-                       + wxS( "kicad_test_glob_" ) + wxString::Format( wxS( "%d" ), (int) getpid() );
+                       + wxS( "kicad test glob " ) + wxString::Format( wxS( "%d" ), (int) getpid() );
 
     BOOST_REQUIRE( wxFileName::Mkdir( tempDir, wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) );
 
@@ -120,7 +109,7 @@ BOOST_AUTO_TEST_CASE( GlobExpansion )
 #ifdef __WXMSW__
     wxString cmd = wxString::Format( wxS( "dir /b \"%s\\*.txt\"" ), tempDir );
 #else
-    wxString cmd = wxString::Format( wxS( "ls %s/*.txt" ), tempDir );
+    wxString cmd = wxString::Format( wxS( "ls \"%s\"/*.txt" ), tempDir );
 #endif
 
     wxString output;
@@ -167,6 +156,17 @@ BOOST_AUTO_TEST_CASE( ExitCodePropagation )
 
     BOOST_CHECK_EQUAL( result, 42 );
 }
+
+#ifdef __WXMSW__
+BOOST_AUTO_TEST_CASE( QuotedExecutableAndArguments )
+{
+    wxString output;
+    int result = executeViaShell( wxS( "\"cmd.exe\" /d /c echo \"two words\"" ), output );
+
+    BOOST_CHECK_EQUAL( result, 0 );
+    BOOST_CHECK( output == wxS( "\"two words\"" ) );
+}
+#endif
 
 
 BOOST_AUTO_TEST_CASE( CommandWithSingleQuotes )
