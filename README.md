@@ -345,6 +345,14 @@ Tools' account action to fetch the project ID again. If that action cannot
 obtain a project, check the Google account's Antigravity access there;
 changing KiSurf's context window will not resolve a missing upstream project.
 
+With multiple Antigravity accounts, selecting an account in the app does not
+pin ordinary API requests to it. Test the exact model ID against the intended
+account first. If that succeeds but ordinary chat still hits another account,
+create a proxy **User Token** restricted to the tested account and model. Save
+that token as the API key in a separate KiSurf profile with the same model ID
+and verify it from Chat. Other profiles and the proxy's global routing can
+stay unchanged.
+
 For offline deterministic testing:
 
 ```powershell
