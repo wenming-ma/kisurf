@@ -21,6 +21,7 @@
  * 51 Franklin Street, Fifth Floor, Boston, MA  02110-1301, USA
  */
 
+#include <boost/algorithm/string/replace.hpp>
 #include <boost/test/unit_test.hpp>
 
 #include <string>
@@ -70,6 +71,7 @@ BOOST_AUTO_TEST_CASE( R2000HandlesAndTableSkeleton )
     buffer.resize( static_cast<size_t>( len ) );
     BOOST_REQUIRE_EQUAL( file.Read( buffer.data(), len ), static_cast<size_t>( len ) );
     file.Close();
+    boost::replace_all( buffer, "\r\n", "\n" );
 
     // AC1018 makes the 420 true-color tag legal; $HANDSEED must exist for strict
     // R2000+ readers.
