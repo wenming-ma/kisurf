@@ -8,7 +8,6 @@
 
 #include <algorithm>
 #include <exception>
-#include <initializer_list>
 #include <utility>
 
 namespace
@@ -64,23 +63,6 @@ bool documentWriteKeysConflict( const wxString& aActiveKey,
 }
 
 
-bool textContainsAny( wxString aText, std::initializer_list<const wxString> aNeedles )
-{
-    aText.MakeLower();
-
-    for( const wxString& needle : aNeedles )
-    {
-        wxString normalizedNeedle = needle;
-        normalizedNeedle.MakeLower();
-
-        if( !normalizedNeedle.IsEmpty() && aText.Contains( normalizedNeedle ) )
-            return true;
-    }
-
-    return false;
-}
-
-
 nlohmann::json parseJsonObjectOrString( const wxString& aText )
 {
     if( aText.IsEmpty() )
@@ -98,108 +80,6 @@ nlohmann::json parseJsonObjectOrString( const wxString& aText )
     }
 
     return nlohmann::json{ { "raw", toUtf8String( aText ) } };
-}
-
-
-nlohmann::json modelVisiblePayloadOrSelf( const nlohmann::json& aResult )
-{
-    if( aResult.is_object() && aResult.contains( "payload" )
-        && aResult["payload"].is_object() )
-    {
-        return aResult["payload"];
-    }
-
-    return aResult;
-}
-
-
-bool toolCallResultIndicatesLiveBoardChange( const AI_TOOL_CALL_RECORD& aToolCall )
-{
-    if( !aToolCall.m_Executed )
-        return false;
-
-    nlohmann::json result = nlohmann::json::parse(
-            toUtf8String( aToolCall.m_ResultJson ), nullptr, false );
-
-    if( !result.is_object() )
-        return false;
-
-    if( result.contains( "state_changed" ) && result["state_changed"].is_boolean()
-        && result["state_changed"].get<bool>() )
-    {
-        return true;
-    }
-
-    if( result.contains( "board_changed" ) && result["board_changed"].is_boolean()
-        && result["board_changed"].get<bool>() )
-    {
-        return true;
-    }
-
-    if( result.contains( "effect" ) && result["effect"].is_string()
-        && result["effect"].get<std::string>() == "live_mutation" )
-    {
-        return true;
-    }
-
-    nlohmann::json payload = modelVisiblePayloadOrSelf( result );
-
-    return payload.is_object() && payload.contains( "board_mutated" )
-           && payload["board_mutated"].is_boolean()
-           && payload["board_mutated"].get<bool>();
-}
-
-
-bool hasLiveBoardChangingToolCall( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls )
-{
-    return std::any_of( aToolCalls.begin(), aToolCalls.end(),
-                        toolCallResultIndicatesLiveBoardChange );
-}
-
-
-bool providerResponseLooksFailed( const AI_PROVIDER_RESPONSE& aResponse )
-{
-    nlohmann::json trace = nlohmann::json::parse(
-            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
-
-    if( trace.is_object() && trace.contains( "status" )
-        && trace["status"].is_string()
-        && trace["status"].get<std::string>() == "provider_error" )
-    {
-        return true;
-    }
-
-    return textContainsAny(
-            aResponse.m_Title + wxS( "\n" ) + aResponse.m_Body,
-            { wxS( "provider network error" ), wxS( "provider error" ),
-              wxS( "timeout was reached" ), wxS( "http 502" ),
-              wxS( "bad gateway" ) } );
-}
-
-
-void preserveLiveToolCompletionForProviderFailure(
-        AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( !providerResponseLooksFailed( aResponse )
-        || !hasLiveBoardChangingToolCall( aResponse.m_ToolCalls ) )
-    {
-        return;
-    }
-
-    aResponse.m_Title = wxS( "KiSurf Runtime" );
-    aResponse.m_Body =
-            wxS( "Tool execution completed, but the provider follow-up failed. "
-                 "Recorded tool result facts:" );
-
-    for( const AI_TOOL_CALL_RECORD& toolCall : aResponse.m_ToolCalls )
-    {
-        if( !toolCallResultIndicatesLiveBoardChange( toolCall ) )
-            continue;
-
-        aResponse.m_Body += wxS( "\n- " )
-                            + AiSummarizeToolCallResult(
-                                    toolCall );
-    }
 }
 
 
@@ -418,7 +298,7 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     {
         request.m_Context.m_HistorySummary =
             AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
-                    priorMessages, request.m_Context.m_Messages, request.m_ContextOutputTokenLimit,
+                    priorMessages, request.m_ContextOutputTokenLimit,
                         wxS( "Chat" ) );
     }
 
@@ -435,6 +315,7 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = state.m_Handle.Id();
         response.m_Title = wxS( "Document write ownership unavailable" );
+        response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
         response.m_Body =
                 wxS( "Cannot run chat tool calls because document write ownership "
                      "is currently held by another AI runtime." );
@@ -498,7 +379,6 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
         return aResponse;
 
     m_ChatRequestActive = false;
-    preserveLiveToolCompletionForProviderFailure( aResponse );
 
     if( aResponse.m_CompletedToolCallRounds.empty() )
     {
@@ -513,8 +393,7 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
         }
     }
 
-    m_ChatSessionRuntime.RecordAssistantMessage( aResponse.m_Body,
-                                                  aResponse.m_OutputTokens );
+    m_ChatSessionRuntime.RecordProviderReply( aResponse );
     persistActiveChatSession();
 
     return aResponse;

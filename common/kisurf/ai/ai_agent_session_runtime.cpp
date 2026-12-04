@@ -24,7 +24,7 @@ wxString fromUtf8String( const std::string& aText )
 
 size_t messageOutputTokens( const AI_AGENT_MESSAGE& aMessage )
 {
-    return aMessage.m_Role == wxS( "assistant" )
+    return aMessage.m_Role == wxS( "assistant" ) || aMessage.m_Role == wxS( "runtime" )
                    ? aMessage.m_ModelOutputTokens
                    : 0;
 }
@@ -38,6 +38,22 @@ size_t messagesOutputTokens( const std::vector<AI_AGENT_MESSAGE>& aMessages )
         tokens += messageOutputTokens( message );
 
     return tokens;
+}
+
+
+size_t firstRetainedMessage( const std::vector<AI_AGENT_MESSAGE>& aMessages, size_t aBudget )
+{
+    size_t index = aMessages.size();
+    while( index )
+    {
+        const size_t tokens = messageOutputTokens( aMessages[index - 1] );
+        if( tokens > aBudget )
+            break;
+
+        aBudget -= tokens;
+        --index;
+    }
+    return index;
 }
 
 
@@ -195,51 +211,28 @@ AI_AGENT_SESSION_RUNTIME::BuildModelMessages(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
         size_t aOutputTokenLimit )
 {
-    size_t projectedOutputTokens = 0;
-    std::vector<size_t> includedMessageIndexes;
-
-    for( size_t offset = 0; offset < aMessages.size(); ++offset )
-    {
-        const size_t            index = aMessages.size() - 1 - offset;
-        const AI_AGENT_MESSAGE& message = aMessages[index];
-        const size_t entryTokens = messageOutputTokens( message );
-
-        if( entryTokens > 0
-            && projectedOutputTokens + entryTokens > aOutputTokenLimit )
-        {
-            break;
-        }
-
-        includedMessageIndexes.push_back( index );
-        projectedOutputTokens += entryTokens;
-    }
-
+    const size_t first = firstRetainedMessage( aMessages, aOutputTokenLimit );
     std::vector<AI_MODEL_MESSAGE> messages;
-    messages.reserve( includedMessageIndexes.size() );
-
-    for( auto it = includedMessageIndexes.rbegin();
-         it != includedMessageIndexes.rend(); ++it )
+    messages.reserve( aMessages.size() - first );
+    for( size_t i = first; i < aMessages.size(); ++i )
     {
-        messages.push_back( aMessages[*it] );
+        if( aMessages[i].m_Role != wxS( "runtime" ) )
+            messages.push_back( aMessages[i] );
     }
-
-    return
-        messages;
+    return messages;
 }
 
 
 wxString AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
         const std::vector<AI_AGENT_MESSAGE>& aMessages,
-        const std::vector<AI_MODEL_MESSAGE>& aProjectedMessages,
         size_t aOutputTokenLimit,
         const wxString& aContextLabel )
 {
 
-    if( aMessages.empty() || aProjectedMessages.size() >= aMessages.size() )
+    const size_t omittedMessageCount = firstRetainedMessage( aMessages, aOutputTokenLimit );
+    if( !omittedMessageCount )
         return wxString();
 
-    const size_t omittedMessageCount =
-            aMessages.size() - aProjectedMessages.size();
     wxString text;
     text << aContextLabel
          << wxS( " history summary: older " )
@@ -311,8 +304,17 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
     size_t         omittedMessageCount = 0;
     std::vector<size_t> includedMessageIndexes;
 
+    size_t modelVisibleCount = 0;
     for( const AI_AGENT_MESSAGE& message : aMessages )
-        originalChars += message.m_Text.length();
+    {
+        if( message.m_Role != wxS( "runtime" ) )
+        {
+            ++modelVisibleCount;
+            originalChars += message.m_Text.length();
+        }
+    }
+    if( !modelVisibleCount )
+        return block;
 
     for( size_t offset = 0; offset < aMessages.size(); ++offset )
     {
@@ -326,12 +328,14 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
             break;
         }
 
-        includedMessageIndexes.push_back( index );
         projectedOutputTokens += entryTokens;
+        if( message.m_Role == wxS( "runtime" ) )
+            continue;
+        includedMessageIndexes.push_back( index );
         sentMessageChars += message.m_Text.length();
     }
 
-    omittedMessageCount = aMessages.size() - includedMessageIndexes.size();
+    omittedMessageCount = modelVisibleCount - includedMessageIndexes.size();
 
     wxString text;
     text << header;
@@ -352,7 +356,7 @@ AI_PROVIDER_INPUT_BLOCK AI_AGENT_SESSION_RUNTIME::BuildRecentTurnsBlock(
     }
 
     nlohmann::json metadata = {
-        { "message_count", aMessages.size() },
+        { "message_count", modelVisibleCount },
         { "sent_message_count", includedMessageIndexes.size() },
         { "older_message_count", omittedMessageCount },
         { "omitted_message_count", omittedMessageCount },
@@ -404,6 +408,15 @@ void AI_AGENT_SESSION_RUNTIME::RecordAssistantMessage( const wxString& aText,
     const size_t outputTokens = aOutputTokens > 0 ? aOutputTokens
                                                   : AiEstimateTextTokens( aText );
     m_Messages.push_back( { wxS( "assistant" ), aText, outputTokens } );
+}
+
+
+void AI_AGENT_SESSION_RUNTIME::RecordProviderReply( const AI_PROVIDER_RESPONSE& aResponse )
+{
+    if( aResponse.m_Outcome == AI_PROVIDER_OUTCOME::Completed )
+        RecordAssistantMessage( aResponse.m_Body, aResponse.m_OutputTokens );
+    else
+        m_Messages.push_back( { wxS( "runtime" ), aResponse.m_Body, aResponse.m_OutputTokens } );
 }
 
 

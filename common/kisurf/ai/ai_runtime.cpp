@@ -33,6 +33,9 @@ size_t providerOutputTokens( const AI_PROVIDER_RESPONSE& aResponse )
     if( aResponse.m_OutputTokens > 0 )
         return aResponse.m_OutputTokens;
 
+    if( aResponse.m_Outcome != AI_PROVIDER_OUTCOME::Completed )
+        return 0;
+
     size_t tokens = AiEstimateTextTokens( aResponse.m_Body );
 
     for( const AI_TOOL_CALL_RECORD& toolCall : aResponse.m_ToolCalls )
@@ -248,8 +251,11 @@ const AI_TOOL_CALL_RECORD* firstTerminalRuntimeToolFailure(
 
 wxString promptTraceStatusForResponse( const AI_PROVIDER_RESPONSE& aResponse )
 {
-    if( aResponse.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0 )
+    if( aResponse.m_Outcome == AI_PROVIDER_OUTCOME::Failed )
         return wxS( "provider_error" );
+
+    if( aResponse.m_Outcome == AI_PROVIDER_OUTCOME::Cancelled )
+        return wxS( "cancelled" );
 
     return wxS( "provider_response" );
 }
@@ -519,7 +525,7 @@ void markPostSideEffectProviderFailure(
         const AI_PROVIDER_REQUEST& aRequest,
         const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
 {
-    if( promptTraceStatusForResponse( aResponse ) != wxS( "provider_error" )
+    if( aResponse.m_Outcome != AI_PROVIDER_OUTCOME::Failed
         || !hasExecutedToolCall( aHandledToolCalls ) )
     {
         return;
@@ -551,12 +557,13 @@ void preserveToolCompletionWhenProviderFailsAfterStateChange(
         AI_PROVIDER_RESPONSE& aResponse,
         const std::vector<AI_TOOL_CALL_RECORD>& aHandledToolCalls )
 {
-    if( promptTraceStatusForResponse( aResponse ) != wxS( "provider_error" )
+    if( aResponse.m_Outcome != AI_PROVIDER_OUTCOME::Failed
         || !hasStateChangingToolCall( aHandledToolCalls ) )
     {
         return;
     }
 
+    const wxString cause = aResponse.m_Body;
     aResponse.m_Title = wxS( "KiSurf Runtime" );
     aResponse.m_Body =
             wxS( "Tool execution completed, but the provider follow-up failed. "
@@ -571,6 +578,9 @@ void preserveToolCompletionWhenProviderFailsAfterStateChange(
                             + AiSummarizeToolCallResult(
                                     toolCall );
     }
+
+    if( !cause.empty() )
+        aResponse.m_Body += wxS( "\n" ) + cause;
 
     aResponse.m_ToolCalls.clear();
 }
@@ -772,6 +782,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                 aResponse.m_RequestId = aRequest.m_RequestId;
                 aResponse.m_Title = wxS( "AI Provider" );
                 aResponse.m_Body = wxS( "Request cancelled." );
+                aResponse.m_Outcome = AI_PROVIDER_OUTCOME::Cancelled;
                 aResponse.m_ToolCalls.clear();
             };
 
@@ -904,7 +915,8 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     size_t                           toolRounds = 0;
     std::optional<AI_TOOL_CALL_RECORD> terminalToolFailure;
 
-    while( !requestCancelled && !response.m_ToolCalls.empty() )
+    while( !requestCancelled && response.m_Outcome == AI_PROVIDER_OUTCOME::Completed
+           && !response.m_ToolCalls.empty() )
     {
         std::vector<AI_TOOL_CALL_RECORD> roundToolCalls = std::move( response.m_ToolCalls );
         std::vector<AI_TOOL_CALL_RECORD> completedRoundToolCalls;

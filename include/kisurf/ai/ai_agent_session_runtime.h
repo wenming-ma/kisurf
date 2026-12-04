@@ -47,7 +47,6 @@ public:
             size_t aOutputTokenLimit );
     static wxString                      BuildHistorySummary(
             const std::vector<AI_AGENT_MESSAGE>& aMessages,
-            const std::vector<AI_MODEL_MESSAGE>& aProjectedMessages,
             size_t aOutputTokenLimit,
             const wxString& aContextLabel );
     static std::vector<AI_MODEL_MESSAGE> BuildModelMessages(
@@ -62,6 +61,7 @@ public:
     bool LastMessageIs( const wxString& aRole, const wxString& aText ) const;
     bool RecordUserMessage( const wxString& aText );
     void RecordAssistantMessage( const wxString& aText, size_t aOutputTokens = 0 );
+    void RecordProviderReply( const AI_PROVIDER_RESPONSE& aResponse );
     void RecordToolCallMessages( const AI_TOOL_CALL_RECORD& aToolCall );
     void RecordToolCallMessages( const std::vector<AI_TOOL_CALL_RECORD>& aToolCalls );
     void StartNewConversation( uint64_t aConversationId );

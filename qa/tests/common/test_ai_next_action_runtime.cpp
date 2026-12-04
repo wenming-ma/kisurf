@@ -1382,6 +1382,7 @@ public:
                 return response;
             }
 
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
             response.m_Title = wxS( "AI Provider Error" );
             response.m_Body = wxS( "AI provider request failed after hidden mutation." );
             response.m_ProviderTraceJson =
@@ -5237,6 +5238,28 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
             wxS( "\"kisurf_run_script\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"script.run_bounded_plan\"" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( FailedDecisionCannotStartAnAttemptEvenWhenTheBodyLooksLikeOne )
+{
+    struct FAILED_DECISION : AI_PROVIDER
+    {
+        AI_PROVIDER_RESPONSE Generate( const AI_PROVIDER_REQUEST& ) override
+        {
+            AI_PROVIDER_RESPONSE response;
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
+            response.m_Body = wxS( R"({"decision_kind":"attempt","opportunity_type":"placement"})" );
+            return response;
+        }
+    };
+    AI_NEXT_ACTION_RUNTIME runtime( std::make_unique<FAILED_DECISION>() );
+    BOOST_CHECK( !runtime.Update( makeViaTrigger() ) );
+    BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+    const auto& step = runtime.Steps().front();
+    BOOST_CHECK( step.m_Status == AI_NEXT_ACTION_STEP_STATUS::Abandoned );
+    BOOST_CHECK( step.m_AttemptIds.empty() );
+    BOOST_CHECK( step.m_LlmDecisionJson.Contains( wxS( "provider_error" ) ) );
 }
 
 

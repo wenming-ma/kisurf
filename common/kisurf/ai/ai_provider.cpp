@@ -182,6 +182,8 @@ bool defaultHttpHandler( const AI_HTTP_REQUEST& aRequest, AI_HTTP_RESPONSE& aRes
 AI_PROVIDER_RESPONSE providerError( const AI_PROVIDER_REQUEST& aRequest, const wxString& aMessage )
 {
     AI_PROVIDER_RESPONSE response;
+    response.m_Outcome = aRequest.m_CancelCheck && aRequest.m_CancelCheck()
+                                 ? AI_PROVIDER_OUTCOME::Cancelled : AI_PROVIDER_OUTCOME::Failed;
     response.m_RequestId = aRequest.m_RequestId;
     response.m_Kind = AI_SUGGESTION_KIND::Chat;
     response.m_Title = wxS( "AI Provider" );

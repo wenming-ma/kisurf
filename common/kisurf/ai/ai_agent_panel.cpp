@@ -1020,8 +1020,8 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsFromMessages(
 
     for( const AI_AGENT_MESSAGE& message : aMessages )
     {
-        if( ( message.m_Role == wxS( "user" )
-            || message.m_Role == wxS( "assistant" ) ) && !message.m_Text.IsEmpty( ) )
+        if( ( message.m_Role == wxS( "user" ) || message.m_Role == wxS( "assistant" )
+              || message.m_Role == wxS( "runtime" ) ) && !message.m_Text.IsEmpty() )
         {
             AI_AGENT_TIMELINE_ITEM item;
             item.m_Id = wxString::Format( wxS( "history-%llu" ),
@@ -1029,6 +1029,8 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsFromMessages(
             item.m_Kind = message.m_Role == wxS( "user" )
                                   ? AI_AGENT_TIMELINE_ITEM_KIND::User
                                   : AI_AGENT_TIMELINE_ITEM_KIND::Assistant;
+            if( message.m_Role == wxS( "runtime" ) )
+                item.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::System;
             item.m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
             item.m_Title = timelineKindLabel( item.m_Kind );
             item.m_Text = message.m_Text;
@@ -1121,10 +1123,12 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
 
         item->m_ElapsedMilliseconds = aEvent.m_ElapsedMilliseconds;
         item->m_ProviderRetryCount = aEvent.m_ProviderRetryCount;
-        item->m_Status =
-                aEvent.m_Response.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0
-                        ? AI_AGENT_TIMELINE_ITEM_STATUS::Failed
-                        : AI_AGENT_TIMELINE_ITEM_STATUS::Complete;
+        switch( aEvent.m_Response.m_Outcome )
+        {
+        case AI_PROVIDER_OUTCOME::Failed:    item->m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Failed; break;
+        case AI_PROVIDER_OUTCOME::Cancelled: item->m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Stopped; break;
+        case AI_PROVIDER_OUTCOME::Completed: item->m_Status = AI_AGENT_TIMELINE_ITEM_STATUS::Complete; break;
+        }
 
         if( item->m_Text.IsEmpty() )
             item->m_Expanded = false;
@@ -1184,6 +1188,9 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
 
     case AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse:
     {
+        if( aEvent.m_Response.m_Outcome != AI_PROVIDER_OUTCOME::Completed )
+            break;
+
         if( !aEvent.m_Response.m_Reasoning.IsEmpty() )
         {
             AI_AGENT_TIMELINE_ITEM* reasoning = activeTimelineItem(
@@ -1315,6 +1322,20 @@ std::vector<AI_AGENT_TIMELINE_ITEM> AiAgentTimelineItemsAfterEvent(
                                            : aEvent.m_Response.m_Body;
 
         finalizeStreamingTimelineItems( aItems, aEvent.m_RequestId );
+
+        if( aEvent.m_Response.m_Outcome != AI_PROVIDER_OUTCOME::Completed )
+        {
+            AI_AGENT_TIMELINE_ITEM notice;
+            notice.m_Id = timelineEventItemId( aEvent.m_RequestId, wxS( "runtime" ), 1 );
+            notice.m_RequestId = aEvent.m_RequestId;
+            notice.m_Kind = AI_AGENT_TIMELINE_ITEM_KIND::System;
+            notice.m_Status = aEvent.m_Response.m_Outcome == AI_PROVIDER_OUTCOME::Failed
+                                      ? AI_AGENT_TIMELINE_ITEM_STATUS::Failed
+                                      : AI_AGENT_TIMELINE_ITEM_STATUS::Stopped;
+            notice.m_Text = finalText;
+            aItems.push_back( std::move( notice ) );
+            break;
+        }
 
         if( isProviderPlaceholderText( finalText ) )
             break;

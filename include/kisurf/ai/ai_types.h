@@ -429,6 +429,8 @@ struct KICOMMON_API AI_PROVIDER_REQUEST
     std::function<bool()>            m_CancelCheck;
 };
 
+enum class AI_PROVIDER_OUTCOME { Completed, Failed, Cancelled };
+
 struct KICOMMON_API AI_PROVIDER_RESPONSE
 {
     uint64_t                         m_RequestId = 0;
@@ -437,6 +439,7 @@ struct KICOMMON_API AI_PROVIDER_RESPONSE
     wxString                         m_Reasoning;
     wxString                         m_Body;
     wxString                         m_ProviderTraceJson;
+    AI_PROVIDER_OUTCOME              m_Outcome = AI_PROVIDER_OUTCOME::Completed;
     std::vector<AI_TOOL_CALL_RECORD> m_ToolCalls;
     std::vector<std::vector<AI_TOOL_CALL_RECORD>> m_CompletedToolCallRounds;
     size_t                           m_OutputTokens = 0;

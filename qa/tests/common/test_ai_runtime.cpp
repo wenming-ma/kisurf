@@ -994,6 +994,7 @@ public:
         AI_PROVIDER_RESPONSE response;
         response.m_RequestId = aRequest.m_RequestId;
         response.m_Kind = AI_SUGGESTION_KIND::Chat;
+        response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
         response.m_Title = wxS( "AI Provider Error" );
         response.m_Body = wxS( "AI provider request failed with HTTP 502." );
         return response;
@@ -1032,6 +1033,7 @@ public:
 
         if( !aRequest.m_ToolResults.empty() )
         {
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
             response.m_Title = wxS( "AI Provider Error" );
             response.m_Body = wxS( "AI provider request failed after tool execution." );
             response.m_ProviderTraceJson =
@@ -1070,6 +1072,7 @@ public:
 
         if( !aRequest.m_ToolResults.empty() )
         {
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
             response.m_Title = wxS( "AI Provider Error" );
             response.m_Body =
                     wxS( "AI provider network error: Timeout was reached" );
@@ -2505,7 +2508,7 @@ BOOST_AUTO_TEST_CASE( RuntimeKeepsToolCompletionVisibleWhenProviderFailsAfterLiv
     BOOST_CHECK( response.m_Body.Contains( wxS( "state_changed=true" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "re-run" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains(
+    BOOST_CHECK( response.m_Body.Contains(
             wxS( "AI provider network error: Timeout was reached" ) ) );
     BOOST_CHECK( response.m_ProviderTraceJson.Contains(
             wxS( "post_side_effect_ambiguity" ) ) );

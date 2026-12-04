@@ -1163,6 +1163,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderIncludesHttpErrorBodyExcerpt )
     AI_PROVIDER_RESPONSE response = provider.Generate( request );
 
     BOOST_CHECK_EQUAL( response.m_RequestId, 14 );
+    BOOST_CHECK( response.m_Outcome == AI_PROVIDER_OUTCOME::Failed );
     BOOST_CHECK( response.m_Body.Contains( wxS( "HTTP 502" ) ) );
     BOOST_CHECK( response.m_Body.Contains( wxS( "upstream model overloaded" ) ) );
 }

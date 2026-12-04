@@ -274,7 +274,7 @@ BOOST_AUTO_TEST_CASE( CompactionRetainsOmittedConstraintsAndExecutionFacts )
     runtime.RecordUserMessage( wxS( "Continue with U2" ) );
     const auto projected = runtime.BuildModelMessages( 40 );
     const wxString summary = runtime.BuildHistorySummary(
-            runtime.Messages(), projected, 40, wxS( "Chat" ) );
+            runtime.Messages(), 40, wxS( "Chat" ) );
 
     BOOST_REQUIRE_EQUAL( projected.size(), 1 );
     BOOST_CHECK( summary.Contains( wxS( "Route U1" ) ) );
@@ -284,8 +284,29 @@ BOOST_AUTO_TEST_CASE( CompactionRetainsOmittedConstraintsAndExecutionFacts )
     BOOST_CHECK( summary.Contains( wxS( "Moved U1; U2 still needs review" ) ) );
     BOOST_CHECK( !summary.Contains( wxS( "Continue with U2" ) ) );
     BOOST_CHECK( !summary.Contains( wxS( "exclude-raw-data" ) ) );
-    BOOST_CHECK( runtime.BuildHistorySummary( runtime.Messages(), runtime.BuildModelMessages( 100 ),
-                                              100, wxS( "Chat" ) ).empty() );
+    BOOST_CHECK( runtime.BuildHistorySummary( runtime.Messages(), 100, wxS( "Chat" ) ).empty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( ProviderDiagnosticsStayInTranscriptButOutOfModelHistory )
+{
+    AI_AGENT_SESSION_RUNTIME runtime;
+    runtime.RecordUserMessage( wxS( "Check U1." ) );
+    runtime.RecordAssistantMessage( wxS( "Checking U1." ), 10 );
+    AI_PROVIDER_RESPONSE failure;
+    failure.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
+    failure.m_Body = wxS( "private diagnostic from gateway" );
+    runtime.RecordProviderReply( failure );
+    BOOST_CHECK_EQUAL( runtime.ModelOutputTokens(), 10 );
+    BOOST_CHECK_EQUAL( runtime.Messages().back().m_Text, failure.m_Body );
+    BOOST_REQUIRE_EQUAL( runtime.BuildModelMessages( 20 ).size(), 2 );
+    BOOST_CHECK( !runtime.BuildRecentTurnsBlock( 20 ).m_Text.Contains( failure.m_Body ) );
+    runtime.RecordUserMessage( wxS( "Continue." ) );
+    BOOST_REQUIRE_EQUAL( runtime.BuildModelMessages( 5 ).size(), 1 );
+    const wxString summary = runtime.BuildHistorySummary( runtime.Messages(), 5, wxS( "Chat" ) );
+    BOOST_CHECK( summary.Contains( wxS( "Check U1" ) ) );
+    BOOST_CHECK( !summary.Contains( failure.m_Body ) );
+    BOOST_CHECK( !summary.Contains( wxS( "Continue." ) ) );
 }
 
 

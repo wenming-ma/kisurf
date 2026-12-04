@@ -548,6 +548,31 @@ BOOST_AUTO_TEST_CASE( AgentPanelTimelineHidesCompletedRoundWithoutReasoning )
 }
 
 
+BOOST_AUTO_TEST_CASE( ProviderHttpFailureIsOneSystemNoticeNotAnAssistantMessage )
+{
+    AI_RUNTIME_STREAM_EVENT event;
+    event.m_RequestId = 17;
+    event.m_ProviderRound = 1;
+    event.m_Response.m_Title = wxS( "AI Provider" );
+    event.m_Response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
+    event.m_Response.m_Body = wxS( "HTTP 400: project not found or deleted." );
+    event.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundFinished;
+    auto items = AiAgentTimelineItemsAfterEvent( {}, event );
+    BOOST_REQUIRE_EQUAL( items.size(), 1 );
+    BOOST_CHECK( items.front().m_Status == AI_AGENT_TIMELINE_ITEM_STATUS::Failed );
+    event.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::ProviderResponse;
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), event );
+    event.m_Kind = AI_RUNTIME_STREAM_EVENT_KIND::FinalResponse;
+    items = AiAgentTimelineItemsAfterEvent( std::move( items ), event );
+    BOOST_REQUIRE_EQUAL( items.size(), 2 );
+    BOOST_CHECK( items.back().m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::System );
+    BOOST_CHECK_EQUAL( items.back().m_Text, event.m_Response.m_Body );
+    auto history = AiAgentTimelineItemsFromMessages( { { wxS( "runtime" ), event.m_Response.m_Body } } );
+    BOOST_REQUIRE_EQUAL( history.size(), 1 );
+    BOOST_CHECK( history.front().m_Kind == AI_AGENT_TIMELINE_ITEM_KIND::System );
+}
+
+
 BOOST_AUTO_TEST_CASE( AgentPanelSendCurrentTextRendersTimelineBeforeContextSampling )
 {
     const std::string source = readAiAgentPanelSource();

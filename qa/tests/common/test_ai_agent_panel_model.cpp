@@ -361,6 +361,7 @@ public:
 
         if( !aRequest.m_ToolResults.empty() )
         {
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
             response.m_Title = wxS( "AI Provider Error" );
             response.m_Body =
                     wxS( "AI provider network error: Timeout was reached" );
@@ -473,6 +474,7 @@ public:
 
         if( !aRequest.m_ToolResults.empty() )
         {
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
             response.m_Title = wxS( "AI Provider Error" );
             response.m_Body = wxS( "Provider failed after panel tool execution." );
             response.m_ProviderTraceJson =
@@ -1169,6 +1171,7 @@ public:
                 return response;
             }
 
+            response.m_Outcome = AI_PROVIDER_OUTCOME::Failed;
             response.m_Title = wxS( "AI Provider Error" );
             response.m_Body = wxS( "AI provider request failed after hidden mutation." );
             response.m_ProviderTraceJson =
@@ -4936,12 +4939,13 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProvider
     BOOST_CHECK( response.m_Body.Contains( wxS( "via:chat-live-via" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "retry" ) ) );
     BOOST_CHECK( !response.m_Body.Lower().Contains( wxS( "re-run" ) ) );
-    BOOST_CHECK( !response.m_Body.Contains(
+    BOOST_CHECK( response.m_Outcome == AI_PROVIDER_OUTCOME::Failed );
+    BOOST_CHECK( response.m_Body.Contains(
             wxS( "AI provider network error" ) ) );
 
     BOOST_REQUIRE( !model.Messages().empty() );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Role,
-                       wxString( wxS( "assistant" ) ) );
+                       wxString( wxS( "runtime" ) ) );
     BOOST_CHECK( model.Messages().back().m_Text.Contains(
             wxS( "Tool execution completed" ) ) );
     BOOST_CHECK( model.Messages().back().m_Text.Contains(
@@ -4949,7 +4953,7 @@ BOOST_AUTO_TEST_CASE( SendUserTextKeepsLiveMutationCompletionVisibleWhenProvider
 }
 
 
-BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProviderErrorEscapesRuntime )
+BOOST_AUTO_TEST_CASE( SuccessfulAnswerAboutHttpErrorsAfterLiveEditIsNotRewritten )
 {
     AI_AGENT_PANEL_MODEL model( std::make_unique<CAPTURING_AI_PROVIDER>() );
     AI_CHAT_REQUEST_STATE state =
@@ -4960,7 +4964,8 @@ BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProvider
     AI_PROVIDER_RESPONSE response;
     response.m_RequestId = 77;
     response.m_Title = wxS( "AI Provider Error" );
-    response.m_Body = wxS( "A provider network error: Timeout was reached" );
+    const wxString answer = wxS( "The via was created. HTTP 502 means Bad Gateway." );
+    response.m_Body = answer;
 
     AI_TOOL_CALL_RECORD call;
     call.m_RequestId = 77;
@@ -4979,27 +4984,11 @@ BOOST_AUTO_TEST_CASE( FinishPreparedChatRequestPreservesLiveMutationWhenProvider
             model.FinishPreparedChatRequest( std::move( state ),
                                              std::move( response ) );
 
-    BOOST_CHECK( finished.m_Body.Contains(
-            wxS( "Tool execution completed" ) ) );
-    BOOST_CHECK( finished.m_Body.Contains(
-            wxS( "provider follow-up failed" ) ) );
-    BOOST_CHECK( finished.m_Body.Contains(
-            wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK( finished.m_Body.Contains( wxS( "execution_id=123" ) ) );
-    BOOST_CHECK( finished.m_Body.Contains( wxS( "effect=live_mutation" ) ) );
-    BOOST_CHECK( finished.m_Body.Contains( wxS( "state_changed=true" ) ) );
-    BOOST_CHECK( !finished.m_Body.Lower().Contains( wxS( "retry" ) ) );
-    BOOST_CHECK( !finished.m_Body.Lower().Contains( wxS( "re-run" ) ) );
-    BOOST_CHECK( !finished.m_Body.Contains(
-            wxS( "Timeout was reached" ) ) );
-
+    BOOST_CHECK_EQUAL( finished.m_Body, answer );
     BOOST_REQUIRE( !model.Messages().empty() );
     BOOST_CHECK_EQUAL( model.Messages().back().m_Role,
                        wxString( wxS( "assistant" ) ) );
-    BOOST_CHECK( model.Messages().back().m_Text.Contains(
-            wxS( "Tool execution completed" ) ) );
-    BOOST_CHECK( model.Messages().back().m_Text.Contains(
-            wxS( "execution_id=123" ) ) );
+    BOOST_CHECK_EQUAL( model.Messages().back().m_Text, answer );
 }
 
 

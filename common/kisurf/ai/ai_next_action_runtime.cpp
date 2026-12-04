@@ -2374,27 +2374,6 @@ bool decisionHasExplicitKind( const wxString& aDecisionJson )
 }
 
 
-bool providerResponseIsError( const AI_PROVIDER_RESPONSE& aResponse )
-{
-    if( aResponse.m_Title.CmpNoCase( wxS( "AI Provider Error" ) ) == 0 )
-        return true;
-
-    nlohmann::json trace = nlohmann::json::parse(
-            toUtf8String( aResponse.m_ProviderTraceJson ), nullptr, false );
-
-    if( !trace.is_object() || !trace.contains( "runtime_guard" )
-        || !trace["runtime_guard"].is_object() )
-    {
-        return false;
-    }
-
-    const nlohmann::json& guard = trace["runtime_guard"];
-
-    return guard.value( "reason", std::string() )
-           == "post_side_effect_ambiguity";
-}
-
-
 wxString optionalString( const nlohmann::json& aJson, const char* aKey )
 {
     if( !aJson.is_object() || !aJson.contains( aKey ) || !aJson[aKey].is_string() )
@@ -14949,7 +14928,7 @@ void AI_NEXT_ACTION_RUNTIME::prepareProviderMessageContext(
     {
         aRequest.m_Context.m_HistorySummary =
                 AI_AGENT_SESSION_RUNTIME::BuildHistorySummary(
-                        priorMessages, aRequest.m_Context.m_Messages,
+                        priorMessages,
                         aRequest.m_ContextOutputTokenLimit,
                         wxS( "Next Action episode" ) );
     }
@@ -14965,7 +14944,7 @@ void AI_NEXT_ACTION_RUNTIME::recordProviderExchange(
     AI_AGENT_SESSION_RUNTIME& session =
             sessionRuntimeForConversation( aRequest.m_ConversationId );
     session.RecordToolCallMessages( aResponse.m_ToolCalls );
-    session.RecordAssistantMessage( aResponse.m_Body, aResponse.m_OutputTokens );
+    session.RecordProviderReply( aResponse );
 }
 
 
@@ -15947,6 +15926,18 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
             generateWithToolLoop( aProvider, request, aObservation, nullptr, nullptr,
                                   aCancelCheck );
     recordProviderExchange( request, response );
+    if( response.m_Outcome != AI_PROVIDER_OUTCOME::Completed )
+    {
+        decision.m_ReasonCode = response.m_Outcome == AI_PROVIDER_OUTCOME::Failed
+                                        ? wxS( "provider_error" ) : wxS( "cancelled" );
+        const nlohmann::json failure = {
+            { "decision_kind", "abandon" }, { "reason_code", toUtf8String( decision.m_ReasonCode ) },
+            { "provider_body_excerpt", toUtf8String( response.m_Body.Left( 240 ) ) }
+        };
+        decision.m_RawJson = fromUtf8String( failure.dump() );
+        decision.m_ToolResultsJson = fromUtf8String( toolCallRecordsJson( response.m_ToolCalls ).dump() );
+        return decision;
+    }
     nlohmann::json       parsed = parseObjectBody( response.m_Body );
     attachProviderToolResults( parsed, response );
 
@@ -16099,27 +16090,20 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
             generateWithToolLoop( aProvider, request, aObservation, &aAttempt, &aFrame,
                                   aCancelCheck );
     recordProviderExchange( request, response );
-    nlohmann::json       parsed = parseObjectBody( response.m_Body );
-    attachProviderToolResults( parsed, response );
 
-    if( !aRuntimeFeedbackBlocks.empty() )
-        parsed["runtime_feedback"] =
-                runtimeFeedbackFactsJson( aRuntimeFeedbackBlocks );
-
-    if( providerResponseIsError( response ) )
+    if( response.m_Outcome != AI_PROVIDER_OUTCOME::Completed )
     {
         wxString excerpt = response.m_Body;
 
         if( excerpt.length() > 240 )
             excerpt = excerpt.Left( 240 );
 
+        review.m_ReasonCode = response.m_Outcome == AI_PROVIDER_OUTCOME::Failed
+                                      ? wxS( "provider_error" ) : wxS( "cancelled" );
         nlohmann::json providerError =
                 { { "decision_kind", "abandon" },
-                  { "reason_code", "provider_error" },
-                  { "provider_error", true },
-                  { "message",
-                    "Provider failed during Next Action review; do not "
-                    "schema coercion or blindly replay hidden tools." },
+                  { "reason_code", toUtf8String( review.m_ReasonCode ) },
+                  { "provider_error", response.m_Outcome == AI_PROVIDER_OUTCOME::Failed },
                   { "provider_body_excerpt", toUtf8String( excerpt ) },
                   { "provider_tool_results",
                     toolCallRecordsJson( response.m_ToolCalls ) } };
@@ -16137,7 +16121,6 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
             providerError["provider_trace"] = providerTrace;
 
         review.m_Kind = AI_NEXT_ACTION_DECISION_KIND::Abandon;
-        review.m_ReasonCode = wxS( "provider_error" );
         review.m_AttemptId = aAttempt.m_Id;
         review.m_RawJson = fromUtf8String( providerError.dump() );
         review.m_ToolResultsJson =
@@ -16145,6 +16128,11 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         review.m_ToolResults = response.m_ToolCalls;
         return review;
     }
+
+    nlohmann::json parsed = parseObjectBody( response.m_Body );
+    attachProviderToolResults( parsed, response );
+    if( !aRuntimeFeedbackBlocks.empty() )
+        parsed["runtime_feedback"] = runtimeFeedbackFactsJson( aRuntimeFeedbackBlocks );
 
     review.m_Kind = parseDecisionKind( parsed );
     review.m_ReasonCode = optionalString( parsed, "reason_code" );
