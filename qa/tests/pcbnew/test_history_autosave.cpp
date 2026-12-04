@@ -119,10 +119,11 @@ struct SCOPED_TEMP_DIR
 
 void writeTextFile( const wxString& aPath, const wxString& aContents )
 {
-    wxFFile f( aPath, wxT( "w" ) );
+    // Autosave compares the serialized bytes; do not translate LF to CRLF on Windows.
+    wxFFile f( aPath, wxT( "wb" ) );
     BOOST_REQUIRE( f.IsOpened() );
-    f.Write( aContents );
-    f.Close();
+    BOOST_REQUIRE( f.Write( aContents ) );
+    BOOST_REQUIRE( f.Close() );
 }
 }  // namespace
 
