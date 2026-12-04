@@ -9,21 +9,19 @@ compatibility.
 
 ## Research Basis
 
-This spec is based on the six deep research reports in `docs/` and the
+This spec is based on the [Chat Agent research](research/chat-agent/) and the
 user-approved replacement plan. The reports converge on one architecture:
 Python may be the primary authoring/runtime surface, but C++ KiSurf session
 core must own board truth, typed mutations, preview truth, validation,
 rollback, journal replay, and final accept.
 
-The durable boundary is not Python itself. The durable boundary is:
+Python authors operations; the C++ tool runtime owns the execution target:
 
 ```text
-Python SDK / Agent cells
-        -> KiSurf session service
-        -> typed atomic operation journal
-        -> shadow board executor
-        -> native KIGFX preview manager
-        -> accept replay through one BOARD_COMMIT
+Python SDK -> typed C++ operations
+  Chat:        live editor -> native edit (no Accept)
+  Next Action: hidden attempt -> render / validate -> model review
+               -> published editor preview -> guarded native Accept
 ```
 
 ## Decisions
@@ -35,7 +33,8 @@ Python SDK / Agent cells
 - Python must not receive raw `BOARD*`, raw `BOARD_ITEM*`, mutable KiCad IPC
   objects, or any authority that bypasses typed KiSurf session operations.
 - All board mutations must go through typed atomic operations owned by C++.
-- Shadow board is semantic truth during a session.
+- The live board is authoritative for Chat. The shadow board or dialog draft
+  represents the proposed state during a Next Action attempt.
 - Session journal is replay/audit/checkpoint truth.
 - KIGFX preview scene is visual truth.
 - Accept is a core-owned promotion, not a Python-owned write.
@@ -46,7 +45,7 @@ Python SDK / Agent cells
 ## Non-Goals For The First Slice
 
 - No arbitrary in-process embedded Python.
-- No direct mutation of live board during preview.
+- No direct mutation of the live board during a Next Action attempt or preview.
 - No full schematic runtime.
 - No automatic rebase after live-board divergence.
 - No model-facing bespoke tool for every composite action.
@@ -63,6 +62,8 @@ constraints.
 Current representative model-facing PCB/chat tools:
 
 - `kisurf_get_board_view`
+- `kisurf_set_board_layer_visibility`
+- `kisurf_navigate_board_view`
 - `kisurf_query_board_summary`
 - `kisurf_query_items`
 - `kisurf_query_item`
@@ -75,27 +76,28 @@ Current representative model-facing PCB/chat tools:
 - `kisurf_run_script`
 - `kisurf_run_validation`
 - `kisurf_inspect_execution`
-- `kisurf_revert_execution`
+- `kisurf_undo`
 - `kisurf_search_memory`
 
 This list documents the current profile projection and is replaced directly
 when the specification changes; legacy names are not aliases.
 Read-only board queries are atomic observation capabilities, not a third tool layer. Structured
 facts stay in small scoped query tools. All board-image capture is provided by
-the single parameterized `kisurf_get_board_view` tool.
+the single read-only `kisurf_get_board_view` tool.
 
-`kisurf_get_board_view` captures one image only when the model calls it. Its
-schema controls scope, region, center, zoom, visible/hidden layers, included or
-excluded item types, editor overlays, and maximum image size. Chat and Next
-Action share the same definition. The runtime binds Chat to the live board and
-Next Action to the active hidden attempt; the model cannot select a live or
-shadow target. The image is carried as a typed multimodal tool-result sidecar
+`kisurf_get_board_view` captures the current editor viewport on demand. It
+does not change zoom, layer visibility, filters or overlays. View navigation
+and layer visibility use the separate tools above. Both agents share the
+capture tool; an active hidden attempt can be rendered into the current
+viewport without changing the live board. The image travels as a multimodal tool-result sidecar
 and appended to provider messages. JSON contains metadata/effective-view facts,
 not a duplicate base64 payload.
 
 Chat Agent and Next Action Agent share the same tool definitions and script
 backend, but profile/policy controls the execution target. Chat tools execute
-directly against the live board through one undoable tool boundary. Next Action
+directly against the live board. The agent runtime does not create an undo
+record per request or tool call; `kisurf_undo` invokes one native editor Undo,
+not a rollback to an execution ID. Next Action
 uses hidden attempts, render/validation review, publish, and accept replay.
 The model does not open sessions, manage checkpoints, or commit/rollback
 transactions directly.
@@ -602,7 +604,7 @@ Implemented in the current C++ common layer:
 - Model-facing legacy `script_run_operation_bundle` and `pcb_fill_via_matrix`
   are removed.
 - Model-facing mutation is collapsed into `kisurf_run_script`; canonical
-  query/validation tools and runtime-managed execution inspection/revert tools
+  query/validation tools, execution inspection and native editor Undo
   remain separate. Session/checkpoint/
   rollback/accept/reject/cancel plumbing remains owned by the runtime and SDK.
 - `AI_SHADOW_BOARD::QueryItems` supports selection-scoped filtering via
@@ -640,7 +642,12 @@ Implemented in the current C++ common layer:
   cross-marker segment, so severe DRC feedback is visually distinct from
   warning/info overlays even before native DRC marker visuals are connected.
 
-Not implemented yet:
+For a hidden PCB edit, pcbnew can clone the board, replay the attempt, and
+run native DRC against the reconstruction. A failed clone or replay is not
+an exact validation result. Native table edits instead validate against the
+captured dialog draft and its write guards; PCB DRC does not apply to cells.
+
+Outside the current session contract:
 
 - Product-level presentation policy for live Python worker events beyond the
   activity/context/observability path. Chat Agent and Next Action Agent
@@ -660,13 +667,7 @@ Not implemented yet:
   the same revision/conflict block, `kisurf_run_script` refuses to execute new
   Python scripts under a changed selection, and accept refuses the changed
   selection with `selection_conflict`. Automatic selected-handle invalidation or
-  rebase still needs a product policy;
-- reconstructed-shadow-board native DRC. The current pcbnew validation service
-  gives sessions a native DRC feedback path through the active board and marks
-  whether that result is exact for the current session preview state. The final
-  architecture still needs native DRC over a controlled reconstructed shadow
-  board or equivalent preview-state board so validation reflects unaccepted
-  session mutations exactly.
+  rebase still needs a product policy.
 
 Automatic stale-session rebase is intentionally out of the first PCB session
 runtime phase. Stale accept is rejected by base hash, matching the current
@@ -740,14 +741,15 @@ preview, and accept replay.
 
 ## Preview And Observation Flow
 
-Each step should produce three synchronized observations:
+For hidden Next Action attempts, review uses three kinds of evidence:
 
 - structured diff and changed handles;
 - validation result and warnings;
 - native preview frame or frame handle.
 
-Default user view is native-canvas preview plus step-level semantic summary.
-Atomic operation lists are audit/debug details, not the primary UI.
+Hidden attempts are not published as they run. A reviewed suggestion appears
+on the native canvas or in its originating table; a Chat edit is directly
+visible in the editor. Neither workflow streams board images into the prompt.
 
 In the current handler, explicit observation requests made by Python are
 returned in `operation_results`. Automatic close-of-step feedback generated by
@@ -799,19 +801,18 @@ policies.
 Chat Agent:
 
 - user-directed;
-- can open execution sessions;
-- runs cells/steps;
-- presents previews and requires explicit Accept.
+- calls shared tools or runs scripts against the live board;
+- observes the resulting board through on-demand queries and image capture;
+- needs no Show/Accept. Undo follows the editor's own history.
 
 Next Action Agent:
 
-- autonomous/read-only by default in the first phase;
-- observes user activity and proposes lightweight previews;
-- stores background-triggered suggestions as `preview-only` records and strips
-  edit objects before they reach Accept controls;
-- cannot apply `AI_EDIT_SESSION` mutations from autonomous suggestions;
-- does not get unrestricted mutation sessions until session core is proven;
-- may later open constrained preview sessions with strict budgets.
+- semantic editor events trigger a decision; raw mouse movement is not a turn;
+- observation and candidate lookup are available before a hidden attempt;
+- once an attempt exists, the model can edit it with tools/scripts and review
+  the rendered result and validation facts before publishing;
+- the native editor accepts only the reviewed, still-current proposal. For a
+  PCB table, Tab accepts into the dialog draft; OK applies it, Cancel discards it.
 
 ## Implementation Phases
 
@@ -832,8 +833,8 @@ Next Action Agent:
     script-result events, dedicated worker event stream, cancel/hard kill, and
     Python SDK.
 11. Move Chat Agent complex editing to `RunScript` / `BeginStep`.
-12. Keep Next Action Agent read-only/lightweight until session core is
-    proven.
+12. Bind Next Action attempts to hidden state, publish only after review,
+    and gate native accept on a current preview.
 
 ## Test Plan
 
@@ -841,15 +842,14 @@ Next Action Agent:
 - Handles created handle, alias resolve, stale after rollback.
 - Provider tool surface exposes session tools and not legacy tools.
 - Session tool handler lifecycle: open/run cell/begin/end/checkpoint/rollback.
-- Atomic ops validate parameters and mutate only shadow board.
+- Atomic ops validate parameters: Chat edits the live board; hidden attempts do not.
 - Preview shows after step, restores after rollback, clears on reject.
 - Accept leaves live board unchanged before accept and creates one undo step
   after accept.
 - Python worker run cell, step context manager, exception rollback, timeout,
   timeout-triggered hard kill, restart after timeout, cancel, hard kill.
-- Next Action Agent suggestions are preview-only: generated edit objects
-  are stripped, preview remains available, and Accept stays disabled until a
-  later constrained session-backed flow exists.
+- Verify that a published Next Action preview can be accepted on its original
+  editor surface, while a stale or rejected proposal cannot change live state.
 - Integration: Python creates annular zone plus via ring, verifies the lowered
   `CreateZone` + `CreateVia` records in the session journal and shadow board,
   renders preview, rolls back a bad spacing attempt, reruns corrected script,
