@@ -2414,7 +2414,10 @@ wxString snapshotShadowType( const AI_OBJECT_REF& aObject,
     if( kind == wxS( "via" ) )
         return wxS( "via" );
 
-    if( kind == wxS( "track" ) || kind == wxS( "arc" ) )
+    if( kind == wxS( "arc" ) )
+        return wxS( "track_arc" );
+
+    if( kind == wxS( "track" ) )
         return wxS( "track_segment" );
 
     if( kind == wxS( "zone" ) )
@@ -2433,6 +2436,7 @@ wxString snapshotShadowType( const AI_OBJECT_REF& aObject,
     {
     case PCB_VIA_T:       return wxS( "via" );
     case PCB_TRACE_T:     return wxS( "track_segment" );
+    case PCB_ARC_T:       return wxS( "track_arc" );
     case PCB_ZONE_T:      return wxS( "zone" );
     case PCB_SHAPE_T:     return wxS( "shape" );
     case PCB_FOOTPRINT_T: return wxS( "footprint" );

@@ -1,6 +1,7 @@
 #include <kisurf/ai/ai_atomic_operation_executor.h>
 #include <kisurf/ai/ai_script_tool_contract.h>
 #include <kisurf/ai/ai_shadow_board.h>
+#include "ai_shadow_track_arc.h"
 
 #include <nlohmann/json.hpp>
 
@@ -372,7 +373,7 @@ std::optional<POINT_COORDINATES> itemAnchorPoint( const AI_SHADOW_ITEM& aItem,
     if( geometry.is_discarded() || !geometry.is_object() )
         return std::nullopt;
 
-    if( aAnchor == "position" )
+    if( aAnchor == "position" && aItem.m_Type != wxS( "track_arc" ) )
         return fieldPoint( geometry, "position" );
 
     if( aAnchor == "start" )
@@ -380,6 +381,27 @@ std::optional<POINT_COORDINATES> itemAnchorPoint( const AI_SHADOW_ITEM& aItem,
 
     if( aAnchor == "end" )
         return fieldPoint( geometry, "end" );
+
+    if( aItem.m_Type == wxS( "track_arc" )
+        && ( aAnchor.empty() || aAnchor == "mid" || aAnchor == "midpoint" ) )
+        return fieldPoint( geometry, "mid" );
+
+    if( aItem.m_Type == wxS( "track_arc" ) )
+    {
+        auto arc = AiShadowTrackArc( geometry );
+        if( !arc )
+            return std::nullopt;
+        VECTOR2I point;
+        if( aAnchor == "center" || aAnchor == "position" )
+            point = arc->GetCenter();
+        else if( aAnchor == "bbox_min" || aAnchor == "min" )
+            point = AiShadowTrackArcBounds( *arc ).GetOrigin();
+        else if( aAnchor == "bbox_max" || aAnchor == "max" )
+            point = AiShadowTrackArcBounds( *arc ).GetEnd();
+        else
+            return std::nullopt;
+        return POINT_COORDINATES{ point.x, point.y };
+    }
 
     if( aAnchor == "center" || aAnchor == "midpoint" || aAnchor.empty() )
     {
@@ -713,6 +735,12 @@ std::optional<nlohmann::json> normalizedTrackSegmentArgs(
         if( !item )
         {
             aError = wxS( "parallel_to did not resolve to a live item." );
+            return std::nullopt;
+        }
+
+        if( item->m_Type != wxS( "track_segment" ) )
+        {
+            aError = wxS( "parallel_to requires a straight track segment." );
             return std::nullopt;
         }
 
@@ -1239,6 +1267,9 @@ bool canMoveItemToTarget( const AI_EXECUTION_SESSION& aSession,
     nlohmann::json geometry =
             nlohmann::json::parse( toUtf8String( item->m_GeometryJson ), nullptr, false );
 
+    if( item->m_Type == wxS( "track_arc" ) )
+        return AiShadowTrackArc( geometry ).has_value();
+
     return !geometry.is_discarded() && geometry.is_object()
            && geometry.contains( "position" ) && geometry["position"].is_object();
 }
@@ -1392,6 +1423,13 @@ AI_ATOMIC_EXECUTION_RESULT mutateHandles( AI_EXECUTION_SESSION& aSession,
                 return errorResult( wxS( "invalid_arguments" ),
                                     wxS( "UpdateItemGeometry requires geometry_patch object." ) );
             }
+
+            const AI_SHADOW_ITEM* item = aSession.ShadowBoard().FindItem( handles[i] );
+            wxString error;
+            if( item && item->m_Type == wxS( "track_arc" )
+                && !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateTrackArcGeometryPatch(
+                        args["geometry_patch"], error ) )
+                return errorResult( wxS( "invalid_arguments" ), error );
         }
 
         if( aKind == AI_SESSION_OPERATION_KIND::SetItemProperties )
@@ -1796,7 +1834,12 @@ nlohmann::json geometryValidationIssues( const AI_EXECUTION_SESSION& aSession )
             continue;
         }
 
-        if( item.m_Type == wxS( "track_segment" ) || item.m_Type == wxS( "shape" ) )
+        if( item.m_Type == wxS( "track_arc" ) )
+        {
+            if( !AiShadowTrackArc( geometry ) )
+                appendGeometryIssue( issues, item, "invalid_track_arc", "Copper arc needs start, mid, end and width." );
+        }
+        else if( item.m_Type == wxS( "track_segment" ) || item.m_Type == wxS( "shape" ) )
         {
             std::optional<std::pair<long long, long long>> start =
                     geometry.contains( "start" )

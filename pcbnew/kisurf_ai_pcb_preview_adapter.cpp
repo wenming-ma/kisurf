@@ -1,4 +1,5 @@
 #include <kisurf_ai_pcb_preview_adapter.h>
+#include <kisurf_ai_pcb_track_arc.h>
 
 #include <board.h>
 #include <board_item.h>
@@ -570,6 +571,23 @@ BOARD_ITEM* buildSyntheticZonePreview( BOARD& aBoard,
 
 BOARD_ITEM* buildSyntheticPreviewItem( BOARD& aBoard, const AI_OBJECT_REF& aObject )
 {
+    if( aObject.m_Type == PCB_ARC_T )
+    {
+        const auto details = parseObjectJson( aObject.m_DetailsJson );
+        if( details.value( "operation", "" ) == "track_arc_preview" )
+        {
+            auto layer = resolveLayerName( aBoard, wxString::FromUTF8( details.value( "layer", "" ) ) );
+            auto arc = std::make_unique<PCB_ARC>( &aBoard );
+            if( !layer || !details.contains( "geometry" )
+                || !KisurfLoadTrackArcPreview( *arc, details.at( "geometry" ) ) )
+                return nullptr;
+            arc->SetLayer( *layer );
+            if( auto* net = aBoard.FindNet( wxString::FromUTF8( details.value( "net", "" ) ) ) )
+                arc->SetNet( net );
+            return arc.release();
+        }
+    }
+
     std::optional<AI_SUGGESTION_OPERATION> operation =
             ParseAiSuggestionOperation( aObject.m_DetailsJson );
 

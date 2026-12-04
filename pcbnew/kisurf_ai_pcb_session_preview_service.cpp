@@ -9,6 +9,7 @@
  */
 
 #include <kisurf_ai_pcb_session_preview_service.h>
+#include <kisurf_ai_pcb_track_arc.h>
 
 #include <board.h>
 #include <class_draw_panel_gal.h>
@@ -498,6 +499,19 @@ std::optional<PREVIEW_ANCHOR_GEOMETRY> previewAnchorGeometry(
     nlohmann::json properties = parseObjectJson( aItem.m_PropertiesJson );
     PREVIEW_ANCHOR_GEOMETRY result;
 
+    if( aItem.m_Type == wxS( "track_arc" ) )
+    {
+        PCB_ARC arc( nullptr );
+        if( !KisurfLoadTrackArcPreview( arc, geometry ) )
+            return std::nullopt;
+        const BOX2I bounds = arc.GetBoundingBox();
+        result.m_WorldBounds = { double( bounds.GetLeft() ), double( bounds.GetTop() ),
+                                 double( bounds.GetRight() ), double( bounds.GetBottom() ) };
+        result.m_WorldX = arc.GetMid().x;
+        result.m_WorldY = arc.GetMid().y;
+        return result;
+    }
+
     if( aItem.m_Type == wxS( "via" ) )
     {
         if( !geometry.contains( "position" )
@@ -815,7 +829,19 @@ std::optional<AI_OBJECT_REF> previewRefForShadowItem( const AI_SHADOW_ITEM& aIte
     nlohmann::json details = nlohmann::json::object();
     KICAD_T        type = TYPE_NOT_INIT;
 
-    if( aItem.m_Type == wxS( "via" ) )
+    if( aItem.m_Type == wxS( "track_arc" ) )
+    {
+        PCB_ARC arc( nullptr );
+        if( !KisurfLoadTrackArcPreview( arc, geometry ) )
+            return std::nullopt;
+        const BOX2I box = arc.GetBoundingBox();
+        details = { { "operation", "track_arc_preview" }, { "geometry", KisurfTrackArcGeometry( arc ) },
+                    { "net", toUtf8String( aItem.m_Net ) }, { "layer", layerOrFallback( aItem ) },
+                    { "bbox", { { "x", box.GetX() }, { "y", box.GetY() },
+                                { "width", box.GetWidth() }, { "height", box.GetHeight() } } } };
+        type = PCB_ARC_T;
+    }
+    else if( aItem.m_Type == wxS( "via" ) )
     {
         std::optional<nlohmann::json> position =
                 geometry.contains( "position" ) ? previewPoint( geometry["position"] )

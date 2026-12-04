@@ -764,6 +764,13 @@ last write in both projections, including the dimensions used for preview
 objects and observation bounds. Rollback restores that state in both;
 neither editing nor observing it mutates the live board before acceptance.
 
+Distinguish routed copper arcs (`track_arc`, with start, mid, end and
+width) from straight `track_segment` items in live and hidden queries,
+counts, edits and previews. The `routing` group includes both and vias.
+A straight segment cannot use a copper arc as its parallel reference.
+Preview and replay of an existing arc must retain its native curved copper
+geometry, including after a midpoint edit. No separate model tool is needed.
+
 工具是模型影响 KiSurf 的唯一正式入口。工具描述只描述能力和参数，不写模型策略。
 
 工具定义需要表达：

@@ -1,4 +1,5 @@
 #include <kisurf/ai/ai_shadow_board.h>
+#include "ai_shadow_track_arc.h"
 
 #include <nlohmann/json.hpp>
 
@@ -67,6 +68,7 @@ std::vector<wxString> canonicalItemTypeFilters( const nlohmann::json& aValue )
     if( type == wxS( "routing" ) )
     {
         appendUniqueType( types, wxS( "track_segment" ) );
+        appendUniqueType( types, wxS( "track_arc" ) );
         appendUniqueType( types, wxS( "via" ) );
         return types;
     }
@@ -312,6 +314,15 @@ std::optional<SHADOW_BOX> itemGeometryBox( const AI_SHADOW_ITEM& aItem )
     if( geometry.is_discarded() )
         return std::nullopt;
 
+    if( aItem.m_Type == wxS( "track_arc" ) )
+    {
+        auto arc = AiShadowTrackArc( geometry );
+        if( !arc )
+            return std::nullopt;
+        const BOX2I bounds = AiShadowTrackArcBounds( *arc );
+        return SHADOW_BOX{ bounds.GetLeft(), bounds.GetTop(), bounds.GetRight(), bounds.GetBottom() };
+    }
+
     SHADOW_BOX box;
     bool hasPoint = false;
     collectGeometryBox( geometry, box, hasPoint );
@@ -367,7 +378,7 @@ void moveGeometryCoordinates( nlohmann::json& aGeometry, long long aDx, long lon
     if( !aGeometry.is_object() )
         return;
 
-    for( const char* key : { "position", "start", "end" } )
+    for( const char* key : { "position", "start", "mid", "end" } )
     {
         if( aGeometry.contains( key ) )
             movePoint( aGeometry[key], aDx, aDy );
@@ -423,7 +434,7 @@ void projectPatchedDimensions( const wxString& aType, const nlohmann::json& aPat
         copy( "diameter" );
         copy( "drill" );
     }
-    else if( aType == wxS( "track_segment" ) || aType == wxS( "shape" ) )
+    else if( aType == wxS( "track_segment" ) || aType == wxS( "track_arc" ) || aType == wxS( "shape" ) )
     {
         copy( "width" );
     }
@@ -607,6 +618,7 @@ wxString AI_SHADOW_BOARD::QueryBoardSummary() const
         { "items_total", LiveItemCount() },
         { "vias", LiveItemCountByType( wxS( "via" ) ) },
         { "track_segments", LiveItemCountByType( wxS( "track_segment" ) ) },
+        { "track_arcs", LiveItemCountByType( wxS( "track_arc" ) ) },
         { "zones", LiveItemCountByType( wxS( "zone" ) ) },
         { "shapes", LiveItemCountByType( wxS( "shape" ) ) },
         { "footprints", LiveItemCountByType( wxS( "footprint" ) ) },
@@ -771,19 +783,29 @@ bool AI_SHADOW_BOARD::MoveItemTo( const AI_SESSION_HANDLE& aHandle,
         return false;
     }
 
-    if( !geometry.contains( "position" ) || !geometry["position"].is_object() )
-        return false;
-
-    if( item->m_Type == wxS( "footprint" ) )
+    if( item->m_Type == wxS( "track_arc" ) )
     {
-        const auto from = pointFromJson( geometry["position"] );
+        auto arc = AiShadowTrackArc( geometry );
         const auto to = pointFromJson( target );
-        if( !from || !to || !translateOwnedPads( aHandle, to->first - from->first,
-                                                 to->second - from->second, aEpoch ) )
+        if( !arc || !to )
             return false;
+        const auto& center = arc->GetCenter();
+        moveGeometryCoordinates( geometry, to->first - center.x, to->second - center.y );
     }
-
-    geometry["position"] = target;
+    else
+    {
+        if( !geometry.contains( "position" ) || !geometry["position"].is_object() )
+            return false;
+        if( item->m_Type == wxS( "footprint" ) )
+        {
+            const auto from = pointFromJson( geometry["position"] );
+            const auto to = pointFromJson( target );
+            if( !from || !to || !translateOwnedPads( aHandle, to->first - from->first,
+                                                     to->second - from->second, aEpoch ) )
+                return false;
+        }
+        geometry["position"] = target;
+    }
     item->m_GeometryJson = fromJson( geometry );
     item->m_UpdatedEpoch = aEpoch;
     return true;

@@ -2498,7 +2498,7 @@ BOOST_AUTO_TEST_CASE( ChatQueryItemsProjectionIncludesTypeFilterContract )
 
     const nlohmann::json& scalarEnum = itemType["oneOf"][0]["enum"];
     const nlohmann::json canonicalTypes = nlohmann::json::array(
-            { "routing", "track_segment", "via", "zone", "footprint",
+            { "routing", "track_segment", "track_arc", "via", "zone", "footprint",
               "pad", "shape", "drawing", "item" } );
     BOOST_CHECK_EQUAL( scalarEnum.dump(), canonicalTypes.dump() );
     BOOST_CHECK( std::find( scalarEnum.begin(), scalarEnum.end(), "tracks" )

@@ -55,9 +55,12 @@ def load_fixture(path):
 
 
 class Probe(ThreadingHTTPServer):
-    def __init__(self, port, target, resume=None):
+    def open_fixture(self, resume):
         self.board = resume.resolve(strict=True) if resume else prepare("UNDO-QA-" + uuid.uuid4().hex)
         self.marker, self.fp, self.guard, self.pads = load_fixture(self.board)
+
+    def __init__(self, port, target, resume=None):
+        self.open_fixture(resume)
         super().__init__(("127.0.0.1", port), Handler)
         self.run_id = uuid.uuid4().hex
         self.target = target

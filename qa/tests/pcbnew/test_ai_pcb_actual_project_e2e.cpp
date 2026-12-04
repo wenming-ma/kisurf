@@ -2295,6 +2295,131 @@ BOOST_AUTO_TEST_CASE( PicProgrammerTypedTrackWidthsRejectInvalidPatchesAndRespec
 }
 
 
+BOOST_AUTO_TEST_CASE( StickHubCopperArcsStayCurvedInQueriesGhostsAndReplay )
+{
+    auto board = KI_TEST::ReadBoardFromFileOrStream( demoBoardPath( "stickhub/StickHub.kicad_pcb" ) );
+    BOOST_REQUIRE( board );
+    std::map<KIID, VECTOR2I> mids;
+    size_t straight = 0;
+    PCB_ARC* arc = nullptr;
+    for( PCB_TRACK* track : board->Tracks() )
+    {
+        if( auto* curved = dynamic_cast<PCB_ARC*>( track ) )
+        {
+            mids.emplace( curved->m_Uuid, curved->GetMid() );
+            arc = curved;
+        }
+        straight += track->Type() == PCB_TRACE_T;
+    }
+    BOOST_REQUIRE( arc && straight > 0 );
+    BOOST_REQUIRE_EQUAL( mids.size(), 180 );
+    TOOL_MANAGER manager;
+    manager.SetEnvironment( board.get(), nullptr, nullptr, nullptr, nullptr );
+    KISURF_AI_PCB_SESSION_APPLY_ADAPTER live( *board, manager );
+    KISURF_AI_PCB_SESSION_SHADOW_SEEDER seeder( *board );
+    AI_SESSION_TOOL_CALL_HANDLER handler( makeLocalPythonWorker(), &live, nullptr, &seeder );
+    handler.SetDirectLiveApplyAfterMutation( true );
+    auto hidden = makeActualProjectSession();
+    seeder.Seed( hidden );
+    auto query = [&]( const std::string& type )
+    {
+        return resultPayload( handler.HandleToolCall( liveToolRequest(), liveToolCall( "kisurf_query_items",
+                { { "filter", { { "type", type }, { "max_items", 1000 } } } } ) ) );
+    };
+    const auto rows = query( "track_arc" ).at( "items" );
+    BOOST_REQUIRE_EQUAL( rows.size(), mids.size() );
+    for( const auto& row : rows )
+    {
+        const auto id = KIID( wxString::FromUTF8( row.at( "uuid" ).get<std::string>() ) );
+        const auto& mid = row.at( "geometry" ).at( "mid" );
+        BOOST_CHECK( mids.at( id ) == VECTOR2I( mid.at( "x" ).get<int>(), mid.at( "y" ).get<int>() ) );
+    }
+    BOOST_CHECK_EQUAL( query( "track_segment" ).at( "total_count" ).get<size_t>(), straight );
+    BOOST_CHECK_EQUAL( query( "routing" ).at( "total_count" ).get<size_t>(), board->Tracks().size() );
+    BOOST_CHECK_EQUAL( hidden.ShadowBoard().LiveItemCountByType( "track_arc" ), mids.size() );
+    BOOST_CHECK_EQUAL( hidden.ShadowBoard().LiveItemCountByType( "track_segment" ), straight );
+
+    auto handle = hidden.ResolveAlias( "live:" + arc->m_Uuid.AsString() );
+    BOOST_REQUIRE( handle );
+    const auto start = arc->GetStart(), end = arc->GetEnd(), mid = arc->GetMid();
+    const auto adjusted = mid + VECTOR2I( 8000, 3000 );
+    const int width = arc->GetWidth() + 10000;
+    const auto original = hidden.Checkpoint( "before moving arc" );
+    const auto center = arc->GetPosition() + VECTOR2I( 19000, 26000 );
+    auto move = hidden.BeginStep( "translate arc by its native center" );
+    BOOST_REQUIRE( executeJson( hidden, AI_SESSION_OPERATION_KIND::MoveItems,
+            { { "handles", { handleJson( *handle ) } },
+              { "target_positions", { { "x", center.x }, { "y", center.y } } } } ).m_Ok );
+    hidden.EndStep( move );
+    auto geometry = nlohmann::json::parse( hidden.ShadowBoard().FindItem( *handle )->m_GeometryJson.ToStdString() );
+    BOOST_CHECK_EQUAL( geometry.at( "mid" ).at( "x" ).get<int>(), mid.x + 19000 );
+    BOOST_CHECK_EQUAL( geometry.at( "mid" ).at( "y" ).get<int>(), mid.y + 26000 );
+    BOOST_REQUIRE( hidden.RollbackTo( original ) );
+    auto step = hidden.BeginStep( "edit a routed copper arc" );
+    auto parallel = executeJson( hidden, AI_SESSION_OPERATION_KIND::CreateTrackSegment,
+            { { "parallel_to", handleJson( *handle ) }, { "offset", { { "x", 1000 }, { "y", 1000 } } } } );
+    BOOST_CHECK( !parallel.m_Ok && parallel.m_ErrorCode == "invalid_arguments" );
+    auto patch = [&]( const nlohmann::json& geometry )
+    {
+        return executeJson( hidden, AI_SESSION_OPERATION_KIND::UpdateItemGeometry,
+                { { "handle", handleJson( *handle ) }, { "geometry_patch", geometry } } );
+    };
+    BOOST_CHECK( !patch( { { "width", width }, { "mid", { { "x", 8000 } } } } ).m_Ok );
+    BOOST_CHECK( hidden.Journal().Operations().empty() );
+    BOOST_REQUIRE( patch( { { "width", width }, { "mid", { { "x", adjusted.x }, { "y", adjusted.y } } } } ).m_Ok );
+    hidden.EndStep( step );
+    KIGFX::VIEW view;
+    KISURF_AI_PCB_SESSION_PREVIEW_SERVICE service( *board, view );
+    KISURF_AI_PCB_OBJECT_RESOLVER resolver( *board );
+    KISURF_AI_PCB_PREVIEW_ADAPTER preview( resolver, view );
+    auto refs = service.BoardPreviewObjects( hidden );
+    BOOST_REQUIRE( refs && refs->size() == 1 );
+    preview.BeginPreview( 1 );
+    preview.ShowObject( 1, refs->front() );
+    BOOST_REQUIRE_EQUAL( preview.PreviewedItems().size(), 1 );
+    auto* ghost = dynamic_cast<PCB_ARC*>( preview.PreviewedItems().front() );
+    BOOST_REQUIRE( ghost && ghost != arc );
+    BOOST_CHECK( ghost->GetStart() == start && ghost->GetMid() == adjusted && ghost->GetEnd() == end );
+    BOOST_CHECK_EQUAL( ghost->GetWidth(), width );
+    BOOST_CHECK_EQUAL( ghost->GetNetCode(), arc->GetNetCode() );
+    BOOST_CHECK_EQUAL( ghost->GetLayer(), arc->GetLayer() );
+    const auto ghostBox = ghost->GetBoundingBox();
+    const auto findsArc = [&]( int x )
+    {
+        nlohmann::json filter{ { "type", "track_arc" }, { "handle", handleJson( *handle ) },
+                { "bbox", { { "x", x }, { "y", ghostBox.GetTop() }, { "width", 0 }, { "height", 0 } } } };
+        return !hidden.ShadowBoard().QueryItems( wxString::FromUTF8( filter.dump() ) ).empty();
+    };
+    BOOST_CHECK( findsArc( ghostBox.GetLeft() ) );
+    BOOST_CHECK( !findsArc( ghostBox.GetRight() + 1 ) );
+    preview.ClearPreview( 1 );
+    BOOST_CHECK( arc->GetMid() == mid && arc->GetWidth() != width );
+    const auto accepted = AI_ACCEPT_APPLIER::Apply( hidden, "actual-project-demo-hash", hidden.ContextVersion(), live );
+    BOOST_REQUIRE( accepted.m_Ok && accepted.m_BoardMutated );
+    BOOST_CHECK( arc->GetStart() == start && arc->GetMid() == adjusted && arc->GetEnd() == end );
+    BOOST_CHECK( arc->GetBoundingBox() == ghostBox );
+    BOOST_CHECK_EQUAL( arc->GetWidth(), width );
+    for( PCB_TRACK* track : board->Tracks() )
+    {
+        if( auto* other = dynamic_cast<PCB_ARC*>( track ); other && other != arc )
+            BOOST_CHECK( other->GetMid() == mids.at( other->m_Uuid ) );
+    }
+    auto oldVias = boardVias( *board ).size();
+    auto removed = handler.HandleToolCall( liveToolRequest(), liveScriptOperationCall(
+            { { "kind", "pcb.delete_items" },
+              { "arguments", { { "filter", { { "type", "track_segment" } } } } } } ) );
+    BOOST_REQUIRE_MESSAGE( removed.m_Executed && removed.m_ErrorCode.empty(), removed.m_ResultJson );
+    BOOST_CHECK_EQUAL( board->Tracks().size(), mids.size() + oldVias );
+    BOOST_CHECK_EQUAL( boardVias( *board ).size(), oldVias );
+    for( const auto& [id, oldMid] : mids )
+    {
+        const auto* retained = dynamic_cast<const PCB_ARC*>( board->ResolveItem( id, true ) );
+        BOOST_REQUIRE( retained );
+        BOOST_CHECK( retained->GetMid() == ( id == arc->m_Uuid ? adjusted : oldMid ) );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( PicProgrammerHiddenRoutingDimensionsMatchGhostsRollbackAndReplay )
 {
     auto board = KI_TEST::ReadBoardFromFileOrStream(

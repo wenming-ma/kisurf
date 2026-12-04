@@ -501,6 +501,15 @@ receipt, reads back the unchanged item, sets the F.Cu track widths to
 runtime environment for an independent byte-for-byte check. Stop the
 loopback server with GET `/finish`.
 
+For **Chat copper arc edits**, run `qa/tools/pcbnew_tools/chat_copper_arc_probe.py --port 0`
+with KiCad's Python. Open the printed StickHub copy from Visual Studio, disable
+Next Action and use the printed loopback URL with a disposable profile and key
+`local-qa`. Send the printed `INSPECT` prompt, then `BEND`. The first checks the
+board marker and the inventory of 180 copper arcs; the second moves one arc's
+midpoint and reads back its geometry. Save the board, stop the probe with GET
+`/finish`, then run it with `--verify <saved-board> --cli <matching-kicad-cli.exe>`.
+The entire saved board must match an independent native edit byte for byte.
+
 For **Chat edits and native Undo**, run
 `qa/tools/pcbnew_tools/chat_native_undo_probe.py --target footprint` with KiCad's
 Python. Open the printed temporary PCB in the Visual Studio-launched editor.

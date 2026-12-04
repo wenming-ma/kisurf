@@ -30,7 +30,7 @@ constexpr int RUN_SCRIPT_QUERY_ITEM_LIMIT = 1000;
 nlohmann::json currentBoardItemTypeFilterEnumJson()
 {
     return nlohmann::json::array(
-            { "routing", "track_segment", "via", "zone", "footprint",
+            { "routing", "track_segment", "track_arc", "via", "zone", "footprint",
               "pad", "shape", "drawing", "item" } );
 }
 
@@ -211,7 +211,7 @@ nlohmann::json pointSchema( const char* aDescription )
                                    { "enum",
                                      nlohmann::json::array(
                                              { "center", "position", "start", "end",
-                                               "midpoint", "bbox_min", "bbox_max",
+                                               "mid", "midpoint", "bbox_min", "bbox_max",
                                                "min", "max" } ) } } },
                                { "offset", offsetPoint } } },
                            { "required",
@@ -490,6 +490,7 @@ const std::map<std::string, nlohmann::json>& typedPropertySchemas()
         std::map<std::string, JSON> fields = {
             { "via", { { "diameter", positive }, { "drill", positive } } },
             { "track_segment", { { "width", positive } } },
+            { "track_arc", { { "width", positive } } },
             { "shape", { { "width", nonnegative }, { "fill", { { "type", "boolean" } } } } },
             { "zone", { { "clearance", nonnegative }, { "priority", nonnegative },
                         { "fill_mode", { { "enum", { "solid", "hatch_pattern", "copper_thieving" } } } } } },
@@ -920,11 +921,14 @@ nlohmann::json queryResultShapesJson()
             { "summary_path", "payload['summary']" },
             { "summary_fields",
               nlohmann::json::array(
-                      { "items_total", "track_segments", "vias", "zones",
+                      { "items_total", "track_segments", "track_arcs", "vias", "zones",
                         "footprints", "pads", "nets" } ) } } },
         { "item_geometry_by_type",
           { { "track_segment",
               { { "start", point }, { "end", point },
+                { "width", { { "type", "integer" } } } } },
+            { "track_arc",
+              { { "start", point }, { "mid", point }, { "end", point },
                 { "width", { { "type", "integer" } } } } },
             { "via",
               { { "position", point },
@@ -1037,6 +1041,39 @@ bool ValidateDeleteFilter( const nlohmann::json& aFilter, wxString& aError )
 
     aError = wxS( "DeleteItems filter" ) + errors.FirstError();
     return false;
+}
+
+
+bool ValidateTrackArcGeometryPatch( const nlohmann::json& aPatch, wxString& aError )
+{
+    if( !aPatch.is_object() || aPatch.empty() )
+    {
+        aError = wxS( "track_arc geometry_patch requires at least one field." );
+        return false;
+    }
+
+    auto iu = []( const nlohmann::json& n )
+    {
+        if( n.is_number_unsigned() )
+            return n.get<uint64_t>() <= INT_MAX;
+        return n.is_number_integer() && n.get<int64_t>() >= INT_MIN && n.get<int64_t>() <= INT_MAX;
+    };
+
+    for( const auto& [key, value] : aPatch.items() )
+    {
+        if( key == "width" && iu( value ) && value > 0 )
+            continue;
+        if( ( key == "start" || key == "mid" || key == "end" ) && value.is_object()
+            && value.size() == 2 && value.contains( "x" ) && value.contains( "y" )
+            && iu( value.at( "x" ) ) && iu( value.at( "y" ) ) )
+            continue;
+
+        aError = wxS( "Invalid track_arc geometry field: " ) + wxString::FromUTF8( key )
+                 + wxS( ". Expected start/mid/end {x, y} in integer nm, or a positive width." );
+        return false;
+    }
+
+    return true;
 }
 
 

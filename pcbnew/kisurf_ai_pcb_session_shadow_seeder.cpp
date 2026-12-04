@@ -1,4 +1,5 @@
 #include <kisurf_ai_pcb_session_shadow_seeder.h>
+#include <kisurf_ai_pcb_track_arc.h>
 
 #include <board.h>
 #include <board_connected_item.h>
@@ -326,6 +327,13 @@ void KISURF_AI_PCB_SESSION_SHADOW_SEEDER::Seed( AI_EXECUTION_SESSION& aSession )
             };
             upsertLiveItem( aSession, *via, wxS( "via" ), geometry, wxEmptyString,
                             { LSET::Name( topLayer ), LSET::Name( bottomLayer ) } );
+            continue;
+        }
+
+        if( auto* arc = dynamic_cast<PCB_ARC*>( track ) )
+        {
+            upsertLiveItem( aSession, *arc, wxS( "track_arc" ), KisurfTrackArcGeometry( *arc ),
+                            LSET::Name( arc->GetLayer() ), { LSET::Name( arc->GetLayer() ) } );
             continue;
         }
 

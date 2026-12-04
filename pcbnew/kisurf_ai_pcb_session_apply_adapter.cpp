@@ -1,4 +1,5 @@
 #include <kisurf_ai_pcb_session_apply_adapter.h>
+#include <kisurf_ai_pcb_track_arc.h>
 
 #include <board.h>
 #include <board_commit.h>
@@ -923,6 +924,9 @@ bool replaceZoneOutline( ZONE& aZone, const nlohmann::json& aPatch, wxString& aE
 bool updateItemGeometry( BOARD_ITEM& aItem, const nlohmann::json& aPatch,
                          wxString& aError )
 {
+    if( PCB_ARC* arc = dynamic_cast<PCB_ARC*>( &aItem ) )
+        return KisurfApplyTrackArcPatch( *arc, aPatch, aError );
+
     if( PCB_VIA* via = dynamic_cast<PCB_VIA*>( &aItem ) )
     {
         if( aPatch.contains( "position" ) )
@@ -1282,7 +1286,7 @@ wxString normalizedDirectTypeFilterValue( wxString aType )
 const std::vector<wxString>& validDirectTypeFilterValues()
 {
     static const std::vector<wxString> values = {
-        wxS( "routing" ), wxS( "track_segment" ), wxS( "via" ),
+        wxS( "routing" ), wxS( "track_segment" ), wxS( "track_arc" ), wxS( "via" ),
         wxS( "zone" ), wxS( "footprint" ), wxS( "pad" ),
         wxS( "shape" ), wxS( "drawing" ), wxS( "item" )
     };
@@ -1424,6 +1428,9 @@ nlohmann::json directBoxJson( const BOX2I& aBox )
 
 wxString directItemType( const BOARD_ITEM& aItem )
 {
+    if( aItem.Type() == PCB_ARC_T )
+        return wxS( "track_arc" );
+
     if( dynamic_cast<const PCB_VIA*>( &aItem ) )
         return wxS( "via" );
 
@@ -1476,6 +1483,9 @@ wxString directLayerName( const BOARD_ITEM& aItem )
 
 nlohmann::json directGeometryJson( const BOARD_ITEM& aItem )
 {
+    if( const auto* arc = dynamic_cast<const PCB_ARC*>( &aItem ) )
+        return KisurfTrackArcGeometry( *arc );
+
     if( const PCB_VIA* via = dynamic_cast<const PCB_VIA*>( &aItem ) )
     {
         PCB_LAYER_ID topLayer = F_Cu;
@@ -1602,6 +1612,16 @@ std::optional<VECTOR2I> directItemAnchorPoint( const BOARD_ITEM& aItem,
 {
     const nlohmann::json geometry = directGeometryJson( aItem );
 
+    if( aItem.Type() == PCB_ARC_T )
+    {
+        if( aAnchor == "position" || aAnchor == "center" )
+            return aItem.GetPosition();
+        if( aAnchor == "bbox_min" || aAnchor == "min" )
+            return aItem.GetBoundingBox().GetOrigin();
+        if( aAnchor == "bbox_max" || aAnchor == "max" )
+            return aItem.GetBoundingBox().GetEnd();
+    }
+
     if( aAnchor == "position" )
         return directGeometryFieldPoint( geometry, "position" );
 
@@ -1610,6 +1630,9 @@ std::optional<VECTOR2I> directItemAnchorPoint( const BOARD_ITEM& aItem,
 
     if( aAnchor == "end" )
         return directGeometryFieldPoint( geometry, "end" );
+
+    if( aItem.Type() == PCB_ARC_T && ( aAnchor.empty() || aAnchor == "mid" || aAnchor == "midpoint" ) )
+        return directGeometryFieldPoint( geometry, "mid" );
 
     if( aAnchor == "center" || aAnchor == "midpoint" || aAnchor.empty() )
     {
@@ -1710,6 +1733,7 @@ std::vector<wxString> directTypeAliases( wxString aType )
     if( aType == wxS( "routing" ) )
     {
         add( wxS( "track_segment" ) );
+        add( wxS( "track_arc" ) );
         add( wxS( "via" ) );
         return types;
     }
@@ -2295,7 +2319,7 @@ bool resolveDirectParallelTrackShortcutInPlace( BOARD& aBoard, nlohmann::json& a
 
     PCB_TRACK* track = dynamic_cast<PCB_TRACK*>( *item );
 
-    if( !track || dynamic_cast<PCB_VIA*>( *item ) )
+    if( !track || track->Type() != PCB_TRACE_T )
     {
         aError = wxS( "parallel_to requires a track segment item." );
         return false;
@@ -3330,10 +3354,13 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::QueryCurrentBoardSummary()
                                   wxS( "PCB editor has no current board." ) );
 
     BOARD& board = *m_Board;
-    const size_t trackSegments =
-            queryDirectBoardItems( board, { { "type", "track_segment" } } ).size();
-    const size_t vias =
-            queryDirectBoardItems( board, { { "type", "via" } } ).size();
+    size_t trackSegments = 0, trackArcs = 0, vias = 0;
+    for( const PCB_TRACK* track : board.Tracks() )
+    {
+        trackSegments += track->Type() == PCB_TRACE_T;
+        trackArcs += track->Type() == PCB_ARC_T;
+        vias += track->Type() == PCB_VIA_T;
+    }
     size_t namedNets = 0;
 
     for( NETINFO_ITEM* net : board.GetNetInfo() )
@@ -3348,6 +3375,7 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::QueryCurrentBoardSummary()
           { { "items_total", queryDirectBoardItems( board, nlohmann::json::object() ).size() },
             { "vias", vias },
             { "track_segments", trackSegments },
+            { "track_arcs", trackArcs },
             { "zones", board.Zones().size() },
             { "footprints", board.Footprints().size() },
             { "pads", board.GetPads().size() },
@@ -3765,6 +3793,20 @@ KISURF_AI_PCB_SESSION_APPLY_ADAPTER::RunCurrentBoardAtomicOperation(
         if( items.empty() )
             return fail( wxS( "invalid_handle" ),
                          wxS( "Operation did not resolve any current-board items." ) );
+
+        if( aKind == AI_SESSION_OPERATION_KIND::UpdateItemGeometry )
+        {
+            const auto patch = args.find( "geometry_patch" );
+            for( const BOARD_ITEM* item : items )
+            {
+                if( item->Type() != PCB_ARC_T )
+                    continue;
+                if( patch == args.end() )
+                    return fail( wxS( "invalid_arguments" ), wxS( "track_arc requires geometry_patch." ) );
+                if( !KISURF_AI_SCRIPT_TOOL_CONTRACT::ValidateTrackArcGeometryPatch( *patch, error ) )
+                    return fail( wxS( "invalid_arguments" ), error );
+            }
+        }
 
         if( aKind == AI_SESSION_OPERATION_KIND::SetItemProperties )
         {
