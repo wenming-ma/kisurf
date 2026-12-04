@@ -43,6 +43,8 @@
 #include <netinfo.h>
 #include <pad.h>
 #include <pcb_track.h>
+#include <router/pns_kicad_iface.h>
+#include <router/pns_placement_algo.h>
 #include <footprint.h>
 #include <tool/tool_manager.h>
 #include <view/view.h>
@@ -617,6 +619,65 @@ BOOST_AUTO_TEST_CASE( PicProgrammerSeederMatchesLoadedBoardTrackAndViaCounts )
             nlohmann::json::parse( session.ShadowBoard().QueryBoardSummary().ToStdString() );
     BOOST_CHECK_EQUAL( summary["track_segments"].get<size_t>(), 370 );
     BOOST_CHECK_EQUAL( summary["vias"].get<size_t>(), 6 );
+}
+
+
+BOOST_AUTO_TEST_CASE( Ecc83NativeRouteBoundariesExcludeHoverAndRefusedFixes )
+{
+    KI_TEST::TEMPORARY_DIRECTORY tmp( "kisurf-ecc83-route-", "" );
+    for( const char* name : { "ecc83-pp_v2.kicad_pcb", "ecc83-pp_v2.kicad_pro" } )
+        std::filesystem::copy_file( demoBoardPath( std::string( "ecc83/" ) + name ), tmp.GetPath() / name );
+    SETTINGS_MANAGER settings;
+    const wxString projectFile = ( tmp.GetPath() / "ecc83-pp_v2.kicad_pro" ).wstring();
+    settings.LoadProject( projectFile );
+    auto* project = settings.GetProject( projectFile );
+    BOOST_REQUIRE( project );
+    auto board = BOARD_LOADER::Load( ( tmp.GetPath() / "ecc83-pp_v2.kicad_pcb" ).wstring(),
+                                     PCB_IO_MGR::KICAD_SEXP, project );
+    BOOST_REQUIRE( board );
+    auto* fp = board->FindFootprintByReference( "C1" );
+    BOOST_REQUIRE( fp );
+    auto* pad = fp->FindPadByNumber( "1" );
+    BOOST_REQUIRE( pad );
+    const auto start = pad->GetPosition(), end = start + VECTOR2I( 3000000, 0 );
+    PNS_KICAD_IFACE_BASE iface;
+    PNS::ROUTING_SETTINGS routeSettings( nullptr, "route" );
+    PNS::ROUTER router;
+    iface.SetBoard( board.get() );
+    router.SetInterface( &iface );
+    router.LoadSettings( &routeSettings );
+    router.SyncWorld();
+    const int layer = iface.GetPNSLayerFromBoardLayer( F_Cu );
+    auto* item = router.GetWorld()->FindItemByParent( pad );
+    BOOST_REQUIRE( item );
+    PNS::SIZES_SETTINGS sizes;
+    sizes.SetTrackWidth( 863600 );
+    router.UpdateSizes( sizes );
+    std::vector<bool> events;
+    router.SetRoutingBoundaryHandler( [&] { events.push_back( router.RoutingInProgress() ); } );
+
+    BOOST_REQUIRE( router.StartRouting( start, item, layer ) );
+    BOOST_CHECK( router.Move( start, item ) );
+    BOOST_CHECK( !router.FixRoute( start, nullptr, false, false ) );
+    BOOST_REQUIRE_EQUAL( events.size(), 1 );
+    BOOST_REQUIRE( router.Move( end, nullptr ) );
+    BOOST_CHECK_EQUAL( events.size(), 1 );
+    BOOST_CHECK( !router.FixRoute( end, nullptr, false, false ) ); // continues from the fixed point
+    BOOST_REQUIRE( router.Placer()->CurrentStart() == end );
+    BOOST_CHECK_EQUAL( events.size(), 2 );
+    router.UndoLastSegment();
+    BOOST_CHECK( router.Placer()->CurrentStart() == start );
+    BOOST_CHECK_EQUAL( events.size(), 3 );
+    router.StopRouting();
+    router.StopRouting();
+    BOOST_REQUIRE_EQUAL( events.size(), 4 );
+    BOOST_CHECK( !events.back() );
+    BOOST_REQUIRE( router.StartRouting( start, item, layer ) );
+    BOOST_CHECK_EQUAL( events.size(), 5 );
+    BOOST_REQUIRE( router.Move( end, nullptr ) );
+    BOOST_REQUIRE( router.FixRoute( end, nullptr, true, false ) );
+    router.StopRouting();
+    BOOST_CHECK_EQUAL( events.size(), 6 );
 }
 
 

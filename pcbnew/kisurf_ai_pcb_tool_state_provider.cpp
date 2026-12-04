@@ -461,6 +461,7 @@ void mergeRouterContext( nlohmann::json& aModeContext, const BOARD* aBoard,
     if( router->Sizes().ViaDrill() > 0 )
         aModeContext["via_drill"] = router->Sizes().ViaDrill();
 
+    aModeContext["routing_slot"] = routerTool->RoutingSlot();
     aModeContext["start"] = pointJson( placer->CurrentStart() );
     aModeContext["current_end"] = pointJson( placer->CurrentEnd() );
 

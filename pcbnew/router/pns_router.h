@@ -22,6 +22,7 @@
 #ifndef __PNS_ROUTER_H
 #define __PNS_ROUTER_H
 
+#include <functional>
 #include <list>
 #include <memory>
 #include <optional>
@@ -167,6 +168,16 @@ public:
     void SyncWorld();
 
     bool RoutingInProgress() const;
+    void SetRoutingBoundaryHandler( std::function<void()> aHandler )
+    {
+        m_routingBoundaryHandler = std::move( aHandler );
+    }
+    // Only settled routing transitions, never speculative moves or failed fixes.
+    void NotifyRoutingBoundary() const
+    {
+        if( m_routingBoundaryHandler )
+            m_routingBoundaryHandler();
+    }
     bool StartRouting( const VECTOR2I& aP, ITEM* aItem, int aLayer );
     bool Move( const VECTOR2I& aP, ITEM* aItem );
     bool Finish();
@@ -261,6 +272,7 @@ private:
 private:
     BOX2I                           m_visibleViewArea;
     RouterState                     m_state;
+    std::function<void()>           m_routingBoundaryHandler;
 
     std::unique_ptr<NODE>           m_world;
     NODE*                           m_lastNode;

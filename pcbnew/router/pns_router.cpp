@@ -471,6 +471,7 @@ bool ROUTER::StartRouting( const VECTOR2I& aP, ITEM* aStartItem, int aLayer )
     if( m_placer->Start( aP, aStartItem ) )
     {
         m_state = ROUTE_TRACK;
+        NotifyRoutingBoundary();
 
         if( m_logger )
         {
@@ -977,6 +978,7 @@ void ROUTER::StopRouting()
     if( !RoutingInProgress() )
         return;
 
+    const bool wasRoutingTrack = m_state == ROUTE_TRACK;
     m_placer.reset();
     m_dragger.reset();
 
@@ -985,6 +987,8 @@ void ROUTER::StopRouting()
     m_state = IDLE;
     m_world->KillChildren();
     m_world->ClearRanks();
+    if( wasRoutingTrack )
+        NotifyRoutingBoundary();
 }
 
 

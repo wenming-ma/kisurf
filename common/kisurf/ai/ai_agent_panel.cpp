@@ -1678,8 +1678,7 @@ bool AiAgentActivityIsNextActionSemanticBoundary(
 
 bool activeToolStateNeedsNextActionTick( AI_TOOL_STATE_KIND aKind )
 {
-    return aKind == AI_TOOL_STATE_KIND::RoutingTrack
-           || aKind == AI_TOOL_STATE_KIND::PlacingVia
+    return aKind == AI_TOOL_STATE_KIND::PlacingVia
            || aKind == AI_TOOL_STATE_KIND::PlacingFootprint
            || aKind == AI_TOOL_STATE_KIND::DrawingZone
            || aKind == AI_TOOL_STATE_KIND::DrawingShape;
@@ -1790,6 +1789,10 @@ bool AiAgentSnapshotNeedsNextActionTick( const AI_CONTEXT_SNAPSHOT& aSnapshot )
 
     if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::PlacingFootprint )
         return stableSemanticModeContext( aSnapshot.m_ToolState ).contains( "pending_footprint" );
+
+    if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack
+        && stableSemanticModeContext( aSnapshot.m_ToolState ).contains( "start" ) )
+        return true;
 
     if( activeToolStateNeedsNextActionTick( aSnapshot.m_ToolState.m_Kind ) )
         return true;

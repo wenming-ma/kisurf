@@ -742,6 +742,8 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickTargetsActiveSemanticStates )
     routing.m_EditorKind = AI_EDITOR_KIND::Pcb;
     routing.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Pcb;
     routing.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::RoutingTrack;
+    BOOST_CHECK( !AiAgentSnapshotNeedsNextActionTick( routing ) );
+    routing.m_ToolState.m_ModeContextJson = wxS( R"({"start":{"x":1,"y":2}})" );
     BOOST_CHECK( AiAgentSnapshotNeedsNextActionTick( routing ) );
 
     AI_CONTEXT_SNAPSHOT placing;
@@ -977,6 +979,29 @@ BOOST_AUTO_TEST_CASE( AgentPanelNextActionTickFingerprintIgnoresPlacementCursorR
 
     BOOST_CHECK_EQUAL( AiAgentNextActionTickFingerprint( movedZone ),
                        AiAgentNextActionTickFingerprint( zone ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( RoutingSlotRejectsPreviousAttemptAtTheSamePadButSurvivesHover )
+{
+    AI_CONTEXT_SNAPSHOT snapshot;
+    snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
+    snapshot.m_ToolState.m_Kind = AI_TOOL_STATE_KIND::RoutingTrack;
+    auto keys = [&]( int slot, int hoverX )
+    {
+        nlohmann::json mode = { { "routing_slot", slot }, { "net", "GND" }, { "layer", "F.Cu" },
+                                { "start", { { "x", 50 }, { "y", 100 } } },
+                                { "current_end", { { "x", hoverX }, { "y", 100 } } } };
+        snapshot.m_ToolState.m_ModeContextJson = wxString::FromUTF8( mode.dump() );
+        return std::make_pair( AiAgentNextActionTickFingerprint( snapshot ),
+                AiNextActionContextVersionFromSnapshot( snapshot, 7 ).DependencyFingerprint() );
+    };
+    const auto first = keys( 1, 10 ), moved = keys( 1, 20 ), restarted = keys( 3, 20 );
+    BOOST_CHECK( first == moved );
+    BOOST_CHECK( first.first != restarted.first );
+    BOOST_CHECK( first.second != restarted.second );
+    BOOST_CHECK( AiAgentNextActionSlotChange( first.first, restarted.first, true )
+                 == AI_NEXT_ACTION_SLOT_CHANGE::Supersede );
 }
 
 

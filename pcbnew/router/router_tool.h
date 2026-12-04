@@ -59,6 +59,7 @@ public:
      *         tool is activated and idle.
      */
     bool RoutingInProgress();
+    uint64_t RoutingSlot() const { return m_routingSlot; }
 
     bool FixReviewedPath( const std::vector<VECTOR2I>& aPoints, int aNetCode,
                           PCB_LAYER_ID aLayer, int aWidth, wxString& aError );
@@ -110,6 +111,7 @@ private:
     bool                         m_inRouteSelected;
 
     bool                         m_startWithVia;         // User pressed V before routing started
+    uint64_t                     m_routingSlot = 0;
 };
 
 #endif

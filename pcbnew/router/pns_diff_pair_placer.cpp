@@ -874,6 +874,7 @@ bool DIFF_PAIR_PLACER::FixRoute( const VECTOR2I& aP, ITEM* aEndItem, bool aForce
     {
         m_hasFixedAnything = true;
         initPlacement();
+        Router()->NotifyRoutingBoundary();
         return false;
     }
 }

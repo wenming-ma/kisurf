@@ -701,7 +701,14 @@ bool ROUTER_TOOL::Init()
 void ROUTER_TOOL::Reset( RESET_REASON aReason )
 {
     if( aReason == RUN )
+    {
         TOOL_BASE::Reset( aReason );
+        m_router->SetRoutingBoundaryHandler( [this]()
+        {
+            ++m_routingSlot;
+            getEditFrame<PCB_EDIT_FRAME>()->NotifyAiPanelSemanticStateChanged( wxS( "routing_boundary" ) );
+        } );
+    }
 }
 
 // Saves the complete event log and the dump of the PCB, allowing us to

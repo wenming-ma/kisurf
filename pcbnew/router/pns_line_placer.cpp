@@ -1603,6 +1603,11 @@ bool LINE_PLACER::fixRoute( ITEM* aEndItem, bool aForceFinish, bool fixAll )
     bool realEnd = false;
 
     LINE pl = Trace();
+    // Trace() keeps one zero-length segment to display a blocked or stationary head.
+    // Ignore an empty intermediate landing; leave endpoint, finish and via handling intact.
+    if( !aEndItem && !aForceFinish && !pl.EndsWithVia() && pl.SegmentCount() == 1 && !pl.CLine().ArcCount()
+        && pl.CLine().CPoint( 0 ) == pl.CLine().CLastPoint() )
+        return false;
 
     if( Settings().Mode() == RM_MarkObstacles )
     {
@@ -1790,6 +1795,7 @@ bool LINE_PLACER::fixRoute( ITEM* aEndItem, bool aForceFinish, bool fixAll )
         m_mouseTrailTracer.SetDefaultDirections( lastSegDir, DIRECTION_45::UNDEFINED );
 
         m_placementCorrect = true;
+        Router()->NotifyRoutingBoundary();
     }
     else
     {
@@ -1844,6 +1850,7 @@ std::optional<VECTOR2I> LINE_PLACER::UnfixRoute()
     m_lastNode = m_currentNode->Branch();
 
     m_fixedWorld = m_currentNode;
+    Router()->NotifyRoutingBoundary();
     return ret;
 }
 

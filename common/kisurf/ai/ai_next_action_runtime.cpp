@@ -2482,7 +2482,7 @@ wxString nextActionConversationKey( const AI_SEMANTIC_EVENT& aEvent )
 
     nlohmann::json stableMode = nlohmann::json::object();
 
-    for( const char* field : { "net", "layer", "width", "start", "source",
+    for( const char* field : { "net", "layer", "width", "start", "routing_slot", "source",
                                "footprint", "symbol", "component",
                                "placeable_kind", "zone_type", "table_id",
                                "row_id", "column_id" } )
@@ -9560,7 +9560,7 @@ AI_NEXT_ACTION_CONTEXT_VERSION AiNextActionContextVersionFromSnapshot(
         if( aSnapshot.m_ToolState.m_Kind == AI_TOOL_STATE_KIND::RoutingTrack )
         {
             const auto mode = parseObjectBody( aSnapshot.m_ToolState.m_ModeContextJson );
-            for( const char* key : { "start", "net", "layer", "width", "placing_via" } )
+            for( const char* key : { "routing_slot", "start", "net", "layer", "width", "placing_via" } )
                 if( mode.contains( key ) )
                     work[key] = mode[key];
         }

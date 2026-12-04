@@ -1019,7 +1019,11 @@ The PCB editor's user-level tool stack owns the active placement action.
 Clearing the selection, activating a generic drawing coroutine or moving the
 cursor does not replace that action. Once the native tool is popped, a prior
 command name must not resurrect a via placement. A routing tool must also
-have a fixed start before opening a routing episode.
+have a fixed start before opening a routing episode. The native router signals
+successful start, intermediate fix, unfix and end transitions. The editor's
+monotonic routing slot distinguishes successive gestures even at the same
+pad, net, layer and width. Scheduling and acceptance both depend on this
+slot; hover and refused fixes do not advance it.
 
 The activity timeline is an audit trail, not an episode clock. Compare the
 current native work slot to the dispatched slot before cancelling a request
