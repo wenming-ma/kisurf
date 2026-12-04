@@ -78,9 +78,9 @@ BOOST_AUTO_TEST_CASE( AttachRegistersProxyAsDependent )
     PAGE_INFO    page;
     TITLE_BLOCK  tb;
 
+    // The proxy unregisters from the tracker in its destructor.
+    TEXT_VAR_TRACKER   tracker;
     DS_PROXY_VIEW_ITEM proxy( unityScale, &page, nullptr, &tb, nullptr );
-
-    TEXT_VAR_TRACKER tracker;
     proxy.AttachToTracker( &tracker );
 
     // The proxy should be registered as a dependent on every title-block key
@@ -99,14 +99,14 @@ BOOST_AUTO_TEST_CASE( InvalidationReachesProxyViaListener )
     PAGE_INFO    page;
     TITLE_BLOCK  tb;
 
-    DS_PROXY_VIEW_ITEM proxy( unityScale, &page, nullptr, &tb, nullptr );
+    EDA_ITEM*          seenDep = nullptr;
     TEXT_VAR_TRACKER   tracker;
+    DS_PROXY_VIEW_ITEM proxy( unityScale, &page, nullptr, &tb, nullptr );
     proxy.AttachToTracker( &tracker );
 
     // Frames install a long-lived listener that routes invalidations to the
     // current drawing sheet proxy. Verify the dispatch semantics with a
     // minimal listener.
-    EDA_ITEM* seenDep = nullptr;
     (void) tracker.AddInvalidateListener(
             [&]( EDA_ITEM* dep, const TEXT_VAR_REF_KEY& )
             {
@@ -125,8 +125,8 @@ BOOST_AUTO_TEST_CASE( DetachUnregistersProxy )
     PAGE_INFO    page;
     TITLE_BLOCK  tb;
 
-    DS_PROXY_VIEW_ITEM proxy( unityScale, &page, nullptr, &tb, nullptr );
     TEXT_VAR_TRACKER   tracker;
+    DS_PROXY_VIEW_ITEM proxy( unityScale, &page, nullptr, &tb, nullptr );
 
     proxy.AttachToTracker( &tracker );
     BOOST_CHECK(
