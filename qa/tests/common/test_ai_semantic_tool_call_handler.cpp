@@ -419,6 +419,37 @@ BOOST_AUTO_TEST_CASE( NativeSemanticUiActionToolRunsThroughRegistryExecutor )
 }
 
 
+BOOST_AUTO_TEST_CASE( StopDuringUiDispatchSkipsBothTreeReadAndAction )
+{
+    AI_ACTIVITY_LOG log( 8 );
+    AI_TOOL_REGISTRY registry;
+    bool cancelled = false;
+    bool touched = false;
+    BOOST_REQUIRE( registry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
+            [&] { touched = true; return semanticUiActionTree(); },
+            [&]( const AI_SEMANTIC_UI_ACTION_REQUEST& )
+            {
+                touched = true;
+                return AI_SEMANTIC_UI_ACTION_RESULT{};
+            },
+            [&]( std::function<void()> invoke )
+            {
+                cancelled = true;
+                invoke();
+                return true;
+            } ) ) );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    auto request = requestWithSelection();
+    request.m_CancelCheck = [&] { return cancelled; };
+    auto result = executor.HandleToolCall( request, toolCall( wxS( "kisurf_invoke_semantic_ui_action" ),
+            wxS( R"({"node_id":"agent.input","action":"set_text","text":"draft"})" ) ) );
+    BOOST_CHECK( !touched );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "request_cancelled" ) ) );
+    BOOST_CHECK( !nlohmann::json::parse( result.m_ResultJson.ToStdString() )["state_changed"].get<bool>() );
+}
+
+
 BOOST_AUTO_TEST_CASE( NativeSemanticUiActionToolFailureHasNoStateChangeEnvelope )
 {
     int invokeCount = 0;

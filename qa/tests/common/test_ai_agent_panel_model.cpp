@@ -4741,17 +4741,36 @@ BOOST_AUTO_TEST_CASE( WorkspaceContextStatePreservesIndependentContextState )
 }
 
 
-BOOST_AUTO_TEST_CASE( StopMarksLastRequestCancelled )
+BOOST_AUTO_TEST_CASE( StopBelongsToActiveChatEvenBeforeDispatchOrAfterALateReply )
 {
-    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-
-    model.SendUserText( wxS( "cancel after response" ), AI_EDITOR_KIND::Schematic );
-
-    BOOST_CHECK_EQUAL( model.LastRequestId(), 1 );
-    BOOST_CHECK( !model.LastRequestCancelled() );
-    BOOST_CHECK( model.CancelLastRequest() );
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    auto* capture = provider.get();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+    auto first = model.SendUserText( wxS( "first" ), AI_EDITOR_KIND::Pcb );
+    BOOST_CHECK_EQUAL( model.LastRequestId(), first.m_RequestId );
+    BOOST_CHECK( !model.CancelActiveChatRequest() );
+    auto queued = model.BeginChatRequest();
+    BOOST_CHECK_GT( queued.Id(), first.m_RequestId );
+    BOOST_CHECK( model.CancelActiveChatRequest() );
+    BOOST_CHECK( queued.IsCancelled() );
+    BOOST_CHECK_EQUAL( model.LastRequestId(), queued.Id() );
     BOOST_CHECK( model.LastRequestCancelled() );
-    BOOST_CHECK( !model.CancelRequest( 999 ) );
+    BOOST_CHECK_EQUAL( capture->m_CallCount, 1 );
+
+    auto second = model.PrepareUserTextRequest( wxS( "second" ), AI_EDITOR_KIND::Pcb, {} );
+    auto response = model.ExecutePreparedChatRequest( second );
+    BOOST_CHECK_EQUAL( response.m_RequestId, second.m_Handle.Id() );
+    BOOST_CHECK( model.CancelActiveChatRequest() );
+    BOOST_CHECK( !model.CancelActiveChatRequest() );
+    auto third = model.BeginChatRequest();
+    model.FinishPreparedChatRequest( std::move( second ), std::move( response ) );
+    BOOST_CHECK_EQUAL( model.LastRequestId(), third.Id() );
+    BOOST_CHECK( !model.LastRequestCancelled() );
+    BOOST_REQUIRE_EQUAL( model.Messages().size(), 3 );
+    BOOST_CHECK_EQUAL( model.Messages().back().m_Text, wxString( wxS( "second" ) ) );
+    model.StartNewChat();
+    BOOST_CHECK_EQUAL( model.LastRequestId(), 0 );
+    BOOST_CHECK( !model.CancelActiveChatRequest() );
 }
 
 

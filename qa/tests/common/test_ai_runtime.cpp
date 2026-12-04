@@ -1710,7 +1710,7 @@ BOOST_AUTO_TEST_CASE( RuntimeSubmitDelegatesProviderToolLoopToSharedAgentCore )
     const std::string submitBody = runtimeSourceFunctionBody(
             source,
             "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,",
-            "bool AI_RUNTIME::Cancel" );
+            "AI_RUNTIME_REQUEST_HANDLE AI_RUNTIME::NewRequest" );
 
     BOOST_CHECK( source.find( "AI_AGENT_CORE::Run(" ) != std::string::npos );
     BOOST_CHECK( submitBody.find( "AI_AGENT_CORE core" ) != std::string::npos );
@@ -1778,7 +1778,7 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreUsesProfileOnlyForSystemPrompt )
     const std::string submitBody = runtimeSourceFunctionBody(
             source,
             "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,",
-            "bool AI_RUNTIME::Cancel" );
+            "AI_RUNTIME_REQUEST_HANDLE AI_RUNTIME::NewRequest" );
     const std::string coreBody = runtimeSourceFunctionBody(
             source,
             "AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(",
@@ -1847,7 +1847,7 @@ BOOST_AUTO_TEST_CASE( SharedAgentCoreUsesInjectedRuntimeIdentity )
     const std::string submitBody = runtimeSourceFunctionBody(
             source,
             "AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,",
-            "bool AI_RUNTIME::Cancel(" );
+            "AI_RUNTIME_REQUEST_HANDLE AI_RUNTIME::NewRequest" );
 
     BOOST_CHECK( coreContextBody.find( "m_RuntimeName" ) != std::string::npos );
     BOOST_CHECK( coreBody.find( "aContext.m_RuntimeName" ) != std::string::npos );
@@ -2095,6 +2095,27 @@ BOOST_AUTO_TEST_CASE( MarshalledToolCallHandlerQueuesAndWaitsOffTargetThread )
     BOOST_CHECK( result->m_Executed );
     BOOST_CHECK_EQUAL( target.m_CallCount, 1 );
     BOOST_CHECK_EQUAL( target.m_LastToolCallId, wxString( wxS( "call_queued" ) ) );
+}
+
+
+BOOST_AUTO_TEST_CASE( StoppingWhileEditorToolIsQueuedDoesNotTouchTheTarget )
+{
+    FAKE_TOOL_CALL_HANDLER target;
+    bool cancelled = false;
+    AI_PROVIDER_REQUEST request;
+    request.m_RequestId = 22;
+    request.m_CancelCheck = [&] { return cancelled; };
+    AI_MARSHALLED_TOOL_CALL_HANDLER handler( target, [&]( std::function<void()> execute )
+    {
+        cancelled = true;
+        execute();
+    }, [] { return false; } );
+    AI_TOOL_CALL_RECORD call;
+    auto result = handler.HandleToolCall( request, call );
+    BOOST_CHECK_EQUAL( target.m_CallCount, 0 );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_RequestId, 22 );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( wxS( "request_cancelled" ) ) );
 }
 
 
@@ -3117,7 +3138,7 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesOneOutputTokenLimitAcrossRequestKinds )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeCanCancelKnownRequest )
+BOOST_AUTO_TEST_CASE( RuntimeCancelsOnlyTheReservedRequestAndKeepsCompletedTracesImmutable )
 {
     AI_RUNTIME runtime( std::make_unique<AI_STUB_PROVIDER>() );
 
@@ -3126,9 +3147,22 @@ BOOST_AUTO_TEST_CASE( RuntimeCanCancelKnownRequest )
 
     AI_PROVIDER_RESPONSE response = runtime.Submit( request );
 
-    BOOST_CHECK( runtime.Cancel( response.m_RequestId ) );
-    BOOST_CHECK( runtime.TraceRecords().front().m_Cancelled );
-    BOOST_CHECK( !runtime.Cancel( 999 ) );
+    auto handle = runtime.NewRequest();
+    BOOST_REQUIRE_NE( handle.Id(), response.m_RequestId );
+    handle.Cancel();
+    size_t providerRounds = 0;
+    auto cancelled = runtime.Submit( request, [&]( const AI_RUNTIME_STREAM_EVENT& event )
+    {
+        if( event.m_Kind == AI_RUNTIME_STREAM_EVENT_KIND::ProviderRoundStarted )
+            ++providerRounds;
+    }, {}, handle );
+    BOOST_CHECK_EQUAL( providerRounds, 0 );
+    BOOST_CHECK_EQUAL( cancelled.m_RequestId, handle.Id() );
+    const auto records = runtime.TraceRecords();
+    BOOST_REQUIRE_EQUAL( records.size(), 2 );
+    BOOST_CHECK( !records.front().m_Cancelled );
+    BOOST_CHECK( records.back().m_Cancelled );
+    BOOST_CHECK_EQUAL( records.back().m_RequestId, handle.Id() );
 }
 
 

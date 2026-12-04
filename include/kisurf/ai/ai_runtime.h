@@ -100,19 +100,37 @@ public:
                               AI_AGENT_CORE_CONTEXT aContext );
 };
 
+class AI_RUNTIME_REQUEST_HANDLE
+{
+public:
+    AI_RUNTIME_REQUEST_HANDLE() = default;
+    uint64_t Id() const { return m_Id; }
+    bool IsCancelled() const { return m_Cancelled && m_Cancelled->load(); }
+    void Cancel() const { if( m_Cancelled ) m_Cancelled->store( true ); }
+
+private:
+    friend class AI_RUNTIME;
+    explicit AI_RUNTIME_REQUEST_HANDLE( uint64_t aId ) :
+            m_Id( aId ), m_Cancelled( std::make_shared<std::atomic_bool>( false ) ) {}
+
+    uint64_t                          m_Id = 0;
+    std::shared_ptr<std::atomic_bool> m_Cancelled;
+};
+
 class KICOMMON_API AI_RUNTIME
 {
 public:
     explicit AI_RUNTIME( std::unique_ptr<AI_PROVIDER> aProvider );
     AI_RUNTIME( std::unique_ptr<AI_PROVIDER> aProvider, AI_ACTIVITY_LOG& aActivityLog );
 
+    AI_RUNTIME_REQUEST_HANDLE NewRequest();
     AI_PROVIDER_RESPONSE Submit( AI_PROVIDER_REQUEST aRequest );
     AI_PROVIDER_RESPONSE Submit( AI_PROVIDER_REQUEST aRequest,
                                  AI_RUNTIME_STREAM_EVENT_SINK aEventSink );
     AI_PROVIDER_RESPONSE Submit( AI_PROVIDER_REQUEST aRequest,
                                  AI_RUNTIME_STREAM_EVENT_SINK aEventSink,
-                                 AI_RUNTIME_CANCEL_CHECK aCancelCheck );
-    bool Cancel( uint64_t aRequestId );
+                                 AI_RUNTIME_CANCEL_CHECK aCancelCheck,
+                                 AI_RUNTIME_REQUEST_HANDLE aHandle = {} );
 
     void SetProvider( std::unique_ptr<AI_PROVIDER> aProvider );
     void SetToolExecutor( AI_TOOL_EXECUTOR* aExecutor );

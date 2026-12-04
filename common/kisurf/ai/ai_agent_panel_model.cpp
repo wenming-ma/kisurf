@@ -380,11 +380,21 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::SendUserText( const wxString& aText,
 }
 
 
+AI_RUNTIME_REQUEST_HANDLE AI_AGENT_PANEL_MODEL::BeginChatRequest()
+{
+    CancelActiveChatRequest();
+    m_LastChatRequest = m_Runtime.NewRequest();
+    m_ChatRequestActive = true;
+    return m_LastChatRequest;
+}
+
+
 AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
         const wxString& aText, AI_EDITOR_KIND aEditorKind,
-        AI_CONTEXT_SNAPSHOT aContextSnapshot )
+        AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_RUNTIME_REQUEST_HANDLE aHandle )
 {
     AI_CHAT_REQUEST_STATE state;
+    state.m_Handle = aHandle.Id() ? std::move( aHandle ) : BeginChatRequest();
     bool currentUserMessageAlreadyRecorded = false;
 
     const std::vector<AI_AGENT_MESSAGE>& messages =
@@ -404,6 +414,7 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
         priorMessages.pop_back();
 
     AI_PROVIDER_REQUEST request;
+    request.m_RequestId = state.m_Handle.Id();
     request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     request.m_EditorKind = aEditorKind;
     request.m_ContextSnapshot = std::move( aContextSnapshot );
@@ -458,6 +469,7 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     if( !state.m_DocumentWriteOwned )
     {
         AI_PROVIDER_RESPONSE response;
+        response.m_RequestId = state.m_Handle.Id();
         response.m_Title = wxS( "Document write ownership unavailable" );
         response.m_Body =
                 wxS( "Cannot run chat tool calls because document write ownership "
@@ -495,10 +507,7 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::ExecutePreparedChatRequest(
         const AI_CHAT_REQUEST_STATE& aState,
         AI_RUNTIME_STREAM_EVENT_SINK aEventSink )
 {
-    if( aState.m_PreflightCompleted )
-        return aState.m_PreflightResponse;
-
-    return m_Runtime.Submit( aState.m_Request, std::move( aEventSink ) );
+    return ExecutePreparedChatRequest( aState, std::move( aEventSink ), {} );
 }
 
 
@@ -511,19 +520,20 @@ AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::ExecutePreparedChatRequest(
         return aState.m_PreflightResponse;
 
     return m_Runtime.Submit( aState.m_Request, std::move( aEventSink ),
-                             std::move( aCancelCheck ) );
+                             std::move( aCancelCheck ), aState.m_Handle );
 }
 
 
 AI_PROVIDER_RESPONSE AI_AGENT_PANEL_MODEL::FinishPreparedChatRequest(
         AI_CHAT_REQUEST_STATE aState, AI_PROVIDER_RESPONSE aResponse )
 {
-    if( aResponse.m_RequestId != 0 )
-        m_LastRequestId = aResponse.m_RequestId;
-
     if( aState.m_DocumentWriteOwned )
         ReleaseDocumentWriteOwnership( wxS( "chat" ), aState.m_OwnershipContext );
 
+    if( aState.m_Handle.Id() != LastRequestId() || !m_ChatRequestActive )
+        return aResponse;
+
+    m_ChatRequestActive = false;
     preserveLiveToolCompletionForProviderFailure( aResponse );
 
     if( aResponse.m_CompletedToolCallRounds.empty() )
@@ -554,35 +564,27 @@ void AI_AGENT_PANEL_MODEL::DiscardPreparedChatRequest( AI_CHAT_REQUEST_STATE aSt
 }
 
 
-bool AI_AGENT_PANEL_MODEL::CancelLastRequest()
+bool AI_AGENT_PANEL_MODEL::CancelActiveChatRequest()
 {
-    return m_LastRequestId != 0 && CancelRequest( m_LastRequestId );
-}
+    if( !m_ChatRequestActive )
+        return false;
 
-
-bool AI_AGENT_PANEL_MODEL::CancelRequest( uint64_t aRequestId )
-{
-    return m_Runtime.Cancel( aRequestId );
+    m_LastChatRequest.Cancel();
+    m_ChatRequestActive = false;
+    return true;
 }
 
 
 bool AI_AGENT_PANEL_MODEL::LastRequestCancelled() const
 {
-    if( m_LastRequestId == 0 )
-        return false;
-
-    for( const AI_TRACE_RECORD& record : m_Runtime.TraceRecords() )
-    {
-        if( record.m_RequestId == m_LastRequestId )
-            return record.m_Cancelled;
-    }
-
-    return false;
+    return m_LastChatRequest.IsCancelled();
 }
 
 
 void AI_AGENT_PANEL_MODEL::StartNewChat()
 {
+    CancelActiveChatRequest();
+    m_LastChatRequest = {};
     const std::vector<AI_AGENT_MESSAGE>& existingMessages =
             m_ChatSessionRuntime.Messages();
     const uint64_t activeConversationId =

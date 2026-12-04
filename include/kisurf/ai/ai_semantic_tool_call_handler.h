@@ -121,9 +121,11 @@ private:
 class KICOMMON_API AI_SEMANTIC_UI_ACTION_TOOL : public AI_TOOL_BASE
 {
 public:
+    using RUN_ON_UI_THREAD = std::function<bool( std::function<void()> )>;
     AI_SEMANTIC_UI_ACTION_TOOL() = default;
     AI_SEMANTIC_UI_ACTION_TOOL( AI_SEMANTIC_UI_TREE_PROVIDER aSemanticUiTreeProvider,
-                                AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker );
+                                AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker,
+                                RUN_ON_UI_THREAD aRunOnUiThread = {} );
 
     wxString Name() const override;
     wxString Description() const override;
@@ -136,6 +138,7 @@ public:
                                       const nlohmann::json& aArguments ) override;
 
 private:
+    RUN_ON_UI_THREAD              m_RunOnUiThread;
     AI_SEMANTIC_UI_TREE_PROVIDER  m_SemanticUiTreeProvider;
     AI_SEMANTIC_UI_ACTION_INVOKER m_SemanticUiActionInvoker;
 };

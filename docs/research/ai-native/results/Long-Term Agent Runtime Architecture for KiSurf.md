@@ -56,6 +56,7 @@ AI_PROVIDER
 - 把 `AI_TOOL_RESULT_ENVELOPE` append 成 tool result message；
 - 判断是否继续下一轮 tool-call loop；
 - 处理 cancellation、provider failure、重复调用保护和显式停止条件；
+- Chat 在接受发送时分配请求编号；停止按钮和语义 UI 操作取消同一个正在执行或等待派发的请求。停止不会改写已结束请求的日志，不会撤销已经完成的编辑；尚未执行的编辑在进入编辑器主线程时检查取消状态。
 - 记录 prompt trace 和 runtime events。
 
 Core 不直接知道 PCB、schematic、panel、preview、accept、undo、DRC 或 Python worker 的实现细节。Core 的唯一工具依赖是 executor 接口。

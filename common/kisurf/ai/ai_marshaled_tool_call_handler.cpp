@@ -131,8 +131,16 @@ AI_TOOL_INVOCATION_RESULT AI_MARSHALLED_TOOL_CALL_HANDLER::HandleToolCall(
         const AI_PROVIDER_REQUEST& aRequest,
         const AI_TOOL_CALL_RECORD& aToolCall )
 {
+    auto execute = [this]( const AI_PROVIDER_REQUEST& request, const AI_TOOL_CALL_RECORD& call )
+    {
+        if( request.m_CancelCheck && request.m_CancelCheck() )
+            return failureResult( request, call, wxS( "request_cancelled" ),
+                                  wxS( "Request stopped before editor tool execution." ) );
+
+        return m_Target.HandleToolCall( request, call );
+    };
     if( m_IsTargetThread && m_IsTargetThread() )
-        return m_Target.HandleToolCall( aRequest, aToolCall );
+        return execute( aRequest, aToolCall );
 
     if( !m_DispatchToTargetThread )
     {
@@ -143,13 +151,13 @@ AI_TOOL_INVOCATION_RESULT AI_MARSHALLED_TOOL_CALL_HANDLER::HandleToolCall(
     auto state = std::make_shared<MARSHALLED_TOOL_CALL_STATE>();
 
     m_DispatchToTargetThread(
-            [this, state, aRequest, aToolCall]()
+            [execute, state, aRequest, aToolCall]()
             {
                 AI_TOOL_INVOCATION_RESULT result;
 
                 try
                 {
-                    result = m_Target.HandleToolCall( aRequest, aToolCall );
+                    result = execute( aRequest, aToolCall );
                 }
                 catch( const std::exception& e )
                 {

@@ -199,9 +199,9 @@ AI_SEMANTIC_UI_TREE AiAgentPanelSemanticTree(
              wxS( "text" ), wxS( "Composer status" ), true, wxEmptyString,
              AI_SEMANTIC_UI_TEXT_POLICY::Plain, aView.m_ComposerStatusText );
     addNode( tree, wxS( "agent.send" ), wxS( "agent.root" ), wxS( "button" ),
-             wxS( "Send" ), aView.m_InputHasText, wxS( "invoke" ) );
+             wxS( "Send" ), aView.m_InputHasText && !aView.m_ChatBusy, wxS( "invoke" ) );
     addNode( tree, wxS( "agent.stop" ), wxS( "agent.root" ), wxS( "button" ),
-             wxS( "Stop" ), true, wxS( "invoke" ) );
+             wxS( "Stop" ), aView.m_ChatBusy || aView.m_NextActionBusy, wxS( "invoke" ) );
 
     return tree;
 }

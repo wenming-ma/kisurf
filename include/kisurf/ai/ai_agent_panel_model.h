@@ -26,6 +26,7 @@
 
 struct KICOMMON_API AI_CHAT_REQUEST_STATE
 {
+    AI_RUNTIME_REQUEST_HANDLE      m_Handle;
     AI_PROVIDER_REQUEST            m_Request;
     AI_NEXT_ACTION_CONTEXT_VERSION m_OwnershipContext;
     bool                           m_DocumentWriteOwned = false;
@@ -42,9 +43,10 @@ public:
     AI_PROVIDER_RESPONSE SendUserText( const wxString& aText, AI_EDITOR_KIND aEditorKind );
     AI_PROVIDER_RESPONSE SendUserText( const wxString& aText, AI_EDITOR_KIND aEditorKind,
                                        AI_CONTEXT_SNAPSHOT aContextSnapshot );
+    AI_RUNTIME_REQUEST_HANDLE BeginChatRequest();
     AI_CHAT_REQUEST_STATE PrepareUserTextRequest(
             const wxString& aText, AI_EDITOR_KIND aEditorKind,
-            AI_CONTEXT_SNAPSHOT aContextSnapshot );
+            AI_CONTEXT_SNAPSHOT aContextSnapshot, AI_RUNTIME_REQUEST_HANDLE aHandle = {} );
     AI_PROVIDER_RESPONSE ExecutePreparedChatRequest(
             const AI_CHAT_REQUEST_STATE& aState );
     AI_PROVIDER_RESPONSE ExecutePreparedChatRequest(
@@ -59,9 +61,8 @@ public:
     void DiscardPreparedChatRequest( AI_CHAT_REQUEST_STATE aState );
 
     bool RecordUserMessageForActiveChat( const wxString& aText );
-    bool CancelLastRequest();
-    bool CancelRequest( uint64_t aRequestId );
-    uint64_t LastRequestId() const { return m_LastRequestId; }
+    bool CancelActiveChatRequest();
+    uint64_t LastRequestId() const { return m_LastChatRequest.Id(); }
     bool LastRequestCancelled() const;
     void StartNewChat();
     uint64_t ActiveChatSessionId() const
@@ -210,7 +211,8 @@ private:
     AI_AGENT_WORKSPACE_CONTEXT_KIND m_ActiveWorkspaceContext =
             AI_AGENT_WORKSPACE_CONTEXT_KIND::General;
     bool                                    m_NextActionAgentEnabled = false;
-    uint64_t                                m_LastRequestId = 0;
+    AI_RUNTIME_REQUEST_HANDLE               m_LastChatRequest;
+    bool                                    m_ChatRequestActive = false;
     uint64_t                                m_ChatActivityBoundarySequence = 0;
     wxString                                m_LastChatProjectId;
     wxString                                m_LastChatDocumentId;

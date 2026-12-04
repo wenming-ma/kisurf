@@ -1506,7 +1506,10 @@ BOOST_AUTO_TEST_CASE( AgentPanelSemanticStatusReflectsNextActionWorkInFlight )
             "AI_PANEL_STATE_RECORD AI_AGENT_PANEL::SemanticPanelStateRecord() const" );
 
     BOOST_CHECK( semanticBody.find(
-            "status.m_NextActionAgentBusy = nextActionSuggestionUpdateInFlight()" )
+            "view.m_NextActionBusy = nextActionSuggestionUpdateInFlight()" )
+                 != std::string::npos );
+    BOOST_CHECK( semanticBody.find(
+            "status.m_NextActionAgentBusy = view.m_NextActionBusy" )
                  != std::string::npos );
 }
 
@@ -1692,7 +1695,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelStopInvalidatesInFlightChatGeneration )
                  != std::string::npos );
     BOOST_CHECK( stopBody.find( "m_DeferredChatText.clear()" )
                  != std::string::npos );
-    BOOST_CHECK( stopBody.find( "m_Model->CancelLastRequest()" )
+    BOOST_CHECK( stopBody.find( "m_Model->CancelActiveChatRequest()" )
                  != std::string::npos );
 }
 

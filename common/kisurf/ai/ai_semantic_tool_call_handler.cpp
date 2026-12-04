@@ -744,7 +744,9 @@ AI_TOOL_EXECUTION_OUTPUT AI_BOARD_VIEWPORT_NAVIGATION_TOOL::Execute(
 
 AI_SEMANTIC_UI_ACTION_TOOL::AI_SEMANTIC_UI_ACTION_TOOL(
         AI_SEMANTIC_UI_TREE_PROVIDER aSemanticUiTreeProvider,
-        AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker ) :
+        AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker,
+        RUN_ON_UI_THREAD aRunOnUiThread ) :
+        m_RunOnUiThread( std::move( aRunOnUiThread ) ),
         m_SemanticUiTreeProvider( std::move( aSemanticUiTreeProvider ) ),
         m_SemanticUiActionInvoker( std::move( aSemanticUiActionInvoker ) )
 {
@@ -806,9 +808,22 @@ AI_TOOL_EXECUTION_OUTPUT AI_SEMANTIC_UI_ACTION_TOOL::Execute(
     toolCall.m_ToolName = Name();
     toolCall.m_ArgumentsJson = fromJson( aArguments );
 
-    AI_TOOL_INVOCATION_RESULT result = semanticUiActionResultFromArgs(
-            aContext.m_Request, toolCall, aArguments, m_SemanticUiTreeProvider,
-            m_SemanticUiActionInvoker );
+    AI_TOOL_INVOCATION_RESULT result;
+    auto invoke = [&]
+    {
+        const auto& request = aContext.m_Request;
+        if( request.m_CancelCheck && request.m_CancelCheck() )
+            result = deniedResult( request, toolCall, wxS( "request_cancelled" ),
+                                   wxS( "Request stopped before UI action." ) );
+        else
+            result = semanticUiActionResultFromArgs( request, toolCall, aArguments,
+                                                     m_SemanticUiTreeProvider, m_SemanticUiActionInvoker );
+    };
+    if( !m_RunOnUiThread )
+        invoke();
+    else if( !m_RunOnUiThread( invoke ) )
+        result = deniedResult( aContext.m_Request, toolCall, wxS( "editor_unavailable" ),
+                               wxS( "Editor is no longer available." ) );
 
     return outputFromToolInvocationResult( result, result.m_Executed );
 }

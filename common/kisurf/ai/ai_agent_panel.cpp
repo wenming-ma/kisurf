@@ -40,7 +40,8 @@ void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER
                                AI_ACTIVITY_LOG& aActivityLog,
                                AI_BOARD_VIEW_SERVICE*        aBoardViewService,
                                AI_SEMANTIC_UI_TREE_PROVIDER  aSemanticUiTreeProvider,
-                               AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker )
+                               AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker,
+                               AI_SEMANTIC_UI_ACTION_TOOL::RUN_ON_UI_THREAD aRunOnUiThread )
 {
     aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( aBoardViewService ) );
 
@@ -57,7 +58,7 @@ void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER
 
     aRegistry.Register( std::make_unique<AI_SEMANTIC_UI_ACTION_TOOL>(
             std::move( aSemanticUiTreeProvider ),
-            std::move( aSemanticUiActionInvoker ) ) );
+            std::move( aSemanticUiActionInvoker ), std::move( aRunOnUiThread ) ) );
     RegisterChatSessionRuntimeTools( aRegistry, aHandler );
 }
 
@@ -1948,7 +1949,12 @@ void AI_AGENT_PANEL::OnSend( wxCommandEvent& aEvent )
 void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
 {
     aEvent.Skip( false );
+    stopActiveWork();
+}
 
+
+void AI_AGENT_PANEL::stopActiveWork()
+{
     const bool wasInFlight = m_ChatSendInFlight;
     m_ChatStartTimer.Stop();
 
@@ -1962,10 +1968,12 @@ void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
     m_NextActionDispatchQueued = false;
     m_DeferredNextActionReason.clear();
 
-    if( m_SessionToolCallHandler )
-        m_SessionToolCallHandler->CancelActiveSession( wxS( "chat.stop" ) );
-
-    m_Model->CancelLastRequest();
+    if( wasInFlight )
+    {
+        m_Model->CancelActiveChatRequest();
+        if( m_SessionToolCallHandler )
+            m_SessionToolCallHandler->CancelActiveSession( wxS( "chat.stop" ) );
+    }
     m_ChatSendInFlight = false;
 
     if( wasInFlight )
@@ -1981,6 +1989,7 @@ void AI_AGENT_PANEL::OnStop( wxCommandEvent& aEvent )
     }
 
     m_DeferredChatText.clear();
+    m_DeferredChatHandle = {};
     m_DeferredChatGeneration = 0;
     RefreshTimeline();
     updateComposerStatus();
@@ -2030,6 +2039,7 @@ void AI_AGENT_PANEL::SendCurrentText()
         return;
 
     m_ChatSendInFlight = true;
+    m_DeferredChatHandle = m_Model->BeginChatRequest();
     m_Model->RecordUserMessageForActiveChat( text );
     m_Input->Clear();
     AI_AGENT_TIMELINE_ITEM userItem;
@@ -2065,13 +2075,19 @@ void AI_AGENT_PANEL::prepareAndRunPendingChatRequest(
         return;
     }
 
+    auto handle = std::exchange( m_DeferredChatHandle, {} );
     AI_CONTEXT_SNAPSHOT snapshot = contextSnapshotWithPanelState();
+    if( handle.IsCancelled() )
+        return;
+
     AI_CHAT_REQUEST_STATE requestState =
-            m_Model->PrepareUserTextRequest( aText, m_EditorKind, std::move( snapshot ) );
+            m_Model->PrepareUserTextRequest( aText, m_EditorKind, std::move( snapshot ),
+                                             std::move( handle ) );
 
     if( !m_ChatSendState->m_Alive.load()
         || m_ChatSendState->m_Generation.load() != aGeneration )
     {
+        m_Model->DiscardPreparedChatRequest( std::move( requestState ) );
         return;
     }
 
@@ -2351,6 +2367,27 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
             [this]( const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest )
             {
                 return InvokeSemanticUiAction( aRequest );
+            },
+            [life = m_ChatSendState]( std::function<void()> action )
+            {
+                auto run = [life, action = std::move( action )]
+                {
+                    if( !life->m_Alive.load() )
+                        return false;
+
+                    action();
+                    return true;
+                };
+                if( wxThread::IsMain() )
+                    return run();
+
+                if( !wxTheApp )
+                    return false;
+
+                auto task = std::make_shared<std::packaged_task<bool()>>( std::move( run ) );
+                auto result = task->get_future();
+                wxTheApp->CallAfter( [task = std::move( task )] { (*task)(); } );
+                return result.get();
             } );
     m_Model->RegisterMemorySearchTool( *m_ToolRegistry );
     m_Model->RegisterArtifactReadTool( *m_ToolRegistry );
@@ -2463,6 +2500,8 @@ AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;
     view.m_NextActionAgentEnabled = m_Model->NextActionAgentEnabled();
+    view.m_ChatBusy = m_ChatSendInFlight;
+    view.m_NextActionBusy = nextActionSuggestionUpdateInFlight();
     view.m_InputHasText = m_Input && m_Model->CanSend( m_Input->GetValue() );
     std::optional<uint64_t> activeSuggestion = m_Model->LatestActiveSuggestionId();
     view.m_HasActiveSuggestion = activeSuggestion.has_value();
@@ -2506,7 +2545,8 @@ AI_SEMANTIC_UI_TREE AI_AGENT_PANEL::SemanticUiTree() const
 
     AI_AGENT_COMPOSER_STATUS_VIEW status;
     status.m_NextActionAgentEnabled = view.m_NextActionAgentEnabled;
-    status.m_NextActionAgentBusy = nextActionSuggestionUpdateInFlight();
+    status.m_NextActionAgentBusy = view.m_NextActionBusy;
+    status.m_ChatAgentBusy = view.m_ChatBusy;
     status.m_InputHasText = view.m_InputHasText;
     status.m_HasActiveSuggestion = view.m_HasActiveSuggestion;
     status.m_LatestRequestId = m_Model->LastRequestId();
@@ -2596,8 +2636,7 @@ AI_SEMANTIC_UI_ACTION_RESULT AI_AGENT_PANEL::InvokeSemanticUiAction(
 
     if( aRequest.m_NodeId == wxS( "agent.stop" ) )
     {
-        m_Model->CancelLastRequest();
-        updateComposerStatus();
+        stopActiveWork();
         return semanticActionOk();
     }
 

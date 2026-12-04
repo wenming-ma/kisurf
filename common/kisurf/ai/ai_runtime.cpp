@@ -784,6 +784,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
     archiveVisualObservationForProviderInput( artifactStore, aRequest, agentKind );
 
     AI_PROVIDER_REQUEST providerRequest = AiCompileProviderInput( aRequest );
+    providerRequest.m_CancelCheck = aContext.m_CancelCheck;
 
     const AI_PROVIDER_REQUEST& initialProviderRequest =
             providerInputForCall( providerRequest, aRequest );
@@ -800,6 +801,13 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
             [&]( const AI_PROVIDER_REQUEST& aProviderRequest )
             {
                 using CLOCK = std::chrono::steady_clock;
+
+                if( runtimeCancelled() )
+                {
+                    AI_PROVIDER_RESPONSE cancelled;
+                    markCancelledResponse( cancelled );
+                    return cancelled;
+                }
 
                 AI_PROVIDER_REQUEST cancellableRequest = aProviderRequest;
                 cancellableRequest.m_CancelCheck = aContext.m_CancelCheck;
@@ -923,6 +931,12 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
                     wxString::Format( wxS( "Executing tool: %s" ),
                                       toolCall.m_ToolName );
             emitRuntimeEvent( eventSink, toolStartedEvent );
+
+            if( runtimeCancelled() )
+            {
+                requestCancelled = true;
+                break;
+            }
 
             AI_TOOL_INVOCATION_RESULT result;
 
@@ -1074,6 +1088,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
         markCancelledResponse( response );
     }
 
+    response.m_RequestId = aRequest.m_RequestId;
     response.m_OutputTokens = totalOutputTokens;
 
     if( !handledToolCalls.empty() )
@@ -1083,6 +1098,7 @@ AI_AGENT_CORE_RESULT AI_AGENT_CORE::Run(
 
     AI_TRACE_RECORD record;
     record.m_RequestId = aRequest.m_RequestId;
+    providerRequest.m_CancelCheck = {};
     record.m_Request = providerRequest;
     record.m_Response = response;
     record.m_Cancelled = requestCancelled;
@@ -1112,15 +1128,23 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
 AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
                                          AI_RUNTIME_STREAM_EVENT_SINK aEventSink,
-                                         AI_RUNTIME_CANCEL_CHECK aCancelCheck )
+                                         AI_RUNTIME_CANCEL_CHECK aCancelCheck,
+                                         AI_RUNTIME_REQUEST_HANDLE aHandle )
 {
-    aRequest.m_RequestId = m_NextRequestId.fetch_add( 1 );
+    if( !aHandle.Id() )
+        aHandle = NewRequest();
+
+    aRequest.m_RequestId = aHandle.Id();
 
     AI_PROVIDER* provider = nullptr;
     AI_AGENT_CORE_CONTEXT context;
     AI_CHAT_PROFILE_POLICY chatPolicy;
     context.m_EventSink = std::move( aEventSink );
-    context.m_CancelCheck = std::move( aCancelCheck );
+    context.m_CancelCheck = [handle = std::move( aHandle ),
+                             check = std::move( aCancelCheck )]
+    {
+        return handle.IsCancelled() || ( check && check() );
+    };
     context.m_ProfilePolicy = &chatPolicy;
     context.m_AgentKind = wxS( "chat" );
     context.m_RuntimeName = wxS( "AI_RUNTIME" );
@@ -1152,20 +1176,9 @@ AI_PROVIDER_RESPONSE AI_RUNTIME::Submit( AI_PROVIDER_REQUEST aRequest,
 
 
 
-bool AI_RUNTIME::Cancel( uint64_t aRequestId )
+AI_RUNTIME_REQUEST_HANDLE AI_RUNTIME::NewRequest()
 {
-    std::lock_guard<std::mutex> lock( m_Mutex );
-
-    for( AI_TRACE_RECORD& record : m_TraceRecords )
-    {
-        if( record.m_RequestId == aRequestId )
-        {
-            record.m_Cancelled = true;
-            return true;
-        }
-    }
-
-    return false;
+    return AI_RUNTIME_REQUEST_HANDLE( m_NextRequestId.fetch_add( 1 ) );
 }
 
 

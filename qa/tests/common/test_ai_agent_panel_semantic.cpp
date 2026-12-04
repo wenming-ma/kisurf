@@ -72,6 +72,24 @@ public:
 BOOST_AUTO_TEST_SUITE( AiAgentPanelSemantic )
 
 
+BOOST_AUTO_TEST_CASE( SendAndStopReflectWorkInFlight )
+{
+    AI_AGENT_PANEL_SEMANTIC_VIEW view;
+    view.m_InputHasText = true;
+    for( bool chat : { false, true } )
+    {
+        for( bool background : { false, true } )
+        {
+            view.m_ChatBusy = chat;
+            view.m_NextActionBusy = background;
+            auto tree = AiAgentPanelSemanticTree( view );
+            BOOST_CHECK_EQUAL( tree.FindNode( wxS( "agent.send" ) )->m_Enabled, !chat );
+            BOOST_CHECK_EQUAL( tree.FindNode( wxS( "agent.stop" ) )->m_Enabled, chat || background );
+        }
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( EmitsStableAgentPaneNodeIds )
 {
     AI_AGENT_PANEL_SEMANTIC_VIEW view;

@@ -175,6 +175,7 @@ private:
     void OnPromptEnter( wxCommandEvent& aEvent ) override;
     void OnSend( wxCommandEvent& aEvent ) override;
     void OnStop( wxCommandEvent& aEvent ) override;
+    void stopActiveWork();
     void OnTimelineLinkClicked( wxHtmlLinkEvent& aEvent ) override;
     void OnChatStartTimer( wxTimerEvent& aEvent );
 
@@ -249,6 +250,7 @@ private:
     std::vector<AI_AGENT_TIMELINE_ITEM>      m_StreamingTimelineItems;
     uint64_t                                 m_NextTimelineItemId = 1;
     wxString                                 m_DeferredChatText;
+    AI_RUNTIME_REQUEST_HANDLE                m_DeferredChatHandle;
     uint64_t                                 m_DeferredChatGeneration = 0;
 };
 
