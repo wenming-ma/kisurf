@@ -502,9 +502,11 @@ expects 808 existing vias, 7,932 segments, and an empty test region before it
 requests any edit. It reads back the positions and identities of all nine GND
 vias after creation and after a 0.5 mm translation, deletes only those UUIDs,
 and verifies the restored board counts. GET `/finish` after the final reply;
-expect exit zero. To independently check the saved test board, normalize a
-second untouched copy with the same build's `kicad-cli pcb upgrade` and
-compare hashes. Never run the fixture on an engineering original.
+expect exit zero. After saving once in the editor, run the same probe with
+`--verify <saved-test-board> --cli <matching-kicad-cli.exe>` in the build
+runtime environment. It saves an untouched control once, compares the entire
+file byte for byte, and never rewrites the supplied board. Never run the
+editing fixture on an engineering original.
 
 For **Chat property errors and layer-scoped edits**, run
 `qa/tools/pcbnew_tools/chat_track_width_probe.py` with KiCad Python. Open the

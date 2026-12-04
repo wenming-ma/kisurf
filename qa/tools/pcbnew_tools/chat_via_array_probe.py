@@ -1,9 +1,14 @@
 """Loopback Chat CRUD on a disposable copy of the video demo. See the root README."""
 
 import argparse
+import filecmp
 import json
+import shutil
+import subprocess
+import tempfile
 import uuid
 from http.server import ThreadingHTTPServer
+from pathlib import Path
 
 from next_action_supersession_probe import Handler
 
@@ -86,10 +91,31 @@ class Probe(ThreadingHTTPServer):
         return stop("Unexpected result; stopping.")
 
 
+def verify_saved(saved, cli):
+    fixture = Path(__file__).resolve().parents[3] / "demos" / "video" / "video.kicad_pcb"
+    with tempfile.TemporaryDirectory(prefix="kisurf-array-control-") as folder:
+        control = Path(folder) / fixture.name
+        shutil.copy2(fixture, control)
+        shutil.copy2(fixture.with_suffix(".kicad_pro"), control.with_suffix(".kicad_pro"))
+        # Match the editor's single save. A second save can reorder segments.
+        subprocess.run([str(cli), "pcb", "upgrade", "--force", str(control)], check=True)
+        if not filecmp.cmp(control, saved, shallow=False):
+            raise SystemExit("FAIL: saved board differs from the untouched, once-saved video fixture.")
+    print("PASS: complete GUI-saved board matches the independent control byte for byte.")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=55573)
-    with Probe(parser.parse_args().port) as probe:
+    parser.add_argument("--verify", type=Path, help="Compare the board saved after CRUD to the video fixture")
+    parser.add_argument("--cli", type=Path, help="kicad-cli from the same build as the editor")
+    args = parser.parse_args()
+    if args.verify or args.cli:
+        if not (args.verify and args.cli):
+            parser.error("--verify and --cli must be used together")
+        verify_saved(args.verify.resolve(strict=True), args.cli.resolve(strict=True))
+        raise SystemExit(0)
+    with Probe(args.port) as probe:
         print(f"http://127.0.0.1:{probe.server_port}/v1  Chat prompt: {probe.marker}", flush=True)
         probe.serve_forever()
         raise SystemExit(0 if probe.passed else 1)
