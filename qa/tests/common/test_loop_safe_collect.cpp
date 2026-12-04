@@ -38,6 +38,10 @@
 #include <wx/filename.h>
 #include <wx/utils.h>
 
+#ifdef __WXMSW__
+#include <windows.h>
+#endif
+
 
 namespace
 {
@@ -230,30 +234,37 @@ BOOST_AUTO_TEST_CASE( SubdirCollectionTerminates )
 
 
 // The hidden-entry behaviour must track wxDir::GetAllFiles(): the default flag
-// set includes dotfiles, while an explicit wxDIR_FILES | wxDIR_DIRS excludes
+// set includes hidden entries, while an explicit wxDIR_FILES | wxDIR_DIRS excludes
 // them.  Footprint-library delete paths rely on the former; the 3D scan and the
 // sprint enumerator rely on the latter.
-BOOST_AUTO_TEST_CASE( HiddenFlagControlsDotfiles )
+BOOST_AUTO_TEST_CASE( HiddenFlagControlsHiddenFiles )
 {
     namespace fs = std::filesystem;
 
     const ScratchRoot scratch( "hidden" );
+    const fs::path hidden = scratch.path / ".hidden.step";
 
     std::ofstream( scratch.path / "R_0603.step" ) << "ISO-10303-21;\n";
-    std::ofstream( scratch.path / ".hidden.step" ) << "ISO-10303-21;\n";
+    std::ofstream( hidden ) << "ISO-10303-21;\n";
+#ifdef __WXMSW__
+    // wxDIR_HIDDEN follows the file attribute, not the leading dot, on Windows.
+    const DWORD attrs = GetFileAttributesW( hidden.c_str() );
+    BOOST_REQUIRE( attrs != INVALID_FILE_ATTRIBUTES );
+    BOOST_REQUIRE( SetFileAttributesW( hidden.c_str(), attrs | FILE_ATTRIBUTE_HIDDEN ) );
+#endif
 
     wxArrayString withHidden;
     CollectFilesLoopSafe( wxString::FromUTF8( scratch.path.string() ), withHidden );
 
     BOOST_CHECK( contains( withHidden, scratch.path / "R_0603.step" ) );
-    BOOST_CHECK( contains( withHidden, scratch.path / ".hidden.step" ) );
+    BOOST_CHECK( contains( withHidden, hidden ) );
 
     wxArrayString noHidden;
     CollectFilesLoopSafe( wxString::FromUTF8( scratch.path.string() ), noHidden, wxEmptyString,
                           wxDIR_FILES | wxDIR_DIRS );
 
     BOOST_CHECK( contains( noHidden, scratch.path / "R_0603.step" ) );
-    BOOST_CHECK( !contains( noHidden, scratch.path / ".hidden.step" ) );
+    BOOST_CHECK( !contains( noHidden, hidden ) );
 }
 
 
