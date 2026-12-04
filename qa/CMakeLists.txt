@@ -77,6 +77,10 @@ add_subdirectory( schematic_utils )
 
 # Unit tests
 add_subdirectory( tests )
+if( WIN32 )
+    add_test( NAME qa_runtime_dll_staging
+        COMMAND ${CMAKE_COMMAND} -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_runtime_dll_staging.cmake" )
+endif()
 
 # Utility/debugging/profiling programs
 add_subdirectory( tools )

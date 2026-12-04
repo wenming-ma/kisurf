@@ -155,6 +155,13 @@ if( MSVC )
    endfunction()
 
    copy_runtime_dlls_for_kicad( kicad )
+   set( kicad_owned_runtime_targets kicommon gal kiapi eeschema_kiface pcbnew_kiface
+        cvpcb_kiface gerbview_kiface pl_editor_kiface pcb_calculator_kiface )
+   set( kicad_owned_runtime_names "" )
+   foreach( runtime_target IN LISTS kicad_owned_runtime_targets )
+       list( APPEND kicad_owned_runtime_names "$<TARGET_FILE_NAME:${runtime_target}>" )
+   endforeach()
+   list( JOIN kicad_owned_runtime_names "," kicad_owned_runtime_names )
    add_custom_command( TARGET kicad POST_BUILD
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:kicommon>" "$<TARGET_FILE_DIR:kicad>"
         COMMAND ${CMAKE_COMMAND} -E copy_if_different "$<TARGET_FILE:gal>" "$<TARGET_FILE_DIR:kicad>"
@@ -168,6 +175,7 @@ if( MSVC )
         COMMAND ${CMAKE_COMMAND}
             "-DKISURF_RUNTIME_DLL_DIRS=$<TARGET_FILE_DIR:kicommon>,$<TARGET_FILE_DIR:gal>,$<TARGET_FILE_DIR:eeschema_kiface>,$<TARGET_FILE_DIR:pcbnew_kiface>,$<TARGET_FILE_DIR:cvpcb_kiface>,$<TARGET_FILE_DIR:gerbview_kiface>,$<TARGET_FILE_DIR:pl_editor_kiface>,$<TARGET_FILE_DIR:pcb_calculator_kiface>"
             "-DKISURF_RUNTIME_DEST=$<TARGET_FILE_DIR:kicad>"
+            "-DKISURF_RUNTIME_OWNED_NAMES=${kicad_owned_runtime_names}"
             -P "${CMAKE_SOURCE_DIR}/cmake/CopyRuntimeDirectoryDlls.cmake"
         )
    copy_runtime_dlls_for_kicad( kicommon )
@@ -186,6 +194,7 @@ if( MSVC )
        COMMAND ${CMAKE_COMMAND}
            "-DKISURF_RUNTIME_DLL_DIRS=$<TARGET_FILE_DIR:kicommon>,$<TARGET_FILE_DIR:gal>,$<TARGET_FILE_DIR:eeschema_kiface>,$<TARGET_FILE_DIR:pcbnew_kiface>,$<TARGET_FILE_DIR:cvpcb_kiface>,$<TARGET_FILE_DIR:gerbview_kiface>,$<TARGET_FILE_DIR:pl_editor_kiface>,$<TARGET_FILE_DIR:pcb_calculator_kiface>"
            "-DKISURF_RUNTIME_DEST=$<TARGET_FILE_DIR:kicad>"
+           "-DKISURF_RUNTIME_OWNED_NAMES=${kicad_owned_runtime_names}"
            -P "${CMAKE_SOURCE_DIR}/cmake/CopyRuntimeDirectoryDlls.cmake"
        )
    add_dependencies( kicad_runtime_dll_sync

@@ -7,6 +7,8 @@ if( NOT DEFINED KISURF_RUNTIME_DLL_DIRS OR KISURF_RUNTIME_DLL_DIRS STREQUAL "" )
 endif()
 
 string( REPLACE "," ";" _runtime_dll_dirs "${KISURF_RUNTIME_DLL_DIRS}" )
+string( TOLOWER "${KISURF_RUNTIME_OWNED_NAMES}" _owned_names )
+string( REPLACE "," ";" _owned_names "${_owned_names}" )
 
 foreach( _runtime_dll_dir IN LISTS _runtime_dll_dirs )
     if( _runtime_dll_dir STREQUAL "" OR NOT IS_DIRECTORY "${_runtime_dll_dir}" )
@@ -17,6 +19,13 @@ foreach( _runtime_dll_dir IN LISTS _runtime_dll_dirs )
 
     foreach( _runtime_dll IN LISTS _runtime_dlls )
         get_filename_component( _runtime_dll_name "${_runtime_dll}" NAME )
+        # The caller already staged these files from their CMake targets.
+        # A sibling build directory may contain an older app-local copy.
+        string( TOLOWER "${_runtime_dll_name}" _name )
+        list( FIND _owned_names "${_name}" _owned_index )
+        if( NOT _owned_index EQUAL -1 )
+            continue()
+        endif()
 
         execute_process(
             COMMAND "${CMAKE_COMMAND}" -E copy_if_different

@@ -835,6 +835,7 @@ if( WIN32 )
         COMMAND ${CMAKE_COMMAND}
             "-DKISURF_RUNTIME_DLL_DIRS=$<TARGET_FILE_DIR:kicommon>,$<TARGET_FILE_DIR:gal>,$<TARGET_FILE_DIR:kicad_3dsg>,$<TARGET_FILE_DIR:kiapi>,$<TARGET_FILE_DIR:pcbnew_kiface>"
             "-DKISURF_RUNTIME_DEST=$<TARGET_FILE_DIR:pcbnew>"
+            "-DKISURF_RUNTIME_OWNED_NAMES=$<TARGET_FILE_NAME:kicommon>,$<TARGET_FILE_NAME:gal>,$<TARGET_FILE_NAME:kicad_3dsg>,$<TARGET_FILE_NAME:kiapi>"
             -P "${CMAKE_SOURCE_DIR}/cmake/CopyRuntimeDirectoryDlls.cmake"
         )
     add_dependencies( pcbnew_runtime_dll_sync
