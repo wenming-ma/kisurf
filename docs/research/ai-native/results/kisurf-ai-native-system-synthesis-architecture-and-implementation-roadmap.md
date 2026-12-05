@@ -225,6 +225,8 @@ Next Action 同样遵守按需上下文原则。semantic event 触发后的第�
 
 审阅证据要对应实际编辑的对象。对原生表格，`validate_hidden_attempt` 在捕获的对话框草稿上回放本次改动，成功后返回每个单元格的表、行、列、原值和拟填值。模型审阅的差异也用于显示预览和核对接受的写入，不要求截图或运行 PCB DRC。回放失败不产生差异证据，再次修改后必须重新观察。对放置、布线等板上几何，规则检查不能代替对隐藏结果的画面审阅。
 
+每个语义步骤从同一个注册表生成模型工具列表并分发调用。原生表格草稿的 `validate_hidden_attempt({})` 不接收 PCB 检查参数；不能在草稿中执行的总线布线工具不注册。通用观察、按需读取板图和脚本仍可调用。这个范围由实际编辑目标决定，不是给 Placement、Routing、Auto-filling 各建一套 Agent。
+
 模型不管理 Next Action hidden session、checkpoint、preview lease 或 accept ownership。Runtime 自动创建 execution context、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record。模型需要回看时使用只读 inspect 工具；普通工具和脚本工具的返回结果必须包含事实性执行摘要。
 
 工具失败语义也按最新规范收敛：工具只返回事实，例如 status、error code、invalid field、blocked reason、affected handles、validation facts、diagnostics、execution id；不在工具描述或失败 payload 中写 retry / retryable / retry_hint / fallback strategy。这类策略属于 Agent prompt、profile policy 或模型推理，不属于工具 contract。

@@ -5245,6 +5245,28 @@ BOOST_AUTO_TEST_CASE( DecisionRegistryCannotDispatchToolsThatRequireAHiddenWorks
     }
 }
 
+BOOST_AUTO_TEST_CASE( NativeGridExecutorRejectsBoardRouteAndDrcArgumentsBeforeDispatch )
+{
+    AI_NEXT_ACTION_TOOL_REGISTRY target;
+    AI_TOOL_REGISTRY registry;
+    RegisterNextActionRuntimeTools( registry, target, AI_NEXT_ACTION_TOOL_PHASE::NativeGridAttempt );
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction, log );
+    AI_PROVIDER_REQUEST request;
+    AI_TOOL_CALL_RECORD call;
+    call.m_ToolName = wxS( "routing_create_bus_segments" );
+    call.m_ArgumentsJson = wxS( "{}" );
+    auto result = executor.HandleToolCall( request, call, nullptr );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( "unknown_tool" ) );
+
+    call.m_ToolName = wxS( "validate_hidden_attempt" );
+    call.m_ArgumentsJson = wxS( "{\"level\":\"full_drc\"}" );
+    result = executor.HandleToolCall( request, call, nullptr );
+    BOOST_CHECK( !result.m_Executed );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( "invalid_arguments" ) );
+}
+
 BOOST_AUTO_TEST_CASE( RuntimeDecisionProjectsItsToolCatalogOnlyThroughProviderTools )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
@@ -10250,6 +10272,18 @@ BOOST_AUTO_TEST_CASE( RuntimeNativeGridReviewPublishesWithoutPcbPreviewOrDrcServ
     panel.m_StateJson = wxString::FromUTF8( state.dump() );
 
     auto suggestion = runtime.Update( trigger );
+    const auto& tools = provider->m_Requests.back().m_Context.m_Tools;
+    const auto find = [&]( const wxString& name )
+    {
+        return std::find_if( tools.begin(), tools.end(), [&]( const auto& tool ){ return tool.m_Name == name; } );
+    };
+    BOOST_CHECK( find( wxS( "routing_create_bus_segments" ) ) == tools.end() );
+    BOOST_CHECK( find( wxS( "kisurf_get_board_view" ) ) != tools.end() );
+    const auto validator = find( wxS( "validate_hidden_attempt" ) );
+    BOOST_REQUIRE( validator != tools.end() );
+    const auto schema = nlohmann::json::parse( AiTestUtf8( validator->m_ParametersSchemaJson ) );
+    BOOST_CHECK( schema.at( "properties" ).empty() );
+    BOOST_CHECK( schema.at( "additionalProperties" ) == false );
     const auto& reviewed = provider->m_Requests.back().m_ToolResults;
     BOOST_REQUIRE_EQUAL( reviewed.size(), 2 );
     BOOST_CHECK_EQUAL( reviewed.front().m_ToolName, wxString( "kisurf_run_script" ) );
@@ -10281,6 +10315,13 @@ BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesSurfacePatchPreviewFacts )
     BOOST_CHECK( publishRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
     BOOST_REQUIRE_EQUAL( publishRequest.m_ToolResults.size(), 3 );
+
+    const auto& catalog = publishRequest.m_Context.m_Tools;
+    const auto validator = std::find_if( catalog.begin(), catalog.end(), []( const auto& tool )
+                                         { return tool.m_Name == wxS( "validate_hidden_attempt" ); } );
+    BOOST_REQUIRE( validator != catalog.end() );
+    BOOST_CHECK( nlohmann::json::parse( AiTestUtf8( validator->m_ParametersSchemaJson ) )
+                         .at( "properties" ).contains( "level" ) );
 
     const AI_TOOL_CALL_RECORD& renderResult =
             publishRequest.m_ToolResults.at( 1 );

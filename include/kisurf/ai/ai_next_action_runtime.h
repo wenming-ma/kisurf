@@ -581,7 +581,7 @@ private:
     bool                                m_VisibleToModel = true;
 };
 
-enum class AI_NEXT_ACTION_TOOL_PHASE { Decision, HiddenAttempt };
+enum class AI_NEXT_ACTION_TOOL_PHASE { Decision, HiddenAttempt, NativeGridAttempt };
 
 KICOMMON_API void RegisterNextActionRuntimeTools(
         AI_TOOL_REGISTRY& aRegistry,
@@ -662,12 +662,11 @@ private:
             const std::function<bool()>& aCancelCheck = {} );
     AI_PROVIDER_RESPONSE generateWithToolLoop(
             AI_PROVIDER& aProvider,
-            AI_PROVIDER_REQUEST aRequest,
+            AI_PROVIDER_REQUEST& aRequest,
             const AI_OBSERVATION_PACKET& aObservation,
             AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
             AI_EXECUTION_SESSION* aFrame,
             const std::function<bool()>& aCancelCheck );
-    std::vector<AI_MODEL_TOOL_DEFINITION> callableModelTools( AI_NEXT_ACTION_TOOL_PHASE aPhase ) const;
     using ATTEMPT_FRAME = std::pair<AI_NEXT_ACTION_ATTEMPT_RECORD, std::unique_ptr<AI_EXECUTION_SESSION>>;
     ATTEMPT_FRAME buildAttempt(
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,

@@ -6621,6 +6621,35 @@ nlohmann::json panelStateObject( const AI_PANEL_STATE_RECORD& aPanel )
 }
 
 
+const AI_PANEL_STATE_RECORD* nativeGridDraft( const wxString& aKind, const AI_CONTEXT_SNAPSHOT& aSnapshot,
+                                               nlohmann::json* aState = nullptr )
+{
+    if( normalizedAttemptPolicyFamily( aKind ) != wxS( "structured_surface" ) )
+        return nullptr;
+
+    const auto* panel = focusedPanelState( aSnapshot.m_PanelStates );
+    if( !panel )
+        return nullptr;
+
+    auto state = panelStateObject( *panel );
+    if( !state.contains( "surface_instance" ) )
+        return nullptr;
+
+    if( aState )
+        *aState = std::move( state );
+
+    return panel;
+}
+
+
+AI_NEXT_ACTION_TOOL_PHASE attemptToolPhase( const AI_NEXT_ACTION_ATTEMPT_RECORD& aAttempt,
+                                            const AI_CONTEXT_SNAPSHOT& aSnapshot )
+{
+    return nativeGridDraft( aAttempt.m_Candidate.m_ContextKind, aSnapshot )
+            ? AI_NEXT_ACTION_TOOL_PHASE::NativeGridAttempt : AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt;
+}
+
+
 nlohmann::json normalizedFieldJson( const nlohmann::json& aColumn )
 {
     if( aColumn.is_string() )
@@ -12225,6 +12254,10 @@ void RegisterNextActionRuntimeTools(
             continue;
 
         std::string name = definition.m_RuntimeName;
+        const bool nativeGrid = aPhase == AI_NEXT_ACTION_TOOL_PHASE::NativeGridAttempt;
+        if( nativeGrid && isRoutingCreateBusSegmentsTool( name ) )
+            continue;
+
         std::replace( name.begin(), name.end(), '.', '_' );
 
         const std::string description = name == "kisurf_query_candidates"
@@ -12235,9 +12268,9 @@ void RegisterNextActionRuntimeTools(
                 ? "Apply candidate_index from the latest candidate query in this hidden attempt, "
                   "or inspect the already-applied decision candidate. Does not edit the live board."
                 : name == "validate_hidden_attempt"
-                ? "Validate the current hidden changes. For a native table draft, successful replay "
-                  "returns grid_observation with the addressed cells and their previous and proposed "
-                  "values. For board geometry, returns rule and geometry facts, not an image."
+                ? ( nativeGrid ? "Replay the current table draft and return grid_observation with the "
+                                 "addressed cells and their previous and proposed values. Takes no arguments."
+                               : "Validate the current hidden changes. Returns rule and geometry facts, not an image." )
                 : name == "observation_read"
                 ? "Read facts for this editor event. Scope active_tool returns the current gesture "
                   "and attached item, or the focused table cell and nearby labeled values for a table event, "
@@ -12249,8 +12282,10 @@ void RegisterNextActionRuntimeTools(
                   "render, validate, and review loop. Tool results are "
                   "returned as factual AI_TOOL_RESULT_ENVELOPE records. "
                   "This tool cannot publish a user-visible preview.";
-        const nlohmann::json parameters =
-                nextActionRuntimeParametersFor( definition.m_RuntimeName );
+        const nlohmann::json parameters = nativeGrid && name == "validate_hidden_attempt"
+                ? nlohmann::json{ { "type", "object" }, { "additionalProperties", false },
+                                  { "properties", nlohmann::json::object() } }
+                : nextActionRuntimeParametersFor( definition.m_RuntimeName );
 
         aRegistry.Register( std::make_unique<AI_NEXT_ACTION_RUNTIME_TOOL>(
                 fromUtf8String( name ), fromUtf8String( description ),
@@ -12863,11 +12898,10 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
         const AI_EXECUTION_SESSION& aSession, const AI_SUGGESTION_RECORD& aCandidate,
         const wxString& aRequestedValidationArgsJson, const AI_CONTEXT_SNAPSHOT* aSnapshot ) const
 {
-    if( aSnapshot && normalizedAttemptPolicyFamily( aCandidate.m_ContextKind ) == wxS( "structured_surface" ) )
+    if( aSnapshot )
     {
-        const auto* panel = focusedPanelState( aSnapshot->m_PanelStates );
-        const auto state = panel ? panelStateObject( *panel ) : nlohmann::json::object();
-        if( panel && state.contains( "surface_instance" ) )
+        nlohmann::json state;
+        if( const auto* panel = nativeGridDraft( aCandidate.m_ContextKind, *aSnapshot, &state ) )
         {
             const auto id = toUtf8String( panel->m_Id );
             auto captured = observedGridValues( *aSnapshot, id );
@@ -14994,19 +15028,21 @@ void attachNextActionBoardViewFacts( AI_TOOL_CALL_RECORD& aToolCall, AI_TOOL_INV
 
 AI_PROVIDER_RESPONSE AI_NEXT_ACTION_RUNTIME::generateWithToolLoop(
         AI_PROVIDER& aProvider,
-        AI_PROVIDER_REQUEST aRequest,
+        AI_PROVIDER_REQUEST& aRequest,
         const AI_OBSERVATION_PACKET& aObservation,
         AI_NEXT_ACTION_ATTEMPT_RECORD* aAttempt,
         AI_EXECUTION_SESSION* aFrame,
         const std::function<bool()>& aCancelCheck )
 {
     AI_TOOL_REGISTRY      executorRegistry;
-    RegisterNextActionRuntimeTools( executorRegistry, m_Tools,
-            aAttempt && aFrame ? AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt : AI_NEXT_ACTION_TOOL_PHASE::Decision );
+    RegisterNextActionRuntimeTools( executorRegistry, m_Tools, aAttempt && aFrame
+            ? attemptToolPhase( *aAttempt, aObservation.m_ContextSnapshot ) : AI_NEXT_ACTION_TOOL_PHASE::Decision );
     RegisterMemorySearchTool( executorRegistry, m_MemoryStore,
                               m_LocalTextMemoryIndex );
     RegisterArtifactReadTool( executorRegistry,
                               [this]() { return m_ArtifactStore; } );
+    aRequest.m_Context.m_Tools = executorRegistry.ProjectModelTools( AI_AGENT_PROFILE_KIND::NextAction );
+    prepareProviderMessageContext( aRequest );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
                                m_ToolActivityLog );
@@ -15177,18 +15213,6 @@ uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
     }
 
     return m_ActiveConversationId;
-}
-
-
-std::vector<AI_MODEL_TOOL_DEFINITION> AI_NEXT_ACTION_RUNTIME::callableModelTools(
-        AI_NEXT_ACTION_TOOL_PHASE aPhase ) const
-{
-    AI_TOOL_REGISTRY registry;
-    RegisterNextActionRuntimeTools( registry, m_Tools, aPhase );
-    RegisterMemorySearchTool( registry, m_MemoryStore, m_LocalTextMemoryIndex );
-    RegisterArtifactReadTool( registry,
-                              [this]() { return m_ArtifactStore; } );
-    return registry.ProjectModelTools( AI_AGENT_PROFILE_KIND::NextAction );
 }
 
 
@@ -16134,8 +16158,6 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
                                             "Set selected_candidate_index only for that case. Never return "
                                             "{\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
-    request.m_Context.m_Tools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::Decision );
-    prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
             generateWithToolLoop( aProvider, request, aObservation, nullptr, nullptr,
@@ -16290,11 +16312,9 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "budget_within_limits, and self_review_passed all true. Never "
                                           "return {\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
-    request.m_Context.m_Tools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     request.m_ProviderInputBlocks.insert(
             request.m_ProviderInputBlocks.end(), aRuntimeFeedbackBlocks.begin(),
             aRuntimeFeedbackBlocks.end() );
-    prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
             generateWithToolLoop( aProvider, request, aObservation, &aAttempt, &aFrame,
@@ -16422,7 +16442,8 @@ AI_NEXT_ACTION_RUNTIME::ATTEMPT_FRAME AI_NEXT_ACTION_RUNTIME::buildAttempt(
 
     const AI_SUGGESTION_RECORD& aCandidate = *aSeed;
     AI_TOOL_REGISTRY executorRegistry;
-    RegisterNextActionRuntimeTools( executorRegistry, m_Tools, AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
+    RegisterNextActionRuntimeTools( executorRegistry, m_Tools,
+                                    attemptToolPhase( attempt, aObservation.m_ContextSnapshot ) );
     AI_TOOL_EXECUTOR executor( executorRegistry,
                                AI_AGENT_PROFILE_KIND::NextAction,
                                m_ToolActivityLog );
