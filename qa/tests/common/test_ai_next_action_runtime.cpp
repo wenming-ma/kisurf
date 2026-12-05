@@ -11224,6 +11224,33 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesConfiguredOutputTokenLimitForNextActionEpisodes
 }
 
 
+BOOST_AUTO_TEST_CASE( RestartingNextActionDoesNotReplaceAnotherBoardsEpisode )
+{
+    const wxString directory = uniqueNextActionSessionDirectory( wxS( "restart" ) );
+    auto episode = [&]( const wxString& document )
+    {
+        AI_NEXT_ACTION_SESSION_STORE store( directory );
+        auto provider = std::make_unique<SCRIPTED_NEXT_ACTION_PROVIDER>(
+                std::deque<wxString>{ wxS( R"({"decision_kind":"wait"})" ) }, false );
+        AI_NEXT_ACTION_RUNTIME runtime( std::move( provider ) );
+        runtime.SetSessionStore( &store );
+        AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
+        trigger.m_ContextSnapshot.m_DocumentId = document;
+        runtime.Update( trigger );
+        BOOST_REQUIRE_EQUAL( runtime.Steps().size(), 1 );
+        return runtime.Steps().front().m_ConversationId;
+    };
+    const uint64_t first = episode( "first-board" );
+    const uint64_t second = episode( "second-board" );
+    BOOST_REQUIRE_NE( first, second );
+    AI_NEXT_ACTION_SESSION_STORE store( directory );
+    wxString error;
+    BOOST_CHECK_EQUAL( store.LoadSession( first, error ).m_DocumentId, wxString( "first-board" ) );
+    BOOST_CHECK_EQUAL( store.LoadSession( second, error ).m_DocumentId, wxString( "second-board" ) );
+    wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeWritesNextActionSessionJsonPerActiveActionState )
 {
     wxString directory = uniqueNextActionSessionDirectory( wxS( "active_state" ) );

@@ -714,6 +714,7 @@ private:
     uint64_t                                  m_NextLeaseId = 1;
     uint64_t                                  m_NextConversationId = 1;
     uint64_t                                  m_ActiveConversationId = 0;
+    bool                                      m_ActiveHistoryFileOwned = false;
     wxString                                  m_ActiveConversationKey;
     AI_MODEL_CONTEXT_WINDOW                   m_ModelContextWindow;
     std::map<uint64_t, AI_AGENT_SESSION_RUNTIME> m_ConversationSessions;

@@ -9,6 +9,7 @@
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include "ai_runtime_storage_dir.h"
+#include "ai_session_file.h"
 
 namespace
 {
@@ -226,28 +227,10 @@ wxString AI_NEXT_ACTION_SESSION_STORE::SessionPath(
 }
 
 
-bool AI_NEXT_ACTION_SESSION_STORE::WriteSession(
-        const AI_NEXT_ACTION_SESSION_RECORD& aRecord,
-        wxString& aError ) const
+namespace
 {
-    if( aRecord.m_ConversationId == 0 )
-    {
-        aError = wxS( "Next Action session conversation id must be non-zero." );
-        return false;
-    }
-
-    wxFileName directory;
-    directory.AssignDir( m_Directory );
-
-    if( !directory.DirExists()
-        && !directory.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
-    {
-        aError = wxString::Format(
-                wxS( "Unable to create Next Action session directory: %s" ),
-                m_Directory );
-        return false;
-    }
-
+nlohmann::json sessionPayload( const AI_NEXT_ACTION_SESSION_RECORD& aRecord )
+{
     nlohmann::json steps = nlohmann::json::array();
     nlohmann::json messages = nlohmann::json::array();
 
@@ -257,7 +240,7 @@ bool AI_NEXT_ACTION_SESSION_STORE::WriteSession(
     for( const AI_AGENT_MESSAGE& message : aRecord.m_Messages )
         messages.push_back( messageToJson( message ) );
 
-    nlohmann::json payload = {
+    return {
         { "schema",
           { { "name", "kisurf.ai.next_action_session" },
             { "version", 4 } } },
@@ -271,22 +254,21 @@ bool AI_NEXT_ACTION_SESSION_STORE::WriteSession(
         { "step_count", aRecord.m_Steps.size() },
         { "steps", std::move( steps ) }
     };
+}
+}
 
-    const wxString path = SessionPath( aRecord.m_ConversationId );
-    wxFFile       file( path, wxS( "wb" ) );
 
-    if( !file.IsOpened() )
-    {
-        aError = wxString::Format(
-                wxS( "Unable to open Next Action session file: %s" ), path );
-        return false;
-    }
+uint64_t AI_NEXT_ACTION_SESSION_STORE::CreateSession( const AI_NEXT_ACTION_SESSION_RECORD& aRecord,
+                                                      wxString& aError ) const
+{
+    return AiCreateSessionFile( *this, aRecord.m_ConversationId, sessionPayload( aRecord ), aError );
+}
 
-    file.Write( fromUtf8String( payload.dump( 2 ) ), wxConvUTF8 );
-    file.Close();
 
-    aError.clear();
-    return true;
+bool AI_NEXT_ACTION_SESSION_STORE::WriteSession( const AI_NEXT_ACTION_SESSION_RECORD& aRecord,
+                                                  wxString& aError ) const
+{
+    return AiSaveSessionFile( *this, aRecord.m_ConversationId, sessionPayload( aRecord ), aError );
 }
 
 

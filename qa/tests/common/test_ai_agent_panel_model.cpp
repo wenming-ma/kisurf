@@ -22,6 +22,7 @@
 #include "ai_test_provider_context.h"
 
 #include <algorithm>
+#include <future>
 #include <memory>
 #include <deque>
 #include <stdexcept>
@@ -2400,6 +2401,8 @@ BOOST_AUTO_TEST_CASE( PreparedChatRequestPersistsUserMessageBeforeProviderRuns )
     snapshot.m_ProjectId = wxS( "project-prepared-chat" );
     snapshot.m_DocumentId = wxS( "board-prepared-chat" );
 
+    // The panel records the user message before the deferred editor snapshot is available.
+    BOOST_REQUIRE( model.RecordUserMessageForActiveChat( wxS( "persist before provider runs" ) ) );
     AI_CHAT_REQUEST_STATE state = model.PrepareUserTextRequest(
             wxS( "persist before provider runs" ), AI_EDITOR_KIND::Pcb,
             snapshot );
@@ -2440,7 +2443,12 @@ BOOST_AUTO_TEST_CASE( ChatSessionStoreStartsAfterExistingSessionFiles )
     AI_CHAT_SESSION_STORE store( directory );
 
     AI_CHAT_SESSION_RECORD existing;
-    existing.m_ConversationId = 1;
+    auto provider = std::make_unique<CAPTURING_AI_PROVIDER>();
+    auto* captured = provider.get();
+    AI_AGENT_PANEL_MODEL model( std::move( provider ) );
+    model.SetChatSessionStore( &store );
+    existing.m_ConversationId = model.ActiveChatSessionId();
+    BOOST_CHECK( !wxFileExists( store.SessionPath( existing.m_ConversationId ) ) );
     existing.m_ProjectId = wxS( "project-existing" );
     existing.m_DocumentId = wxS( "board-existing" );
     existing.m_Messages.push_back(
@@ -2450,11 +2458,6 @@ BOOST_AUTO_TEST_CASE( ChatSessionStoreStartsAfterExistingSessionFiles )
     BOOST_REQUIRE( store.WriteSession( existing, error ) );
     BOOST_CHECK( error.IsEmpty() );
 
-    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
-    model.SetChatSessionStore( &store );
-
-    BOOST_CHECK_EQUAL( model.ActiveChatSessionId(), 2 );
-
     AI_CONTEXT_SNAPSHOT snapshot;
     snapshot.m_EditorKind = AI_EDITOR_KIND::Pcb;
     snapshot.m_ProjectId = wxS( "project-new" );
@@ -2463,7 +2466,7 @@ BOOST_AUTO_TEST_CASE( ChatSessionStoreStartsAfterExistingSessionFiles )
     model.SendUserText( wxS( "start without overwriting old chat" ),
                         AI_EDITOR_KIND::Pcb, snapshot );
 
-    AI_CHAT_SESSION_RECORD previous = store.LoadSession( 1, error );
+    AI_CHAT_SESSION_RECORD previous = store.LoadSession( existing.m_ConversationId, error );
     BOOST_CHECK( error.IsEmpty() );
     BOOST_REQUIRE_EQUAL( previous.m_Messages.size(), 1 );
     BOOST_CHECK( previous.m_Messages.front().m_Text.Contains(
@@ -2472,11 +2475,66 @@ BOOST_AUTO_TEST_CASE( ChatSessionStoreStartsAfterExistingSessionFiles )
     AI_CHAT_SESSION_RECORD current =
             store.LoadSession( model.ActiveChatSessionId(), error );
     BOOST_CHECK( error.IsEmpty() );
-    BOOST_CHECK_EQUAL( current.m_ConversationId, 2 );
+    BOOST_CHECK_GT( current.m_ConversationId, existing.m_ConversationId );
+    BOOST_CHECK_EQUAL( captured->m_LastRequest.m_ConversationId, current.m_ConversationId );
     BOOST_REQUIRE_EQUAL( current.m_Messages.size(), 2 );
     BOOST_CHECK( current.m_Messages.front().m_Text.Contains(
             wxS( "start without overwriting old chat" ) ) );
 
+    wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
+}
+
+
+BOOST_AUTO_TEST_CASE( ConcurrentSessionFileCreatorsNeverShareAHistory )
+{
+    const wxString directory = uniquePanelChatSessionDirectory( wxS( "concurrent" ) );
+    std::promise<void> start;
+    auto ready = start.get_future().share();
+    auto open = [&]( int panel )
+    {
+        AI_CHAT_SESSION_STORE store( directory );
+        AI_CHAT_SESSION_RECORD record;
+        record.m_ConversationId = 42;
+        record.m_DocumentId = wxString::Format( "board-%d", panel );
+        wxString error;
+        ready.wait();
+        return store.CreateSession( record, error );
+    };
+    auto left = std::async( std::launch::async, open, 1 );
+    auto right = std::async( std::launch::async, open, 2 );
+    start.set_value();
+    const uint64_t a = left.get(), b = right.get();
+    BOOST_REQUIRE( a && b && a != b );
+    AI_CHAT_SESSION_STORE restarted( directory );
+    wxString error;
+    BOOST_CHECK_EQUAL( restarted.LoadSession( a, error ).m_DocumentId, wxString( "board-1" ) );
+    BOOST_CHECK_EQUAL( restarted.LoadSession( b, error ).m_DocumentId, wxString( "board-2" ) );
+    wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
+}
+
+
+BOOST_AUTO_TEST_CASE( FailedChatHistoryCreationCannotOverwriteALaterOwnersFile )
+{
+    const wxString directory = uniquePanelChatSessionDirectory( wxS( "failed_claim" ) );
+    AI_CHAT_SESSION_STORE store( directory );
+    AI_AGENT_PANEL_MODEL model( std::make_unique<AI_STUB_PROVIDER>() );
+    model.SetChatSessionStore( &store );
+    wxFFile obstruction( directory, "wb" );
+    BOOST_REQUIRE( obstruction.IsOpened() && obstruction.Close() );
+    auto state = model.PrepareUserTextRequest( "in-memory chat", AI_EDITOR_KIND::Pcb, {} );
+    BOOST_REQUIRE( wxRemoveFile( directory ) );
+    wxString error;
+    AI_CHAT_SESSION_RECORD owner;
+    owner.m_ConversationId = state.m_Request.m_ConversationId;
+    owner.m_DocumentId = "other-window";
+    BOOST_REQUIRE_EQUAL( store.CreateSession( owner, error ), owner.m_ConversationId );
+    auto response = model.ExecutePreparedChatRequest( state );
+    model.FinishPreparedChatRequest( std::move( state ), std::move( response ) );
+    BOOST_CHECK_EQUAL( store.LoadSession( owner.m_ConversationId, error ).m_DocumentId,
+                       wxString( "other-window" ) );
+    const auto events = model.ActivityRecords();
+    BOOST_CHECK( std::any_of( events.begin(), events.end(), []( const auto& entry )
+                 { return entry.m_ErrorCode == "session_history_write_failed"; } ) );
     wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
 }
 

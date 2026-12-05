@@ -185,7 +185,7 @@ public:
     size_t ExpireSuggestions( const AI_NEXT_ACTION_CONTEXT_VERSION& aCurrentVersion );
 
 private:
-    void persistActiveChatSession();
+    void persistActiveChatSession( bool aCreate = false );
 
     AI_ACTIVITY_LOG                         m_ActivityLog;
     std::unique_ptr<AI_PROMPT_TRACE_STORE>  m_DefaultPromptTraceStore;
@@ -198,6 +198,7 @@ private:
     AI_ARTIFACT_STORE*                      m_ArtifactStore = nullptr;
     std::unique_ptr<AI_CHAT_SESSION_STORE>  m_DefaultChatSessionStore;
     AI_CHAT_SESSION_STORE*                  m_ChatSessionStore = nullptr;
+    bool                                    m_ChatHistoryFileOwned = false;
     std::unique_ptr<AI_NEXT_ACTION_SESSION_STORE> m_DefaultNextActionSessionStore;
     AI_NEXT_ACTION_SESSION_STORE*           m_NextActionSessionStore = nullptr;
     AI_RUNTIME                              m_Runtime;

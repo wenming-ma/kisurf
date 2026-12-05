@@ -44,6 +44,7 @@ public:
     AI_NEXT_ACTION_SESSION_STORE();
     explicit AI_NEXT_ACTION_SESSION_STORE( wxString aDirectory );
 
+    uint64_t CreateSession( const AI_NEXT_ACTION_SESSION_RECORD& aRecord, wxString& aError ) const;
     bool WriteSession( const AI_NEXT_ACTION_SESSION_RECORD& aRecord,
                        wxString& aError ) const;
     AI_NEXT_ACTION_SESSION_RECORD LoadSession( uint64_t aConversationId,

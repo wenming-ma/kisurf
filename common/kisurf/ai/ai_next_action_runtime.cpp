@@ -9,6 +9,7 @@
  */
 
 #include <kisurf/ai/ai_next_action_runtime.h>
+#include "ai_session_file.h"
 
 #include <chrono>
 
@@ -48,6 +49,7 @@
 #include <wx/buffer.h>
 #include <wx/ffile.h>
 #include <wx/image.h>
+#include <wx/log.h>
 #include <wx/mstream.h>
 
 namespace
@@ -14590,6 +14592,8 @@ void AI_NEXT_ACTION_RUNTIME::SetArtifactStore( AI_ARTIFACT_STORE* aStore )
 
 void AI_NEXT_ACTION_RUNTIME::SetSessionStore( AI_NEXT_ACTION_SESSION_STORE* aStore )
 {
+    if( aStore != m_SessionStore )
+        m_ActiveHistoryFileOwned = false;
     m_SessionStore = aStore;
 }
 
@@ -15122,7 +15126,23 @@ uint64_t AI_NEXT_ACTION_RUNTIME::conversationIdForEvent(
         }
 
         m_ActiveConversationKey = conversationKey;
-        m_ActiveConversationId = m_NextConversationId++;
+        uint64_t id = 0;
+        if( m_SessionStore )
+        {
+            AI_NEXT_ACTION_SESSION_RECORD record;
+            record.m_ConversationId = AiSessionIdHint( m_NextConversationId );
+            record.m_ProjectId = aEvent.m_ContextVersion.m_ProjectId;
+            record.m_DocumentId = aEvent.m_ContextVersion.m_DocumentId;
+            record.m_ContextKey = conversationKey;
+            record.m_SessionType = aEvent.m_Kind;
+            wxString error;
+            id = m_SessionStore->CreateSession( record, error );
+            if( !id )
+                wxLogTrace( wxS( "KISURF_AI" ), wxS( "%s" ), error );
+        }
+        m_ActiveHistoryFileOwned = id != 0;
+        m_ActiveConversationId = id ? id : m_NextConversationId;
+        m_NextConversationId = m_ActiveConversationId + 1;
         m_ConversationKeys[m_ActiveConversationId] = conversationKey;
         sessionRuntimeForConversation( m_ActiveConversationId );
     }
@@ -15184,7 +15204,7 @@ void AI_NEXT_ACTION_RUNTIME::recordAcceptedSuggestionMemory(
 
 void AI_NEXT_ACTION_RUNTIME::persistSession( uint64_t aConversationId ) const
 {
-    if( !m_SessionStore || aConversationId == 0 )
+    if( !m_SessionStore || !m_ActiveHistoryFileOwned || aConversationId != m_ActiveConversationId )
         return;
 
     AI_NEXT_ACTION_SESSION_RECORD record;
@@ -15221,7 +15241,8 @@ void AI_NEXT_ACTION_RUNTIME::persistSession( uint64_t aConversationId ) const
         record.m_ContextKey = contextKeyIt->second;
 
     wxString error;
-    m_SessionStore->WriteSession( record, error );
+    if( !m_SessionStore->WriteSession( record, error ) )
+        wxLogTrace( wxS( "KISURF_AI" ), wxS( "%s" ), error );
 }
 
 

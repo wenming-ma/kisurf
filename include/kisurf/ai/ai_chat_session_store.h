@@ -24,11 +24,11 @@ public:
     AI_CHAT_SESSION_STORE();
     explicit AI_CHAT_SESSION_STORE( wxString aDirectory );
 
+    uint64_t CreateSession( const AI_CHAT_SESSION_RECORD& aRecord, wxString& aError ) const;
     bool WriteSession( const AI_CHAT_SESSION_RECORD& aRecord, wxString& aError ) const;
     AI_CHAT_SESSION_RECORD LoadSession( uint64_t aConversationId, wxString& aError ) const;
 
     wxString SessionPath( uint64_t aConversationId ) const;
-    uint64_t NextConversationId( uint64_t aMinimumConversationId = 1 ) const;
     static wxString DefaultDirectory();
 
     const wxString& Directory() const { return m_Directory; }

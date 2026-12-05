@@ -3,6 +3,7 @@
 #include <kisurf/ai/ai_session_tool_call_handler.h>
 #include <kisurf/ai/ai_tool_execution.h>
 #include <kisurf/ai/ai_tool_result_materializer.h>
+#include "ai_session_file.h"
 
 #include <nlohmann/json.hpp>
 
@@ -262,7 +263,6 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
 
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = state.m_Handle.Id();
-    request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
     request.m_EditorKind = aEditorKind;
     request.m_ContextSnapshot = std::move( aContextSnapshot );
     request.m_ContextOutputTokenLimit = state.m_Handle.ContextOutputTokenLimit();
@@ -271,10 +271,16 @@ AI_CHAT_REQUEST_STATE AI_AGENT_PANEL_MODEL::PrepareUserTextRequest(
     if( request.m_ContextSnapshot.m_EditorKind == AI_EDITOR_KIND::Unknown )
         request.m_ContextSnapshot.m_EditorKind = aEditorKind;
 
+    const bool documentBindingChanged = m_LastChatProjectId != request.m_ContextSnapshot.m_ProjectId
+                                        || m_LastChatDocumentId != request.m_ContextSnapshot.m_DocumentId;
     m_LastChatProjectId = request.m_ContextSnapshot.m_ProjectId;
     m_LastChatDocumentId = request.m_ContextSnapshot.m_DocumentId;
     if( !currentUserMessageAlreadyRecorded )
         RecordUserMessageForActiveChat( aText );
+    else if( documentBindingChanged )
+        persistActiveChatSession();
+
+    request.m_ConversationId = m_ChatSessionRuntime.ActiveConversationId();
 
     std::vector<AI_ACTIVITY_RECORD> activity = ActivityRecords();
 
@@ -333,10 +339,11 @@ bool AI_AGENT_PANEL_MODEL::RecordUserMessageForActiveChat( const wxString& aText
     if( !CanSend( aText ) )
         return false;
 
+    const bool firstMessage = m_ChatSessionRuntime.Empty();
     if( !m_ChatSessionRuntime.RecordUserMessage( aText ) )
         return false;
 
-    persistActiveChatSession();
+    persistActiveChatSession( firstMessage );
     return true;
 }
 
@@ -462,13 +469,10 @@ void AI_AGENT_PANEL_MODEL::StartNewChat()
     if( m_NextActionRuntime )
         m_NextActionRuntime->ExpireActive();
 
-    const uint64_t nextConversationId =
-            m_ChatSessionStore
-                    ? m_ChatSessionStore->NextConversationId(
-                            activeConversationId + 1 )
-                    : activeConversationId + 1;
+    const uint64_t nextConversationId = AiSessionIdHint( activeConversationId + 1 );
 
     m_ChatSessionRuntime.StartNewConversation( nextConversationId );
+    m_ChatHistoryFileOwned = false;
     m_LastChatProjectId.Clear();
     m_LastChatDocumentId.Clear();
 
@@ -574,11 +578,14 @@ const wxString& AI_AGENT_PANEL_MODEL::ArtifactStorePath() const
 
 void AI_AGENT_PANEL_MODEL::SetChatSessionStore( AI_CHAT_SESSION_STORE* aStore )
 {
-    m_ChatSessionStore = aStore ? aStore : m_DefaultChatSessionStore.get();
+    auto* store = aStore ? aStore : m_DefaultChatSessionStore.get();
+    if( store == m_ChatSessionStore )
+        return;
+    m_ChatSessionStore = store;
+    m_ChatHistoryFileOwned = false;
 
     if( m_ChatSessionStore && m_ChatSessionRuntime.Empty() )
-        m_ChatSessionRuntime.SetActiveConversationId(
-                m_ChatSessionStore->NextConversationId() );
+        m_ChatSessionRuntime.SetActiveConversationId( AiSessionIdHint() );
 }
 
 
@@ -607,12 +614,12 @@ const wxString& AI_AGENT_PANEL_MODEL::NextActionSessionStoreDirectory() const
 }
 
 
-void AI_AGENT_PANEL_MODEL::persistActiveChatSession()
+void AI_AGENT_PANEL_MODEL::persistActiveChatSession( bool aCreate )
 {
     const std::vector<AI_AGENT_MESSAGE>& messages =
             m_ChatSessionRuntime.Messages();
 
-    if( !m_ChatSessionStore || messages.empty() )
+    if( !m_ChatSessionStore || messages.empty() || ( !aCreate && !m_ChatHistoryFileOwned ) )
         return;
 
     AI_CHAT_SESSION_RECORD record;
@@ -622,7 +629,25 @@ void AI_AGENT_PANEL_MODEL::persistActiveChatSession()
     record.m_Messages = messages;
 
     wxString error;
-    m_ChatSessionStore->WriteSession( record, error );
+    if( aCreate )
+    {
+        const uint64_t id = m_ChatSessionStore->CreateSession( record, error );
+        m_ChatHistoryFileOwned = id != 0;
+        if( id )
+            m_ChatSessionRuntime.SetActiveConversationId( id );
+    }
+    else
+        m_ChatSessionStore->WriteSession( record, error );
+
+    if( !error.empty() )
+    {
+        AI_ACTIVITY_RECORD entry;
+        entry.m_Kind = AI_ACTIVITY_KIND::PolicyDecision;
+        entry.m_ErrorCode = wxS( "session_history_write_failed" );
+        entry.m_ActionName = wxS( "chat.history_write_failed" );
+        entry.m_Message = error;
+        m_ActivityLog.Append( std::move( entry ) );
+    }
 }
 
 

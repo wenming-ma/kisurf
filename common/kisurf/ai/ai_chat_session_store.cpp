@@ -9,6 +9,7 @@
 #include <wx/filefn.h>
 #include <wx/filename.h>
 #include "ai_runtime_storage_dir.h"
+#include "ai_session_file.h"
 
 namespace
 {
@@ -145,69 +146,36 @@ wxString AI_CHAT_SESSION_STORE::SessionPath( uint64_t aConversationId ) const
 }
 
 
-uint64_t AI_CHAT_SESSION_STORE::NextConversationId(
-        uint64_t aMinimumConversationId ) const
+namespace
 {
-    uint64_t conversationId = std::max<uint64_t>( 1, aMinimumConversationId );
-
-    while( wxFileExists( SessionPath( conversationId ) ) )
-        ++conversationId;
-
-    return conversationId;
-}
-
-
-bool AI_CHAT_SESSION_STORE::WriteSession( const AI_CHAT_SESSION_RECORD& aRecord,
-                                          wxString& aError ) const
+nlohmann::json sessionPayload( const AI_CHAT_SESSION_RECORD& aRecord )
 {
-    if( aRecord.m_ConversationId == 0 )
-    {
-        aError = wxS( "Chat session conversation id must be non-zero." );
-        return false;
-    }
-
-    wxFileName directory;
-    directory.AssignDir( m_Directory );
-
-    if( !directory.DirExists() )
-    {
-        if( !directory.Mkdir( wxS_DIR_DEFAULT, wxPATH_MKDIR_FULL ) )
-        {
-            aError = wxString::Format(
-                    wxS( "Unable to create chat session directory: %s" ),
-                    m_Directory );
-            return false;
-        }
-    }
-
     nlohmann::json messages = nlohmann::json::array();
 
     for( const AI_MODEL_MESSAGE& message : aRecord.m_Messages )
         messages.push_back( messageToJson( message ) );
 
-    nlohmann::json payload = { { "schema", { { "name", "kisurf.ai.chat_session" }, { "version", 3 } } },
-                               { "conversation_id", aRecord.m_ConversationId },
-                               { "project_id", toUtf8String( aRecord.m_ProjectId ) },
-                               { "document_id", toUtf8String( aRecord.m_DocumentId ) },
-                               { "message_count", aRecord.m_Messages.size() },
-        { "messages", std::move( messages ) }
-    };
+    return { { "schema", { { "name", "kisurf.ai.chat_session" }, { "version", 3 } } },
+             { "conversation_id", aRecord.m_ConversationId },
+             { "project_id", toUtf8String( aRecord.m_ProjectId ) },
+             { "document_id", toUtf8String( aRecord.m_DocumentId ) },
+             { "message_count", aRecord.m_Messages.size() },
+             { "messages", std::move( messages ) } };
+}
+}
 
-    const wxString path = SessionPath( aRecord.m_ConversationId );
-    wxFFile       file( path, wxS( "wb" ) );
 
-    if( !file.IsOpened() )
-    {
-        aError = wxString::Format( wxS( "Unable to open chat session file: %s" ),
-                                   path );
-        return false;
-    }
+uint64_t AI_CHAT_SESSION_STORE::CreateSession( const AI_CHAT_SESSION_RECORD& aRecord,
+                                               wxString& aError ) const
+{
+    return AiCreateSessionFile( *this, aRecord.m_ConversationId, sessionPayload( aRecord ), aError );
+}
 
-    file.Write( fromUtf8String( payload.dump( 2 ) ), wxConvUTF8 );
-    file.Close();
 
-    aError.clear();
-    return true;
+bool AI_CHAT_SESSION_STORE::WriteSession( const AI_CHAT_SESSION_RECORD& aRecord,
+                                           wxString& aError ) const
+{
+    return AiSaveSessionFile( *this, aRecord.m_ConversationId, sessionPayload( aRecord ), aError );
 }
 
 

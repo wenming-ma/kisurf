@@ -104,6 +104,8 @@ Session Runtime 负责会话生命周期，而不是让模型自己管理会话�
 
 `AI_SESSION_ENTRY` 是持久记录，不代表所有记录都进入模型输入。模型输入由 `AI_CONTEXT_TRANSFORM` 从 message list 和必要 summary 中生成。
 
+Chat 在第一条消息、Next Action 在新工作上下文的第一个语义事件上独占创建各自的历史文件。打开空面板不写聊天记录。编号只是标识，不按编号顺序扫描历史目录；遇到撞号应另取编号，不能覆盖其他编辑器或上次启动留下的记录。后续保存以原子替换更新本次会话文件。
+
 模型只需要调用工具。是否创建 session、如何绑定 board、如何记录执行、如何回退，应由 runtime 自动处理。
 
 ### 2.4 Tool Registry / Execution Runtime
