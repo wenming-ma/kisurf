@@ -5509,6 +5509,33 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionReceivesOnlyTheActivationNotTheAuditPacket 
 }
 
 
+BOOST_AUTO_TEST_CASE( RuntimeEmptyReviewIdentifiesTheAttemptWithoutInjectingTheWorkspace )
+{
+    for( auto trigger : { makeViaTrigger(), makeRoutingTrigger(), makeAutofillTrigger() } )
+    {
+        trigger.m_Activity.m_Message = wxS( "AUDIT_ONLY_ACTIVITY" );
+        auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
+                { wxS( "{\"decision_kind\":\"attempt\"}" ), wxS( "{\"decision_kind\":\"abandon\"}" ) }, false );
+        AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+        BOOST_CHECK( !runtime.Update( trigger ) );
+        BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 2 );
+        const auto& review = provider->m_Requests.back();
+        BOOST_REQUIRE( review.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview );
+        const auto body = nlohmann::json::parse( review.m_UserText.ToStdString() );
+        const auto audit = nlohmann::json::parse( runtime.Steps().back().m_ObservationPacketJson.ToStdString() );
+        BOOST_CHECK_EQUAL( body.at( "work_state" ), audit.at( "kind" ) );
+        BOOST_CHECK_EQUAL( body.at( "observation_packet_id" ), audit.at( "observation_packet_id" ) );
+        BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
+        BOOST_CHECK_EQUAL( body.at( "attempt" ).at( "attempt_id" ), runtime.Attempts().front().m_Id );
+        BOOST_CHECK_EQUAL( body.at( "attempt" ).size(), 1U );
+        BOOST_CHECK( !body.contains( "observation" ) && !body.contains( "publish_contract" ) );
+        BOOST_CHECK( audit.dump().find( "AUDIT_ONLY_ACTIVITY" ) != std::string::npos );
+        BOOST_CHECK( !review.m_UserText.Contains( wxS( "AUDIT_ONLY_ACTIVITY" ) ) );
+        BOOST_CHECK( AiTestOpenAiToolsJson( review.m_Context.m_Tools ).Contains( wxS( "observation_read" ) ) );
+    }
+}
+
+
 BOOST_AUTO_TEST_CASE( RuntimeDecisionKeepsLargeWorkspaceFactsBehindObservationTool )
 {
     auto* provider = new OBSERVATION_READING_WAIT_PROVIDER;
@@ -7252,10 +7279,12 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
             wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 1 ).m_UserText.Contains(
             wxS( "validate.hidden_attempt" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
-            wxS( "\"hidden_mutation_requires_fresh_render\":true" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
-            wxS( "\"hidden_mutation_requires_fresh_validation\":true" ) ) );
+    const auto& reviewRequest = provider->m_Requests.at( 1 );
+    BOOST_CHECK( reviewRequest.m_Context.m_SystemPrompt.Contains( wxS( "fresh render and validation" ) ) );
+    const auto reviewBody = nlohmann::json::parse( reviewRequest.m_UserText.ToStdString() );
+    BOOST_CHECK( !reviewBody.contains( "observation" ) && !reviewBody.contains( "publish_contract" ) );
+    BOOST_CHECK( !reviewBody.at( "attempt" ).at( "render_outputs" ).empty() );
+    BOOST_CHECK( !reviewBody.at( "attempt" ).at( "validation_facts" ).empty() );
     BOOST_CHECK( suggestion->m_Title.Contains( wxS( "next via" ) ) );
     BOOST_CHECK( !suggestion->m_PreviewOnly );
     BOOST_CHECK( !suggestion->m_EditObjects.empty() );
@@ -11824,6 +11853,10 @@ BOOST_AUTO_TEST_CASE( RuntimeReviewRetrySeesMergedScriptAttemptJournal )
     const AI_PROVIDER_REQUEST& retryReviewRequest = provider->m_Requests.back();
     BOOST_CHECK( retryReviewRequest.m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
+    const auto retryBody = nlohmann::json::parse( retryReviewRequest.m_UserText.ToStdString() );
+    const auto& previous = retryBody.at( "previous_review_decision" );
+    BOOST_CHECK( previous.contains( "decision_kind" ) );
+    BOOST_CHECK( !previous.contains( "provider_tool_results" ) && !previous.contains( "runtime_feedback" ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(
             wxS( "\"previous_attempts\"" ) ) );
     BOOST_CHECK( retryReviewRequest.m_UserText.Contains(

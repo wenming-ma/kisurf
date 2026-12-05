@@ -16204,35 +16204,26 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     AI_NEXT_ACTION_REVIEW_DECISION review;
     review.m_AttemptId = aAttempt.m_Id;
 
-    nlohmann::json reviewInput =
-            { { "observation", nlohmann::json::parse(
-                                      toUtf8String( aObservation.AsJsonText() ) ) },
-              { "publish_contract",
-                { { "required_review_basis",
-                    nlohmann::json::array( { "render_valid",
-                                             "validation_passed",
-                                             "budget_within_limits",
-                                             "self_review_passed" } ) },
-                  { "publish_requires_review_basis", true },
-                  { "hidden_mutation_requires_fresh_render", true },
-                  { "hidden_mutation_requires_fresh_validation", true },
-                  { "rollback_clears_pending_hidden_mutation_evidence",
-                    true },
-                  { "publish_is_runtime_gated", true } } },
-              { "attempt",
-                { { "attempt_id", aAttempt.m_Id },
-                  { "operation", toUtf8String( operationSummary( aAttempt.m_Candidate ) ) },
-                  { "candidate_title", toUtf8String( aAttempt.m_Candidate.m_Title ) },
-                  { "session_journal", parseObjectBody( aAttempt.m_JournalJson ) },
-                  { "render_outputs", nlohmann::json::parse(
-                                              toUtf8String( aAttempt.m_RenderOutputsJson ) ) },
-                  { "validation_facts", nlohmann::json::parse(
-                                                toUtf8String(
-                                                        aAttempt.m_ValidationFactsJson ) ) },
-                   { "budget_counters", nlohmann::json::parse(
-                                                 toUtf8String(
-                                                         aAttempt.m_BudgetCounters
-                                                                 .AsJsonText() ) ) } } } };
+    nlohmann::json reviewInput = {
+        { "observation_packet_id", aObservation.m_Id },
+        { "work_state", boundedUtf8String( aObservation.m_Kind, 64 ) },
+        { "attempt", { { "attempt_id", aAttempt.m_Id } } }
+    };
+
+    // Empty workspaces have no edit to review. Selected candidates, on the other
+    // hand, may have been applied and checked before the model's first review turn.
+    if( !aAttempt.m_Candidate.m_ArgumentsJson.empty() || aAttempt.m_BudgetCounters.m_MutationCount
+        || aAttempt.m_RenderOutputsJson != wxS( "{}" ) || aAttempt.m_ValidationFactsJson != wxS( "{}" ) )
+    {
+        reviewInput["attempt"].update( nlohmann::json{
+            { "operation", toUtf8String( operationSummary( aAttempt.m_Candidate ) ) },
+            { "candidate_title", toUtf8String( aAttempt.m_Candidate.m_Title ) },
+            { "session_journal", parseObjectBody( aAttempt.m_JournalJson ) },
+            { "render_outputs", nlohmann::json::parse( toUtf8String( aAttempt.m_RenderOutputsJson ) ) },
+            { "validation_facts", nlohmann::json::parse( toUtf8String( aAttempt.m_ValidationFactsJson ) ) },
+            { "budget_counters", nlohmann::json::parse( toUtf8String( aAttempt.m_BudgetCounters.AsJsonText() ) ) }
+        } );
+    }
 
     nlohmann::json previousAttempts = nlohmann::json::array();
 
@@ -16276,8 +16267,13 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
         reviewInput["previous_attempts"] = previousAttempts;
 
     if( !aStep.m_ReviewDecisionJson.IsEmpty() )
-        reviewInput["previous_review_decision"] =
-                parseObjectBody( aStep.m_ReviewDecisionJson );
+    {
+        auto previous = parseObjectBody( aStep.m_ReviewDecisionJson );
+        // These have their own tool messages and runtime feedback blocks.
+        previous.erase( "provider_tool_results" );
+        previous.erase( "runtime_feedback" );
+        reviewInput["previous_review_decision"] = std::move( previous );
+    }
 
     normalizeNextActionToolNamesForProvider( reviewInput );
 
@@ -16299,7 +16295,8 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "Publishing requires review_basis.render_valid, "
                                           "review_basis.validation_passed, review_basis.budget_within_limits, "
                                           "and review_basis.self_review_passed to be true. "
-                                          "After the final mutation, inspect evidence for the edited surface. "
+                                          "Publishing is gated on fresh render and validation evidence after "
+                                          "the final mutation; rollback invalidates the previous evidence. "
                                           "For native table cells use validate_hidden_attempt: review the exact "
                                           "previous and proposed values in grid_observation. This is the table's "
                                           "render evidence; a PCB image does not show dialog edits. "

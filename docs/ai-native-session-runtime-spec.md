@@ -824,7 +824,12 @@ Next Action Agent:
   inventory is unavailable or has since been read. Asking for a board-wide
   observation, or for routing/placement candidates, remains a separate read;
 - once an attempt exists, the model can edit it with tools/scripts and review
-  the rendered result and validation facts before publishing;
+  the rendered result and validation facts before publishing. The review turn
+  identifies the event and hidden attempt; it does not inject the event's audit
+  packet. Workspace facts remain available through observation tools. A selected
+  candidate that already ran carries its edit and check results; an empty
+  workspace contributes no journal or fabricated evidence. The publish contract
+  belongs in the review system prompt and is enforced by the runtime;
 - the native editor accepts only the reviewed, still-current proposal. For a
   PCB table, Tab accepts into the dialog draft; OK applies it, Cancel discards it.
 
