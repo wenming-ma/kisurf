@@ -53,6 +53,7 @@
 #include <kiface_base.h>
 #include <kisurf/ai/ai_action_catalog.h>
 #include <kisurf/ai/ai_agent_panel.h>
+#include <kisurf/ai/ai_semantic_tool_call_handler.h>
 #include <kisurf/ai/ai_editor_activity_recorder.h>
 #include <kisurf/ai/ai_suggestion_operations.h>
 #include <kisurf/ai/ai_visual_snapshot.h>
@@ -259,14 +260,6 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 if( GetScreen() )
                     index = KISURF_AI_SCH_CONTEXT_ADAPTER( *GetScreen() ).BuildIndex();
 
-                AI_VISUAL_SNAPSHOT visual;
-
-                if( GetCanvas() )
-                    CaptureAiVisualSnapshotFromCanvas( *GetCanvas(), visual );
-
-                if( visual.HasPixels() )
-                    index.SetVisualSnapshot( visual );
-
                 AI_CONTEXT_SNAPSHOT snapshot = index.BuildSnapshot();
                 snapshot.m_ToolState.m_EditorKind = AI_EDITOR_KIND::Schematic;
                 snapshot.m_ToolState.m_ContextVersion = snapshot.m_Version;
@@ -283,7 +276,23 @@ SCH_EDIT_FRAME::SCH_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
                 return snapshot;
             } );
 
-    m_agentPanel->ConfigureActionToolCalls();
+    m_agentPanel->ConfigureActionToolCalls( [this]
+    {
+        auto* canvas = GetCanvas();
+        if( !GetScreen() || !canvas || !canvas->GetView() )
+        {
+            AI_BOARD_VIEW_RESULT result;
+            result.m_ErrorCode = wxS( "board_view_canvas_unavailable" );
+            result.m_Message = wxS( "No schematic canvas is available." );
+            return result;
+        }
+
+        AI_VISUAL_SNAPSHOT visual;
+        CaptureAiVisualSnapshotFromCanvas( *canvas, visual );
+        const auto center = canvas->GetView()->GetCenter();
+        return AI_BOARD_VIEW_RESULT::FromSnapshot( std::move( visual ), wxS( "live_schematic" ),
+                center.x, center.y, canvas->GetView()->GetScale() );
+    } );
 
     m_agentPanel->ConfigureSuggestionReview(
             [this]( AI_AGENT_PANEL_MODEL& aModel, uint64_t aSuggestionId )

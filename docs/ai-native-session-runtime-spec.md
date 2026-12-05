@@ -93,6 +93,11 @@ viewport without changing the live board. The image travels as a multimodal tool
 and appended to provider messages. JSON contains metadata/effective-view facts,
 not a duplicate base64 payload.
 
+Schematic Chat uses the same capture tool for its current sheet. Constructing
+a workspace snapshot, sending a message, or inspecting semantic objects does
+not read canvas pixels. Only explicit tool execution captures the live view
+on the editor thread. This is observation, not schematic shadow editing.
+
 Chat Agent and Next Action Agent share the same tool definitions and script
 backend, but profile/policy controls the execution target. Chat tools execute
 directly against the live board. The agent runtime does not create an undo

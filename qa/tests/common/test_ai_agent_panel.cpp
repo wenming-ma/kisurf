@@ -652,7 +652,7 @@ BOOST_AUTO_TEST_CASE( AgentPanelExposesActionToolCallConfigurationSurface )
 
     BOOST_CHECK( ( std::is_invocable_v<
             decltype( &AI_AGENT_PANEL::ConfigureActionToolCalls ),
-            AI_AGENT_PANEL*, AI_ACCEPT_APPLY_ADAPTER*, AI_SESSION_PREVIEW_SERVICE*,
+            AI_AGENT_PANEL*, std::function<AI_BOARD_VIEW_RESULT()>, AI_ACCEPT_APPLY_ADAPTER*, AI_SESSION_PREVIEW_SERVICE*,
             AI_SESSION_SHADOW_BOARD_SEEDER*, AI_SESSION_VALIDATION_SERVICE*,
             AI_AGENT_PANEL::CANVAS_INSPECTOR> ) );
 }
@@ -1423,6 +1423,17 @@ BOOST_AUTO_TEST_CASE( AgentPanelRegistersSemanticToolsAsNativeToolClasses )
                        std::string::npos );
 }
 
+
+BOOST_AUTO_TEST_CASE( SchematicWorkspaceSnapshotsDoNotCaptureTheCanvas )
+{
+    const auto frame = readRepoRelativeFile( "eeschema/sch_edit_frame.cpp" );
+    const auto workspace = sourceFunctionBody( frame, "new AI_AGENT_PANEL(", "ConfigureActionToolCalls(" );
+    BOOST_REQUIRE( workspace.find( "BuildSnapshot()" ) != std::string::npos );
+    BOOST_CHECK( workspace.find( "VisualSnapshot" ) == std::string::npos );
+    BOOST_CHECK( workspace.find( "GetCanvas(" ) == std::string::npos );
+    const auto tools = sourceFunctionBody( frame, "ConfigureActionToolCalls(", "ConfigureSuggestionReview(" );
+    BOOST_CHECK( tools.find( "CaptureAiVisualSnapshotFromCanvas(" ) != std::string::npos );
+}
 
 BOOST_AUTO_TEST_CASE( AgentPanelRegistersExecutionInspectionTool )
 {

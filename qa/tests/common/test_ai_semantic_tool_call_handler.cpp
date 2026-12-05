@@ -279,6 +279,48 @@ BOOST_AUTO_TEST_CASE( BoardViewToolCapturesCurrentCanvasWithoutControlParameters
 }
 
 
+BOOST_AUTO_TEST_CASE( LiveSheetViewCapturesOnlyOnExecutionAndDoesNotReuseOldPixels )
+{
+    int captures = 0;
+    AI_TOOL_REGISTRY registry;
+    registry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( [&]
+    {
+        AI_VISUAL_SNAPSHOT visual;
+        if( ++captures == 1 )
+        {
+            visual.m_MimeType = wxS( "image/png" );
+            visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+            visual.m_WidthPx = 16;
+            visual.m_HeightPx = 8;
+            visual.m_ByteSize = 4;
+        }
+        else
+            visual.m_UnavailableReason = wxS( "Sheet closed." );
+        return AI_BOARD_VIEW_RESULT::FromSnapshot( std::move( visual ), wxS( "live_schematic" ), 2, 3, 4 );
+    } ) );
+    BOOST_CHECK_EQUAL( registry.ProjectModelTools( AI_AGENT_PROFILE_KIND::Chat ).size(), 1 );
+    BOOST_CHECK_EQUAL( captures, 0 );
+    AI_ACTIVITY_LOG log( 16 );
+    AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::Chat, log );
+    auto request = requestWithSelection();
+    request.m_EditorKind = AI_EDITOR_KIND::Schematic;
+    const auto call = toolCall( wxS( "kisurf_get_board_view" ), wxS( "{}" ) );
+    auto result = executor.HandleToolCall( request, call, nullptr );
+    BOOST_REQUIRE( result.m_Executed );
+    BOOST_CHECK( result.m_Visual.HasPixels() );
+    const auto payload = nlohmann::json::parse( result.m_ResultJson.ToStdString() ).at( "payload" );
+    BOOST_CHECK( payload.at( "target" ) == "live_schematic" );
+    BOOST_CHECK( payload.at( "effective_view" ).at( "scale" ) == 4 );
+    BOOST_CHECK( payload.at( "image" ).at( "width_px" ) == 16 );
+    BOOST_CHECK( !result.m_ResultJson.Contains( wxS( "base64," ) ) );
+    result = executor.HandleToolCall( request, call, nullptr );
+    BOOST_CHECK_EQUAL( captures, 2 );
+    BOOST_CHECK_EQUAL( result.m_ErrorCode, wxString( "board_view_capture_failed" ) );
+    BOOST_CHECK_EQUAL( result.m_Message, wxString( "Sheet closed." ) );
+    BOOST_CHECK( !result.m_Visual.HasPixels() );
+}
+
+
 BOOST_AUTO_TEST_CASE( BoardViewControlResponsibilitiesUseDedicatedTools )
 {
     TEST_BOARD_VIEW_CONTROL_SERVICE service;

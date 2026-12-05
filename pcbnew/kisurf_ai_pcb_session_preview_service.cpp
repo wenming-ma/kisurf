@@ -1543,40 +1543,10 @@ KISURF_AI_PCB_SESSION_PREVIEW_SERVICE::CaptureBoardView( const AI_PROVIDER_REQUE
         snapshot = std::move( artifact.m_Snapshot );
     }
 
-    if( !snapshot.HasPixels() )
-    {
-        result.m_ErrorCode = wxS( "board_view_capture_failed" );
-        result.m_Message = snapshot.m_UnavailableReason.IsEmpty()
-                                   ? wxString( wxS( "The canvas did not return image pixels." ) )
-                                   : snapshot.m_UnavailableReason;
-        result.m_ResultJson = fromJson( { { "status", "board_view_capture_failed" },
-                                          { "unavailable_reason", toUtf8String( snapshot.m_UnavailableReason ) } } );
-        return result;
-    }
-
-    const VECTOR2D effectiveCenter = m_CurrentView->GetCenter();
-    nlohmann::json image = { { "attached_to_tool_result", true },
-                             { "source", toUtf8String( snapshot.m_Source ) },
-                             { "frame_id", toUtf8String( snapshot.m_FrameId ) },
-                             { "frame_kind", toUtf8String( snapshot.m_FrameKind ) },
-                             { "mime_type", toUtf8String( snapshot.m_MimeType ) },
-                             { "width_px", snapshot.m_WidthPx },
-                             { "height_px", snapshot.m_HeightPx },
-                             { "byte_size", snapshot.m_ByteSize },
-                             { "sidecar_json", toUtf8String( snapshot.m_SidecarJson ) } };
-
-    result.m_Ok = true;
-    result.m_Message = wxS( "Board view captured." );
-    result.m_Visual = std::move( snapshot );
-    result.m_ResultJson = fromJson( { { "status", "board_view_captured" },
-                                      { "target", aHiddenSession ? "hidden_attempt" : "live_board" },
-                                      { "image", std::move( image ) },
-                                      { "effective_view",
-                                        { { "scope", "current_view" },
-                                          { "center", { { "x", effectiveCenter.x }, { "y", effectiveCenter.y } } },
-                                          { "scale", m_CurrentView->GetScale() },
-                                          { "rendered_hidden_item_count", renderedItemCount } } } } );
-    return result;
+    const VECTOR2D center = m_CurrentView->GetCenter();
+    return AI_BOARD_VIEW_RESULT::FromSnapshot( std::move( snapshot ),
+            aHiddenSession ? wxS( "hidden_attempt" ) : wxS( "live_board" ), center.x, center.y,
+            m_CurrentView->GetScale(), renderedItemCount );
 }
 
 

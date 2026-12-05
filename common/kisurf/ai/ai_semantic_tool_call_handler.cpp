@@ -487,11 +487,53 @@ wxString semanticUiActionParametersSchemaJson()
 } // namespace
 
 
-AI_BOARD_VIEW_TOOL::AI_BOARD_VIEW_TOOL( AI_BOARD_VIEW_SERVICE*         aService,
-                                        AI_BOARD_VIEW_SESSION_RESOLVER aSessionResolver ) :
-        m_Service( aService ),
-        m_SessionResolver( std::move( aSessionResolver ) )
+AI_BOARD_VIEW_RESULT AI_BOARD_VIEW_RESULT::FromSnapshot( AI_VISUAL_SNAPSHOT aSnapshot, const wxString& aTarget,
+                                                         double aCenterX, double aCenterY, double aScale,
+                                                         size_t aHiddenItems )
 {
+    AI_BOARD_VIEW_RESULT result;
+    if( !aSnapshot.HasPixels() )
+    {
+        result.m_ErrorCode = wxS( "board_view_capture_failed" );
+        result.m_Message = aSnapshot.m_UnavailableReason.empty()
+                ? wxString( wxS( "The canvas did not return image pixels." ) ) : aSnapshot.m_UnavailableReason;
+        result.m_ResultJson = fromJson( { { "status", "board_view_capture_failed" },
+                                          { "unavailable_reason", toUtf8String( result.m_Message ) } } );
+        return result;
+    }
+
+    result.m_ResultJson = fromJson( {
+        { "status", "board_view_captured" }, { "target", toUtf8String( aTarget ) },
+        { "image", { { "attached_to_tool_result", true }, { "source", toUtf8String( aSnapshot.m_Source ) },
+                     { "frame_id", toUtf8String( aSnapshot.m_FrameId ) },
+                     { "frame_kind", toUtf8String( aSnapshot.m_FrameKind ) },
+                     { "mime_type", toUtf8String( aSnapshot.m_MimeType ) },
+                     { "width_px", aSnapshot.m_WidthPx }, { "height_px", aSnapshot.m_HeightPx },
+                     { "byte_size", aSnapshot.m_ByteSize }, { "sidecar_json", toUtf8String( aSnapshot.m_SidecarJson ) } } },
+        { "effective_view", { { "scope", "current_view" }, { "center", { { "x", aCenterX }, { "y", aCenterY } } },
+                              { "scale", aScale }, { "rendered_hidden_item_count", aHiddenItems } } }
+    } );
+    result.m_Ok = true;
+    result.m_Message = wxS( "Editor view captured." );
+    result.m_Visual = std::move( aSnapshot );
+    return result;
+}
+
+
+AI_BOARD_VIEW_TOOL::AI_BOARD_VIEW_TOOL( LIVE_CAPTURE aCapture )
+{
+    if( aCapture )
+        m_Capture = [capture = std::move( aCapture )]( const auto& ) { return capture(); };
+}
+
+
+AI_BOARD_VIEW_TOOL::AI_BOARD_VIEW_TOOL( AI_BOARD_VIEW_SERVICE* aService, AI_BOARD_VIEW_SESSION_RESOLVER aResolver )
+{
+    if( aService )
+        m_Capture = [aService, resolve = std::move( aResolver )]( const auto& ctx )
+        {
+            return aService->CaptureBoardView( ctx.m_Request, resolve ? resolve( ctx ) : nullptr );
+        };
 }
 
 
@@ -503,10 +545,10 @@ wxString AI_BOARD_VIEW_TOOL::Name() const
 
 wxString AI_BOARD_VIEW_TOOL::Description() const
 {
-    return wxS( "Capture exactly the board canvas currently visible in the editor. "
+    return wxS( "Capture the currently visible PCB or schematic canvas as an image. "
                 "This tool does not change layers, zoom, center, filters, or overlays. "
-                "Use the dedicated layer-visibility or viewport-navigation tool first "
-                "when a different live view is needed. In Next Action, the runtime "
+                "On PCB, use the dedicated layer-visibility or viewport-navigation tool first "
+                "when a different live view is needed. In PCB Next Action, the runtime "
                 "also renders the active hidden attempt into this current viewport." );
 }
 
@@ -550,7 +592,7 @@ AI_TOOL_EXECUTION_OUTPUT AI_BOARD_VIEW_TOOL::Execute( const AI_TOOL_EXECUTION_CO
     AI_TOOL_EXECUTION_OUTPUT output;
     output.m_StateChanged = false;
 
-    if( !m_Service )
+    if( !m_Capture )
     {
         output.m_Allowed = false;
         output.m_Succeeded = false;
@@ -562,9 +604,7 @@ AI_TOOL_EXECUTION_OUTPUT AI_BOARD_VIEW_TOOL::Execute( const AI_TOOL_EXECUTION_CO
         return output;
     }
 
-    const AI_EXECUTION_SESSION* hiddenSession = m_SessionResolver ? m_SessionResolver( aContext ) : nullptr;
-    AI_BOARD_VIEW_RESULT        result =
-            m_Service->CaptureBoardView( aContext.m_Request, hiddenSession );
+    AI_BOARD_VIEW_RESULT result = m_Capture( aContext );
 
     output.m_Allowed = result.m_Ok;
     output.m_Succeeded = result.m_Ok;

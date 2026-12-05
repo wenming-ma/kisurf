@@ -16,6 +16,10 @@ using AI_SEMANTIC_UI_ACTION_INVOKER =
 
 struct KICOMMON_API AI_BOARD_VIEW_RESULT
 {
+    static AI_BOARD_VIEW_RESULT FromSnapshot( AI_VISUAL_SNAPSHOT aSnapshot, const wxString& aTarget,
+                                               double aCenterX, double aCenterY, double aScale,
+                                               size_t aHiddenItems = 0 );
+
     bool               m_Ok = false;
     wxString           m_ErrorCode;
     wxString           m_Message;
@@ -58,6 +62,8 @@ using AI_BOARD_VIEW_SESSION_RESOLVER = std::function<const AI_EXECUTION_SESSION*
 class KICOMMON_API AI_BOARD_VIEW_TOOL : public AI_TOOL_BASE
 {
 public:
+    using LIVE_CAPTURE = std::function<AI_BOARD_VIEW_RESULT()>;
+    explicit AI_BOARD_VIEW_TOOL( LIVE_CAPTURE aCapture );
     explicit AI_BOARD_VIEW_TOOL( AI_BOARD_VIEW_SERVICE*         aService = nullptr,
                                  AI_BOARD_VIEW_SESSION_RESOLVER aSessionResolver = {} );
 
@@ -72,8 +78,7 @@ public:
                                       const nlohmann::json& aArguments ) override;
 
 private:
-    AI_BOARD_VIEW_SERVICE*         m_Service = nullptr;
-    AI_BOARD_VIEW_SESSION_RESOLVER m_SessionResolver;
+    std::function<AI_BOARD_VIEW_RESULT( const AI_TOOL_EXECUTION_CONTEXT& )> m_Capture;
 };
 
 class KICOMMON_API AI_BOARD_LAYER_VISIBILITY_TOOL : public AI_TOOL_BASE

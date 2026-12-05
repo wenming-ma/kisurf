@@ -22,6 +22,7 @@ class AI_SESSION_TOOL_CALL_HANDLER;
 class AI_SESSION_PREVIEW_SERVICE;
 class AI_SESSION_SHADOW_BOARD_SEEDER;
 class AI_SESSION_VALIDATION_SERVICE;
+struct AI_BOARD_VIEW_RESULT;
 
 struct KICOMMON_API AI_AGENT_COMPOSER_STATUS_VIEW
 {
@@ -140,6 +141,7 @@ public:
     AI_SEMANTIC_UI_ACTION_RESULT InvokeSemanticUiAction(
             const AI_SEMANTIC_UI_ACTION_REQUEST& aRequest );
     void ConfigureActionToolCalls(
+            std::function<AI_BOARD_VIEW_RESULT()> aCaptureLiveView,
             AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter = nullptr,
             AI_SESSION_PREVIEW_SERVICE* aPreviewService = nullptr,
             AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder = nullptr,

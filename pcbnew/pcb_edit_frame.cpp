@@ -1236,6 +1236,7 @@ void PCB_EDIT_FRAME::configureAiAgentPanelToolCalls()
         return;
 
     m_agentPanel->ConfigureActionToolCalls(
+            {},
             m_aiSessionApplyAdapter.get(),
             m_aiSessionPreviewService.get(),
             m_aiSessionShadowSeeder.get(),

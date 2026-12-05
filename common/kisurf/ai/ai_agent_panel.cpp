@@ -39,11 +39,29 @@ constexpr int CHAT_START_DEFER_MS = 50;
 void registerChatRuntimeTools( AI_TOOL_REGISTRY& aRegistry, AI_TOOL_CALL_HANDLER& aHandler,
                                AI_ACTIVITY_LOG& aActivityLog,
                                AI_BOARD_VIEW_SERVICE*        aBoardViewService,
+                               AI_BOARD_VIEW_TOOL::LIVE_CAPTURE aCaptureLiveView,
                                AI_SEMANTIC_UI_TREE_PROVIDER  aSemanticUiTreeProvider,
                                AI_SEMANTIC_UI_ACTION_INVOKER aSemanticUiActionInvoker,
                                AI_SEMANTIC_UI_ACTION_TOOL::RUN_ON_UI_THREAD aRunOnUiThread )
 {
-    aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( aBoardViewService ) );
+    if( aCaptureLiveView )
+    {
+        aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>(
+                [capture = std::move( aCaptureLiveView ), run = aRunOnUiThread]()
+                {
+                    AI_BOARD_VIEW_RESULT result;
+                    if( !run( [&] { result = capture(); } ) )
+                    {
+                        result.m_ErrorCode = wxS( "editor_unavailable" );
+                        result.m_Message = wxS( "The editor is no longer available for capture." );
+                    }
+                    return result;
+                } ) );
+    }
+    else
+    {
+        aRegistry.Register( std::make_unique<AI_BOARD_VIEW_TOOL>( aBoardViewService ) );
+    }
 
     if( auto* viewControl =
                 dynamic_cast<AI_BOARD_VIEW_CONTROL_SERVICE*>( aBoardViewService ) )
@@ -2201,6 +2219,7 @@ void AI_AGENT_PANEL::runPreparedChatRequest(
 
 
 void AI_AGENT_PANEL::ConfigureActionToolCalls(
+        std::function<AI_BOARD_VIEW_RESULT()> aCaptureLiveView,
         AI_ACCEPT_APPLY_ADAPTER* aAcceptAdapter,
         AI_SESSION_PREVIEW_SERVICE* aPreviewService,
         AI_SESSION_SHADOW_BOARD_SEEDER* aShadowBoardSeeder,
@@ -2382,6 +2401,7 @@ void AI_AGENT_PANEL::ConfigureActionToolCalls(
     registerChatRuntimeTools(
             *m_ToolRegistry, *m_RuntimeToolCallHandler, m_ToolActivityLog,
             dynamic_cast<AI_BOARD_VIEW_SERVICE*>( nextActionPreviewService ),
+            std::move( aCaptureLiveView ),
             [this]()
             {
                 return SemanticUiTree();
