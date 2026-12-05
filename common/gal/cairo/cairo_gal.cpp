@@ -1503,6 +1503,7 @@ CAIRO_GAL::~CAIRO_GAL()
 
 void CAIRO_GAL::BeginDrawing()
 {
+    m_frameReady = false;
     initSurface();
 
     CAIRO_GAL_BASE::BeginDrawing();
@@ -1565,6 +1566,35 @@ void CAIRO_GAL::EndDrawing()
     clientDC.Blit( 0, 0, m_screenSize.x, m_screenSize.y, &mdc, 0, 0, wxCOPY );
 
     deinitSurface();
+    m_frameReady = true;
+}
+
+
+bool CAIRO_GAL::GetScreenshot( wxImage& aImage )
+{
+    aImage = wxImage();
+
+    if( !m_frameReady )
+        return false;
+
+    wxImage pixels( m_wxBufferWidth, m_screenSize.y, m_wxOutput, true );
+
+    if( IsCursorEnabled() )
+    {
+        // The presentation path adds the GAL crosshair after compositing the RGB buffer.
+        wxBitmap bitmap( pixels );
+        {
+            wxMemoryDC dc( bitmap );
+            blitCursor( dc );
+        }
+        aImage = bitmap.ConvertToImage();
+    }
+    else
+    {
+        aImage = pixels.Copy();
+    }
+
+    return aImage.IsOk();
 }
 
 
@@ -1723,6 +1753,7 @@ void CAIRO_GAL::allocateBitmaps()
 
 void CAIRO_GAL::deleteBitmaps()
 {
+    m_frameReady = false;
     delete[] m_bitmapBuffer;
     m_bitmapBuffer = nullptr;
 

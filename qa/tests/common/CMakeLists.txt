@@ -287,8 +287,9 @@ if( WIN32 )
     else()
         set( QA_AI_NATIVE_GRID_RESOURCES ${CMAKE_SOURCE_DIR}/resources/msw/qa_ai_native_grid.rc )
     endif()
-    add_executable( qa_ai_native_grid test_ai_native_grid_preview.cpp ${QA_AI_NATIVE_GRID_RESOURCES} )
-    target_link_libraries( qa_ai_native_grid PRIVATE kicommon Boost::unit_test_framework
+    add_executable( qa_ai_native_grid test_ai_native_grid_preview.cpp test_ai_cairo_capture.cpp
+                    ${QA_AI_NATIVE_GRID_RESOURCES} )
+    target_link_libraries( qa_ai_native_grid PRIVATE kicommon gal Boost::unit_test_framework
                            ${wxWidgets_LIBRARIES} )
     add_dependencies( qa_ai_native_grid qa_common_runtime_dlls )
     kicad_add_boost_test( qa_ai_native_grid qa_ai_native_grid )

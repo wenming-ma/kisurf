@@ -14,9 +14,6 @@
 #include <math/vector2d.h>
 #include <view/view.h>
 
-#include <wx/bitmap.h>
-#include <wx/dcclient.h>
-#include <wx/dcmemory.h>
 #include <wx/image.h>
 
 
@@ -75,31 +72,21 @@ void bindCaptureCoordinates( EDA_DRAW_PANEL_GAL& aCanvas, const wxImage& aImage,
 bool captureCanvasImage( EDA_DRAW_PANEL_GAL& aCanvas, wxImage& aImage,
                          wxString& aSource, wxString& aUnavailableReason )
 {
-    aSource = wxS( "canvas.opengl" );
+    switch( aCanvas.GetBackend() )
+    {
+    case EDA_DRAW_PANEL_GAL::GAL_TYPE_CAIRO:  aSource = wxS( "canvas.cairo" ); break;
+    case EDA_DRAW_PANEL_GAL::GAL_TYPE_OPENGL: aSource = wxS( "canvas.opengl" ); break;
+    default:
+        aSource = wxS( "canvas" );
+        aUnavailableReason = wxS( "canvas_backend_unavailable" );
+        return false;
+    }
 
     if( aCanvas.GetScreenshot( aImage ) )
         return true;
 
-    const wxSize imageSize = aCanvas.GetClientSize();
-
-    if( imageSize.x <= 0 || imageSize.y <= 0 )
-    {
-        aSource = wxS( "canvas" );
-        aUnavailableReason = wxS( "canvas_size_unavailable" );
-        return false;
-    }
-
-    wxClientDC dc( &aCanvas );
-    wxBitmap   bitmap( imageSize.x, imageSize.y );
-    wxMemoryDC memdc;
-
-    memdc.SelectObject( bitmap );
-    memdc.Blit( 0, 0, imageSize.x, imageSize.y, &dc, 0, 0 );
-    memdc.SelectObject( wxNullBitmap );
-
-    aImage = bitmap.ConvertToImage();
-    aSource = wxS( "canvas.dc" );
-    return aImage.IsOk();
+    aUnavailableReason = wxS( "canvas_frame_unavailable" );
+    return false;
 }
 } // namespace
 

@@ -91,7 +91,9 @@ and layer visibility use the separate tools above. Both agents share the
 capture tool; an active hidden attempt can be rendered into the current
 viewport without changing the live board. The image travels as a multimodal tool-result sidecar
 and appended to provider messages. JSON contains metadata/effective-view facts,
-not a duplicate base64 payload.
+not a duplicate base64 payload. Both OpenGL and Cairo read the editor's own
+rendered frame. If a current frame cannot be read, the tool reports it as
+unavailable; it never substitutes pixels copied from the desktop or window.
 
 Schematic Chat uses the same capture tool for its current sheet. Constructing
 a workspace snapshot, sending a message, or inspecting semantic objects does

@@ -571,10 +571,17 @@ void EDA_DRAW_PANEL_GAL::ForceRefresh()
 
 bool EDA_DRAW_PANEL_GAL::GetScreenshot( wxImage& aDstImage )
 {
-    if( m_backend != GAL_TYPE_OPENGL || !m_gal )
+    aDstImage = wxImage();
+    const GAL_TYPE backend = m_backend;
+    if( !m_gal || ( backend != GAL_TYPE_OPENGL && backend != GAL_TYPE_CAIRO ) )
         return false;
 
-    DoRePaint( false );
+    // Graphics recovery can stop drawing and replace the GAL during this repaint.
+    if( !DoRePaint( false ) || !m_drawingEnabled || m_backend != backend )
+        return false;
+
+    if( backend == GAL_TYPE_CAIRO )
+        return static_cast<KIGFX::CAIRO_GAL*>( m_gal )->GetScreenshot( aDstImage );
 
     return static_cast<KIGFX::OPENGL_GAL*>( m_gal )->GetScreenshot( aDstImage );
 }

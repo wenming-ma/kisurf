@@ -414,6 +414,9 @@ public:
 
     void ResizeScreen( int aWidth, int aHeight ) override;
 
+    /// Read the completed software frame without sampling the window.
+    bool GetScreenshot( wxImage& aImage );
+
     bool Show( bool aShow ) override;
 
     int BeginGroup() override;
@@ -528,6 +531,7 @@ protected:
     wxEvtHandler*       m_paintListener;       ///< Paint listener
     unsigned int        m_bufferSize;          ///< Size of buffers cairoOutput, bitmapBuffers
     unsigned char*      m_wxOutput;            ///< wxImage compatible buffer
+    bool                m_frameReady = false;
 
     // Variables related to Cairo <-> wxWidgets
     unsigned char*      m_bitmapBuffer;        ///< Storage of the Cairo image
