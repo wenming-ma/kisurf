@@ -64,7 +64,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
 
@@ -85,7 +85,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
 
@@ -106,7 +106,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
 
@@ -130,7 +130,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
     bool SupportsProfile( AI_AGENT_PROFILE_KIND aProfile ) const override;
 

@@ -11971,7 +11971,7 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_NEXT_ACTION_RUNTIME_TOOL::ResultSchemaJson() const
+nlohmann::json AI_NEXT_ACTION_RUNTIME_TOOL::ResultPayloadSchema() const
 {
     nlohmann::json payloadSchema = {
         { "type", "object" },
@@ -11981,7 +11981,7 @@ wxString AI_NEXT_ACTION_RUNTIME_TOOL::ResultSchemaJson() const
           "result is always an AI_TOOL_RESULT_ENVELOPE." }
     };
 
-    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+    return payloadSchema;
 }
 
 

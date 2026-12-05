@@ -41,7 +41,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
     wxString CapabilityFlagsJson() const override;
     wxString TargetRequirementsJson() const override;

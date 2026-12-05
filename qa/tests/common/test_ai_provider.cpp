@@ -2025,6 +2025,7 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerDoesNotInjectOrBudgetRecentActivity )
     AI_PROVIDER_REQUEST compiled = AiCompileProviderInput( request );
 
     BOOST_CHECK( compiled.m_ContextCompiled );
+    BOOST_CHECK( !compiled.m_Context.m_SystemPrompt.Contains( wxS( "KiSurf tool results:" ) ) );
     BOOST_CHECK( !compiled.m_ProviderInputHasOmissions );
     BOOST_CHECK( !AiTestCompiledCurrentUserText(compiled ).Contains(
             wxS( "Editor context is not injected into this prompt" ) ) );
@@ -2064,8 +2065,12 @@ BOOST_AUTO_TEST_CASE( ProviderInputCompilerCountsCompleteModelInput )
 
     BOOST_REQUIRE( trace.contains( "input_breakdown" ) );
     const nlohmann::json& breakdown = trace["input_breakdown"];
+    BOOST_CHECK( compiled.m_Context.m_SystemPrompt.StartsWith( request.m_Context.m_SystemPrompt ) );
+    BOOST_CHECK( compiled.m_Context.m_SystemPrompt.Contains( wxS( "KiSurf tool results:" ) ) );
+    BOOST_CHECK_EQUAL( AiCompileProviderInput( compiled ).m_Context.m_SystemPrompt,
+                       compiled.m_Context.m_SystemPrompt );
     BOOST_CHECK_EQUAL( breakdown["system_prompt_chars"].get<size_t>(),
-                       request.m_Context.m_SystemPrompt.length() );
+                       compiled.m_Context.m_SystemPrompt.length() );
     BOOST_CHECK_EQUAL( breakdown["tool_definition_chars"].get<size_t>(),
                        AiTestModelToolsChars( request.m_Context.m_Tools ) );
     BOOST_CHECK_GT( breakdown["message_chars"].get<size_t>(), AiTestCompiledCurrentUserText( compiled ).length() );

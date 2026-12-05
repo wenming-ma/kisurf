@@ -577,7 +577,15 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
         return aRequest;
 
     AI_PROVIDER_REQUEST compiled = aRequest;
-    const size_t systemPromptChars = aRequest.m_Context.m_SystemPrompt.length();
+    if( !compiled.m_Context.m_Tools.empty() )
+    {
+        compiled.m_Context.m_SystemPrompt
+                << wxS( "\n\nKiSurf tool results: payload contains the tool-specific facts; "
+                        "status and effect describe the outcome. On failure, error_code, message "
+                        "and diagnostics describe what happened. board_changed reports live edits." );
+    }
+
+    const size_t systemPromptChars = compiled.m_Context.m_SystemPrompt.length();
     const size_t toolDefinitionChars = modelToolsChars( aRequest.m_Context.m_Tools );
     const size_t responseFormatChars = aRequest.m_Context.m_ResponseFormat.m_Name.length()
                                        + aRequest.m_Context.m_ResponseFormat.m_SchemaJson.length();

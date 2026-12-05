@@ -517,7 +517,7 @@ wxString AI_BOARD_VIEW_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_BOARD_VIEW_TOOL::ResultSchemaJson() const
+nlohmann::json AI_BOARD_VIEW_TOOL::ResultPayloadSchema() const
 {
     nlohmann::json payloadSchema = {
         { "type", "object" },
@@ -528,7 +528,7 @@ wxString AI_BOARD_VIEW_TOOL::ResultSchemaJson() const
               { { "type", "object" }, { "description", "The current editor center and scale that were captured." } } } } }
     };
 
-    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+    return payloadSchema;
 }
 
 
@@ -604,15 +604,15 @@ wxString AI_BOARD_LAYER_VISIBILITY_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_BOARD_LAYER_VISIBILITY_TOOL::ResultSchemaJson() const
+nlohmann::json AI_BOARD_LAYER_VISIBILITY_TOOL::ResultPayloadSchema() const
 {
-    return AiToolResultEnvelopeSchemaJson( {
+    return {
         { "type", "object" },
         { "properties",
           { { "status", { { "type", "string" } } },
             { "visible_layers",
               { { "type", "array" }, { "items", { { "type", "string" } } } } } } }
-    } );
+    };
 }
 
 
@@ -685,16 +685,16 @@ wxString AI_BOARD_VIEWPORT_NAVIGATION_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_BOARD_VIEWPORT_NAVIGATION_TOOL::ResultSchemaJson() const
+nlohmann::json AI_BOARD_VIEWPORT_NAVIGATION_TOOL::ResultPayloadSchema() const
 {
-    return AiToolResultEnvelopeSchemaJson( {
+    return {
         { "type", "object" },
         { "properties",
           { { "status", { { "type", "string" } } },
             { "operation", { { "type", "string" } } },
             { "center", { { "type", "object" } } },
             { "scale", { { "type", "number" } } } } }
-    } );
+    };
 }
 
 
@@ -771,7 +771,7 @@ wxString AI_SEMANTIC_UI_ACTION_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_SEMANTIC_UI_ACTION_TOOL::ResultSchemaJson() const
+nlohmann::json AI_SEMANTIC_UI_ACTION_TOOL::ResultPayloadSchema() const
 {
     nlohmann::json payloadSchema = {
         { "type", "object" },
@@ -784,7 +784,7 @@ wxString AI_SEMANTIC_UI_ACTION_TOOL::ResultSchemaJson() const
                   "Runtime-specific semantic UI action result facts." } } } } }
     };
 
-    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+    return payloadSchema;
 }
 
 

@@ -184,7 +184,7 @@ nlohmann::json envelopeResultSchemaJson( nlohmann::json aPayloadSchema )
                                             "runtime_only_promotion",
                                             "no_state_change" } ) } } },
             { "execution_id", { { "type", "integer" } } },
-            { "attempt_id", {} },
+            { "attempt_id", { { "type", { "integer", "null" } } } },
             { "blocking_state", { { "type", "string" } } },
             { "error_code", { { "type", "string" } } },
             { "message", { { "type", "string" } } },
@@ -674,9 +674,15 @@ bool validateToolArguments( const AI_TOOL_BASE& aTool,
 } // namespace
 
 
+nlohmann::json AI_TOOL_BASE::ResultPayloadSchema() const
+{
+    return nullptr;
+}
+
+
 wxString AI_TOOL_BASE::ResultSchemaJson() const
 {
-    return wxString();
+    return AiToolResultEnvelopeSchemaJson( ResultPayloadSchema() );
 }
 
 
@@ -765,7 +771,7 @@ wxString AI_EXECUTION_INSPECT_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_EXECUTION_INSPECT_TOOL::ResultSchemaJson() const
+nlohmann::json AI_EXECUTION_INSPECT_TOOL::ResultPayloadSchema() const
 {
     nlohmann::json payloadSchema = {
         { "type", "object" },
@@ -776,7 +782,7 @@ wxString AI_EXECUTION_INSPECT_TOOL::ResultSchemaJson() const
                   "Recorded tool-call facts for the requested execution_id." } } } } }
     };
 
-    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+    return payloadSchema;
 }
 
 
@@ -970,7 +976,7 @@ wxString AI_MEMORY_SEARCH_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_MEMORY_SEARCH_TOOL::ResultSchemaJson() const
+nlohmann::json AI_MEMORY_SEARCH_TOOL::ResultPayloadSchema() const
 {
     nlohmann::json payloadSchema = {
         { "type", "object" },
@@ -982,7 +988,7 @@ wxString AI_MEMORY_SEARCH_TOOL::ResultSchemaJson() const
             { "local_text_count", { { "type", "integer" } } } } }
     };
 
-    return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+    return payloadSchema;
 }
 
 
@@ -1222,43 +1228,40 @@ std::vector<AI_MODEL_TOOL_DEFINITION> AI_TOOL_REGISTRY::ProjectModelTools(
 {
     std::vector<AI_MODEL_TOOL_DEFINITION> tools;
 
-    for( const AI_MODEL_TOOL_PROJECTION& projection : ProjectTools( aProfile ) )
+    for( const auto& registered : m_Tools )
     {
-        wxString description = projection.m_Description;
+        if( !registered->SupportsProfile( aProfile ) || !registered->VisibleToModel( aProfile ) )
+            continue;
+
+        wxString description = registered->Description();
 
         description << wxS( "\n\nEffect class: " )
                     << wxString::FromUTF8(
-                               effectClassName( projection.m_EffectClass ) );
+                               effectClassName( registered->EffectClass() ) );
 
-        if( !projection.m_UseConstraints.IsEmpty() )
-        {
-            description << wxS( "\n\nUse constraints: " )
-                        << projection.m_UseConstraints;
-        }
+        const wxString constraints = registered->UseConstraints();
+        if( !constraints.IsEmpty() )
+            description << wxS( "\n\nUse constraints: " ) << constraints;
 
-        if( !projection.m_ResultSchemaJson.IsEmpty() )
-        {
-            description << wxS( "\n\nResult schema: " )
-                        << projection.m_ResultSchemaJson;
-        }
+        const nlohmann::json payload = registered->ResultPayloadSchema();
+        if( !payload.is_null() )
+            description << wxS( "\n\nResult payload schema: " ) << wxString::FromUTF8( payload.dump() );
 
         nlohmann::json parameters = nlohmann::json::parse(
-                toUtf8String( projection.m_ParametersSchemaJson ), nullptr,
+                toUtf8String( registered->ParametersSchemaJson() ), nullptr,
                 false );
 
         if( parameters.is_discarded() || !parameters.is_object() )
             parameters = { { "type", "object" } };
 
         AI_MODEL_TOOL_DEFINITION tool;
-        tool.m_Name = projection.m_Name;
+        tool.m_Name = registered->Name();
         tool.m_Description = std::move( description );
         tool.m_ParametersSchemaJson = wxString::FromUTF8( parameters.dump().c_str() );
         tools.push_back( std::move( tool ) );
     }
 
-    return
-
-        tools;
+    return tools;
 }
 
 

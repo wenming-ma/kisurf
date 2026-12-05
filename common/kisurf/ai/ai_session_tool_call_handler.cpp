@@ -4049,13 +4049,6 @@ nlohmann::json sessionToolPayloadSchemaJson( const wxString& aToolName )
 }
 
 
-wxString sessionToolResultSchemaJson( const wxString& aToolName )
-{
-    return AiToolResultEnvelopeSchemaJson(
-            sessionToolPayloadSchemaJson( aToolName ) );
-}
-
-
 nlohmann::json sessionToolCapabilityFlagsJson( const wxString& aToolName )
 {
     if( aToolName == wxS( "kisurf_run_script" ) )
@@ -4232,9 +4225,9 @@ wxString AI_SESSION_RUNTIME_TOOL::ParametersSchemaJson() const
 }
 
 
-wxString AI_SESSION_RUNTIME_TOOL::ResultSchemaJson() const
+nlohmann::json AI_SESSION_RUNTIME_TOOL::ResultPayloadSchema() const
 {
-    return sessionToolResultSchemaJson( m_Name );
+    return sessionToolPayloadSchemaJson( m_Name );
 }
 
 

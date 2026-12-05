@@ -101,7 +101,8 @@ public:
     virtual wxString Name() const = 0;
     virtual wxString Description() const = 0;
     virtual wxString ParametersSchemaJson() const = 0;
-    virtual wxString ResultSchemaJson() const;
+    virtual nlohmann::json ResultPayloadSchema() const;
+    wxString ResultSchemaJson() const;
     virtual AI_TOOL_EFFECT_CLASS EffectClass() const = 0;
     virtual wxString UseConstraints() const;
     virtual wxString CapabilityFlagsJson() const;
@@ -125,7 +126,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
 
     AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,
@@ -144,7 +145,7 @@ public:
     wxString Name() const override;
     wxString Description() const override;
     wxString ParametersSchemaJson() const override;
-    wxString ResultSchemaJson() const override;
+    nlohmann::json ResultPayloadSchema() const override;
     AI_TOOL_EFFECT_CLASS EffectClass() const override;
 
     AI_TOOL_EXECUTION_OUTPUT Execute( const AI_TOOL_EXECUTION_CONTEXT& aContext,

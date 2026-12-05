@@ -516,13 +516,13 @@ Registry 支持按 `Agent Profile` 过滤。例如 Chat profile 可拿到 live-b
 
 ### 5.3 AI_MODEL_TOOL_PROJECTION
 
-`AI_MODEL_TOOL_PROJECTION` 是从 registry 投影给模型的最小信息：
+Provider 拿到的是 `ProjectModelTools()` 直接从已注册工具生成的调用说明：
 
 - name；
 - description；
 - parameters/schema；
 - 必要的 effect / result 语义；
-- result schema；
+- 工具特有的 `payload` schema（公共返回字段只在系统提示中说明一次）；
 - 少量使用约束。
 
 它不暴露：
@@ -585,7 +585,7 @@ Model-facing status vocabulary 应保持小而稳定：`success` 表示目标动
 
 当前实现状态：`AI_TOOL_RESULT_ENVELOPE` 已作为公开 C++ 类型落地，包含 tool、ok/status、effect、execution id、attempt id、blocking state、error code/message、diagnostics、state/board changed 和 payload。`AI_TOOL_EXECUTOR` 的 model-visible JSON 结果通过该类型生成，避免每个工具自行拼装失败/成功语义。普通 provider-facing 工具的参数会在 executor 入口按 tool parameter schema 校验；缺必填字段、类型不匹配等错误在下发到具体工具实现之前返回统一 `invalid_arguments` 失败 envelope。Registry executor 在一次 tool call 入口分配 execution id；即使失败发生在 unknown tool、profile denied、invalid JSON 或 schema validation 阶段，返回给模型的 no-state-change envelope 也带可引用的 execution id。Chat registry 只注册只读的 `kisurf_inspect_execution` 来查询结构化历史事实，不提供框架级 execution revert。
 
-当前实现状态补充：`AI_TOOL_RESULT_ENVELOPE::ToJson()` 会在唯一 model-visible 出口归一化顶层 `status`，provider 看到的 status 必须落在 `success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict`、`failed`。`invalid_arguments`、`tool_schema_invalid`、`invalid_json`、`unknown_tool` 会投影为 `invalid`；busy / denied / disabled / unavailable / blocked 类错误会投影为 `blocked`；stale / mismatch / not_found 类错误会投影为 `conflict`。原始细节仍保留在 `error_code`、`message`、`blocking_state`、`diagnostics` 和 payload 内。Chat session tools、semantic workspace / UI tools、Next Action runtime tools、`kisurf_inspect_execution` 和 `kisurf_search_memory` 的 provider-visible `Result schema` 声明同一 envelope 字段、稳定 status enum 和 effect enum。共享 schema 由 `AiToolResultEnvelopeSchemaJson(...)` 生成；各工具只补充自己的 payload schema。
+所有工具通过 `AI_TOOL_RESULT_ENVELOPE::ToJson()` 返回结果。顶层 `status` 是 `success`、`no_change`、`partial`、`blocked`、`invalid`、`conflict` 或 `failed`；具体原因保留在 `error_code`、`message` 和 `diagnostics`，工具特有数据放在 `payload`。工具只定义自己的 `ResultPayloadSchema()`；registry 用它构建完整的内部返回 schema，provider 目录不为每个工具重复公共 schema。这不改变任何实际 tool result。
 
 当前实现状态补充：`AI_AGENT_CORE` 在极端 fallback 场景下如果没有配置 `AI_TOOL_EXECUTOR`，也会把 `no_tool_handler` 写成同一 `AI_TOOL_RESULT_ENVELOPE`，顶层 status 为 `blocked`、effect 为 `no_state_change`。这条路径不再返回 legacy `{action, allowed, executed, status:"denied"}` 结构，避免 provider-facing tool result 在 executor 缺失时分裂成第二套 schema。
 

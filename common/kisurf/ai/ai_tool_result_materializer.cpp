@@ -341,14 +341,14 @@ public:
         return wxString::FromUTF8( schema.dump().c_str() );
     }
 
-    wxString ResultSchemaJson() const override
+    nlohmann::json ResultPayloadSchema() const override
     {
         nlohmann::json payloadSchema = { { "type", "object" },
                                          { "properties",
                                            { { "artifact", { { "type", "object" } } },
                                              { "content", { { "type", "string" } } },
                                              { "range", { { "type", "object" } } } } } };
-        return AiToolResultEnvelopeSchemaJson( std::move( payloadSchema ) );
+        return payloadSchema;
     }
 
     AI_TOOL_EFFECT_CLASS EffectClass() const override { return AI_TOOL_EFFECT_CLASS::ReadOnly; }

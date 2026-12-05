@@ -5123,16 +5123,9 @@ BOOST_AUTO_TEST_CASE( NextActionRuntimeToolsCanExecuteThroughUnifiedExecutor )
         }
     }
 
-    BOOST_CHECK( observationDescription.find( "Result schema:" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"details\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"diagnostics\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"execution_id\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"enum\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"success\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"blocked\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"invalid\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"conflict\"" ) != std::string::npos );
-    BOOST_CHECK( observationDescription.find( "\"no_state_change\"" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "Result payload schema:" ) != std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"execution_id\"" ) == std::string::npos );
+    BOOST_CHECK( observationDescription.find( "\"diagnostics\"" ) == std::string::npos );
 
     AI_ACTIVITY_LOG executorLog( 16 );
     AI_TOOL_EXECUTOR executor( registry, AI_AGENT_PROFILE_KIND::NextAction,

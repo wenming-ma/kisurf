@@ -133,9 +133,9 @@ public:
         return m_EffectClass;
     }
 
-    wxString ResultSchemaJson() const override
+    nlohmann::json ResultPayloadSchema() const override
     {
-        return m_ResultSchemaJson;
+        return m_PayloadSchema;
     }
 
     wxString UseConstraints() const override
@@ -194,7 +194,7 @@ public:
     wxString             m_Description;
     AI_TOOL_EFFECT_CLASS m_EffectClass;
     wxString             m_ResultPayloadJson;
-    wxString             m_ResultSchemaJson;
+    nlohmann::json       m_PayloadSchema;
     wxString             m_UseConstraints;
     wxString             m_CapabilityFlagsJson;
     wxString             m_TargetRequirementsJson;
@@ -952,8 +952,7 @@ BOOST_AUTO_TEST_CASE( RegistryBuildsProviderToolCatalogFromProjection )
             wxS( "test.echo" ), wxS( "Echo a value." ),
             AI_TOOL_EFFECT_CLASS::LiveMutation,
             wxS( "{\"echoed\":true}" ) );
-    tool->m_ResultSchemaJson =
-            wxS( "{\"type\":\"object\",\"required\":[\"status\"]}" );
+    tool->m_PayloadSchema = { { "type", "object" }, { "required", { "echoed" } } };
     tool->m_UseConstraints =
             wxS( "Return factual results only; do not publish previews." );
     tool->m_CapabilityFlagsJson =
@@ -993,8 +992,8 @@ BOOST_AUTO_TEST_CASE( RegistryBuildsProviderToolCatalogFromProjection )
     BOOST_CHECK( description.find( "Echo a value." ) != std::string::npos );
     BOOST_CHECK( description.find( "Effect class" ) != std::string::npos );
     BOOST_CHECK( description.find( "live_mutation" ) != std::string::npos );
-    BOOST_CHECK( description.find( "Result schema" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"status\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "Result payload schema:" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"echoed\"" ) != std::string::npos );
     BOOST_CHECK( description.find( "Use constraints" ) != std::string::npos );
     BOOST_CHECK( description.find( "do not publish previews" )
                  != std::string::npos );
@@ -2035,7 +2034,7 @@ BOOST_AUTO_TEST_CASE( SessionRuntimeToolRejectsNonEnvelopeDelegatedResult )
 }
 
 
-BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesEnvelopeDetailsContract )
+BOOST_AUTO_TEST_CASE( ChatSessionRuntimeKeepsEnvelopeSchemaOffTheWire )
 {
     AI_TOOL_REGISTRY registry;
     FAKE_HANDLER_TOOL_TARGET handler;
@@ -2061,20 +2060,18 @@ BOOST_AUTO_TEST_CASE( ChatSessionRuntimeToolProjectionIncludesEnvelopeDetailsCon
 
     const std::string description =
             queryTool->value( "description", std::string() );
-    BOOST_CHECK( description.find( "Result schema:" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"details\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"diagnostics\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"execution_id\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"enum\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"success\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"blocked\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"invalid\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"conflict\"" ) != std::string::npos );
-    BOOST_CHECK( description.find( "\"no_state_change\"" ) != std::string::npos );
+    BOOST_CHECK( description.find( "Result payload schema:" ) != std::string::npos );
+    BOOST_CHECK( description.find( "\"execution_id\"" ) == std::string::npos );
+    auto full = nlohmann::json::parse(
+            registry.Find( wxS( "kisurf_query_board_summary" ) )->ResultSchemaJson().ToStdString() );
+    BOOST_CHECK( full.at( "properties" ).contains( "diagnostics" ) );
+    BOOST_CHECK( full.at( "properties" ).at( "attempt_id" ).at( "type" )
+                 == nlohmann::json::array( { "integer", "null" } ) );
+    BOOST_CHECK( description.find( full.at( "properties" ).at( "payload" ).dump() ) != std::string::npos );
 }
 
 
-BOOST_AUTO_TEST_CASE( BuiltInToolProjectionUsesEnvelopeResultSchema )
+BOOST_AUTO_TEST_CASE( BuiltInToolsProjectTheirOwnPayloadSchema )
 {
     AI_ACTIVITY_LOG log( 16 );
     AI_TOOL_REGISTRY registry;
@@ -2104,15 +2101,10 @@ BOOST_AUTO_TEST_CASE( BuiltInToolProjectionUsesEnvelopeResultSchema )
         const std::string description = descriptionFor( toolName );
         BOOST_TEST_CONTEXT( toolName )
         {
-            BOOST_CHECK( description.find( "Result schema:" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"details\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"diagnostics\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"execution_id\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"enum\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"success\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"blocked\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"invalid\"" ) != std::string::npos );
-            BOOST_CHECK( description.find( "\"conflict\"" ) != std::string::npos );
+            const AI_TOOL_BASE* definition = registry.Find( wxString::FromUTF8( toolName ) );
+            BOOST_REQUIRE( definition );
+            BOOST_CHECK( description.find( definition->ResultPayloadSchema().dump() ) != std::string::npos );
+            BOOST_CHECK( description.find( "\"diagnostics\"" ) == std::string::npos );
         }
     }
 }
