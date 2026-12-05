@@ -11396,8 +11396,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDoesNotFallbackToWorkStateCandidateAfterAbandon )
 BOOST_AUTO_TEST_CASE( EmptyAttemptCannotPublishWithoutAnExecutedEdit )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"attempt\","
-                   "\"opportunity_type\":\"placement\"}" ), publishReview() },
+            { wxS( R"({"decision_kind":"attempt"})" ), publishReview() },
             false );
 
     PUBLISH_READY_NEXT_ACTION_SERVICES services;
