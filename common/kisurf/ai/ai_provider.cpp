@@ -1147,15 +1147,7 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
 
     const bool useStreaming = static_cast<bool>( aStreamSink );
 
-    auto buildBody =
-            [&]( const AI_PROVIDER_REQUEST& compiledRequestForBody )
-            {
-        return nlohmann::json::parse(
-                toUtf8String( AI_OPENAI_COMPAT_CONTEXT_ADAPTER::BuildRequestBody(
-                        compiledRequestForBody.m_Context, m_Settings.m_Model,
-                        useStreaming ) ) );
-            };
-
+    wxString         wireBody;
     AI_HTTP_RESPONSE httpResponse;
     wxString         error;
     bool             gotHttpResponse = false;
@@ -1168,12 +1160,14 @@ AI_PROVIDER_RESPONSE AI_OPENAI_COMPAT_PROVIDER::Generate(
                                   wxS( "AI provider request cancelled." ) );
 
         streamState = OPENAI_STREAM_STATE();
-        nlohmann::json body = buildBody( compiledRequest );
+        if( providerAttempt == 0 )
+            wireBody = AI_OPENAI_COMPAT_CONTEXT_ADAPTER::BuildRequestBody(
+                    compiledRequest.m_Context, m_Settings.m_Model, useStreaming );
 
         AI_HTTP_REQUEST request;
         request.m_Method = wxS( "POST" );
         request.m_Url = joinUrl( m_Settings.m_BaseUrl, wxS( "/chat/completions" ) );
-        request.m_Body = wxString::FromUTF8( body.dump().c_str() );
+        request.m_Body = wireBody;
         request.m_CancelCheck = compiledRequest.m_CancelCheck;
         request.m_Headers.push_back( { wxS( "Accept" ),
                                        useStreaming ? wxString( wxS( "text/event-stream" ) )

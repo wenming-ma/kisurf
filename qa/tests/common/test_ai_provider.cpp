@@ -1517,8 +1517,8 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransient502WithoutChangingContext )
     settings.m_ApiKey = wxS( "unit-test-key" );
     settings.m_Model = wxS( "unit-model" );
 
-    int                 callCount = 0;
-    std::vector<size_t> requestSizes;
+    int                   callCount = 0;
+    std::vector<wxString> requestBodies;
 
     AI_OPENAI_COMPAT_PROVIDER provider(
             settings,
@@ -1526,7 +1526,7 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransient502WithoutChangingContext )
             {
                 wxUnusedVar( aError );
                 ++callCount;
-                requestSizes.push_back( aRequest.m_Body.length() );
+                requestBodies.push_back( aRequest.m_Body );
 
                 if( callCount == 1 )
                 {
@@ -1544,6 +1544,12 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransient502WithoutChangingContext )
     AI_PROVIDER_REQUEST request;
     request.m_RequestId = 72;
     request.m_UserText = wxS( "large request that may overflow upstream proxy" );
+    AI_TOOL_CALL_RECORD view;
+    view.m_ToolCallId = wxS( "call-image-on-retry" );
+    view.m_ToolName = wxS( "kisurf_get_board_view" );
+    view.m_Allowed = view.m_Executed = true;
+    view.m_Visual.m_DataUri = wxS( "data:image/png;base64,dW5pdA==" );
+    request.m_ToolResults.push_back( view );
 
     AI_PROVIDER_INPUT_BLOCK largeBlock;
     largeBlock.m_Id = wxS( "test.large_input" );
@@ -1572,8 +1578,11 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderRetriesTransient502WithoutChangingContext )
     BOOST_CHECK_EQUAL( response.m_RequestId, 72 );
     BOOST_CHECK_EQUAL( response.m_Body, wxString( wxS( "retried small" ) ) );
     BOOST_REQUIRE_EQUAL( callCount, 2 );
-    BOOST_REQUIRE_EQUAL( requestSizes.size(), 2 );
-    BOOST_CHECK_EQUAL( requestSizes.at( 1 ), requestSizes.at( 0 ) );
+    BOOST_REQUIRE_EQUAL( requestBodies.size(), 2 );
+    BOOST_CHECK( requestBodies[0] == requestBodies[1] );
+    BOOST_CHECK( requestBodies[0].Contains( view.m_ToolCallId ) );
+    BOOST_CHECK( requestBodies[0].Contains( view.m_Visual.m_DataUri ) );
+    BOOST_CHECK( requestBodies[0].Contains( largeBlock.m_Text ) );
     BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "retry_history" ) ) );
     BOOST_CHECK( response.m_ProviderTraceJson.Contains( wxS( "transient_gateway" ) ) );
     BOOST_CHECK( response.m_ProviderTraceJson.Contains(
