@@ -355,41 +355,45 @@ PCB_EDIT_FRAME::PCB_EDIT_FRAME( KIWAY* aKiway, wxWindow* aParent ) :
 
     refreshAiPcbSessionServices();
 
-    m_agentPanel = new AI_AGENT_PANEL( this, AI_EDITOR_KIND::Pcb,
-            [this]( AI_WORKSPACE_CAPTURE aCapture )
-            {
-                BOARD* board = GetBoard();
-                if( !board )
-                    return AI_CONTEXT_INDEX( AI_EDITOR_KIND::Pcb ).BuildSnapshot();
+    auto captureWorkspace = [this]( AI_WORKSPACE_CAPTURE aCapture, bool aRequireActiveSlot = false )
+    {
+        BOARD* board = GetBoard();
+        if( !board )
+            return AI_CONTEXT_INDEX( AI_EDITOR_KIND::Pcb ).BuildSnapshot();
 
-                KISURF_AI_PCB_CONTEXT_ADAPTER adapter( *board );
-                if( auto* surface = activeAiGridSurface() )
-                    return adapter.BuildWorkspaceSnapshot( surface->SemanticPanelStateRecord() );
+        KISURF_AI_PCB_CONTEXT_ADAPTER adapter( *board );
+        if( auto* surface = activeAiGridSurface() )
+        {
+            if( !aRequireActiveSlot )
+                return adapter.BuildWorkspaceSnapshot( surface->SemanticPanelStateRecord() );
 
-                auto* selection = GetToolManager() ? GetToolManager()->GetTool<PCB_SELECTION_TOOL>() : nullptr;
-                AI_CONTEXT_SNAPSHOT snapshot = aCapture == AI_WORKSPACE_CAPTURE::Event
-                        ? adapter.BuildCanvasEventSnapshot( selection ? &selection->GetSelection() : nullptr )
-                        : adapter.BuildWorkspaceSnapshot();
-                if( m_aiToolStateProvider )
-                {
-                    snapshot.m_ToolState = m_aiToolStateProvider->BuildToolState( snapshot.m_Version, aCapture );
-                    AppendAiToolStateAnchors( snapshot );
-                }
+            auto page = surface->CaptureCommittedCellEvent();
+            return page ? adapter.BuildWorkspaceSnapshot( std::move( page ) ) : AI_CONTEXT_SNAPSHOT{};
+        }
 
-                if( aCapture == AI_WORKSPACE_CAPTURE::Inspection && GetToolManager() )
-                {
-                    snapshot.m_Actions = AI_ACTION_CATALOG::Build(
-                            GetToolManager()->GetActionManager(), AI_EDITOR_KIND::Pcb, 128 );
-                }
+        if( aRequireActiveSlot && !( m_aiToolStateProvider && m_aiToolStateProvider->HasNextActionCanvasWork() ) )
+            return AI_CONTEXT_SNAPSHOT{};
 
-                return snapshot;
-            },
-            [this]()
-            {
-                if( auto* surface = activeAiGridSurface() )
-                    return surface->HasCommittedCellEvent();
-                return m_aiToolStateProvider && m_aiToolStateProvider->HasNextActionCanvasWork();
-            } );
+        auto* selection = GetToolManager() ? GetToolManager()->GetTool<PCB_SELECTION_TOOL>() : nullptr;
+        AI_CONTEXT_SNAPSHOT snapshot = aCapture == AI_WORKSPACE_CAPTURE::Event
+                ? adapter.BuildCanvasEventSnapshot( selection ? &selection->GetSelection() : nullptr )
+                : adapter.BuildWorkspaceSnapshot();
+        if( m_aiToolStateProvider )
+        {
+            snapshot.m_ToolState = m_aiToolStateProvider->BuildToolState( snapshot.m_Version, aCapture );
+            AppendAiToolStateAnchors( snapshot );
+        }
+
+        if( aCapture == AI_WORKSPACE_CAPTURE::Inspection && GetToolManager() )
+        {
+            snapshot.m_Actions = AI_ACTION_CATALOG::Build(
+                    GetToolManager()->GetActionManager(), AI_EDITOR_KIND::Pcb, 128 );
+        }
+
+        return snapshot;
+    };
+    m_agentPanel = new AI_AGENT_PANEL( this, AI_EDITOR_KIND::Pcb, captureWorkspace,
+            [captureWorkspace]() { return captureWorkspace( AI_WORKSPACE_CAPTURE::Event, true ); } );
 
     configureAiAgentPanelToolCalls();
 

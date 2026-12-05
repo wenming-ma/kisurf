@@ -277,6 +277,7 @@ Next Action Agent 是后台建议型 Agent。它不等待用户明确下达任�
 Next Action Agent 的规则：
 
 - 由 semantic editor event 驱动；
+- 原生表格在单元格提交或焦点换格时只记录目标位置，不在事件回调中读取整表。已排队的连续换格合并到最后一个位置；只有页、焦点和原生光标仍匹配，才读取一次表格，用同一份记录决定是否启动并构造本轮快照。发布和接受仍检查当时的实际内容。
 - raw mouse move、连续 cursor position 和纯 Zoom/Pan 不参与调度、取消或模型输入；
 - 在 shadow board 或 hidden surface 中尝试；
 - 尝试过程中可调用工具观察、修改、验证、回滚；

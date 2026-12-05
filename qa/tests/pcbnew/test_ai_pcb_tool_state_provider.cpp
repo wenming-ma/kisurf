@@ -125,7 +125,7 @@ BOOST_AUTO_TEST_CASE( NativeTablesTriggerOnlyOnCommittedCellBoundaries )
             "void PCB_EDIT_FRAME::NotifyAiPanelSemanticStateChanged",
             "void PCB_EDIT_FRAME::FocusSearch()" );
 
-    BOOST_CHECK( frameSource.find( "return surface->HasCommittedCellEvent()" ) != std::string::npos );
+    BOOST_CHECK( frameSource.find( "surface->CaptureCommittedCellEvent()" ) != std::string::npos );
     BOOST_CHECK( notifyBody.find( "QueueNextActionSemanticEvent" ) != std::string::npos );
     BOOST_CHECK( notifyBody.find( "PulseNextActionAgent" ) == std::string::npos );
 
@@ -141,7 +141,9 @@ BOOST_AUTO_TEST_CASE( NativeTablesTriggerOnlyOnCommittedCellBoundaries )
             "void DIALOG_BOARD_SETUP::onAuxiliaryAction" );
 
     BOOST_CHECK( installBody.find( "wxEVT_SET_FOCUS" ) == std::string::npos );
-    BOOST_CHECK( installBody.find( "CallAfter" ) != std::string::npos );
+    BOOST_CHECK( installBody.find( "CallAfter" ) == std::string::npos );
+    BOOST_CHECK( installBody.find( "SemanticPanelStateRecord()" ) == std::string::npos );
+    BOOST_CHECK( installBody.find( "NextActionAgentEnabled()" ) < installBody.find( "m_cellBoundary.Set(" ) );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_SELECT_CELL" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_CELL_CHANGED" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_EDITOR_SHOWN" ) == std::string::npos );

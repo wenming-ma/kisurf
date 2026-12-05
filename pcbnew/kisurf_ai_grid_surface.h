@@ -7,6 +7,7 @@
 #include <wx/event.h>
 #include <wx/weakref.h>
 #include <wx/grid.h>
+#include <kisurf/ai/ai_panel_state_wx_adapter.h>
 
 class AI_AGENT_PANEL_MODEL;
 struct AI_NEXT_ACTION_CONTEXT_VERSION;
@@ -26,7 +27,7 @@ public:
     KISURF_AI_GRID_SURFACE( PCB_EDIT_FRAME&, wxWindow&, std::function<PAGE()> );
     ~KISURF_AI_GRID_SURFACE() override;
     bool IsShown() const;
-    bool HasCommittedCellEvent() const;
+    std::optional<AI_PANEL_STATE_RECORD> CaptureCommittedCellEvent();
     void ObservePage( wxWindow& aRoot );
     AI_PANEL_STATE_RECORD SemanticPanelStateRecord() const;
     bool PreviewAiSuggestion( AI_AGENT_PANEL_MODEL&, uint64_t );
@@ -37,13 +38,12 @@ private:
     void onSelect( wxGridEvent& );
     void onChange( wxGridEvent& );
     void onKey( wxKeyEvent& );
-    void notify( wxGrid&, const wxString& );
+    void notify( wxGrid&, int aRow, int aColumn, const wxString& );
     PCB_EDIT_FRAME& m_frame;
     wxWindow& m_dialog;
     std::function<PAGE()> m_page;
     uint64_t m_instance;
-    wxWeakRef<wxWindow> m_eventRoot;
-    wxString m_eventState;
+    AI_GRID_CELL_BOUNDARY m_cellBoundary;
     uint64_t m_previewId = 0;
     uint64_t m_suggestionId = 0;
     wxWeakRef<wxWindow> m_previewRoot;

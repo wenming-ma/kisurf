@@ -3,6 +3,7 @@
 
 #include <pcb_edit_frame.h>
 #include <kisurf_ai_pcb_suggestion_review.h>
+#include <kisurf/ai/ai_agent_panel.h>
 #include <kisurf/ai/ai_agent_panel_model.h>
 #include <kisurf/ai/ai_panel_state_wx_adapter.h>
 #include <kisurf/ai/ai_preview_manager.h>
@@ -32,10 +33,9 @@ bool KISURF_AI_GRID_SURFACE::IsShown() const
     return m_dialog.IsShownOnScreen();
 }
 
-bool KISURF_AI_GRID_SURFACE::HasCommittedCellEvent() const
+std::optional<AI_PANEL_STATE_RECORD> KISURF_AI_GRID_SURFACE::CaptureCommittedCellEvent()
 {
-    return m_eventRoot && m_eventRoot.get() == m_page().root
-           && SemanticPanelStateRecord().m_StateJson == m_eventState;
+    return m_cellBoundary.Capture( m_page().root, [this]() { return SemanticPanelStateRecord(); } );
 }
 
 AI_PANEL_STATE_RECORD KISURF_AI_GRID_SURFACE::SemanticPanelStateRecord() const
@@ -49,8 +49,7 @@ AI_PANEL_STATE_RECORD KISURF_AI_GRID_SURFACE::SemanticPanelStateRecord() const
 
 void KISURF_AI_GRID_SURFACE::ObservePage( wxWindow& root )
 {
-    m_eventRoot = nullptr;
-    m_eventState.clear();
+    m_cellBoundary.Reset();
     for( wxGrid* grid : AiPageGrids( root ) )
     {
         if( std::any_of( m_observed.begin(), m_observed.end(),
@@ -67,35 +66,30 @@ void KISURF_AI_GRID_SURFACE::onSelect( wxGridEvent& event )
     auto* grid = dynamic_cast<wxGrid*>( event.GetEventObject() );
     if( grid && grid->GetGridCursorRow() >= 0 && grid->GetGridCursorCol() >= 0
         && ( grid->GetGridCursorRow() != event.GetRow() || grid->GetGridCursorCol() != event.GetCol() ) )
-        notify( *grid, wxS( "grid_cell_left" ) );
+        notify( *grid, event.GetRow(), event.GetCol(), wxS( "grid_cell_left" ) );
     event.Skip();
 }
 
 void KISURF_AI_GRID_SURFACE::onChange( wxGridEvent& event )
 {
     if( auto* grid = dynamic_cast<wxGrid*>( event.GetEventObject() ) )
-        notify( *grid, wxS( "grid_changed" ) );
+        notify( *grid, grid->GetGridCursorRow(), grid->GetGridCursorCol(), wxS( "grid_changed" ) );
     event.Skip();
 }
 
-void KISURF_AI_GRID_SURFACE::notify( wxGrid& grid, const wxString& reason )
+void KISURF_AI_GRID_SURFACE::notify( wxGrid& grid, int row, int column, const wxString& reason )
 {
     if( m_writing || !IsShown() )
         return;
     ClearPreview();
+    m_cellBoundary.Reset();
+    if( !m_frame.m_agentPanel || !m_frame.m_agentPanel->NextActionAgentEnabled() )
+        return;
     const PAGE page = m_page();
     if( !page.root || ( page.root != &grid && !page.root->IsDescendant( &grid ) ) )
         return;
-    // SELECT_CELL runs before wxGrid updates its cursor. Authorize only the
-    // resulting native slot, never a canvas notification delivered on dialog open.
-    CallAfter( [this, root = wxWeakRef<wxWindow>( page.root ), reason]()
-    {
-        if( !root || !IsShown() || m_page().root != root.get() )
-            return;
-        m_eventRoot = root;
-        m_eventState = SemanticPanelStateRecord().m_StateJson;
-        m_frame.NotifyAiPanelSemanticStateChanged( reason );
-    } );
+    m_cellBoundary.Set( *page.root, grid, row, column );
+    m_frame.NotifyAiPanelSemanticStateChanged( reason );
 }
 
 void KISURF_AI_GRID_SURFACE::onKey( wxKeyEvent& event )

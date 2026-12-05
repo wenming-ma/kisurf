@@ -22,6 +22,49 @@ int main( int argc, char** argv )
     return boost::unit_test::unit_test_main( +[] { return true; }, argc, argv );
 }
 
+BOOST_AUTO_TEST_CASE( OnlyLatestCommittedNativeCellReadsThePageAndReturnsItsExactSnapshot )
+{
+    wxFrame frame( nullptr, wxID_ANY, "Cell boundary" );
+    wxGrid grid( &frame, wxID_ANY ), other( &frame, wxID_ANY );
+    BOOST_REQUIRE( grid.CreateGrid( 3, 2 ) && other.CreateGrid( 1, 1 ) );
+    frame.Show();
+    grid.SetFocus();
+    wxYield();
+    AI_GRID_CELL_BOUNDARY boundary;
+    int reads = 0;
+    auto read = [&]()
+    {
+        ++reads;
+        return AiPanelStateRecordFromWxWindowGrids( grid, "table", "Table", "contents", "Contents", 1 );
+    };
+    BOOST_CHECK( !boundary.Capture( &grid, read ) );
+    boundary.Set( grid, grid, 2, 1 ); // The cursor never reached this destination.
+    BOOST_CHECK( !boundary.Capture( &grid, read ) );
+    BOOST_CHECK_EQUAL( reads, 0 );
+
+    boundary.Set( grid, grid, 0, 1 );
+    grid.SetGridCursor( 0, 1 );
+    boundary.Set( grid, grid, 1, 1 );
+    grid.SetGridCursor( 1, 1 );
+    auto record = boundary.Capture( &grid, read );
+    BOOST_REQUIRE( record );
+    BOOST_CHECK_EQUAL( record->m_FocusedControlId, wxString( "contents.grid.r1.c1" ) );
+    BOOST_CHECK_EQUAL( reads, 1 );
+
+    grid.SetCellValue( 0, 0, "changed without a native event" );
+    BOOST_CHECK( !boundary.Capture( &grid, read ) );
+    BOOST_CHECK_EQUAL( reads, 2 );
+    grid.SetCellValue( 0, 0, "" );
+    BOOST_CHECK( !boundary.Capture( &grid, read ) );
+    boundary.Set( grid, grid, 1, 1 );
+    BOOST_CHECK( !boundary.Capture( &other, read ) );
+    boundary.Set( grid, grid, 1, 1 );
+    other.SetFocus();
+    wxYield();
+    BOOST_CHECK( !boundary.Capture( &grid, read ) );
+    BOOST_CHECK_EQUAL( reads, 2 );
+}
+
 BOOST_AUTO_TEST_CASE( OnlyFocusedGridOwnsCellTransitionsAndReviewedValueDependency )
 {
     wxFrame frame( nullptr, wxID_ANY, "Focus" );

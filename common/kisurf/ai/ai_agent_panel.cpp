@@ -1880,11 +1880,12 @@ AI_NEXT_ACTION_SLOT_CHANGE AiAgentNextActionSlotChange(
 
 
 AI_AGENT_PANEL::AI_AGENT_PANEL( wxWindow* aParent, AI_EDITOR_KIND aEditorKind,
-                                CONTEXT_PROVIDER aContextProvider, std::function<bool()> aHasNextActionWork ) :
+                                CONTEXT_PROVIDER aContextProvider,
+                                std::function<AI_CONTEXT_SNAPSHOT()> aCaptureNextActionSlot ) :
         AI_AGENT_PANEL_BASE( aParent ),
         m_EditorKind( aEditorKind ),
         m_ContextProvider( std::move( aContextProvider ) ),
-        m_HasNextActionWork( std::move( aHasNextActionWork ) ),
+        m_CaptureNextActionSlot( std::move( aCaptureNextActionSlot ) ),
         m_Model( std::make_shared<AI_AGENT_PANEL_MODEL>( MakeDefaultAiProvider() ) ),
         m_NextActionUpdateState( std::make_shared<NEXT_ACTION_UPDATE_STATE>() ),
         m_ChatSendState( std::make_shared<CHAT_SEND_STATE>() ),
@@ -2853,9 +2854,8 @@ bool AI_AGENT_PANEL::HandleNextActionSemanticEvent( const wxString& aReason )
     if( !NextActionAgentEnabled() || !m_ContextProvider )
         return false;
 
-    AI_CONTEXT_SNAPSHOT snapshot;
-    if( !m_HasNextActionWork || m_HasNextActionWork() )
-        snapshot = baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event );
+    AI_CONTEXT_SNAPSHOT snapshot = m_CaptureNextActionSlot ? m_CaptureNextActionSlot()
+            : baseContextSnapshot( AI_WORKSPACE_CAPTURE::Event );
 
     const wxString fingerprint = AiAgentNextActionTickFingerprint( snapshot );
     switch( AiAgentNextActionSlotChange( m_LastNextActionTickFingerprint, fingerprint,

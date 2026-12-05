@@ -25,6 +25,46 @@
 #include <vector>
 
 
+void AI_GRID_CELL_BOUNDARY::Set( wxWindow& aPage, wxGrid& aGrid, int aRow, int aColumn )
+{
+    m_Page = &aPage;
+    m_Grid = &aGrid;
+    m_Row = aRow;
+    m_Column = aColumn;
+    m_CommittedState.reset();
+}
+
+void AI_GRID_CELL_BOUNDARY::Reset()
+{
+    m_Page = m_Grid = nullptr;
+    m_CommittedState.reset();
+}
+
+std::optional<AI_PANEL_STATE_RECORD> AI_GRID_CELL_BOUNDARY::Capture(
+        wxWindow* aCurrentPage, const std::function<AI_PANEL_STATE_RECORD()>& aReadPage )
+{
+    auto* grid = static_cast<wxGrid*>( m_Grid.get() );
+    auto* focus = wxWindow::FindFocus();
+    if( !grid || !aCurrentPage || aCurrentPage != m_Page.get()
+        || ( grid != aCurrentPage && !aCurrentPage->IsDescendant( grid ) )
+        || !focus || ( grid != focus && !grid->IsDescendant( focus ) )
+        || grid->GetGridCursorRow() != m_Row || grid->GetGridCursorCol() != m_Column )
+    {
+        Reset();
+        return std::nullopt;
+    }
+
+    auto record = aReadPage();
+    if( record.m_FocusedControlId.empty() || ( m_CommittedState && *m_CommittedState != record.m_StateJson ) )
+    {
+        Reset();
+        return std::nullopt;
+    }
+
+    m_CommittedState = record.m_StateJson;
+    return record;
+}
+
 namespace
 {
 std::string toUtf8String( const wxString& aText )
