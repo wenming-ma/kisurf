@@ -1817,9 +1817,10 @@ BOOST_AUTO_TEST_CASE( OpenAiProviderUsesSameContextRuleForNextAction )
                 const std::string bodyText = aRequest.m_Body.ToStdString();
 
                 BOOST_CHECK( content.find( "Editor context is not injected into this prompt" )
-                             != std::string::npos );
-                BOOST_CHECK( content.find( "observation_read" )
-                             != std::string::npos );
+                             == std::string::npos );
+                BOOST_CHECK( content.find( "observation_read" ) == std::string::npos );
+                BOOST_CHECK_EQUAL( body.at( "tools" ).at( 0 ).at( "function" ).at( "name" ),
+                                   "observation_read" );
                 BOOST_CHECK( content.find( "kisurf_get_board_view" ) == std::string::npos );
                 BOOST_CHECK( content.find( "activity-39" ) == std::string::npos );
                 BOOST_CHECK( content.find( "activity-00" ) == std::string::npos );

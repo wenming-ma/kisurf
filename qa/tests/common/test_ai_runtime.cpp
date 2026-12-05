@@ -3120,8 +3120,10 @@ BOOST_AUTO_TEST_CASE( RuntimeUsesOneOutputTokenLimitAcrossRequestKinds )
             wxS( "activity-00" ) ) );
     BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains(
             wxS( "activity-39" ) ) );
-    BOOST_CHECK( AiTestCompiledCurrentUserText( provider->m_LastRequest ).Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( provider->m_LastRequest ).Contains(
             wxS( "observation_read" ) ) );
+    BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_LastRequest.m_Context.m_Tools ).Contains(
+            wxS( "\"name\":\"observation_read\"" ) ) );
     BOOST_CHECK( !AiTestCompiledCurrentUserText(provider->m_LastRequest ).Contains( wxS( "kisurf_get_board_view" ) ) );
     BOOST_REQUIRE_EQUAL( provider->m_LastRequest.m_ToolResults.size(), 1 );
     BOOST_CHECK( !provider->m_LastRequest.m_ToolResults.front().m_ResultJson.Contains(

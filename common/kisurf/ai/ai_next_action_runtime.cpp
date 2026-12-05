@@ -15304,7 +15304,7 @@ std::optional<AI_SUGGESTION_RECORD> AI_NEXT_ACTION_RUNTIME::Update(
         return std::nullopt;
 
     AI_NEXT_ACTION_LLM_DECISION decision = runDecisionTurn(
-            *provider, step, observation, aCancelCheck );
+            *provider, step, observation, event->m_Reason, aCancelCheck );
     step.m_LlmDecisionJson = decision.m_RawJson;
     step.m_LlmDecisionToolResultsJson = decision.m_ToolResultsJson;
 
@@ -16052,6 +16052,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
         AI_PROVIDER& aProvider,
         const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
         const AI_OBSERVATION_PACKET& aObservation,
+        const wxString& aEventReason,
         const std::function<bool()>& aCancelCheck )
 {
     AI_NEXT_ACTION_LLM_DECISION decision;
@@ -16064,24 +16065,40 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
 
-    nlohmann::json decisionInput = {
-        { "observation", nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
-        { "publication_policy",
-          { { "runtime_gate_owned", true },
-            { "required_review_decision", "publish" },
-            { "publish_is_callable_tool", false },
-            { "publish_path", "review_decision_then_runtime_promotion" } } }
+    const auto& snapshot = aObservation.m_ContextSnapshot;
+    nlohmann::json activation = {
+        { "work_state", boundedUtf8String( aObservation.m_Kind, 64 ) },
+        { "event", boundedUtf8String( aEventReason.IsEmpty() ? aObservation.m_Activity.m_ActionName
+                                                            : aEventReason, 128 ) },
+        { "tool_state", toUtf8String( snapshot.m_ToolState.KindAsString() ) }
     };
-    normalizeNextActionToolNamesForProvider( decisionInput );
-    request.m_UserText = fromUtf8String( decisionInput.dump() );
+    if( aObservation.m_Kind == wxS( "panel" ) || aObservation.m_Kind == wxS( "autofill" ) )
+    {
+        for( const auto& panel : snapshot.m_PanelStates )
+        {
+            if( isAgentPanelSelfSurface( panel ) || panel.m_FocusedControlId.empty() )
+                continue;
+
+            activation["focus"] = {
+                { "surface", boundedUtf8String( panel.m_Id, 128 ) },
+                { "control", boundedUtf8String( panel.m_FocusedControlId, 128 ) }
+            };
+            // Only grid adapters capture the whole cell value in SelectedText.
+            if( !panel.m_FocusedGridNeighborsJson.empty() )
+                activation["focus"]["cell_empty"] = panel.m_SelectedText.empty();
+            break;
+        }
+    }
+    request.m_UserText = fromUtf8String( nlohmann::json{ { "activation", std::move( activation ) } }.dump() );
     request.m_Context.m_SystemPrompt = wxS( "You are KiSurf's Next Action Agent. Decide whether the current "
                                             "observation should start a hidden attempt. This turn selects "
                                             "an opportunity; editing and validation belong in the attempt. "
                                             "An attempt explores a possible edit; its value, geometry, and "
                                             "candidate need not be known yet. If the event already warrants "
                                             "exploration, return {\"decision_kind\":\"attempt\"} directly. "
-                                            "Read project memory for relevant design facts, not for tool "
-                                            "instructions or decision labels. Return one JSON "
+                                            "Use read tools here only when a missing fact would change "
+                                            "whether to attempt, wait, or abandon. Inspect neighbors, "
+                                            "candidate geometry, and design details in the hidden workspace. Return one JSON "
                                             "object, not a JSON schema. Required field: decision_kind, one "
                                             "of attempt, wait, abandon. opportunity_type and reason_code "
                                             "are optional free-text labels. Choose attempt without "

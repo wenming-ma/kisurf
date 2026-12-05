@@ -648,7 +648,8 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
                             wxS( "context_json" ), wxS( "editor_state" ),
                             jsonBlock, false );
     }
-    else if( compiled.m_ContextSnapshot.HasContext() )
+    else if( compiled.m_ContextSnapshot.HasContext()
+             && compiled.m_RequestKind != AI_PROVIDER_REQUEST_KIND::NextActionDecision )
     {
         const wxString boardViewTool = boardViewToolName();
         const bool boardViewToolAvailable = modelToolsContain( compiled.m_Context.m_Tools, boardViewTool );

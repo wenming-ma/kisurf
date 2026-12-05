@@ -5270,7 +5270,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionProjectsItsToolCatalogOnlyThroughProviderTo
             wxS( "\"script_run_bounded_plan\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains( wxS( "\"callable_tool_names\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains( wxS( "\"tool_catalog_policy\"" ) ) );
-    BOOST_CHECK( request.m_UserText.Contains(
+    BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"observation_read\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"kisurf_run_script\"" ) ) );
@@ -5316,7 +5316,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionProviderReceivesCompiledInput )
     BOOST_CHECK_EQUAL( request.m_ContextOutputTokenLimit, 160000 );
     BOOST_CHECK( !AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"callable_tool_names\"" ) ) );
-    BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"observation_read\"" ) ) );
     BOOST_CHECK( !AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"kisurf_run_script\"" ) ) );
@@ -5440,33 +5440,41 @@ BOOST_AUTO_TEST_CASE( NextActionStableRuntimeToolsValidateBeforeContextBinding )
 }
 
 
-BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesWorkStateAttemptPolicy )
+BOOST_AUTO_TEST_CASE( RuntimeDecisionReceivesOnlyTheActivationNotTheAuditPacket )
 {
-    auto* layoutProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"wait\","
-                   "\"reason_code\":\"policy_probe\"}" ) } );
-    AI_NEXT_ACTION_RUNTIME layoutRuntime{ std::unique_ptr<AI_PROVIDER>( layoutProvider ) };
-
-    BOOST_CHECK( !layoutRuntime.Update( makeViaTrigger() ).has_value() );
-    BOOST_REQUIRE_EQUAL( layoutProvider->m_Requests.size(), 1 );
-    BOOST_CHECK( layoutProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"attempt_policy\"" ) ) );
-    BOOST_CHECK( layoutProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"work_state\":\"layout\"" ) ) );
-    BOOST_CHECK( layoutProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"max_attempts\":3" ) ) );
-
-    auto* routingProvider = new SCRIPTED_NEXT_ACTION_PROVIDER(
-            { wxS( "{\"decision_kind\":\"wait\","
-                   "\"reason_code\":\"policy_probe\"}" ) } );
-    AI_NEXT_ACTION_RUNTIME routingRuntime{ std::unique_ptr<AI_PROVIDER>( routingProvider ) };
-
-    BOOST_CHECK( !routingRuntime.Update( makeRoutingTrigger() ).has_value() );
-    BOOST_REQUIRE_EQUAL( routingProvider->m_Requests.size(), 1 );
-    BOOST_CHECK( routingProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"work_state\":\"routing\"" ) ) );
-    BOOST_CHECK( routingProvider->m_Requests.front().m_UserText.Contains(
-            wxS( "\"max_attempts\":5" ) ) );
+    for( auto trigger : { makeViaTrigger(), makeRoutingTrigger(), makeAutofillTrigger() } )
+    {
+        const bool panel = !trigger.m_ContextSnapshot.m_PanelStates.empty();
+        if( panel )
+        {
+            trigger.m_Activity.m_ActionName = wxS( "agent.next_action.semantic_tick" );
+            trigger.m_Reason = wxS( "grid_cell_left" );
+            trigger.m_ContextSnapshot.m_PanelStates.front().m_FocusedGridNeighborsJson = wxS( "[]" );
+            trigger.m_ContextSnapshot.m_PanelStates.insert( trigger.m_ContextSnapshot.m_PanelStates.begin(),
+                    makeAgentPanelSelfSurfaceTrigger().m_ContextSnapshot.m_PanelStates.front() );
+        }
+        auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER( { wxS( "{\"decision_kind\":\"wait\"}" ) } );
+        AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+        BOOST_CHECK( !runtime.Update( trigger ) );
+        BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
+        const auto payload = nlohmann::json::parse( provider->m_Requests.front().m_UserText.ToStdString() );
+        BOOST_REQUIRE_EQUAL( payload.size(), 1 );
+        const auto& activation = payload.at( "activation" );
+        BOOST_CHECK_EQUAL( activation.size(), panel ? 4U : 3U );
+        BOOST_CHECK_EQUAL( activation.at( "event" ).get<std::string>(), trigger.m_Reason.ToStdString() );
+        BOOST_CHECK_EQUAL( activation.at( "tool_state" ).get<std::string>(),
+                           trigger.m_ContextSnapshot.m_ToolState.KindAsString().ToStdString() );
+        const auto audit = nlohmann::json::parse( runtime.Steps().back().m_ObservationPacketJson.ToStdString() );
+        BOOST_CHECK_EQUAL( activation.at( "work_state" ), audit.at( "kind" ) );
+        BOOST_CHECK( audit.at( "structured_facts" ).contains( "attempt_policy" ) );
+        if( panel )
+        {
+            const auto& focus = activation.at( "focus" );
+            BOOST_CHECK_EQUAL( focus.at( "surface" ), "properties" );
+            BOOST_CHECK_EQUAL( focus.at( "control" ), "net_class" );
+            BOOST_CHECK( focus.at( "cell_empty" ).get<bool>() );
+        }
+    }
 }
 
 
@@ -5500,9 +5508,8 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionKeepsLargeWorkspaceFactsBehindObservationTo
             wxS( "HUGE_WORKSPACE_SENTINEL_" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"work_state_packet\"" ) ) );
-    BOOST_CHECK( request.m_UserText.Contains(
-            wxS( "\"workspace_observation_tool\":\"observation_read\"" ) ) );
-    BOOST_CHECK( request.m_UserText.Contains(
+    BOOST_CHECK( !request.m_UserText.Contains( wxS( "LARGE_ACTIVITY_MESSAGE_" ) ) );
+    BOOST_CHECK( runtime.Steps().back().m_ObservationPacketJson.Contains(
             wxS( "\"message_truncated\":true" ) ) );
 
     const AI_PROVIDER_REQUEST& toolResultRequest = provider->m_Requests.back();
@@ -5562,17 +5569,16 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesRejectHistory )
     BOOST_CHECK( !runtime.Update( makeChangedViaTrigger() ).has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
 
-    const AI_PROVIDER_REQUEST& secondDecisionRequest =
-            provider->m_Requests.back();
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    const wxString& audit = runtime.Steps().back().m_ObservationPacketJson;
+    BOOST_CHECK( audit.Contains(
             wxS( "\"attempt_policy\"" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"base_max_attempts\":3" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"max_attempts\":1" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"reject_history_count\":1" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"recent_reject_history\"" ) ) );
 }
 
@@ -5645,17 +5651,16 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesContextChurnHis
     BOOST_CHECK( !runtime.Update( thirdTrigger ).has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 5 );
 
-    const AI_PROVIDER_REQUEST& thirdDecisionRequest =
-            provider->m_Requests.back();
-    BOOST_CHECK( thirdDecisionRequest.m_UserText.Contains(
+    const wxString& audit = runtime.Steps().back().m_ObservationPacketJson;
+    BOOST_CHECK( audit.Contains(
             wxS( "\"attempt_policy\"" ) ) );
-    BOOST_CHECK( thirdDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"base_max_attempts\":3" ) ) );
-    BOOST_CHECK( thirdDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"max_attempts\":1" ) ) );
-    BOOST_CHECK( thirdDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"context_churn_count\":1" ) ) );
-    BOOST_CHECK( thirdDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"context_churn_history\"" ) ) );
 }
 
@@ -5683,17 +5688,16 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesLatencyHistory 
     BOOST_CHECK( !runtime.Update( makeChangedViaTrigger() ).has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
 
-    const AI_PROVIDER_REQUEST& secondDecisionRequest =
-            provider->m_Requests.back();
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    const wxString& audit = runtime.Steps().back().m_ObservationPacketJson;
+    BOOST_CHECK( audit.Contains(
             wxS( "\"attempt_policy\"" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"base_max_attempts\":3" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"max_attempts\":1" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"latency_over_budget_count\":1" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"latency_over_budget_history\"" ) ) );
 }
 
@@ -5720,17 +5724,16 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationAttemptPolicyUsesCandidateQualit
     BOOST_CHECK( !runtime.Update( makeChangedViaTrigger() ).has_value() );
     BOOST_REQUIRE_GE( provider->m_Requests.size(), 3 );
 
-    const AI_PROVIDER_REQUEST& secondDecisionRequest =
-            provider->m_Requests.back();
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    const wxString& audit = runtime.Steps().back().m_ObservationPacketJson;
+    BOOST_CHECK( audit.Contains(
             wxS( "\"attempt_policy\"" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"base_max_attempts\":3" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"max_attempts\":1" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"candidate_quality_failure_count\":1" ) ) );
-    BOOST_CHECK( secondDecisionRequest.m_UserText.Contains(
+    BOOST_CHECK( audit.Contains(
             wxS( "\"candidate_quality_history\"" ) ) );
 }
 
@@ -7123,9 +7126,9 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionObservationIncludesViewportAndCursorRegionF
 
     BOOST_CHECK( !runtime.Update( makeViewportBoundViaTrigger() ).has_value() );
     BOOST_REQUIRE_EQUAL( provider->m_Requests.size(), 1 );
-    BOOST_CHECK( provider->m_Requests.front().m_UserText.Contains(
+    BOOST_CHECK( runtime.Steps().back().m_ObservationPacketJson.Contains(
             wxS( "\"viewport_fingerprint\":\"fnv1a64:" ) ) );
-    BOOST_CHECK( provider->m_Requests.front().m_UserText.Contains(
+    BOOST_CHECK( runtime.Steps().back().m_ObservationPacketJson.Contains(
             wxS( "\"cursor_region_fingerprint\":\"fnv1a64:" ) ) );
 }
 
@@ -7196,10 +7199,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
     BOOST_CHECK( reviewText.Contains( wxS( "inspect the hidden attempt" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "atomic.run_operation" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "context_access" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "minimal_prompt_tools_on_demand" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
-            wxS( "\"workspace_observation_tool\":\"observation_read\"" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "context_access" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "\"parameterized_observation\"" ) ) );
     BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_Requests.at( 0 ).m_Context.m_Tools )
                          .Contains( wxS( "\"name\":\"observation_read\"" ) ) );
@@ -7209,9 +7209,8 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
             wxS( "\"visual\":{\"source\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "via:100,50" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "dependency_fingerprint" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "publication_policy" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "\"publish_is_callable_tool\":false" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "dependency_fingerprint" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "publication_policy" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"name\":\"publish.preview\"" ) ) );
     BOOST_CHECK( !AiTestOpenAiToolsJson(provider->m_Requests.at( 0 ).m_Context.m_Tools )

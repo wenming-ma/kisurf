@@ -649,6 +649,7 @@ private:
             AI_PROVIDER& aProvider,
             const AI_NEXT_ACTION_RUNTIME_STEP& aStep,
             const AI_OBSERVATION_PACKET& aObservation,
+            const wxString& aEventReason,
             const std::function<bool()>& aCancelCheck );
     AI_NEXT_ACTION_REVIEW_DECISION runReviewTurn(
             AI_PROVIDER& aProvider,

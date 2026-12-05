@@ -221,6 +221,8 @@ Chat Agent 和 Next Action Agent 不维护两套脚本执行框架。脚本执�
 
 Next Action 同样遵守按需上下文原则。semantic event 触发后的第一轮只发送有界事件摘要，不发送完整 visible-object、board-summary、routing/placement geometry 或 panel schema。有界 work-state packet 由 `observation_read` 在模型明确调用时从本轮 context snapshot 生成，并作为 tool result 进入下一轮；数组、嵌套、超长字符串和总序列化体积都有硬限制，超限部分必须给出 omission facts 和后续专用工具指引。该工具只读结构化事实；画面仍只能通过 `kisurf_get_board_view({})` 获取，图层和 viewport 仍只能通过各自的控制工具修改。
 
+首轮只决定这次事件是否值得进入隐藏尝试。事件消息标明工作状态、触发原因和当前工具状态；表格焦点已知时可标明控件，以及已知的单元格是否为空，但不附带单元格内容。模型可以直接决定尝试、等待或放弃；只有缺失事实会改变这个决定时才需要先查询。候选选择、几何和取值可在隐藏尝试中探索。版本指纹、资源策略和发布契约保留在运行时，不是首轮事件内容。
+
 模型不管理 Next Action hidden session、checkpoint、preview lease 或 accept ownership。Runtime 自动创建 execution context、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record。模型需要回看时使用只读 inspect 工具；普通工具和脚本工具的返回结果必须包含事实性执行摘要。
 
 工具失败语义也按最新规范收敛：工具只返回事实，例如 status、error code、invalid field、blocked reason、affected handles、validation facts、diagnostics、execution id；不在工具描述或失败 payload 中写 retry / retryable / retry_hint / fallback strategy。这类策略属于 Agent prompt、profile policy 或模型推理，不属于工具 contract。
