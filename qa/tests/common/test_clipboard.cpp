@@ -20,6 +20,7 @@
 #include <boost/test/unit_test.hpp>
 #include <clipboard.h>
 #include <wx/clipbrd.h>
+#include <wx/dataobj.h>
 #include <wx/display.h>
 #include <wx/image.h>
 #include <wx/string.h>
@@ -123,24 +124,25 @@ BOOST_AUTO_TEST_CASE( SaveClipboard_SpecialCharacters )
     SKIP_IF_HEADLESS();
 
     std::string specialText = "Line1\nLine2\tTabbed\r\nWindows newline";
-    bool result = SaveClipboard( specialText );
-
-    if( result )
-    {
-        std::string retrieved = GetClipboardUTF8();
-        BOOST_CHECK_EQUAL( retrieved, specialText );
-    }
+    BOOST_REQUIRE( SaveClipboard( specialText ) );
+#ifdef __WXMSW__
+    // wxTextDataObject translates native clipboard line endings to LF on read.
+    BOOST_CHECK_EQUAL( GetClipboardUTF8(), "Line1\nLine2\tTabbed\nWindows newline" );
+#else
+    BOOST_CHECK_EQUAL( GetClipboardUTF8(), specialText );
+#endif
 }
 
 BOOST_AUTO_TEST_CASE( GetClipboardUTF8_EmptyClipboard )
 {
     SKIP_IF_HEADLESS();
 
-    // Clear clipboard first
-    if( wxTheClipboard->Open() )
+    // wxMSW Clear() only clears an object the caller still owns, not flushed data.
     {
+        wxClipboardLocker locker;
+        BOOST_REQUIRE( wxTheClipboard->IsOpened() );
+        BOOST_REQUIRE( wxTheClipboard->SetData( new wxTextDataObject( wxS( "owned by test" ) ) ) );
         wxTheClipboard->Clear();
-        wxTheClipboard->Close();
     }
 
     std::string result = GetClipboardUTF8();
