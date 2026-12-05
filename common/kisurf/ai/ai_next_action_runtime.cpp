@@ -15082,6 +15082,7 @@ void AI_NEXT_ACTION_RUNTIME::prepareProviderMessageContext(
 
     aRequest.m_ContextOutputTokenLimit = session.ContextOutputTokenLimit();
     aRequest.m_ContextOutputTokens = session.ModelOutputTokens();
+    aRequest.m_Context.m_AllowToolCallBatch = true;
     aRequest.m_Context.m_Messages =
             AI_AGENT_SESSION_RUNTIME::BuildModelMessages(
                     priorMessages, aRequest.m_ContextOutputTokenLimit );
@@ -15105,7 +15106,8 @@ void AI_NEXT_ACTION_RUNTIME::recordProviderExchange(
 {
     AI_AGENT_SESSION_RUNTIME& session =
             sessionRuntimeForConversation( aRequest.m_ConversationId );
-    session.RecordToolCallMessages( aResponse.m_ToolCalls );
+    for( const auto& round : aResponse.m_CompletedToolCallRounds )
+        session.RecordToolCallMessages( round );
     session.RecordProviderReply( aResponse );
 }
 
@@ -16233,7 +16235,9 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "and review_basis.self_review_passed to be true. "
                                           "If you execute hidden mutation tools during review, call "
                                           "kisurf_get_board_view and validate_hidden_attempt after the final "
-                                          "hidden mutation before requesting publish. Return one JSON "
+                                          "hidden mutation before requesting publish. Request these independent "
+                                          "checks together in one tool-call round, then inspect both results. "
+                                          "Wait for a result when a later action depends on it. Return one JSON "
                                           "object, not a JSON schema. Required field: decision_kind, one "
                                           "of publish, retry, rollback_retry, abandon. If publishing, "
                                           "include review_basis with render_valid, validation_passed, "

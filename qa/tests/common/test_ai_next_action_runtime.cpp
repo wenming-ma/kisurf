@@ -1717,6 +1717,7 @@ class SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE
 {
 public:
     bool m_StartWithWorkerError = false;
+    bool m_BatchChecks = false;
 
     AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
@@ -1781,11 +1782,14 @@ public:
                 call.m_ToolName = wxS( "kisurf_get_board_view" );
                 call.m_ArgumentsJson = wxS( "{}" );
                 response.m_ToolCalls.push_back( call );
-                requestCandidates( aRequest, response );
-                return response;
+                if( !m_BatchChecks )
+                {
+                    requestCandidates( aRequest, response );
+                    return response;
+                }
             }
 
-            if( count == 2 )
+            if( count == 2 || ( count == 1 && m_BatchChecks ) )
             {
                 response.m_Body = wxS( "Need validation facts after structured surface render." );
 
@@ -7167,6 +7171,11 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
                  == AI_PROVIDER_REQUEST_KIND::NextActionDecision );
     BOOST_CHECK( provider->m_Requests.at( 1 ).m_RequestKind
                  == AI_PROVIDER_REQUEST_KIND::NextActionReview );
+    for( const auto& request : provider->m_Requests )
+    {
+        const auto body = nlohmann::json::parse( AiTestOpenAiRequestBodyJson( request ).ToStdString() );
+        BOOST_CHECK( body.at( "parallel_tool_calls" ).get<bool>() );
+    }
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_Context.m_Tools.empty( ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( ".generate_" ) ) );
@@ -10156,6 +10165,62 @@ BOOST_AUTO_TEST_CASE( SurfaceReviewRequiresSuccessfulCorrectionAfterPreWriteScri
         BOOST_CHECK_EQUAL( runtime.Update( makePanelFillTriggerWithTargetScope() ).has_value(), corrected );
         BOOST_CHECK_GE( worker.m_RunCount, 2 );
     }
+}
+
+BOOST_AUTO_TEST_CASE( BatchingReviewChecksSavesOneProviderRoundWithoutSkippingReview )
+{
+    size_t serialCalls = 0;
+    const wxString directory = uniqueNextActionSessionDirectory( wxS( "batch_checks" ) );
+    AI_NEXT_ACTION_SESSION_STORE store( directory );
+    for( bool batch : { false, true } )
+    {
+        auto* provider = new SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER();
+        provider->m_BatchChecks = batch;
+        PUBLISH_READY_NEXT_ACTION_SERVICES services;
+        AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ),
+                                        &services.m_Validation, &services.m_Preview };
+        runtime.SetSessionStore( &store );
+        attachDefaultNextActionScriptWorker( runtime );
+        BOOST_REQUIRE( runtime.Update( makePanelFillTriggerWithTargetScope() ).has_value() );
+        if( !batch )
+        {
+            serialCalls = provider->m_Requests.size();
+            continue;
+        }
+
+        BOOST_REQUIRE_EQUAL( provider->m_Requests.size() + 1, serialCalls );
+        const auto& review = provider->m_Requests.back();
+        BOOST_CHECK( review.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview );
+        BOOST_REQUIRE_EQUAL( review.m_ToolResults.size(), 3 );
+        for( const auto& result : review.m_ToolResults )
+            BOOST_CHECK( result.m_Executed && result.m_ErrorCode.empty() );
+        const auto body = nlohmann::json::parse( AiTestUtf8( AiTestOpenAiRequestBodyJson( review ) ) );
+        const auto& msgs = body.at( "messages" );
+        auto calls = std::find_if( msgs.begin(), msgs.end(), []( const auto& msg ) {
+            return msg.contains( "tool_calls" ) && msg.at( "tool_calls" ).size() == 2;
+        } );
+        BOOST_REQUIRE( calls != msgs.end() && std::distance( calls, msgs.end() ) >= 3 );
+        for( int i = 0; i < 2; ++i )
+        {
+            const auto& result = *( calls + 1 + i );
+            BOOST_CHECK( result.at( "role" ) == "tool" );
+            BOOST_CHECK( result.at( "tool_call_id" ) == calls->at( "tool_calls" ).at( i ).at( "id" ) );
+        }
+
+        wxString error;
+        const auto session = store.LoadSession( review.m_ConversationId, error );
+        BOOST_REQUIRE( error.empty() );
+        std::vector<size_t> reviewBatches;
+        for( const auto& message : session.m_Messages )
+        {
+            if( !message.m_ToolCalls.empty()
+                && message.m_ToolCalls.front().m_RequestId == review.m_RequestId )
+                reviewBatches.push_back( message.m_ToolCalls.size() );
+        }
+        const std::vector<size_t> expected{ 1, 2 };
+        BOOST_CHECK( reviewBatches == expected );
+    }
+    wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
 }
 
 BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesSurfacePatchPreviewFacts )

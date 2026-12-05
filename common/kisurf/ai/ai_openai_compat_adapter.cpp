@@ -137,7 +137,7 @@ wxString AI_OPENAI_COMPAT_CONTEXT_ADAPTER::BuildRequestBody( const AI_PROVIDER_C
         }
 
         body["tools"] = std::move( tools );
-        body["parallel_tool_calls"] = false;
+        body["parallel_tool_calls"] = aContext.m_AllowToolCallBatch;
 
         switch( aContext.m_ToolChoice )
         {

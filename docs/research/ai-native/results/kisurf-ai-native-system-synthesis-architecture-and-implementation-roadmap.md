@@ -130,6 +130,8 @@ AI_TOOL_BASE / AI_TOOL_DEFINITION
 
 每一次 provider tool call 都运行在 executor 创建的轻量 execution context 中。Chat 工具默认绑定 live board，并独立返回 execution id 和事实性 result envelope；是否使用 KiCad commit 由工具自身决定。Next Action tool call 绑定 hidden / speculative target，内部可以多轮尝试、观察、验证和回滚；render 只产生 internal artifact，publish 是 runtime promotion，Accept 经 lease / token / fingerprint / validation gate 后 replay 或 promote 到 live board。
 
+一次模型回复可以包含多个工具调用。Next Action 允许把独立的读取（例如最后一次修改后的取图与校验）放在同一轮；Chat 默认请求每轮一个工具。两者的 executor 都按调用顺序执行，不并发写板。每个结果保留原调用 ID，会话保留实际的调用批次；Next Action 必须在取得结果后由模型作出发布决定。
+
 Agent Core 不对用户原句或 assistant 正文做领域语义拦截。它不能通过“删除 / remove / clear”等关键词决定 `DeleteItems` 是否允许，也不能根据“没有 / no / zero”等词猜测模型回答是否与 board tool result 矛盾。是否需要查询、删除、重新布线或继续调用工具由模型决定；Runtime 只校验结构化 tool call、能力投影、参数、目标、编辑器状态和事务权限，并把工具事实原样送回下一轮。
 
 Atomic capability 和 wrapper capability 只是工具颗粒度分类。Wrapper 只有在提供 control flow、human-facing workflow 或 cross-operation reuse 时才应存在；少量 atomic capability 的普通组合应优先用 script / recipe / internal helper 表达，而不是继续增加一次性 model-facing 工具。

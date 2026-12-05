@@ -397,6 +397,7 @@ struct KICOMMON_API AI_PROVIDER_CONTEXT
     std::vector<AI_MODEL_TOOL_DEFINITION> m_Tools;
     AI_MODEL_RESPONSE_FORMAT              m_ResponseFormat;
     AI_MODEL_TOOL_CHOICE                  m_ToolChoice = AI_MODEL_TOOL_CHOICE::Auto;
+    bool                                  m_AllowToolCallBatch = false;
 };
 
 enum class AI_PROVIDER_REQUEST_KIND

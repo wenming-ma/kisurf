@@ -685,6 +685,7 @@ BOOST_AUTO_TEST_CASE( OpenAiAdapterMapsCanonicalContextAtWireBoundary )
     BOOST_REQUIRE_EQUAL( body["tools"].size(), 1 );
     BOOST_CHECK_EQUAL( body["tools"].at( 0 )["function"]["name"].get<std::string>(), "kisurf_query_items" );
     BOOST_CHECK_EQUAL( body["tool_choice"].get<std::string>(), "required" );
+    BOOST_CHECK( !body.at( "parallel_tool_calls" ).get<bool>() );
     BOOST_CHECK_EQUAL( body["response_format"]["type"].get<std::string>(), "json_object" );
     BOOST_CHECK_EQUAL( context.m_Messages.size(), 4 );
 }
