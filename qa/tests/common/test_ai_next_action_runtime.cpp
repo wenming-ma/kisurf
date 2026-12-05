@@ -5237,7 +5237,7 @@ BOOST_AUTO_TEST_CASE( DecisionRegistryCannotDispatchToolsThatRequireAHiddenWorks
     }
 }
 
-BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
+BOOST_AUTO_TEST_CASE( RuntimeDecisionProjectsItsToolCatalogOnlyThroughProviderTools )
 {
     auto* provider = new SCRIPTED_NEXT_ACTION_PROVIDER(
             { wxS( "{\"decision_kind\":\"abandon\","
@@ -5269,8 +5269,8 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionInputUsesCallableToolNamesOnly )
             wxS( "\"observation.read\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
             wxS( "\"script_run_bounded_plan\"" ) ) );
-    BOOST_CHECK( request.m_UserText.Contains(
-            wxS( "\"callable_tool_names\"" ) ) );
+    BOOST_CHECK( !request.m_UserText.Contains( wxS( "\"callable_tool_names\"" ) ) );
+    BOOST_CHECK( !request.m_UserText.Contains( wxS( "\"tool_catalog_policy\"" ) ) );
     BOOST_CHECK( request.m_UserText.Contains(
             wxS( "\"observation_read\"" ) ) );
     BOOST_CHECK( !request.m_UserText.Contains(
@@ -5315,7 +5315,7 @@ BOOST_AUTO_TEST_CASE( RuntimeDecisionProviderReceivesCompiledInput )
     const AI_PROVIDER_REQUEST& request = provider->m_Requests.front();
     BOOST_CHECK( request.m_ContextCompiled );
     BOOST_CHECK_EQUAL( request.m_ContextOutputTokenLimit, 160000 );
-    BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
+    BOOST_CHECK( !AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"callable_tool_names\"" ) ) );
     BOOST_CHECK( AiTestCompiledCurrentUserText( request ).Contains(
             wxS( "\"observation_read\"" ) ) );
@@ -7181,17 +7181,22 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
             wxS( "\"candidates\":" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "kisurf_run_script" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
-            wxS( "kisurf_run_script" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 1 ).m_UserText.Contains( wxS( "\"callable_tool_names\"" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 1 ).m_UserText.Contains( wxS( "\"tool_catalog_policy\"" ) ) );
     BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_Requests.at( 1 ).m_Context.m_Tools )
                          .Contains( wxS( "kisurf_run_script" ) ) );
+    const wxString decisionText = AiTestCompiledCurrentUserText( provider->m_Requests.at( 0 ) );
+    const wxString reviewText = AiTestCompiledCurrentUserText( provider->m_Requests.at( 1 ) );
+    BOOST_CHECK( !decisionText.Contains( wxS( "Use current-board query tools" ) ) );
+    BOOST_CHECK( !reviewText.Contains( wxS( "Use current-board query tools" ) ) );
+    BOOST_CHECK( reviewText.Contains( wxS( "inspect the hidden attempt" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "atomic.run_operation" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "context_access" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "minimal_prompt_tools_on_demand" ) ) );
     BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains(
             wxS( "\"workspace_observation_tool\":\"observation_read\"" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "\"parameterized_observation\":false" ) ) );
+    BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains( wxS( "\"parameterized_observation\"" ) ) );
     BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_Requests.at( 0 ).m_Context.m_Tools )
                          .Contains( wxS( "\"name\":\"observation_read\"" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 0 ).m_UserText.Contains(
@@ -7209,7 +7214,7 @@ BOOST_AUTO_TEST_CASE( RuntimePublishesOnlyAfterDecisionAndReviewTurns )
                           .Contains( wxS( "publish.preview" ) ) );
     BOOST_CHECK( !AiTestOpenAiToolsJson( provider->m_Requests.at( 1 ).m_Context.m_Tools ).Contains(
             wxS( "publish.preview" ) ) );
-    BOOST_CHECK( provider->m_Requests.at( 1 ).m_UserText.Contains(
+    BOOST_CHECK( AiTestOpenAiToolsJson( provider->m_Requests.at( 1 ).m_Context.m_Tools ).Contains(
             wxS( "validate_hidden_attempt" ) ) );
     BOOST_CHECK( !provider->m_Requests.at( 1 ).m_UserText.Contains(
             wxS( "validate.hidden_attempt" ) ) );

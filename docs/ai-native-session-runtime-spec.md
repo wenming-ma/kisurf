@@ -808,6 +808,10 @@ Chat Agent:
 Next Action Agent:
 
 - semantic editor events trigger a decision; raw mouse movement is not a turn;
+- each phase projects its callable tools through the provider's tools field.
+  The event message identifies the opportunity; it does not repeat the catalog.
+  The decision is whether to open a hidden attempt, not how to implement it.
+  Candidate and memory searches are optional when current evidence suffices;
 - observation and candidate lookup are available before a hidden attempt;
 - a table candidate is derived from the event's dialog draft, even if a canvas
   inventory is unavailable or has since been read. Asking for a board-wide

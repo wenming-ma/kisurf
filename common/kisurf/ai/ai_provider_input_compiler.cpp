@@ -671,17 +671,19 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
             if( semanticObservationToolAvailable )
                 contextAccessBlock << semanticObservationToolInstruction();
 
-            if( boardViewToolAvailable )
+            if( boardViewToolAvailable && compiled.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
+                contextAccessBlock << wxS( "Use kisurf_get_board_view to inspect the hidden attempt. " );
+            else if( boardViewToolAvailable )
                 contextAccessBlock << boardViewToolInstruction();
 
-            if( boardViewToolAvailable || semanticObservationToolAvailable )
+            if( boardViewToolAvailable && !isNextActionRequestKind( compiled.m_RequestKind ) )
             {
                 contextAccessBlock << wxS( "Use current-board query tools for item handles, "
                                            "counts, nets, layers, selection, and validation "
                                            "facts when a concrete edit or inspection task "
                                            "needs them. " );
             }
-            else
+            else if( !boardViewToolAvailable && !semanticObservationToolAvailable )
             {
                 contextAccessBlock
                         << wxS( "Use only the projected tool catalog for any "

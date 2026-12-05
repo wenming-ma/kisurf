@@ -16018,8 +16018,7 @@ AI_OBSERVATION_PACKET AI_NEXT_ACTION_RUNTIME::buildObservationPacket(
                 toUtf8String( aEvent.m_ContextSnapshot.m_ToolState.KindAsString() ) },
               { "context_access",
                 { { "inline_policy", "minimal_prompt_tools_on_demand" },
-                  { "workspace_observation_tool", "observation_read" },
-                  { "parameterized_observation", false } } } };
+                  { "workspace_observation_tool", "observation_read" } } } };
 
     packet.m_ObservationJson = fromUtf8String( facts.dump() );
     return packet;
@@ -16042,27 +16041,22 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
     request.m_ContextVersion = aObservation.m_ContextVersion.m_ContextVersion;
     request.m_ContextSnapshot = aObservation.m_ContextSnapshot;
 
-    auto callableTools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::Decision );
-    nlohmann::json callableToolNames = nlohmann::json::array();
-    for( const auto& tool : callableTools )
-        callableToolNames.push_back( toUtf8String( tool.m_Name ) );
-
     nlohmann::json decisionInput = {
         { "observation", nlohmann::json::parse( toUtf8String( aObservation.AsJsonText() ) ) },
-        { "callable_tool_names", std::move(
-                callableToolNames ) },
         { "publication_policy",
           { { "runtime_gate_owned", true },
             { "required_review_decision", "publish" },
             { "publish_is_callable_tool", false },
-            { "publish_path", "review_decision_then_runtime_promotion" } } },
-        { "tool_catalog_policy", "Provider tool calls must use only callable_tool_names. Internal "
-                                 "runtime tool names are not model-callable." }
+            { "publish_path", "review_decision_then_runtime_promotion" } } }
     };
     normalizeNextActionToolNamesForProvider( decisionInput );
     request.m_UserText = fromUtf8String( decisionInput.dump() );
     request.m_Context.m_SystemPrompt = wxS( "You are KiSurf's Next Action Agent. Decide whether the current "
-                                            "observation should start a hidden attempt. Return one JSON "
+                                            "observation should start a hidden attempt. This turn selects "
+                                            "an opportunity; editing and validation belong in the attempt. "
+                                            "Once the available facts support that decision, return it. "
+                                            "Look up candidates or project memory only if they would change "
+                                            "the decision. Return one JSON "
                                             "object, not a JSON schema. Required field: decision_kind, one "
                                             "of attempt, wait, abandon. Optional fields: opportunity_type, "
                                             "reason_code, selected_candidate_index. Choose attempt without "
@@ -16073,7 +16067,7 @@ AI_NEXT_ACTION_LLM_DECISION AI_NEXT_ACTION_RUNTIME::runDecisionTurn(
                                             "route_head\"}. Never return "
                                             "{\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
-    request.m_Context.m_Tools = std::move( callableTools );
+    request.m_Context.m_Tools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::Decision );
     prepareProviderMessageContext( request );
 
     AI_PROVIDER_RESPONSE response =
@@ -16121,18 +16115,9 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
     AI_NEXT_ACTION_REVIEW_DECISION review;
     review.m_AttemptId = aAttempt.m_Id;
 
-    auto callableTools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
-    nlohmann::json callableToolNames = nlohmann::json::array();
-    for( const auto& tool : callableTools )
-        callableToolNames.push_back( toUtf8String( tool.m_Name ) );
-
     nlohmann::json reviewInput =
             { { "observation", nlohmann::json::parse(
                                       toUtf8String( aObservation.AsJsonText() ) ) },
-              { "callable_tool_names", std::move( callableToolNames ) },
-              { "tool_catalog_policy",
-                "Provider tool calls must use only callable_tool_names. Internal "
-                "runtime tool names are not model-callable." },
               { "publish_contract",
                 { { "required_review_basis",
                     nlohmann::json::array( { "render_valid",
@@ -16234,7 +16219,7 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "budget_within_limits, and self_review_passed all true. Never "
                                           "return {\"type\":\"object\"}." );
     request.m_Context.m_ResponseFormat.m_Kind = AI_MODEL_RESPONSE_FORMAT_KIND::JsonObject;
-    request.m_Context.m_Tools = std::move( callableTools );
+    request.m_Context.m_Tools = callableModelTools( AI_NEXT_ACTION_TOOL_PHASE::HiddenAttempt );
     request.m_ProviderInputBlocks.insert(
             request.m_ProviderInputBlocks.end(), aRuntimeFeedbackBlocks.begin(),
             aRuntimeFeedbackBlocks.end() );
