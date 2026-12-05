@@ -59,8 +59,8 @@ struct CREEPAGE_PARITY_FIXTURE
     }
 
     /// Run the creepage DRC and return the multiset of violation messages. Messages carry the
-    /// constraint name and distances but not the violating items; Dijkstra breaks ties by node
-    /// pointer, so equal-length paths can resolve to different equidistant items between runs.
+    /// constraint name and distances but not the violating items: equally short paths can
+    /// resolve to different equidistant items between runs.
     std::multiset<wxString> runCreepage()
     {
         std::multiset<wxString> result;

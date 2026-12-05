@@ -2264,7 +2264,7 @@ std::vector<PATH_CONNECTION> GetPaths( CREEP_SHAPE* aS1, CREEP_SHAPE* aS2, doubl
 }
 
 double CREEPAGE_GRAPH::Solve( std::shared_ptr<GRAPH_NODE>& aFrom, std::shared_ptr<GRAPH_NODE>& aTo,
-                              std::vector<std::shared_ptr<GRAPH_CONNECTION>>& aResult ) // Change to vector of pointers
+                              std::vector<std::shared_ptr<GRAPH_CONNECTION>>& aResult )
 {
     if( !aFrom || !aTo )
         return 0;
@@ -2272,41 +2272,38 @@ double CREEPAGE_GRAPH::Solve( std::shared_ptr<GRAPH_NODE>& aFrom, std::shared_pt
     if( aFrom == aTo )
         return 0;
 
-    // Dijkstra's algorithm for shortest path
-    std::unordered_map<GRAPH_NODE*, double>     distances;
-    std::unordered_map<GRAPH_NODE*, GRAPH_NODE*> previous;
-
-    auto cmp = [&distances]( GRAPH_NODE* left, GRAPH_NODE* right )
+    // Heap keys must stay fixed even when a shorter route to a queued node is discovered.
+    using ENTRY = std::pair<double, GRAPH_NODE*>;
+    auto farther = []( const ENTRY& aLeft, const ENTRY& aRight )
     {
-        double distLeft = distances[left];
-        double distRight = distances[right];
-
-        if( distLeft == distRight )
-            return left > right; // Compare addresses to avoid ties.
-        return distLeft > distRight;
+        return aLeft.first > aRight.first;
     };
-    std::priority_queue<GRAPH_NODE*, std::vector<GRAPH_NODE*>, decltype( cmp )> pq( cmp );
-
-    // Initialize distances to infinity for all nodes except the starting node
-    for( const std::shared_ptr<GRAPH_NODE>& node : m_nodes )
-    {
-        if( node != nullptr )
-            distances[node.get()] = std::numeric_limits<double>::infinity(); // Set to infinity
-    }
-
-    distances[aFrom.get()] = 0.0;
-    distances[aTo.get()] = std::numeric_limits<double>::infinity();
-    pq.push( aFrom.get() );
+    std::priority_queue<ENTRY, std::vector<ENTRY>, decltype( farther )> pq( farther );
+    std::unordered_map<GRAPH_NODE*, double> distances{ { aFrom.get(), 0.0 } };
+    std::unordered_map<GRAPH_NODE*, std::shared_ptr<GRAPH_CONNECTION>> incoming;
+    pq.emplace( 0.0, aFrom.get() );
 
     // Dijkstra's main loop
     while( !pq.empty() )
     {
-        GRAPH_NODE* current = pq.top();
+        auto [distance, current] = pq.top();
         pq.pop();
+
+        if( distance != distances.at( current ) )
+            continue;
 
         if( current == aTo.get() )
         {
-            break; // Shortest path found
+            // Parallel edges may have different geometry and weights; return the exact
+            // edges used by relaxation, in the target-to-source order callers expect.
+            while( current != aFrom.get() )
+            {
+                const auto& edge = incoming.at( current );
+                aResult.push_back( edge );
+                current = edge->n1.get() == current ? edge->n2.get() : edge->n1.get();
+            }
+
+            return distance;
         }
 
         // Traverse neighbors
@@ -2325,43 +2322,20 @@ double CREEPAGE_GRAPH::Solve( std::shared_ptr<GRAPH_NODE>& aFrom, std::shared_pt
                 continue;
             }
 
-            double alt = distances[current] + connection->m_path.weight; // Calculate alternative path cost
+            double alt = distance + connection->m_path.weight;
+            double& best = distances.try_emplace( neighbor, std::numeric_limits<double>::infinity() )
+                                   .first->second;
 
-            if( alt < distances[neighbor] )
+            if( alt < best )
             {
-                distances[neighbor] = alt;
-                previous[neighbor] = current;
-                pq.push( neighbor );
+                best = alt;
+                incoming[neighbor] = connection;
+                pq.emplace( alt, neighbor );
             }
         }
     }
 
-    double pathWeight = distances[aTo.get()];
-
-    // If aTo is unreachable, return infinity
-    if( pathWeight == std::numeric_limits<double>::infinity() )
-        return std::numeric_limits<double>::infinity();
-
-    // Trace back the path from aTo to aFrom
-    GRAPH_NODE* step = aTo.get();
-
-    while( step != aFrom.get() )
-    {
-        GRAPH_NODE* prevNode = previous[step];
-
-        for( const std::shared_ptr<GRAPH_CONNECTION>& node_conn : step->m_node_conns )
-        {
-            if( ( ( node_conn->n1 ).get() == prevNode && ( node_conn->n2 ).get() == step )
-                || ( ( node_conn->n1 ).get() == step && ( node_conn->n2 ).get() == prevNode ) )
-            {
-                aResult.push_back( node_conn );
-                break;
-            }
-        }
-        step = prevNode;
-    }
-
-    return pathWeight;
+    return std::numeric_limits<double>::infinity();
 }
 
 void CREEPAGE_GRAPH::Addshape( const SHAPE& aShape, std::shared_ptr<GRAPH_NODE>& aConnectTo,

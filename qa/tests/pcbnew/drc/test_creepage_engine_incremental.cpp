@@ -66,6 +66,68 @@ struct CREEPAGE_INCREMENTAL_FIXTURE
 static constexpr int LARGE_CONSTRAINT = 50000000; // 50 mm in IU
 
 
+BOOST_AUTO_TEST_CASE( CreepageShortestPathUsesUpdatedDistance )
+{
+    BOARD          board;
+    CREEPAGE_GRAPH graph( board );
+    auto start = graph.AddNodeVirtual();
+    auto goal = graph.AddNodeVirtual();
+    auto a = graph.AddNodeVirtual();
+    auto b = graph.AddNodeVirtual();
+    auto c = graph.AddNodeVirtual();
+    auto x = graph.AddNodeVirtual();
+    auto y = graph.AddNodeVirtual();
+
+    auto link = [&]( auto& from, auto& to, double weight )
+    {
+        auto edge = graph.AddConnection( from, to );
+        edge->m_path.weight = weight;
+        return edge;
+    };
+
+    link( start, goal, 50 );
+    link( start, a, 0 );
+    link( a, x, 100 );
+    link( a, b, 1 );
+    link( b, y, 200 );
+    link( b, c, 1 );
+    link( x, goal, 1 );
+    link( y, goal, 1 );
+    auto cx = link( c, x, 1 );
+    auto cy = link( c, y, 300 );
+
+    // x and y are already queued when c discovers a much shorter route to one of them.
+    for( int i = 0; i < 2; ++i )
+    {
+        std::vector<std::shared_ptr<GRAPH_CONNECTION>> path;
+        BOOST_CHECK_EQUAL( graph.Solve( start, goal, path ), 4 );
+        std::swap( cx->m_path.weight, cy->m_path.weight );
+    }
+}
+
+
+BOOST_AUTO_TEST_CASE( CreepageShortestPathReturnsRelaxedParallelEdge )
+{
+    BOARD          board;
+    CREEPAGE_GRAPH graph( board );
+    auto start = graph.AddNodeVirtual();
+    auto goal = graph.AddNodeVirtual();
+    auto first = graph.AddConnection( start, goal );
+    auto second = graph.AddConnection( start, goal );
+    first->m_path.weight = 3;
+    second->m_path.weight = 9;
+
+    for( int i = 0; i < 2; ++i )
+    {
+        std::vector<std::shared_ptr<GRAPH_CONNECTION>> path;
+        BOOST_CHECK_EQUAL( graph.Solve( start, goal, path ), 3 );
+        BOOST_REQUIRE_EQUAL( path.size(), 1U );
+        BOOST_CHECK_EQUAL( path.front()->m_path.weight, 3 );
+        std::swap( first->m_path.weight, second->m_path.weight );
+    }
+}
+
+
 BOOST_FIXTURE_TEST_CASE( CreepageIncrementalEqualsFull, CREEPAGE_INCREMENTAL_FIXTURE )
 {
     KI_TEST::LoadBoard( m_settingsManager, "creepage/creepage", m_board );
