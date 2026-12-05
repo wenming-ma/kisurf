@@ -70,6 +70,10 @@ CROP_RECT cropRectForBounds( const wxImage& aImage, const AI_VISUAL_BOUNDS& aBou
     if( !aImage.IsOk() || aImage.GetWidth() <= 0 || aImage.GetHeight() <= 0 )
         return result;
 
+    if( !std::isfinite( aBounds.m_Left ) || !std::isfinite( aBounds.m_Right )
+        || !std::isfinite( aBounds.m_Top ) || !std::isfinite( aBounds.m_Bottom ) )
+        return result;
+
     if( aBounds.m_Right <= aBounds.m_Left || aBounds.m_Bottom <= aBounds.m_Top )
     {
         result.m_Rect = wxRect( 0, 0, aImage.GetWidth(), aImage.GetHeight() );
@@ -77,21 +81,15 @@ CROP_RECT cropRectForBounds( const wxImage& aImage, const AI_VISUAL_BOUNDS& aBou
         return result;
     }
 
-    const int left = std::clamp( static_cast<int>( std::floor( aBounds.m_Left ) ),
-                                 0, aImage.GetWidth() );
-    const int top = std::clamp( static_cast<int>( std::floor( aBounds.m_Top ) ),
-                                0, aImage.GetHeight() );
-    const int right = std::clamp( static_cast<int>( std::ceil( aBounds.m_Right ) ),
-                                  0, aImage.GetWidth() );
-    const int bottom = std::clamp( static_cast<int>( std::ceil( aBounds.m_Bottom ) ),
-                                   0, aImage.GetHeight() );
+    const double width = aImage.GetWidth();
+    const double height = aImage.GetHeight();
+    const int left = static_cast<int>( std::floor( std::clamp( aBounds.m_Left, 0.0, width ) ) );
+    const int top = static_cast<int>( std::floor( std::clamp( aBounds.m_Top, 0.0, height ) ) );
+    const int right = static_cast<int>( std::ceil( std::clamp( aBounds.m_Right, 0.0, width ) ) );
+    const int bottom = static_cast<int>( std::ceil( std::clamp( aBounds.m_Bottom, 0.0, height ) ) );
 
     if( right <= left || bottom <= top )
-    {
-        result.m_Rect = wxRect( 0, 0, aImage.GetWidth(), aImage.GetHeight() );
-        result.m_UsesFullImage = true;
         return result;
-    }
 
     result.m_Rect = wxRect( left, top, right - left, bottom - top );
     result.m_UsesFullImage = result.m_Rect.GetX() == 0 && result.m_Rect.GetY() == 0
@@ -597,35 +595,27 @@ AI_VISUAL_OBSERVATION_ARTIFACT BuildAiVisualObservationArtifact(
 }
 
 
-AI_VISUAL_OBSERVATION_ARTIFACT BuildAiVisualContextFrameFromImage(
+namespace
+{
+AI_VISUAL_OBSERVATION_ARTIFACT buildVisualFrame(
         const wxImage& aImage,
         const AI_VISUAL_CONTEXT_FRAME_REQUEST& aRequest,
-        const AI_VISUAL_CAPTURE_OPTIONS& aOptions )
+        const AI_VISUAL_CAPTURE_OPTIONS& aOptions,
+        const AI_VISUAL_ISSUE_CROP_REQUEST* aIssue )
 {
-    CROP_RECT crop = cropRectForBounds( aImage, aRequest.m_PixelBounds );
-    wxImage   frameImage = cropImageForBounds( aImage, crop );
-    AI_VISUAL_BOUNDS pixelBounds = aRequest.m_PixelBounds;
-
-    if( !validBounds( pixelBounds ) && crop.m_Rect.GetWidth() > 0
-        && crop.m_Rect.GetHeight() > 0 )
+    const CROP_RECT crop = cropRectForBounds( aImage, aRequest.m_PixelBounds );
+    if( crop.m_Rect.IsEmpty() || ( aIssue && ( !validBounds( aIssue->m_IssuePixelBounds )
+            || cropRectForBounds( aImage, aIssue->m_IssuePixelBounds ).m_Rect.IsEmpty() ) ) )
     {
-        pixelBounds = AI_VISUAL_BOUNDS{
-            static_cast<double>( crop.m_Rect.GetX() ),
-            static_cast<double>( crop.m_Rect.GetY() ),
-            static_cast<double>( crop.m_Rect.GetX() + crop.m_Rect.GetWidth() ),
-            static_cast<double>( crop.m_Rect.GetY() + crop.m_Rect.GetHeight() )
-        };
+        AI_VISUAL_OBSERVATION_ARTIFACT result;
+        result.m_Snapshot = unavailableSnapshot( contextFrameSource( aRequest ),
+                aImage.IsOk() ? wxS( "region_outside_image" ) : wxS( "invalid_image" ) );
+        result.m_Snapshot.m_FrameId = aRequest.m_FrameId;
+        result.m_Snapshot.m_FrameKind = aRequest.m_FrameKind;
+        return result;
     }
 
-    AI_VISUAL_BOUNDS worldBounds = aRequest.m_WorldBounds;
-
-    if( !validBounds( worldBounds ) && validBounds( pixelBounds )
-        && hasPixelWorldTransform( aRequest.m_PixelWorldTransform ) )
-    {
-        worldBounds = worldBoundsForPixelBounds( pixelBounds,
-                                                 aRequest.m_PixelWorldTransform );
-    }
-
+    wxImage frameImage = cropImageForBounds( aImage, crop );
     if( !aRequest.m_AnnotationMode.IsEmpty() )
         drawAnchorOverlays( frameImage, aRequest.m_Anchors, crop.m_Rect );
 
@@ -640,13 +630,64 @@ AI_VISUAL_OBSERVATION_ARTIFACT BuildAiVisualContextFrameFromImage(
     observation.m_PreviewId = aRequest.m_PreviewId;
     observation.m_DocumentRevision = aRequest.m_DocumentRevision;
     observation.m_PreviewRevision = aRequest.m_PreviewRevision;
-    observation.m_WorldBounds = worldBounds;
-    observation.m_PixelBounds = pixelBounds;
-    observation.m_PixelWorldTransform = aRequest.m_PixelWorldTransform;
+    observation.m_WorldBounds = aRequest.m_WorldBounds;
     observation.m_Anchors = aRequest.m_Anchors;
     observation.m_RelatedFrames = aRequest.m_RelatedFrames;
 
+    if( !snapshot.HasPixels() )
+        return BuildAiVisualObservationArtifact( snapshot, observation );
+
+    // Inputs use source pixels. Every pixel in the sidecar refers to the actual encoded PNG.
+    const double x = crop.m_Rect.x;
+    const double y = crop.m_Rect.y;
+    const double dx = static_cast<double>( crop.m_Rect.width ) / snapshot.m_WidthPx;
+    const double dy = static_cast<double>( crop.m_Rect.height ) / snapshot.m_HeightPx;
+    auto toRaster = [&]( const AI_VISUAL_BOUNDS& b ) -> AI_VISUAL_BOUNDS
+    {
+        if( !validBounds( b ) )
+            return {};
+
+        return { ( b.m_Left - x ) / dx, ( b.m_Top - y ) / dy,
+                 ( b.m_Right - x ) / dx, ( b.m_Bottom - y ) / dy };
+    };
+
+    observation.m_PixelBounds = { 0, 0, static_cast<double>( snapshot.m_WidthPx ),
+                                  static_cast<double>( snapshot.m_HeightPx ) };
+    const auto& t = aRequest.m_PixelWorldTransform;
+    if( hasPixelWorldTransform( t ) )
+    {
+        observation.m_PixelWorldTransform = { transformWorldX( t, x, y ), transformWorldY( t, x, y ),
+                                              t.m_WorldXPerPixelX * dx, t.m_WorldXPerPixelY * dy,
+                                              t.m_WorldYPerPixelX * dx, t.m_WorldYPerPixelY * dy };
+        observation.m_WorldBounds = worldBoundsForPixelBounds( observation.m_PixelBounds,
+                                                               observation.m_PixelWorldTransform );
+    }
+
+    for( auto& anchor : observation.m_Anchors )
+        anchor.m_PixelBounds = toRaster( anchor.m_PixelBounds );
+
+    if( aIssue )
+    {
+        observation.m_IssueId = aIssue->m_IssueId;
+        observation.m_IssueKind = aIssue->m_IssueKind;
+        observation.m_IssueSeverity = aIssue->m_IssueSeverity;
+        observation.m_IssueTitle = aIssue->m_IssueTitle;
+        observation.m_IssueMessage = aIssue->m_IssueMessage;
+        observation.m_IssueWorldBounds = aIssue->m_IssueWorldBounds;
+        observation.m_IssuePixelBounds = toRaster( aIssue->m_IssuePixelBounds );
+    }
+
     return BuildAiVisualObservationArtifact( snapshot, observation );
+}
+} // namespace
+
+
+AI_VISUAL_OBSERVATION_ARTIFACT BuildAiVisualContextFrameFromImage(
+        const wxImage& aImage,
+        const AI_VISUAL_CONTEXT_FRAME_REQUEST& aRequest,
+        const AI_VISUAL_CAPTURE_OPTIONS& aOptions )
+{
+    return buildVisualFrame( aImage, aRequest, aOptions, nullptr );
 }
 
 
@@ -668,13 +709,6 @@ AI_VISUAL_OBSERVATION_ARTIFACT BuildAiVisualIssueCropFromImage(
     frameRequest.m_WorldBounds = aRequest.m_IssueWorldBounds;
     frameRequest.m_Anchors = aRequest.m_Anchors;
 
-    if( hasPixelWorldTransform( aRequest.m_PixelWorldTransform )
-        && validBounds( frameRequest.m_PixelBounds ) )
-    {
-        frameRequest.m_WorldBounds = worldBoundsForPixelBounds(
-                frameRequest.m_PixelBounds, aRequest.m_PixelWorldTransform );
-    }
-
     if( !frameRequest.m_Anchors.empty() )
         frameRequest.m_AnnotationMode = wxS( "issue_anchor_overlay" );
 
@@ -688,29 +722,7 @@ AI_VISUAL_OBSERVATION_ARTIFACT BuildAiVisualIssueCropFromImage(
         frameRequest.m_RelatedFrames.push_back( relation );
     }
 
-    AI_VISUAL_OBSERVATION_ARTIFACT artifact =
-            BuildAiVisualContextFrameFromImage( aImage, frameRequest, aOptions );
-
-    AI_VISUAL_OBSERVATION_REQUEST observation;
-    observation.m_FrameId = frameRequest.m_FrameId;
-    observation.m_FrameKind = frameRequest.m_FrameKind;
-    observation.m_AnnotationMode = frameRequest.m_AnnotationMode;
-    observation.m_DocumentRevision = frameRequest.m_DocumentRevision;
-    observation.m_PreviewRevision = frameRequest.m_PreviewRevision;
-    observation.m_WorldBounds = frameRequest.m_WorldBounds;
-    observation.m_PixelBounds = frameRequest.m_PixelBounds;
-    observation.m_PixelWorldTransform = frameRequest.m_PixelWorldTransform;
-    observation.m_Anchors = frameRequest.m_Anchors;
-    observation.m_RelatedFrames = frameRequest.m_RelatedFrames;
-    observation.m_IssueId = aRequest.m_IssueId;
-    observation.m_IssueKind = aRequest.m_IssueKind;
-    observation.m_IssueSeverity = aRequest.m_IssueSeverity;
-    observation.m_IssueTitle = aRequest.m_IssueTitle;
-    observation.m_IssueMessage = aRequest.m_IssueMessage;
-    observation.m_IssueWorldBounds = aRequest.m_IssueWorldBounds;
-    observation.m_IssuePixelBounds = aRequest.m_IssuePixelBounds;
-
-    return BuildAiVisualObservationArtifact( artifact.m_Snapshot, observation );
+    return buildVisualFrame( aImage, frameRequest, aOptions, &aRequest );
 }
 
 

@@ -31,27 +31,44 @@ bool hasPixelWorldTransform( const AI_VISUAL_PIXEL_WORLD_TRANSFORM& aTransform )
 }
 
 
-void bindCanvasPixelWorldTransform( EDA_DRAW_PANEL_GAL& aCanvas,
-                                    AI_VISUAL_CONTEXT_FRAME_REQUEST& aRequest )
+void bindCaptureCoordinates( EDA_DRAW_PANEL_GAL& aCanvas, const wxImage& aImage,
+                             AI_VISUAL_CONTEXT_FRAME_REQUEST& aRequest )
 {
-    if( hasPixelWorldTransform( aRequest.m_PixelWorldTransform ) )
-        return;
-
     KIGFX::VIEW* view = aCanvas.GetView();
 
-    if( !view )
+    if( !view || !view->GetGAL() || !aImage.IsOk() )
         return;
 
-    const VECTOR2D origin = view->ToWorld( VECTOR2D( 0.0, 0.0 ) );
-    const VECTOR2D pixelX = view->ToWorld( VECTOR2D( 1.0, 0.0 ) );
-    const VECTOR2D pixelY = view->ToWorld( VECTOR2D( 0.0, 1.0 ) );
+    const VECTOR2I logical = view->GetScreenPixelSize();
+    if( logical.x <= 0 || logical.y <= 0 )
+        return;
 
-    aRequest.m_PixelWorldTransform.m_WorldOriginX = origin.x;
-    aRequest.m_PixelWorldTransform.m_WorldOriginY = origin.y;
-    aRequest.m_PixelWorldTransform.m_WorldXPerPixelX = pixelX.x - origin.x;
-    aRequest.m_PixelWorldTransform.m_WorldYPerPixelX = pixelX.y - origin.y;
-    aRequest.m_PixelWorldTransform.m_WorldXPerPixelY = pixelY.x - origin.x;
-    aRequest.m_PixelWorldTransform.m_WorldYPerPixelY = pixelY.y - origin.y;
+    auto& transform = aRequest.m_PixelWorldTransform;
+    if( !hasPixelWorldTransform( transform ) )
+    {
+        const VECTOR2D origin = view->ToWorld( VECTOR2D( 0.0, 0.0 ) );
+        const VECTOR2D xStep = view->ToWorld( VECTOR2D( 1.0, 0.0 ) ) - origin;
+        const VECTOR2D yStep = view->ToWorld( VECTOR2D( 0.0, 1.0 ) ) - origin;
+        transform = { origin.x, origin.y, xStep.x, yStep.x, xStep.y, yStep.y };
+    }
+
+    // The framebuffer may be device-scaled or supersampled; VIEW uses logical pixels.
+    const double sx = static_cast<double>( aImage.GetWidth() ) / logical.x;
+    const double sy = static_cast<double>( aImage.GetHeight() ) / logical.y;
+    transform.m_WorldXPerPixelX /= sx;
+    transform.m_WorldYPerPixelX /= sx;
+    transform.m_WorldXPerPixelY /= sy;
+    transform.m_WorldYPerPixelY /= sy;
+    auto scaleBounds = [&]( AI_VISUAL_BOUNDS& b )
+    {
+        b.m_Left *= sx;
+        b.m_Right *= sx;
+        b.m_Top *= sy;
+        b.m_Bottom *= sy;
+    };
+    scaleBounds( aRequest.m_PixelBounds );
+    for( auto& anchor : aRequest.m_Anchors )
+        scaleBounds( anchor.m_PixelBounds );
 }
 
 
@@ -110,7 +127,7 @@ bool CaptureAiVisualSnapshotFromCanvas(
     }
 
     request.m_Source = source;
-    bindCanvasPixelWorldTransform( aCanvas, request );
+    bindCaptureCoordinates( aCanvas, image, request );
 
     artifact = BuildAiVisualContextFrameFromImage( image, request, aOptions );
     aSnapshot = artifact.m_Snapshot;
@@ -129,7 +146,6 @@ bool BuildAiVisualContextFrameFromCanvas(
     wxString unavailableReason;
 
     AI_VISUAL_CONTEXT_FRAME_REQUEST request = aRequest;
-    bindCanvasPixelWorldTransform( aCanvas, request );
 
     if( !captureCanvasImage( aCanvas, image, source, unavailableReason ) )
     {
@@ -144,6 +160,7 @@ bool BuildAiVisualContextFrameFromCanvas(
     if( request.m_Source.IsEmpty() )
         request.m_Source = source;
 
+    bindCaptureCoordinates( aCanvas, image, request );
     aArtifact = BuildAiVisualContextFrameFromImage( image, request, aOptions );
     return aArtifact.m_Snapshot.HasPixels();
 }

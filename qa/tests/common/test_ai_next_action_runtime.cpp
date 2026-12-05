@@ -23,10 +23,12 @@
 #include <json_common.h>
 #include <qa_utils/wx_utils/unit_test_utils.h>
 
+#include <wx/base64.h>
 #include <wx/filefn.h>
 #include <wx/ffile.h>
 #include <wx/filename.h>
 #include <wx/image.h>
+#include <wx/mstream.h>
 #include <wx/utils.h>
 
 #include <chrono>
@@ -12759,7 +12761,16 @@ BOOST_AUTO_TEST_CASE( RuntimeValidationWorldBoundsIssueCreatesVisualCropArtifact
     AI_SUGGESTION_TRIGGER trigger = makeViaTrigger();
     trigger.m_ContextSnapshot.m_ProjectId = wxS( "project-a" );
     trigger.m_ContextSnapshot.m_DocumentId = wxS( "board-1" );
-    trigger.m_ContextSnapshot.m_Visual = makeValidationIssueSourceVisualSnapshot();
+    wxImage canvas( 224, 176 );
+    canvas.SetRGB( wxRect( 0, 0, 224, 176 ), 245, 245, 245 );
+    canvas.SetRGB( wxRect( 70, 44, 16, 12 ), 220, 48, 48 );
+    AI_VISUAL_CONTEXT_FRAME_REQUEST frame;
+    frame.m_FrameId = wxS( "test-roi" );
+    frame.m_FrameKind = wxS( "roi_raw" );
+    frame.m_PixelBounds = { 40, 24, 200, 152 };
+    frame.m_PixelWorldTransform = { 600, 1760, 10, 0, 0, 10 };
+    trigger.m_ContextSnapshot.m_Visual =
+            BuildAiVisualContextFrameFromImage( canvas, frame, { 80 } ).m_Snapshot;
 
     BOOST_REQUIRE( runtime.Update( trigger ).has_value() );
     BOOST_REQUIRE_EQUAL( runtime.Attempts().size(), 1 );
@@ -12774,10 +12785,10 @@ BOOST_AUTO_TEST_CASE( RuntimeValidationWorldBoundsIssueCreatesVisualCropArtifact
     const nlohmann::json& cropRef = facts["issue_visual_artifacts"].at( 0 );
     BOOST_CHECK_EQUAL( cropRef["frame_kind"].get<std::string>(),
                        "issue_crop" );
-    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["left"].get<int>(), 30 );
-    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["top"].get<int>(), 20 );
-    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["right"].get<int>(), 46 );
-    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["bottom"].get<int>(), 32 );
+    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["left"].get<double>(), 15.0 );
+    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["top"].get<double>(), 10.0 );
+    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["right"].get<double>(), 23.0 );
+    BOOST_CHECK_EQUAL( cropRef["pixel_bounds"]["bottom"].get<double>(), 16.0 );
 
     wxString cropUri = wxString::FromUTF8(
             cropRef["uri"].get<std::string>().c_str() );
@@ -12787,6 +12798,19 @@ BOOST_AUTO_TEST_CASE( RuntimeValidationWorldBoundsIssueCreatesVisualCropArtifact
     BOOST_REQUIRE( artifactStore.ReadPayload( cropUri, archivedPayload, error ) );
     BOOST_CHECK( archivedPayload.Contains( wxS( "issue_crop" ) ) );
     BOOST_CHECK( archivedPayload.Contains( wxS( "Clearance violation" ) ) );
+
+    const auto archive = nlohmann::json::parse( archivedPayload.ToStdString() );
+    const auto uri = wxString::FromUTF8( archive.at( "snapshot" ).at( "data_uri" ).get<std::string>() );
+    const auto bytes = wxBase64Decode( uri.AfterFirst( ',' ) );
+    BOOST_REQUIRE_GT( bytes.GetDataLen(), 0U );
+    wxMemoryInputStream stream( bytes.GetData(), bytes.GetDataLen() );
+    wxImage crop( stream, wxBITMAP_TYPE_PNG );
+    BOOST_REQUIRE( crop.IsOk() );
+    BOOST_REQUIRE_EQUAL( crop.GetWidth(), 47 );
+    BOOST_REQUIRE_EQUAL( crop.GetHeight(), 40 );
+    BOOST_CHECK_EQUAL( int( crop.GetRed( 19, 13 ) ), 220 );
+    BOOST_CHECK_EQUAL( int( crop.GetGreen( 19, 13 ) ), 48 );
+    BOOST_CHECK_EQUAL( int( crop.GetGreen( 2, 2 ) ), 245 );
 
     AI_ARTIFACT_QUERY query;
     query.m_Kind = wxS( "visual_observation" );

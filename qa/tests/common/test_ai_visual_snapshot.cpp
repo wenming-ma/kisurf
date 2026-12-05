@@ -10,6 +10,7 @@
 
 #include <boost/test/unit_test.hpp>
 #include <kisurf/ai/ai_visual_snapshot.h>
+#include <json_common.h>
 
 #include <cstring>
 #include <wx/base64.h>
@@ -267,8 +268,51 @@ BOOST_AUTO_TEST_CASE( VisualContextFrameBuilderCropsRoiAndBindsSidecar )
     BOOST_CHECK_EQUAL( artifact.m_Snapshot.m_WidthPx, 4 );
     BOOST_CHECK_EQUAL( artifact.m_Snapshot.m_HeightPx, 3 );
     BOOST_CHECK( artifact.m_SidecarJson.Contains( wxS( "\"document_revision\":77" ) ) );
-    BOOST_CHECK( artifact.m_SidecarJson.Contains( wxS( "\"left\":2.0" ) ) );
-    BOOST_CHECK( artifact.m_SidecarJson.Contains( wxS( "pixel_world_transform" ) ) );
+    const auto sidecar = nlohmann::json::parse( artifact.m_SidecarJson.ToStdString() );
+    BOOST_CHECK_EQUAL( sidecar.at( "pixel_bounds" ).at( "left" ).get<double>(), 0.0 );
+    BOOST_CHECK_EQUAL( sidecar.at( "pixel_bounds" ).at( "right" ).get<double>(), 4.0 );
+    BOOST_CHECK_EQUAL( sidecar.at( "pixel_world_transform" ).at( "world_origin" )
+                               .at( "x" ).get<double>(), 40.0 );
+}
+
+
+BOOST_AUTO_TEST_CASE( ClippedAndRoundedFramePreservesBothWorldAxesAndAnchor )
+{
+    wxImage image( 12, 10 );
+    AI_VISUAL_CONTEXT_FRAME_REQUEST frame;
+    frame.m_PixelBounds = { -2.3, 3.6, 9.5, 11.2 };
+    frame.m_PixelWorldTransform = { 10, 20, 2, 3, -1, 4 };
+    AI_VISUAL_ANCHOR_RECORD anchor;
+    anchor.m_PixelBounds = { 2.5, 3.0, 5.0, 10.0 };
+    frame.m_Anchors.push_back( anchor );
+    auto artifact = BuildAiVisualContextFrameFromImage( image, frame, { 4 } );
+    BOOST_REQUIRE_EQUAL( artifact.m_Snapshot.m_WidthPx, 4 );
+    BOOST_REQUIRE_EQUAL( artifact.m_Snapshot.m_HeightPx, 3 );
+    const auto metadata = nlohmann::json::parse( artifact.m_SidecarJson.ToStdString() );
+    const auto& t = metadata.at( "pixel_world_transform" );
+    BOOST_CHECK_EQUAL( t.at( "world_origin" ).at( "x" ).get<double>(), 19.0 );
+    BOOST_CHECK_EQUAL( t.at( "world_origin" ).at( "y" ).get<double>(), 32.0 );
+    BOOST_CHECK_EQUAL( t.at( "world_x_per_pixel_x" ).get<double>(), 5.0 );
+    BOOST_CHECK_EQUAL( t.at( "world_y_per_pixel_x" ).get<double>(), -2.5 );
+    BOOST_CHECK_CLOSE( t.at( "world_x_per_pixel_y" ).get<double>(), 7.0, 0.00001 );
+    BOOST_CHECK_CLOSE( t.at( "world_y_per_pixel_y" ).get<double>(), 28.0 / 3, 0.00001 );
+    const auto& box = metadata.at( "anchors" ).at( 0 ).at( "pixel_bounds" );
+    BOOST_CHECK_EQUAL( box.at( "left" ).get<double>(), 1.0 );
+    BOOST_CHECK_EQUAL( box.at( "top" ).get<double>(), 0.0 );
+    BOOST_CHECK_EQUAL( box.at( "right" ).get<double>(), 2.0 );
+    BOOST_CHECK_CLOSE( box.at( "bottom" ).get<double>(), 3.0, 0.00001 );
+}
+
+
+BOOST_AUTO_TEST_CASE( OffscreenIssueDoesNotReturnPaddingOrAnUnrelatedFullFrame )
+{
+    wxImage image( 64, 64 );
+    AI_VISUAL_ISSUE_CROP_REQUEST issue;
+    issue.m_IssuePixelBounds = { 70, 20, 75, 25 };
+    auto crop = BuildAiVisualIssueCropFromImage( image, issue );
+    BOOST_CHECK( !crop.m_Snapshot.HasPixels() );
+    BOOST_CHECK_EQUAL( crop.m_Snapshot.m_UnavailableReason,
+                       wxString( wxS( "region_outside_image" ) ) );
 }
 
 
@@ -426,6 +470,13 @@ BOOST_AUTO_TEST_CASE( VisualIssueCropBuilderPadsIssueRegionAndBindsProvenance )
     BOOST_CHECK( artifact.m_SidecarJson.Contains( wxS( "preview-frame-9" ) ) );
     BOOST_CHECK( artifact.m_SidecarJson.Contains( wxS( "issue-main" ) ) );
     BOOST_CHECK( artifact.m_SidecarJson.Contains( wxS( "ai://session/issue/track-1" ) ) );
+    const auto sidecar = nlohmann::json::parse( artifact.m_SidecarJson.ToStdString() );
+    const auto& box = sidecar.at( "issue" ).at( "pixel_bounds" );
+    BOOST_CHECK_EQUAL( box.at( "left" ).get<double>(), 2.0 );
+    BOOST_CHECK_EQUAL( box.at( "top" ).get<double>(), 2.0 );
+    BOOST_CHECK_EQUAL( box.at( "right" ).get<double>(), 6.0 );
+    BOOST_CHECK_EQUAL( box.at( "bottom" ).get<double>(), 5.0 );
+    BOOST_CHECK( box == sidecar.at( "anchors" ).at( 0 ).at( "pixel_bounds" ) );
 }
 
 

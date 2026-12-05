@@ -217,6 +217,8 @@ Chat Agent 和 Next Action Agent 不维护两套脚本执行框架。脚本执�
 
 板上图像能力只定义一份：`kisurf_get_board_view({})` 是 Chat 与 Next Action 共用的唯一 board-image tool，只原样捕获当前可见 canvas。`kisurf_set_board_layer_visibility` 独立控制 named board layers，`kisurf_navigate_board_view` 独立控制 zoom / fit / center；二者修改共享 KIGFX view 后保持结果，但不负责截图。runtime profile 自动把截图目标绑定到 Chat live board 或 Next Action active hidden attempt。成功图像通过 typed image sidecar 进入多模态 provider message，JSON 只包含当前视图与 provenance 元数据。它不是实时推流，也不在每轮上下文中自动截图。
 
+图像附件中的像素坐标一律以实际编码的 PNG 左上角为原点。裁剪或缩放画布时，必须一并换算锚点、违规区域以及像素到板坐标的变换；引用子图的区域使用父图像素，子图自己的元数据使用子图像素。违规区域完全不在父图内时，不得用整板截图代替违规局部图。
+
 Next Action 同样遵守按需上下文原则。semantic event 触发后的第一轮只发送有界事件摘要，不发送完整 visible-object、board-summary、routing/placement geometry 或 panel schema。有界 work-state packet 由 `observation_read` 在模型明确调用时从本轮 context snapshot 生成，并作为 tool result 进入下一轮；数组、嵌套、超长字符串和总序列化体积都有硬限制，超限部分必须给出 omission facts 和后续专用工具指引。该工具只读结构化事实；画面仍只能通过 `kisurf_get_board_view({})` 获取，图层和 viewport 仍只能通过各自的控制工具修改。
 
 模型不管理 Next Action hidden session、checkpoint、preview lease 或 accept ownership。Runtime 自动创建 execution context、分配 `execution_id` / `attempt_id`、记录版本指纹和 execution record。模型需要回看时使用只读 inspect 工具；普通工具和脚本工具的返回结果必须包含事实性执行摘要。
