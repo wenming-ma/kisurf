@@ -37,6 +37,7 @@ public:
 private:
     void onSelect( wxGridEvent& );
     void onChange( wxGridEvent& );
+    void onEditorShown( wxGridEvent& );
     void onKey( wxKeyEvent& );
     void notify( wxGrid&, int aRow, int aColumn, const wxString& );
     PCB_EDIT_FRAME& m_frame;

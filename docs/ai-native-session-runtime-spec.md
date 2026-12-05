@@ -832,6 +832,10 @@ Next Action Agent:
   belongs in the review system prompt and is enforced by the runtime;
 - the native editor accepts only the reviewed, still-current proposal. For a
   PCB table, Tab accepts into the dialog draft; OK applies it, Cancel discards it.
+  A cell selection or value commit is eligible only while the native inline
+  editor is closed. Entering text edit mode invalidates pending work for that
+  cell before the page is read. Closing the editor without a change does not
+  start an episode; the next committed change or cursor transition can.
 
 ## Implementation Phases
 

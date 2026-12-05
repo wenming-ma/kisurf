@@ -10,6 +10,7 @@
 #include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 #include <kisurf/ai/ai_structured_surface_preview_adapter.h>
 #include <wx/scopeguard.h>
+#include <widgets/grid_editor_events.h>
 #include <algorithm>
 
 KISURF_AI_GRID_SURFACE::KISURF_AI_GRID_SURFACE( PCB_EDIT_FRAME& frame, wxWindow& dialog,
@@ -58,6 +59,8 @@ void KISURF_AI_GRID_SURFACE::ObservePage( wxWindow& root )
         m_observed.emplace_back( grid );
         grid->Bind( wxEVT_GRID_SELECT_CELL, &KISURF_AI_GRID_SURFACE::onSelect, this );
         grid->Bind( wxEVT_GRID_CELL_CHANGED, &KISURF_AI_GRID_SURFACE::onChange, this );
+        grid->Bind( wxEVT_GRID_EDITOR_SHOWN, &KISURF_AI_GRID_SURFACE::onEditorShown, this );
+        grid->Bind( EDA_EVT_GRID_EDIT_ON_RELEASE, &KISURF_AI_GRID_SURFACE::onEditorShown, this );
     }
 }
 
@@ -74,6 +77,18 @@ void KISURF_AI_GRID_SURFACE::onChange( wxGridEvent& event )
 {
     if( auto* grid = dynamic_cast<wxGrid*>( event.GetEventObject() ) )
         notify( *grid, grid->GetGridCursorRow(), grid->GetGridCursorCol(), wxS( "grid_changed" ) );
+    event.Skip();
+}
+
+void KISURF_AI_GRID_SURFACE::onEditorShown( wxGridEvent& event )
+{
+    // A cursor move made to open the editor is not a navigation boundary.
+    // Other EDITOR_SHOWN events can be vetoed; resample after native dispatch.
+    if( event.GetEventType() == EDA_EVT_GRID_EDIT_ON_RELEASE )
+        m_cellBoundary.Reset();
+
+    if( !m_writing && IsShown() )
+        m_frame.NotifyAiPanelSemanticStateChanged( wxS( "grid_editor_shown" ) );
     event.Skip();
 }
 

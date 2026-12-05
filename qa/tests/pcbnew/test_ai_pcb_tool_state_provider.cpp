@@ -146,7 +146,16 @@ BOOST_AUTO_TEST_CASE( NativeTablesTriggerOnlyOnCommittedCellBoundaries )
     BOOST_CHECK( installBody.find( "NextActionAgentEnabled()" ) < installBody.find( "m_cellBoundary.Set(" ) );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_SELECT_CELL" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "wxEVT_GRID_CELL_CHANGED" ) != std::string::npos );
-    BOOST_CHECK( installBody.find( "wxEVT_GRID_EDITOR_SHOWN" ) == std::string::npos );
+    BOOST_CHECK( installBody.find( "wxEVT_TEXT" ) == std::string::npos );
+    BOOST_CHECK( installBody.find( "wxEVT_GRID_EDITOR_SHOWN, &KISURF_AI_GRID_SURFACE::onEditorShown" )
+                 != std::string::npos );
+    BOOST_CHECK( installBody.find( "EDA_EVT_GRID_EDIT_ON_RELEASE, &KISURF_AI_GRID_SURFACE::onEditorShown" )
+                 != std::string::npos );
+    const auto editBody = sourceSlice( installBody, "void KISURF_AI_GRID_SURFACE::onEditorShown",
+                                       "void KISURF_AI_GRID_SURFACE::notify" );
+    BOOST_CHECK( editBody.find( "m_cellBoundary.Reset()" ) != std::string::npos );
+    BOOST_CHECK( editBody.find( "m_cellBoundary.Set(" ) == std::string::npos );
+    BOOST_CHECK( editBody.find( "notify(" ) == std::string::npos );
     BOOST_CHECK( installBody.find( "GetGridCursorRow" ) != std::string::npos );
     BOOST_CHECK( installBody.find( "GetGridCursorCol" ) != std::string::npos );
     BOOST_CHECK( pageChangedBody.find( "ObservePage" )

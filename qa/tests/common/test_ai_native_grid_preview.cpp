@@ -5,6 +5,9 @@
 #include <kisurf/ai/ai_structured_surface_apply_adapter.h>
 
 #include <cstring>
+#include <grid_tricks.h>
+#include <pgm_base.h>
+#include <widgets/grid_editor_events.h>
 #include <nlohmann/json.hpp>
 #include <wx/app.h>
 #include <wx/dcmemory.h>
@@ -19,7 +22,14 @@ int main( int argc, char** argv )
     if( !wx.IsOk() )
         return 1;
 
-    return boost::unit_test::unit_test_main( +[] { return true; }, argc, argv );
+    struct GRID_TEST_PROGRAM : PGM_BASE
+    {
+        void MacOpenFile( const wxString& ) override {}
+    } program;
+    SetPgm( &program );
+    const int result = boost::unit_test::unit_test_main( +[] { return true; }, argc, argv );
+    SetPgm( nullptr );
+    return result;
 }
 
 BOOST_AUTO_TEST_CASE( OnlyLatestCommittedNativeCellReadsThePageAndReturnsItsExactSnapshot )
@@ -63,6 +73,93 @@ BOOST_AUTO_TEST_CASE( OnlyLatestCommittedNativeCellReadsThePageAndReturnsItsExac
     wxYield();
     BOOST_CHECK( !boundary.Capture( &grid, read ) );
     BOOST_CHECK_EQUAL( reads, 2 );
+}
+
+BOOST_AUTO_TEST_CASE( SingleClickEditIntentFollowsSelectionBeforeTheCellEditorOpens )
+{
+    wxFrame frame( nullptr, wxID_ANY, "Deferred editor" );
+    WX_GRID grid( &frame, wxID_ANY );
+    BOOST_REQUIRE( grid.CreateGrid( 1, 3 ) );
+    GRID_TRICKS tricks( &grid );
+    wxString events;
+    grid.Bind( wxEVT_GRID_SELECT_CELL, [&]( wxGridEvent& event )
+    {
+        events += "select;";
+        event.Skip();
+    } );
+    grid.Bind( EDA_EVT_GRID_EDIT_ON_RELEASE, [&]( wxGridEvent& event )
+    {
+        BOOST_CHECK_EQUAL( event.GetRow(), grid.GetGridCursorRow() );
+        BOOST_CHECK_EQUAL( event.GetCol(), grid.GetGridCursorCol() );
+        BOOST_CHECK( !grid.IsCellEditControlShown() );
+        events += "edit;";
+        event.Skip();
+    } );
+    auto click = [&]( int col )
+    {
+        wxGridEvent mouse( grid.GetId(), wxEVT_GRID_CELL_LEFT_CLICK, &grid, 0, col );
+        grid.GetEventHandler()->ProcessEvent( mouse );
+    };
+    click( 1 );
+    BOOST_CHECK_EQUAL( events, wxString( "select;edit;" ) );
+    grid.CancelShowEditorOnMouseUp();
+    events.clear();
+    grid.SetReadOnly( 0, 2 );
+    click( 2 );
+    BOOST_CHECK_EQUAL( events, wxString( "select;" ) );
+    events.clear();
+    grid.SetGridCursor( 0, 1 );
+    BOOST_CHECK_EQUAL( events, wxString( "select;" ) );
+}
+
+BOOST_AUTO_TEST_CASE( InlineEditingDiscardsPendingAndInFlightCellBoundariesWithoutReadingThePage )
+{
+    wxFrame frame( nullptr, wxID_ANY, "Edit boundary" );
+    wxGrid grid( &frame, wxID_ANY );
+    BOOST_REQUIRE( grid.CreateGrid( 1, 2 ) );
+    frame.Show();
+    grid.SetFocus();
+    wxYield();
+    AI_GRID_CELL_BOUNDARY boundary;
+    int reads = 0;
+    auto capture = [&]()
+    {
+        return boundary.Capture( &grid, [&]()
+        {
+            ++reads;
+            return AiPanelStateRecordFromWxWindowGrids( grid, "table", "Table", "contents", "Contents" );
+        } );
+    };
+
+    for( bool alreadyDispatched : { false, true } )
+    {
+        boundary.Set( grid, grid, 0, 1 );
+        grid.SetGridCursor( 0, 1 );
+        if( alreadyDispatched )
+            BOOST_REQUIRE( capture() );
+        const int readsBeforeEdit = reads;
+        grid.EnableCellEditControl();
+        wxYield();
+        BOOST_REQUIRE( grid.IsCellEditControlShown() );
+        BOOST_REQUIRE( !capture() );
+        grid.DisableCellEditControl();
+        grid.SetFocus();
+        wxYield();
+        // Closing the editor alone must not resurrect a cancelled suggestion.
+        BOOST_CHECK( !capture() );
+        BOOST_CHECK_EQUAL( reads, readsBeforeEdit );
+    }
+
+    grid.SetCellValue( 0, 1, "committed" );
+    boundary.Set( grid, grid, 0, 1 );
+    const auto committed = capture();
+    BOOST_REQUIRE( committed );
+    BOOST_CHECK( committed->m_StateJson.Contains( "committed" ) );
+    grid.SetGridCursor( 0, 0 );
+    boundary.Set( grid, grid, 0, 0 );
+    const auto moved = capture();
+    BOOST_REQUIRE( moved );
+    BOOST_CHECK_EQUAL( moved->m_FocusedControlId, wxString( "contents.grid.r0.c0" ) );
 }
 
 BOOST_AUTO_TEST_CASE( OnlyFocusedGridOwnsCellTransitionsAndReviewedValueDependency )

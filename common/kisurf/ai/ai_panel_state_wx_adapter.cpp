@@ -48,7 +48,8 @@ std::optional<AI_PANEL_STATE_RECORD> AI_GRID_CELL_BOUNDARY::Capture(
     if( !grid || !aCurrentPage || aCurrentPage != m_Page.get()
         || ( grid != aCurrentPage && !aCurrentPage->IsDescendant( grid ) )
         || !focus || ( grid != focus && !grid->IsDescendant( focus ) )
-        || grid->GetGridCursorRow() != m_Row || grid->GetGridCursorCol() != m_Column )
+        || grid->GetGridCursorRow() != m_Row || grid->GetGridCursorCol() != m_Column
+        || grid->IsCellEditControlShown() )
     {
         Reset();
         return std::nullopt;

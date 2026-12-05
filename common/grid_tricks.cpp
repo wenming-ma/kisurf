@@ -30,6 +30,7 @@
 #include <wx/log.h>
 #include <wx/stc/stc.h>
 #include <widgets/grid_text_helpers.h>
+#include <widgets/grid_editor_events.h>
 #include <widgets/grid_icon_text_helpers.h>
 #include <widgets/grid_combobox.h>
 #include <search_stack.h>
@@ -41,6 +42,7 @@
 #define ROW_SEP     wxT( '\n' )
 #define ROW_SEP_R   wxT( '\r' )
 
+wxDEFINE_EVENT( EDA_EVT_GRID_EDIT_ON_RELEASE, wxGridEvent );
 
 GRID_TRICKS::GRID_TRICKS( WX_GRID* aGrid ) :
     m_grid( aGrid ),
@@ -207,6 +209,8 @@ bool GRID_TRICKS::showEditor( int aRow, int aCol )
         // make it any less of a hack.  Be extra careful with any modifications here.
         // See, in particular, https://bugs.launchpad.net/kicad/+bug/1817965.
         m_grid->ShowEditorOnMouseUp();
+        wxGridEvent editing( m_grid->GetId(), EDA_EVT_GRID_EDIT_ON_RELEASE, m_grid, aRow, aCol );
+        m_grid->GetEventHandler()->ProcessEvent( editing );
 
         return true;
     }
