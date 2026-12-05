@@ -17,7 +17,9 @@
  * with this program.  If not, see <http://www.gnu.org/licenses/>.
  */
 
+#include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 #include <boost/test/unit_test.hpp>
@@ -111,7 +113,8 @@ BOOST_FIXTURE_TEST_CASE( ExportBoardSvg, API_SERVER_E2E_FIXTURE )
                            "OpenDocument failed: " + Client().LastError() );
 
     wxFileName outputPath = wxFileName::CreateTempFileName( wxS( "api_job_svg_" ) );
-    outputPath.SetExt( wxS( "svg" ) );
+    BOOST_REQUIRE( wxRemoveFile( outputPath.GetFullPath() ) );
+    BOOST_REQUIRE( wxFileName::Mkdir( outputPath.GetFullPath() ) );
 
     kiapi::board::jobs::RunBoardJobExportSvg request;
     *request.mutable_job_settings()->mutable_document() = document;
@@ -134,16 +137,16 @@ BOOST_FIXTURE_TEST_CASE( ExportBoardSvg, API_SERVER_E2E_FIXTURE )
     wxString generatedPath = wxString::FromUTF8( response.output_path( 0 ) );
     BOOST_REQUIRE_MESSAGE( wxFileName::FileExists( generatedPath ), "Generated SVG does not exist: " + generatedPath );
 
-    // Image comparison in c++ would be hard; so for now just check size is close
-    constexpr long target_size = 41839;
-    wxFileName generatedFn( generatedPath );
-    BOOST_CHECK_LT( std::abs( target_size - static_cast<long>( generatedFn.GetSize().GetValue() ) ), 10 );
+    // Compare text length so platform-specific line endings don't change the reference.
+    {
+        std::ifstream svg( std::filesystem::path{ generatedPath.ToStdWstring() } );
+        BOOST_REQUIRE( svg.is_open() );
+        auto size = std::distance( std::istreambuf_iterator<char>( svg ), std::istreambuf_iterator<char>() );
+        BOOST_CHECK_LT( std::abs( size - 41839 ), 10 );
+    }
 
-    if( wxFileName::FileExists( generatedPath ) )
-        wxRemoveFile( generatedPath );
-
-    if( wxFileName::FileExists( outputPath.GetFullPath() ) )
-        wxRemoveFile( outputPath.GetFullPath() );
+    BOOST_CHECK( wxRemoveFile( generatedPath ) );
+    BOOST_CHECK( wxFileName::Rmdir( outputPath.GetFullPath() ) );
 }
 
 

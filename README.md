@@ -392,19 +392,41 @@ For the direct-use developer preview path, run:
 ```powershell
 $build = Resolve-Path .\out\build\x64-release
 $env:KICAD_RUN_FROM_BUILD_DIR = '1'
-$env:PATH = @(
-    'D:\Tools\vcpkg\installed\x64-windows\bin',
-    "$build\kicad",
-    "$build\common",
-    "$build\api",
-    "$build\common\gal",
-    "$build\pcbnew",
-    "$build\eeschema",
-    "$build\cvpcb",
-    $env:PATH
-) -join ';'
+$runtime = .\tools\run_from_build.ps1 -BuildDir $build -App qa_common -DryRun
+$env:PATH = ($runtime.path_dirs + $env:PATH) -join ';'
 & "$build\qa\tests\common\qa_common.exe" --run_test=AiDirectUseSmoke
 ```
+
+For a full Windows build-tree regression, first build all targets in Visual
+Studio. Use a fresh PowerShell session with the build-tree DLLs on `PATH` as
+above. The CLI tests need [their Python dependencies](qa/tests/requirements.txt)
+in CMake's test interpreter, and Cairo's DLL directory for CairoSVG. The AI
+script worker may use a different Python: its interpreter must be able to
+import `google.protobuf`. When using an isolated `PYTHONUSERBASE`, install the
+dependencies for **each** interpreter in its own version-specific site directory.
+
+```powershell
+$env:KICAD_STOCK_DATA_HOME = $build.Path
+$env:CAIROCFFI_DLL_DIRECTORIES = ($runtime.path_dirs | Where-Object {
+    Test-Path (Join-Path $_ 'cairo-2.dll')
+} | Select-Object -First 1)
+$env:KICAD_QA_DATA_PATH = (Resolve-Path qa/data).Path
+$env:KICAD_CONFIG_HOME = Join-Path $env:TEMP ("kisurf-qa-" + [guid]::NewGuid())
+Copy-Item qa/data/config $env:KICAD_CONFIG_HOME -Recurse -ErrorAction Stop
+$env:KICAD_CACHE_HOME = Join-Path $env:KICAD_CONFIG_HOME 'cache'
+$env:KICAD_CONFIG_HOME_IS_QA = '1'
+$env:KISURF_AI_MODEL_CONFIG_PATH = Join-Path $env:KICAD_CONFIG_HOME 'qa-model.json'
+# The QA library tables also reference the version 9 symbol path.
+$env:KICAD9_SYMBOL_DIR = (Resolve-Path qa/data/libraries).Path
+$env:KICAD10_SYMBOL_DIR = $env:KICAD9_SYMBOL_DIR
+ctest --test-dir $build -C Release -j1
+```
+
+The optional QFP wizard test needs its own plugin environment. A warning
+about no available wizards means that its metadata was **not** verified.
+To diagnose a metadata failure, run
+`qa/data/pcbnew/wizards/qfp_wizard/qfp.py --get-info --lang en_US` with the
+plugin's Python interpreter; a successful run must print the wizard's JSON.
 
 For GUI smoke, launch PCB Editor with `tools\run_from_build.ps1` and inspect the
 real desktop window. This branch has been checked by opening `AI -> Agent` from

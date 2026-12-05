@@ -35,6 +35,9 @@ BOOST_AUTO_TEST_CASE( QueryWizards )
     wxFileName qaPath( KI_TEST::GetPcbnewTestDataDir() );
     qaPath.AppendDir( "wizards" );
 
+    auto& pgm = static_cast<MOCK_PGM_BASE&>( Pgm() );
+    MOCK_EXPECT( pgm.IsKicadEnvVariableDefined ).returns( false );
+
     API_PLUGIN_MANAGER& manager = Pgm().GetPluginManager();
     manager.ReloadPlugins( qaPath.GetFullPath() );
 
