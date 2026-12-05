@@ -1,1 +1,2 @@
-kicad-python>=0.5
+# The released 0.9 bindings do not expose the development WizardInfo message.
+kicad-python>=0.10.0.dev0

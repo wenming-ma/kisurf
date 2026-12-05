@@ -422,11 +422,28 @@ $env:KICAD10_SYMBOL_DIR = $env:KICAD9_SYMBOL_DIR
 ctest --test-dir $build -C Release -j1
 ```
 
-The optional QFP wizard test needs its own plugin environment. A warning
-about no available wizards means that its metadata was **not** verified.
-To diagnose a metadata failure, run
-`qa/data/pcbnew/wizards/qfp_wizard/qfp.py --get-info --lang en_US` with the
-plugin's Python interpreter; a successful run must print the wizard's JSON.
+The QFP wizard test needs the **development** Python bindings in its own
+plugin environment, not in the Chat worker. The stable 0.9.3 wheel lacks the
+`WizardInfo` export used by this fixture. A verified build is
+[kicad-python 0.10.0.dev0 at 224f78a1](https://gitlab.com/kicad/code/kicad-python/-/tree/224f78a1db4e5ba2dfbd3b1ff52b4e2cad145733).
+Use that checkout's pinned KiCad submodule and its
+[build instructions](https://gitlab.com/kicad/code/kicad-python/-/blob/224f78a1db4e5ba2dfbd3b1ff52b4e2cad145733/COMPILING.md)
+on Linux or WSL. Use the portable `*-py3-none-any.whl` from `poetry build`.
+
+Before running the full CTest command above on Windows 10.99, set
+`KICAD_CACHE_HOME` as shown and set `$wheel` to the path of the portable
+wheel you built. Prepare the environment the plugin manager will use:
+
+```powershell
+$wizard = Join-Path $env:KICAD_CACHE_HOME 'KiCad/10.99/python-environments/org.kicad.generators.qfp'
+py -3.13 -m venv $wizard
+& "$wizard/Scripts/python.exe" -m pip install $wheel
+& "$wizard/Scripts/python.exe" qa/data/pcbnew/wizards/qfp_wizard/qfp.py --get-info --lang en_US
+```
+
+The probe must return the identifier `org.kicad.generators.qfp.qfp` and its
+parameters. A native test warning about no available wizards means the
+integration was **not** verified.
 
 For GUI smoke, launch PCB Editor with `tools\run_from_build.ps1` and inspect the
 real desktop window. This branch has been checked by opening `AI -> Agent` from
