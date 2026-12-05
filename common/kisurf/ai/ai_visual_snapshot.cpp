@@ -194,7 +194,9 @@ bool encodeImageToPng( const wxImage& aImage, wxMemoryBuffer& aPngData )
     wxImage imageCopy( aImage );
 
     imageCopy.SetOption( wxIMAGE_OPTION_PNG_COMPRESSION_LEVEL, 1 );
-    imageCopy.SetOption( wxIMAGE_OPTION_PNG_COMPRESSION_STRATEGY, 3 );
+    // The default deflate strategy reuses repeated scanlines and PCB patterns.
+    // Clipboard-style run-length encoding misses these matches in RGB images.
+    imageCopy.SetOption( wxIMAGE_OPTION_PNG_COMPRESSION_STRATEGY, 0 ); // Z_DEFAULT_STRATEGY
     imageCopy.SetOption( wxIMAGE_OPTION_PNG_FILTER, 0x08 );
 
     wxMemoryOutputStream   memStream;

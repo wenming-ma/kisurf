@@ -11,7 +11,10 @@
 #include <boost/test/unit_test.hpp>
 #include <kisurf/ai/ai_visual_snapshot.h>
 
+#include <cstring>
+#include <wx/base64.h>
 #include <wx/image.h>
+#include <wx/mstream.h>
 
 
 BOOST_AUTO_TEST_SUITE( AiVisualSnapshot )
@@ -33,6 +36,38 @@ BOOST_AUTO_TEST_CASE( ValidImageEncodesAsPngDataUri )
     BOOST_CHECK_EQUAL( snapshot.m_HeightPx, 2 );
     BOOST_CHECK_GT( snapshot.m_ByteSize, 8 );
     BOOST_CHECK( snapshot.m_UnavailableReason.IsEmpty() );
+}
+
+
+BOOST_AUTO_TEST_CASE( RepeatedBoardGeometryStaysCompactAndPixelExact )
+{
+    constexpr int width = 512;
+    constexpr int height = 256;
+    wxImage image( width, height, false );
+    image.InitAlpha();
+    for( int y = 0; y < height; ++y )
+    {
+        for( int x = 0; x < width; ++x )
+        {
+            const bool copper = ( x + y ) % 37 < 2 || ( x % 48 < 12 && y % 32 < 8 );
+            image.SetRGB( x, y, copper ? 210 : 23, copper ? 71 : 45, copper ? 64 : 87 );
+            image.SetAlpha( x, y, copper ? 255 : 224 );
+        }
+    }
+
+    const auto snapshot = MakeAiVisualSnapshotFromImage( image, wxS( "pcb.view" ) );
+    const auto bytes = wxBase64Decode( snapshot.m_DataUri.AfterFirst( ',' ) );
+    BOOST_REQUIRE_EQUAL( bytes.GetDataLen(), snapshot.m_ByteSize );
+    BOOST_REQUIRE_GT( bytes.GetDataLen(), 0U );
+    // Loose regression bound for this repetitive fixture, not a limit on real views.
+    BOOST_CHECK_LT( bytes.GetDataLen(), width * height * 4U / 16 );
+    wxMemoryInputStream input( bytes.GetData(), bytes.GetDataLen() );
+    wxImage decoded( input, wxBITMAP_TYPE_PNG );
+    BOOST_REQUIRE( decoded.IsOk() && decoded.HasAlpha() );
+    BOOST_REQUIRE_EQUAL( decoded.GetWidth(), width );
+    BOOST_REQUIRE_EQUAL( decoded.GetHeight(), height );
+    BOOST_CHECK_EQUAL( std::memcmp( decoded.GetData(), image.GetData(), width * height * 3 ), 0 );
+    BOOST_CHECK_EQUAL( std::memcmp( decoded.GetAlpha(), image.GetAlpha(), width * height ), 0 );
 }
 
 
