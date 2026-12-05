@@ -125,6 +125,27 @@ BOOST_AUTO_TEST_CASE( ValidateCellEditsAgainstCapturedGridWithoutMutatingItOrRun
                 tools.ValidateAttempt( session, candidate, "{}", &snapshot ).ToStdString() );
         BOOST_CHECK_EQUAL( result.at( "validation" ).at( "backend" ).get<std::string>(),
                            "native_grid_draft_replay" );
+        if( col == std::string( "c1" ) && !mixed )
+        {
+            const auto& evidence = result.at( "grid_observation" );
+            BOOST_CHECK( evidence.at( "hidden" ) == true );
+            BOOST_CHECK( evidence.at( "mode" ) == "native_grid_diff" );
+            BOOST_CHECK( evidence.at( "attempt_id" ) == session.SessionId() );
+            BOOST_CHECK( !evidence.contains( "image" ) );
+            const auto& patches = evidence.at( "surface_patch_previews" );
+            BOOST_REQUIRE_EQUAL( patches.size(), 1 );
+            const auto& cells = patches.front().at( "surface_patch_diff_entries" );
+            BOOST_REQUIRE_EQUAL( cells.size(), 1 );
+            const auto& cell = cells.front();
+            BOOST_CHECK( cell.at( "previous_value_known" ) == true );
+            BOOST_CHECK( cell.at( "previous_value" ) == "" );
+            BOOST_CHECK( cell.at( "proposed_value" ) == "D" );
+            BOOST_CHECK( cell.at( "surface_id" ) == "pcb_table.uuid" );
+            BOOST_CHECK( cell.at( "table_id" ) == "contents.grid" );
+            BOOST_CHECK( cell.at( "row_id" ) == "r0" && cell.at( "column_id" ) == col );
+        }
+        else
+            BOOST_CHECK( !result.contains( "grid_observation" ) );
         return result.at( "status" ).get<std::string>();
     };
     BOOST_CHECK_EQUAL( validate( "c1", false ), "validated" );

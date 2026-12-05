@@ -1720,6 +1720,7 @@ class SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER : public KI_TEST::CANDIDATE
 public:
     bool m_StartWithWorkerError = false;
     bool m_BatchChecks = false;
+    bool m_ReviewGridDiffOnly = false;
 
     AI_PROVIDER_RESPONSE Respond( const AI_PROVIDER_REQUEST& aRequest ) override
     {
@@ -1742,6 +1743,13 @@ public:
                          "\"table_id\":\"clearance.rules\","
                          "\"column\":\"class\"},"
                          "\"reason_code\":\"surface_patch_render_probe\"}" );
+            if( m_ReviewGridDiffOnly )
+            {
+                auto decision = nlohmann::json::parse( AiTestUtf8( response.m_Body ) );
+                decision.erase( "selected_candidate_index" );
+                response.m_Body = wxString::FromUTF8( decision.dump() );
+                return response;
+            }
             requestCandidates( aRequest, response );
             return response;
         }
@@ -1774,7 +1782,7 @@ public:
                 response.m_ToolCalls.push_back( call );
                 return response;
             }
-            if( count == 1 )
+            if( count == 1 && !m_ReviewGridDiffOnly )
             {
                 response.m_Body = wxS( "Need structured surface render facts." );
 
@@ -1791,7 +1799,8 @@ public:
                 }
             }
 
-            if( count == 2 || ( count == 1 && m_BatchChecks ) )
+            if( ( count == 2 && !m_ReviewGridDiffOnly )
+                || ( count == 1 && ( m_BatchChecks || m_ReviewGridDiffOnly ) ) )
             {
                 response.m_Body = wxS( "Need validation facts after structured surface render." );
 
@@ -10222,6 +10231,34 @@ BOOST_AUTO_TEST_CASE( BatchingReviewChecksSavesOneProviderRoundWithoutSkippingRe
         BOOST_CHECK( reviewBatches == expected );
     }
     wxFileName::Rmdir( directory, wxPATH_RMDIR_RECURSIVE );
+}
+
+BOOST_AUTO_TEST_CASE( RuntimeNativeGridReviewPublishesWithoutPcbPreviewOrDrcServices )
+{
+    auto* provider = new SURFACE_PATCH_THEN_RENDER_NEXT_ACTION_PROVIDER();
+    provider->m_ReviewGridDiffOnly = true;
+    AI_NEXT_ACTION_RUNTIME runtime{ std::unique_ptr<AI_PROVIDER>( provider ) };
+    attachDefaultNextActionScriptWorker( runtime );
+
+    auto trigger = makePanelFillTriggerWithTargetScope();
+    auto& panel = trigger.m_ContextSnapshot.m_PanelStates.front();
+    auto state = nlohmann::json::parse( AiTestUtf8( panel.m_StateJson ) );
+    state["surface_instance"] = 1;
+    state["surface_revision"] = 17;
+    state["selection_fingerprint"] = "cell:row.power:class";
+    state["overlap_set"] = { "row.power", "row.gpio" };
+    panel.m_StateJson = wxString::FromUTF8( state.dump() );
+
+    auto suggestion = runtime.Update( trigger );
+    const auto& reviewed = provider->m_Requests.back().m_ToolResults;
+    BOOST_REQUIRE_EQUAL( reviewed.size(), 2 );
+    BOOST_CHECK_EQUAL( reviewed.front().m_ToolName, wxString( "kisurf_run_script" ) );
+    BOOST_CHECK_EQUAL( reviewed.back().m_ToolName, wxString( "validate_hidden_attempt" ) );
+    const auto facts = toolResultPayloadJson( reviewed.back() );
+    BOOST_REQUIRE_MESSAGE( facts.contains( "grid_observation" ), facts.dump() );
+    BOOST_CHECK( facts.at( "grid_observation" ).at( "mode" ) == "native_grid_diff" );
+    BOOST_CHECK( facts.at( "validation" ).at( "pcb_drc" ) == "not_applicable" );
+    BOOST_REQUIRE( suggestion.has_value() );
 }
 
 BOOST_AUTO_TEST_CASE( RuntimeBoardViewToolExposesSurfacePatchPreviewFacts )

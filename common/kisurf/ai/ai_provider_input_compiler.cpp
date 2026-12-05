@@ -681,7 +681,7 @@ AI_PROVIDER_REQUEST AiCompileProviderInput( const AI_PROVIDER_REQUEST& aRequest 
                 contextAccessBlock << semanticObservationToolInstruction();
 
             if( boardViewToolAvailable && compiled.m_RequestKind == AI_PROVIDER_REQUEST_KIND::NextActionReview )
-                contextAccessBlock << wxS( "Use kisurf_get_board_view to inspect the hidden attempt. " );
+                contextAccessBlock << wxS( "Use kisurf_get_board_view to inspect the hidden attempt when board geometry matters. " );
             else if( boardViewToolAvailable )
                 contextAccessBlock << boardViewToolInstruction();
 

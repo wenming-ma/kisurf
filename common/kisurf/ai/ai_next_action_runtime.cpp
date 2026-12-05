@@ -1709,9 +1709,11 @@ bool decisionSurfaceTargetScopeMatchesRenderedPatchPreviews(
             continue;
         }
 
-        const nlohmann::json& result =
+        const nlohmann::json& payload =
                 nextActionPayloadOrSelf( toolRecord["result"] );
 
+        const auto grid = payload.find( "grid_observation" );
+        const auto& result = grid != payload.end() && grid->is_object() ? *grid : payload;
         if( !result.contains( "surface_patch_previews" )
             || !result["surface_patch_previews"].is_array() )
         {
@@ -1838,6 +1840,17 @@ bool toolRecordIsExecutedRender( const nlohmann::json& aToolRecord )
 
     const nlohmann::json& result =
             nextActionPayloadOrSelf( aToolRecord["result"] );
+
+    if( providerToolName == "validate_hidden_attempt" )
+    {
+        const auto grid = result.find( "grid_observation" );
+        return result.value( "status", std::string() ) == "validated"
+               && grid != result.end() && grid->is_object()
+               && grid->value( "mode", std::string() ) == "native_grid_diff"
+               && grid->contains( "surface_patch_previews" )
+               && grid->at( "surface_patch_previews" ).is_array()
+               && !grid->at( "surface_patch_previews" ).empty();
+    }
 
     return result.value( "status", std::string() ) == "board_view_captured";
 }
@@ -12221,6 +12234,10 @@ void RegisterNextActionRuntimeTools(
                 : name == "shadow_apply_candidate"
                 ? "Apply candidate_index from the latest candidate query in this hidden attempt, "
                   "or inspect the already-applied decision candidate. Does not edit the live board."
+                : name == "validate_hidden_attempt"
+                ? "Validate the current hidden changes. For a native table draft, successful replay "
+                  "returns grid_observation with the addressed cells and their previous and proposed "
+                  "values. For board geometry, returns rule and geometry facts, not an image."
                 : name == "observation_read"
                 ? "Read facts for this editor event. Scope active_tool returns the current gesture "
                   "and attached item, or the focused table cell and nearby labeled values for a table event, "
@@ -12862,7 +12879,7 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
             AI_STRUCTURED_SURFACE_APPLY_ADAPTER replay( backend );
             wxString error;
             bool ok = replay.BeginTransaction( aSession, error );
-            size_t patches = 0;
+            nlohmann::json patches = nlohmann::json::array();
             for( const auto& op : aSession.Journal().Operations() )
             {
                 if( !ok )
@@ -12876,7 +12893,7 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
                     break;
                 }
                 const auto args = objectFromJsonText( op.m_ArgumentsJson );
-                const auto diff = surfacePatchDiffEntriesJson( args, &cells );
+                auto diff = surfacePatchDiffEntriesJson( args, &cells );
                 if( diff.empty() || std::any_of( diff.begin(), diff.end(), []( const auto& entry )
                     { return entry.value( "kind", std::string() ) != "set_cell"
                              || !entry.value( "previous_value_known", false ); } ) )
@@ -12886,9 +12903,11 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
                     break;
                 }
                 ok = replay.ApplyOperation( op, error );
-                ++patches;
+                if( ok )
+                    patches.push_back( { { "operation_id", op.m_Id }, { "step_id", op.m_StepId },
+                                         { "surface_patch_diff_entries", std::move( diff ) } } );
             }
-            ok = ok && patches && replay.CommitTransaction( error );
+            ok = ok && !patches.empty() && replay.CommitTransaction( error );
             if( !ok )
                 replay.AbortTransaction();
             if( !ok && error.empty() )
@@ -12896,10 +12915,15 @@ wxString AI_NEXT_ACTION_TOOL_REGISTRY::ValidateAttempt(
             const nlohmann::json summary = { { "backend", "native_grid_draft_replay" },
                     { "scope", "dialog_draft" }, { "pcb_drc", "not_applicable" },
                     { "preview_state_exact", ok }, { "accept_validation_sufficient", ok } };
-            return fromUtf8String( nlohmann::json{ { "tool", "validate.hidden_attempt" },
+            nlohmann::json result = { { "tool", "validate.hidden_attempt" },
                     { "service_connected", true }, { "status", ok ? "validated" : "validation_failed" },
                     { "validation", summary }, { "validation_summary", summary }, { "message", toUtf8String( error ) },
-                    { "publish_allowed", false } }.dump() );
+                    { "publish_allowed", false } };
+            if( ok )
+                result["grid_observation"] = { { "mode", "native_grid_diff" }, { "hidden", true },
+                        { "attempt_id", aSession.SessionId() }, { "render_valid", true },
+                        { "service_connected", true }, { "surface_patch_previews", std::move( patches ) } };
+            return fromUtf8String( result.dump() );
         }
     }
     nlohmann::json requestedArgs = nlohmann::json::parse(
@@ -14516,6 +14540,9 @@ AI_TOOL_INVOCATION_RESULT AI_NEXT_ACTION_TOOL_REGISTRY::HandleToolCall(
 
         if( validation.is_discarded() )
             validation = nlohmann::json::object();
+
+        if( validation.contains( "grid_observation" ) )
+            aAttempt->m_RenderOutputsJson = fromUtf8String( validation.at( "grid_observation" ).dump() );
 
         validation["attempt_session_journal"] =
                 objectFromJsonText( aAttempt->m_JournalJson );
@@ -16250,10 +16277,12 @@ AI_NEXT_ACTION_REVIEW_DECISION AI_NEXT_ACTION_RUNTIME::runReviewTurn(
                                           "Publishing requires review_basis.render_valid, "
                                           "review_basis.validation_passed, review_basis.budget_within_limits, "
                                           "and review_basis.self_review_passed to be true. "
-                                          "If you execute hidden mutation tools during review, call "
-                                          "kisurf_get_board_view and validate_hidden_attempt after the final "
-                                          "hidden mutation before requesting publish. Request these independent "
-                                          "checks together in one tool-call round, then inspect both results. "
+                                          "After the final mutation, inspect evidence for the edited surface. "
+                                          "For native table cells use validate_hidden_attempt: review the exact "
+                                          "previous and proposed values in grid_observation. This is the table's "
+                                          "render evidence; a PCB image does not show dialog edits. "
+                                          "For board geometry request kisurf_get_board_view and validate_hidden_attempt "
+                                          "together in one tool-call round, then inspect both results. "
                                           "Wait for a result when a later action depends on it. Return one JSON "
                                           "object, not a JSON schema. Required field: decision_kind, one "
                                           "of publish, retry, rollback_retry, abandon. If publishing, "
@@ -16429,9 +16458,16 @@ AI_NEXT_ACTION_RUNTIME::ATTEMPT_FRAME AI_NEXT_ACTION_RUNTIME::buildAttempt(
     attempt.m_JournalJson = sessionJournalJson( *session, sessionObservation );
 
     const wxString mutationResult = mutationExecution.m_ResultJson;
-    attempt.m_RenderOutputsJson = m_Tools.RenderAttempt( *session, aCandidate );
     attempt.m_ValidationFactsJson = m_Tools.ValidateAttempt( *session, aCandidate, wxEmptyString,
                                                              &aObservation.m_ContextSnapshot );
+    const auto validation = parseObjectBody( attempt.m_ValidationFactsJson );
+    if( validation.contains( "grid_observation" ) )
+        attempt.m_RenderOutputsJson = fromUtf8String( validation.at( "grid_observation" ).dump() );
+    else if( validation.contains( "validation" ) && validation.at( "validation" ).is_object()
+             && validation.at( "validation" ).value( "backend", std::string() ) == "native_grid_draft_replay" )
+        attempt.m_RenderOutputsJson = wxS( "{}" );
+    else
+        attempt.m_RenderOutputsJson = m_Tools.RenderAttempt( *session, aCandidate );
     attempt.m_BudgetCounters =
             attemptBudgetCounters( *session, attempt.m_RenderOutputsJson,
                                    attempt.m_ValidationFactsJson, attemptStartedAt,
